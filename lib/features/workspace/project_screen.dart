@@ -5,14 +5,18 @@ import '../../ui/remote_page.dart';
 import '../../ui/mobile_components.dart';
 import '../auth/auth_controller.dart';
 import '../ai/ai_screen.dart';
+import '../collaboration/project_channels_screen.dart';
 import '../dashboard/dashboard_model.dart';
+import '../gates_final/final_lock_screen.dart';
+import '../gates_final/gate_timeline_screen.dart';
+import '../results/student_result_screen.dart';
 import 'activity_screen.dart';
 import 'project_quick_actions_screen.dart';
 import 'tasks_screen.dart';
 import 'workspace_models.dart';
 
 typedef _ProjectData = ({
-  StudentDashboard overview,
+  StudentDashboard? overview,
   Json? project,
   Json? team,
   List<Json> milestones,
@@ -35,15 +39,22 @@ class ProjectScreen extends StatelessWidget {
   final bool showHeading;
 
   Future<_ProjectData> _load() async {
-    final overview = StudentDashboard.fromJson(
-      await auth.getJson('/api/v1/dashboards/student'),
-    );
-    final projectId = id ?? overview.project?.id;
+    final isStudent = auth.user?.isStudent ?? false;
+    final StudentDashboard? overview = (id == null || isStudent)
+        ? StudentDashboard.fromJson(
+            await auth.getJson('/api/v1/dashboards/student'),
+          )
+        : null;
+    final projectId = id ?? overview?.project?.id;
     final project = projectId == null
         ? null
         : await auth.getJson('/api/v1/projects/$projectId');
     if (project != null) idOf(project);
-    final teamId = project == null ? overview.teamId : idOf(project, 'teamId');
+    final teamId = project == null
+        ? overview?.teamId
+        : project['teamId'] is int && (project['teamId'] as int) > 0
+        ? project['teamId'] as int
+        : null;
     final data = await Future.wait([
       teamId == null
           ? Future<Object?>.value(null)
@@ -86,8 +97,8 @@ class ProjectScreen extends StatelessWidget {
       final project = data.project;
       final team = data.team;
       final current =
-          project != null && data.overview.project?.id == idOf(project)
-          ? data.overview.project
+          project != null && data.overview?.project?.id == idOf(project)
+          ? data.overview?.project
           : null;
       void open(Widget screen, String title) async {
         await Navigator.push(
@@ -278,8 +289,73 @@ class ProjectScreen extends StatelessWidget {
                 },
               ),
               ActionChip(
+                avatar: const Icon(Icons.flag_circle_outlined, size: 18),
+                label: const Text('Cổng Gate G1–G3'),
+                onPressed: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => GateTimelineScreen(
+                        auth: auth,
+                        projectId: idOf(project),
+                        onChanged: onChanged,
+                      ),
+                    ),
+                  );
+                  await refresh();
+                },
+              ),
+              ActionChip(
+                avatar: const Icon(Icons.lock_outline, size: 18),
+                label: const Text('Khóa Final'),
+                onPressed: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => FinalLockScreen(
+                        auth: auth,
+                        projectId: idOf(project),
+                        onChanged: onChanged,
+                      ),
+                    ),
+                  );
+                  await refresh();
+                },
+              ),
+              ActionChip(
+                avatar: const Icon(Icons.school_outlined, size: 18),
+                label: const Text('Kết quả & phúc khảo'),
+                onPressed: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => StudentResultScreen(
+                        auth: auth,
+                        projectId: idOf(project),
+                        onChanged: onChanged,
+                      ),
+                    ),
+                  );
+                  await refresh();
+                },
+              ),
+              ActionChip(
+                avatar: const Icon(Icons.forum_outlined, size: 18),
+                label: const Text('Kênh thảo luận'),
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => ProjectChannelsScreen(
+                      auth: auth,
+                      projectId: idOf(project),
+                      projectTitle: textOf(project, 'title'),
+                    ),
+                  ),
+                ),
+              ),
+              ActionChip(
                 avatar: const Icon(Icons.monitor_heart_outlined, size: 18),
-                label: const Text('Hồ sơ & sức khỏe'),
+                label: const Text('Hồ sơ & tài nguyên'),
                 onPressed: () => Navigator.push(
                   context,
                   MaterialPageRoute<void>(
@@ -452,6 +528,9 @@ class MilestoneScreen extends StatelessWidget {
                 body: TasksScreen(
                   auth: auth,
                   showHeading: false,
+                  projectId: milestone['projectId'] is int
+                      ? milestone['projectId'] as int
+                      : null,
                   milestoneId: id,
                   onChanged: onChanged,
                 ),

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../ui/app_theme.dart';
+import '../../ui/impact_diff_sheet.dart';
 import '../../ui/paged_records.dart';
 import '../../ui/remote_page.dart';
 import '../../ui/mobile_components.dart';
@@ -210,18 +211,81 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
     }
   }
 
-  Future<(Json, Json, Json)> _load() async {
+  Future<(Json, Json, Json, List<Json>)> _load() async {
     final meeting = await widget.auth.getJson('/api/v1/meetings/${widget.id}');
-    final data = await Future.wait([
+    final data = await Future.wait<Object?>([
       widget.auth.getJson('/api/v1/meetings/${widget.id}/collaboration'),
       widget.auth.getJson('/api/v1/projects/${idOf(meeting, 'projectId')}'),
+      widget.auth
+          .request('/api/v1/meetings/${widget.id}/decisions?page=1&pageSize=20')
+          .catchError((_) => null),
     ]);
+    final collaboration = objectOf(data[0]);
+    final project = objectOf(data[1]);
     recordsOf(meeting['participants']);
     recordsOf(meeting['feedbacks']);
-    if (data[0]['myRsvp'] != null) {
-      objectOf(data[0]['myRsvp']);
+    if (collaboration['myRsvp'] != null) {
+      objectOf(collaboration['myRsvp']);
     }
-    return (meeting, data[0], data[1]);
+    final rawDecisions = data[2];
+    final decisions = rawDecisions is Json && rawDecisions['items'] is List
+        ? recordsOf(rawDecisions['items'])
+        : rawDecisions is List
+        ? recordsOf(rawDecisions)
+        : const <Json>[];
+    return (meeting, collaboration, project, decisions);
+  }
+
+  Future<void> _lockMeetingNotes(Json meeting, Json collaboration) async {
+    if (_saving) return;
+    final token = textOf(
+      meeting,
+      'concurrencyToken',
+      textOf(collaboration, 'concurrencyToken', ''),
+    );
+    final decision = await showImpactDiffSheet(
+      context,
+      title: 'Xác nhận & Khóa biên bản họp?',
+      summary: 'Sau khi khóa, biên bản cuộc họp này sẽ trở thành tài liệu xác nhận chính thức và không thể chỉnh sửa.',
+      beforeLabel: 'Chưa khóa biên bản',
+      afterLabel: 'Biên bản đã khóa (LOCKED)',
+      consequences: const [
+        'Biên bản và các quyết định ghi nhận trong cuộc họp được khóa cố định.',
+        'Nhóm sinh viên vẫn có thể xem lại biên bản và danh sách quyết định.',
+      ],
+      confirmLabel: 'Khóa biên bản',
+      dangerous: true,
+    );
+    if (!mounted || decision == null || !decision.confirmed) return;
+    setState(() {
+      _saving = true;
+      _message = null;
+    });
+    try {
+      await widget.auth.request(
+        '/api/v1/meetings/${widget.id}/notes/lock',
+        method: 'POST',
+        body: {'concurrencyToken': token},
+      );
+      widget.onChanged();
+      if (mounted) {
+        setState(() {
+          _failed = false;
+          _message = 'Đã xác nhận và khóa biên bản cuộc họp.';
+          _revision++;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _message = errorText(error);
+          _revision++;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   Future<void> _respond(Json mine, String status) async {
@@ -305,13 +369,13 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
         title: const Text('Chi tiết lịch họp'),
         automaticallyImplyLeading: !_saving,
       ),
-      body: RemotePage<(Json, Json, Json)>(
+      body: RemotePage<(Json, Json, Json, List<Json>)>(
         title: 'Lịch họp',
         showHeading: false,
         revision: _revision,
         load: _load,
         content: (context, data, refresh) {
-          final (meeting, collaboration, project) = data;
+          final (meeting, collaboration, project, decisionItems) = data;
           final projectId = idOf(meeting, 'projectId');
           final mine = collaboration['myRsvp'] == null
               ? null
@@ -323,6 +387,13 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
               project['status'] == 'ACTIVE' &&
               meeting['status'] == 'SCHEDULED';
           final isLecturer = widget.auth.user?.isLecturer ?? false;
+          final notesLocked = meeting['notesLockedAt'] != null;
+          final canLockNotes =
+              isLecturer &&
+              !notesLocked &&
+              meeting['status'] == 'COMPLETED' &&
+              (meeting['canLockNotes'] == true ||
+                  collaboration['canLockNotes'] == true);
 
           return [
             if (_message != null) ...[
@@ -451,6 +522,66 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
             }.entries)
               if (textOf(meeting, entry.key, '').isNotEmpty)
                 ContentSection(entry.value, meeting[entry.key] as String),
+            if (notesLocked) ...[
+              Surface(
+                color: AppColors.successBg,
+                borderColor: AppColors.successBorder,
+                padding: const EdgeInsets.all(14),
+                child: Row(
+                  children: [
+                    const Icon(Icons.lock_outline, color: AppColors.success),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Biên bản đã được xác nhận & khóa lúc ${displayDate(meeting['notesLockedAt'])}.',
+                        style: const TextStyle(
+                          color: AppColors.success,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+            ] else if (canLockNotes) ...[
+              FilledButton.icon(
+                key: const Key('lock-meeting-notes-btn'),
+                onPressed: _saving
+                    ? null
+                    : () => _lockMeetingNotes(meeting, collaboration),
+                icon: const Icon(Icons.lock_outline),
+                label: Text(
+                  _saving ? 'Đang khóa…' : 'Xác nhận & Khóa biên bản',
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
+            if (decisionItems.isNotEmpty) ...[
+              SectionHeader(
+                'Nhật ký Quyết định (Append-only)',
+                trailing: StatusBadge('${decisionItems.length} mục'),
+              ),
+              const SizedBox(height: 10),
+              for (final d in decisionItems)
+                RecordTile(
+                  title: textOf(d, 'content', textOf(d, 'summary')),
+                  icon: Icons.gavel_outlined,
+                  badge:
+                      d['supersededByDecisionId'] != null ||
+                          textOf(d, 'status', '').toUpperCase() == 'SUPERSEDED'
+                      ? 'Đã thay thế'
+                      : 'Hiệu lực',
+                  badgeTone:
+                      d['supersededByDecisionId'] != null ||
+                          textOf(d, 'status', '').toUpperCase() == 'SUPERSEDED'
+                      ? StatusTone.neutral
+                      : StatusTone.success,
+                  subtitle:
+                      '${textOf(d, 'createdByFullName', 'Thành viên')} · ${displayDate(d['createdAt'])}',
+                ),
+              const SizedBox(height: 14),
+            ],
             const ContentSection('Người tham gia', null),
             for (final person in recordsOf(meeting['participants']))
               RecordTile(

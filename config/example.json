@@ -1,3 +1,5 @@
 {
-  "API_BASE_URL": "http://localhost:5080"
+  "API_BASE_URL": "http://localhost:5080",
+  "WEB_APP_URL": "http://localhost:5173",
+  "APP_VERSION": "1.2.0"
 }

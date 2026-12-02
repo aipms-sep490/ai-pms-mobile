@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../../core/api_client.dart';
+import '../../core/network/offline_cache_store.dart';
 import '../../core/refresh_token_store.dart';
 import 'google_auth.dart';
 
@@ -132,10 +133,19 @@ class AuthController extends ChangeNotifier {
   Future<void>? _restoreFlight;
   Future<void> _persistence = Future<void>.value();
   bool _disposed = false;
+  final List<Future<void> Function()> _beforeSignOutHooks = [];
 
   ApiClient get api => _api;
   SessionStatus get status => _status;
   AuthUser? get user => _session?.user;
+
+  void addBeforeSignOutHook(Future<void> Function() hook) {
+    if (!_beforeSignOutHooks.contains(hook)) _beforeSignOutHooks.add(hook);
+  }
+
+  void removeBeforeSignOutHook(Future<void> Function() hook) {
+    _beforeSignOutHooks.remove(hook);
+  }
 
   Map<String, String> _googleOriginHeaders([String? cookie]) {
     final origin = _googleAuthOrigin.isNotEmpty
@@ -173,9 +183,12 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> _clear() async {
+    final previousUserId = _session?.user.id;
     _generation += 1;
     _session = null;
     _savedRefreshToken = null;
+    OfflineCacheStore.instance.wipeUser(previousUserId);
+    OfflineCacheStore.instance.wipeAll();
     _publish(SessionStatus.anonymous);
     await _persist(null, _generation);
   }
@@ -423,6 +436,14 @@ class AuthController extends ChangeNotifier {
 
   Future<void> signOut() async {
     final token = _session?.refreshToken ?? _savedRefreshToken;
+    // Run pre-logout hooks (such as push device-token revocation) while the bearer token is still valid.
+    for (final hook in List<Future<void> Function()>.of(_beforeSignOutHooks)) {
+      try {
+        await hook();
+      } catch (_) {
+        // Best-effort hook must never prevent local sign-out.
+      }
+    }
     try {
       await _clear();
     } finally {

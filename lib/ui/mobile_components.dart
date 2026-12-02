@@ -57,21 +57,31 @@ class StatusBadge extends StatelessWidget {
     'HEALTHY' ||
     'GREEN' ||
     'READY' ||
+    'PASSED' ||
+    'VERIFIED' ||
+    'RESOLVED' ||
     'REVIEWED' => StatusTone.success,
     'IN_PROGRESS' ||
     'IN_REVIEW' ||
+    'UNDER_REVIEW' ||
     'SUBMITTED' ||
     'SCHEDULED' ||
+    'LOCKED' ||
     'OPEN' => StatusTone.info,
     'BLOCKED' ||
     'OVERDUE' ||
     'REJECTED' ||
     'DECLINED' ||
+    'FAILED' ||
+    'REVOKED' ||
+    'DEFENSE_ABSENT' ||
     'CRITICAL' ||
     'HIGH' ||
     'RED' ||
     'AT_RISK' => StatusTone.danger,
     'PENDING' ||
+    'PENDING_SUPERVISOR_LOCK' ||
+    'REVISE_REQUIRED' ||
     'INVITED' ||
     'TENTATIVE' ||
     'DRAFT' ||
@@ -79,6 +89,7 @@ class StatusBadge extends StatelessWidget {
     'YELLOW' ||
     'WATCH' ||
     'WARNING' => StatusTone.warning,
+    'INSUFFICIENT_DATA' || 'WITHDRAWN' || 'SUPERSEDED' => StatusTone.neutral,
     _ => StatusTone.neutral,
   };
 

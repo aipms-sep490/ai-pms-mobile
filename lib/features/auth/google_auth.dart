@@ -67,7 +67,8 @@ abstract class GoogleIdTokenProvider {
 class PlatformGoogleIdTokenProvider implements GoogleIdTokenProvider {
   PlatformGoogleIdTokenProvider();
 
-  bool _initialized = false;
+  String? _lastClientId;
+  String? _lastNonce;
 
   @override
   Future<String> obtainIdToken({
@@ -76,13 +77,14 @@ class PlatformGoogleIdTokenProvider implements GoogleIdTokenProvider {
   }) async {
     final signIn = GoogleSignIn.instance;
     try {
-      if (!_initialized) {
+      if (_lastClientId != clientId || _lastNonce != nonce) {
         await signIn.initialize(
           clientId: kIsWeb ? clientId : null,
           serverClientId: kIsWeb ? null : clientId,
           nonce: nonce,
         );
-        _initialized = true;
+        _lastClientId = clientId;
+        _lastNonce = nonce;
       }
       if (!signIn.supportsAuthenticate()) {
         final light = signIn.attemptLightweightAuthentication();

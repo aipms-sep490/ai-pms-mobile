@@ -585,16 +585,36 @@ class _ActionItemsScreenState extends State<ActionItemsScreen> {
   int _revision = 0;
   bool _saving = false;
 
-  Future<void> _toggle(Json item) async {
+  Future<void> _completeItem(Json item) async {
     if (_saving) return;
-    final current = textOf(item, 'status', 'OPEN');
-    final next = current == 'DONE' ? 'OPEN' : 'DONE';
+    final current = textOf(item, 'status', 'OPEN').toUpperCase();
+    if (current == 'DONE' || current == 'CANCELLED') return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Đánh dấu hoàn thành?'),
+        content: const Text(
+          'Sau khi đánh dấu hoàn thành, việc cần làm sẽ được khóa và không thể mở lại.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Hoàn thành'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
     setState(() => _saving = true);
     try {
       await widget.auth.request(
         '/api/v1/projects/${widget.projectId}/action-items/${idOf(item)}/status',
         method: 'POST',
-        body: {'status': next, 'concurrencyToken': item['concurrencyToken']},
+        body: {'status': 'DONE', 'concurrencyToken': item['concurrencyToken']},
       );
       widget.onChanged();
       if (mounted) setState(() => _revision++);
@@ -602,6 +622,7 @@ class _ActionItemsScreenState extends State<ActionItemsScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(errorText(error))));
+        setState(() => _revision++);
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -681,17 +702,24 @@ class _ActionItemsScreenState extends State<ActionItemsScreen> {
         path: '/api/v1/projects/${widget.projectId}/action-items$query',
         emptyText: 'Chưa có action item nào.',
         item: (context, item, refresh) {
-          final done = item['status'] == 'DONE';
+          final status = textOf(item, 'status', 'OPEN').toUpperCase();
+          final done = status == 'DONE';
+          final cancelled = status == 'CANCELLED';
+          final locked = done || cancelled;
           return RecordTile(
             title: textOf(item, 'title'),
             icon: done
-                ? Icons.check_circle_outline
+                ? Icons.lock_outline
+                : cancelled
+                ? Icons.cancel_outlined
                 : Icons.radio_button_unchecked,
-            badge: statusText(item['status']),
-            badgeTone: StatusBadge.toneForStatus(item['status'] as String?),
+            badge: locked
+                ? '${statusText(status)} · Đã khóa'
+                : statusText(status),
+            badgeTone: StatusBadge.toneForStatus(status),
             subtitle:
-                '${textOf(item, 'ownerName', 'Chưa phân công')}${item['dueAt'] != null ? ' · Hạn ${displayDate(item['dueAt'])}' : ''}',
-            onTap: _saving ? null : () => _toggle(item),
+                '${textOf(item, 'ownerName', 'Chưa phân công')}${item['dueAt'] != null ? ' · Hạn ${displayDate(item['dueAt'])}' : ''}${locked ? '\nTrạng thái cuối, không thể thay đổi.' : ''}',
+            onTap: _saving || locked ? null : () => _completeItem(item),
           );
         },
       ),
@@ -717,11 +745,17 @@ class ProjectTrackingScreen extends StatefulWidget {
 class _ProjectTrackingScreenState extends State<ProjectTrackingScreen> {
   String _tab = 'hub';
 
+  bool get _canViewHealthPulse => !(widget.auth.user?.isStudent ?? false);
+
   Future<Json> _load() async {
     final results = await Future.wait<Object?>([
-      widget.auth
-          .request('/api/v1/projects/${widget.projectId}/hub/health-pulse')
-          .catchError((_) => null),
+      _canViewHealthPulse
+          ? widget.auth
+                .request(
+                  '/api/v1/projects/${widget.projectId}/hub/health-pulse',
+                )
+                .catchError((_) => null)
+          : Future<Object?>.value(null),
       widget.auth
           .request('/api/v1/projects/${widget.projectId}/hub/pinned-resources')
           .catchError((_) => null),
@@ -752,7 +786,13 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Theo dõi hồ sơ & sức khỏe')),
+    appBar: AppBar(
+      title: Text(
+        _canViewHealthPulse
+            ? 'Theo dõi hồ sơ & sức khỏe'
+            : 'Theo dõi hồ sơ & tài nguyên',
+      ),
+    ),
     body: RemotePage<Json>(
       title: 'Theo dõi đồ án',
       showHeading: false,
@@ -760,8 +800,10 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen> {
       leading: [
         HorizontalChoices(
           children: [
-            for (final entry in const {
-              'hub': 'Sức khỏe & ghim',
+            for (final entry in {
+              'hub': _canViewHealthPulse
+                  ? 'Sức khỏe & ghim'
+                  : 'Tài nguyên ghim',
               'deliverables': 'Sản phẩm & hồ sơ',
               'results': 'Lịch sử kết quả',
             }.entries)

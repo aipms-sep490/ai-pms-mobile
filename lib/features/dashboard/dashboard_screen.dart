@@ -1,12 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/network/offline_cache_store.dart';
+import '../../core/routing/deep_link_router.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
 import '../calendar/calendar_screen.dart';
-import '../workspace/inbox_screen.dart';
 import '../workspace/workspace_models.dart';
 import 'dashboard_model.dart';
 
@@ -34,6 +35,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   StudentDashboard? _data;
   List<Json> _nextActions = const [];
   String? _error;
+  DateTime? _offlineSavedAt;
   bool _loading = true;
   int _loadVersion = 0;
 
@@ -72,7 +74,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
             .request('/api/v1/students/me/next-actions')
             .catchError((_) => null),
       ]);
-      final dashboard = StudentDashboard.fromJson(results[0] as Json);
+      final dashboardJson = results[0] as Json;
+      final dashboard = StudentDashboard.fromJson(dashboardJson);
       final actionsJson = results[1] is Json ? results[1] as Json : null;
       final actions = actionsJson != null && actionsJson['items'] is List
           ? recordsOf(actionsJson['items'])
@@ -82,10 +85,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
           accountId != widget.auth.user?.id) {
         return;
       }
+      OfflineCacheStore.instance.save(accountId, 'student_dashboard', 'home', {
+        'dashboard': dashboardJson,
+        'nextActions': actions,
+      });
       setState(() {
         _data = dashboard;
         _nextActions = actions;
         _error = null;
+        _offlineSavedAt = null;
         _loading = false;
       });
     } catch (error) {
@@ -94,13 +102,35 @@ class _DashboardScreenState extends State<DashboardScreen> {
           accountId != widget.auth.user?.id) {
         return;
       }
+      if (OfflineCacheStore.isNetworkOfflineError(error)) {
+        final cached = OfflineCacheStore.instance.read(
+          accountId,
+          'student_dashboard',
+          'home',
+        );
+        if (cached != null && cached.data is Json) {
+          final map = cached.data as Json;
+          setState(() {
+            _data = StudentDashboard.fromJson(objectOf(map['dashboard']));
+            _nextActions = map['nextActions'] is List
+                ? recordsOf(map['nextActions'])
+                : const <Json>[];
+            _offlineSavedAt = cached.savedAtUtc;
+            _error = null;
+            _loading = false;
+          });
+          return;
+        }
+      }
       setState(() {
+        _offlineSavedAt = null;
         _error = error is ApiException
             ? error.message
             : 'Không thể tải tổng quan. Vui lòng thử lại.';
         _loading = false;
         if (error is ApiException &&
             [401, 403, 404].contains(error.statusCode)) {
+          OfflineCacheStore.instance.wipeUser(accountId);
           _data = null;
           _nextActions = const [];
         }
@@ -109,30 +139,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _openNextAction(Json item) async {
-    final kind = textOf(item, 'kind', '').toUpperCase();
-    final id = item['id'];
-    final targetType = kind.contains('TASK')
-        ? 'TASK'
-        : kind.contains('MEETING')
-        ? 'MEETING'
-        : kind.contains('REPORT')
-        ? 'PROGRESS_REPORT'
-        : kind.contains('MILESTONE')
-        ? 'MILESTONE'
-        : kind.contains('INVIT')
-        ? 'TEAM_INVITATION'
-        : null;
-    if (targetType != null && id is int && id > 0) {
-      await openEntity(
-        context,
-        widget.auth,
-        EntityTarget(targetType, id),
-        widget.onChanged ?? () {},
-      );
-      if (mounted) await _load(refresh: true);
-    } else if (widget.onOpenProject != null) {
-      widget.onOpenProject!();
-    }
+    await DeepLinkRouter.openNextAction(
+      context,
+      widget.auth,
+      item,
+      widget.onChanged ?? () {},
+      currentProjectId: _data?.project?.id,
+      onOpenProject: widget.onOpenProject,
+    );
+    if (mounted) await _load(refresh: true);
   }
 
   @override
@@ -225,6 +240,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
               padding: EdgeInsets.symmetric(vertical: 48),
               child: Text('Đang tải tổng quan…', style: _body),
             ),
+          if (_offlineSavedAt != null) ...[
+            OfflineCacheBanner(
+              savedAtUtc: _offlineSavedAt!,
+              retrying: _loading,
+              onRetry: () => _load(refresh: true),
+            ),
+            const SizedBox(height: 16),
+          ],
           if (_error != null) ...[_errorNotice(), const SizedBox(height: 18)],
           if (dashboard != null) ...[
             _project(dashboard),

@@ -4,12 +4,20 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import 'network/v4_error_mapper.dart';
+
 class ApiException implements Exception {
-  const ApiException(this.message, {this.statusCode = 0, this.errorCode});
+  const ApiException(
+    this.message, {
+    this.statusCode = 0,
+    this.errorCode,
+    this.blockingRequirements = const [],
+  });
 
   final String message;
   final int statusCode;
   final String? errorCode;
+  final List<String> blockingRequirements;
 
   @override
   String toString() => message;
@@ -280,44 +288,12 @@ class ApiClient {
 }
 
 ApiException _errorFromResponse(int statusCode, Uint8List bodyBytes) {
-  // Server ProblemDetails may contain private provider/database details.
-  // Only map explicit, safe workflow error codes.
-  String? code;
-  String? safeMessage;
-  if (statusCode == 409 || statusCode == 422 || statusCode == 400) {
-    try {
-      final problem = jsonDecode(utf8.decode(bodyBytes));
-      if (problem is Map<String, dynamic>) {
-        final rawCode = problem['code'] ?? problem['errorCode'];
-        if (rawCode is String && rawCode.trim().isNotEmpty) {
-          code = rawCode.trim().toUpperCase();
-        }
-        safeMessage = switch (code) {
-          'TASK_DEPENDENCY_BLOCKED' => 'Công việc còn phụ thuộc chưa hoàn tất. Kiểm tra các việc phụ thuộc trước khi tiếp tục.',
-          'TASK_DEPENDENCY_IMPACT_PENDING' => 'Cần rà soát ảnh hưởng phụ thuộc của công việc trước khi chuyển trạng thái.',
-          'PROJECT_NOT_ACTIVE' =>
-            'Đồ án hiện không cho phép thực hiện thao tác này.',
-          'BLOCKER_REASON_TOO_SHORT' => 'Lý do bị chặn cần tối thiểu 15 ký tự để nhóm và giảng viên nắm rõ vướng mắc.',
-          'EVIDENCE_REQUIRED' => 'Công việc gắn mốc kiểm tra cần có ít nhất một minh chứng hợp lệ (READY) trước khi chuyển sang Hoàn thành.',
-          'INVALID_INITIAL_STATUS' =>
-            'Trạng thái khởi tạo chỉ cho phép Cần làm hoặc Đang làm.',
-          'REPORT_LOCKED' =>
-            'Báo cáo tiến độ đã bị khóa và không thể chỉnh sửa.',
-          'PEER_EVAL_REASON_TOO_SHORT' || 'PEER_EVALUATION_COMMENT_REQUIRED' =>
-            'Mức đánh giá dưới 50% cần ghi lý do rõ ràng (tối thiểu 30 ký tự).',
-          'RESTORE_WINDOW_EXPIRED' =>
-            'Đã quá thời gian hoàn tác xóa công việc.',
-          _ => null,
-        };
-      }
-    } on FormatException {
-      // Use the safe status message for non-JSON errors.
-    }
-  }
+  final parsed = parseV4ApiError(statusCode, bodyBytes);
   return ApiException(
-    safeMessage ?? _statusMessage(statusCode),
+    parsed.message,
     statusCode: statusCode,
-    errorCode: code,
+    errorCode: parsed.errorCode,
+    blockingRequirements: parsed.blockingRequirements,
   );
 }
 
@@ -335,15 +311,3 @@ bool _hasUnsafeSegments(String path) {
     return true;
   }
 }
-
-String _statusMessage(int status) => switch (status) {
-  400 => 'Thông tin chưa hợp lệ. Vui lòng kiểm tra và thử lại.',
-  401 => 'Thông tin đăng nhập không hợp lệ hoặc phiên đăng nhập đã hết hạn.',
-  403 => 'Tài khoản không được phép thực hiện thao tác này.',
-  404 => 'Không tìm thấy dữ liệu được yêu cầu.',
-  409 => 'Dữ liệu đã thay đổi. Vui lòng tải lại trước khi tiếp tục.',
-  422 => 'Thao tác chưa đáp ứng điều kiện của hệ thống.',
-  429 => 'Có quá nhiều yêu cầu. Vui lòng thử lại sau ít phút.',
-  413 => 'Tệp vượt quá dung lượng cho phép.',
-  _ => 'Hệ thống chưa thể xử lý yêu cầu. Vui lòng thử lại.',
-};

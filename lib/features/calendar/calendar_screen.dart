@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/network/offline_cache_store.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
@@ -29,9 +30,12 @@ class _CalendarScreenState extends State<CalendarScreen> {
   int _revision = 0;
   String? _cursor;
   String? _nextCursor;
+  DateTime? _offlineSavedAt;
   final _items = <Json>[];
 
   Future<List<Json>> _load() async {
+    final userId = widget.auth.user?.id;
+    final cacheKey = '$_windowDays/$_sourceType';
     final now = DateTime.now().toUtc();
     final from = now.subtract(const Duration(days: 1)).toIso8601String();
     final to = now.add(Duration(days: _windowDays)).toIso8601String();
@@ -44,15 +48,34 @@ class _CalendarScreenState extends State<CalendarScreen> {
         'cursor': ?_cursor,
       },
     ).query;
-    final data = await widget.auth.getJson('/api/v1/calendar?$query');
-    final incoming = recordsOf(data['items']);
-    if (_cursor == null) _items.clear();
-    _items.addAll(incoming);
-    _nextCursor = data['hasMore'] == true
-        ? data['nextCursor'] as String?
-        : null;
-    _cursor = null;
-    return List<Json>.of(_items);
+    try {
+      final data = await widget.auth.getJson('/api/v1/calendar?$query');
+      final incoming = recordsOf(data['items']);
+      if (_cursor == null) _items.clear();
+      _items.addAll(incoming);
+      _nextCursor = data['hasMore'] == true
+          ? data['nextCursor'] as String?
+          : null;
+      _cursor = null;
+      _offlineSavedAt = null;
+      final snapshot = List<Json>.of(_items);
+      OfflineCacheStore.instance.save(userId, 'calendar', cacheKey, snapshot);
+      return snapshot;
+    } catch (error) {
+      if (OfflineCacheStore.isNetworkOfflineError(error)) {
+        final cached = OfflineCacheStore.instance.read(
+          userId,
+          'calendar',
+          cacheKey,
+        );
+        if (cached != null && cached.data is List) {
+          _offlineSavedAt = cached.savedAtUtc;
+          _nextCursor = null;
+          return recordsOf(cached.data);
+        }
+      }
+      rethrow;
+    }
   }
 
   void _reload() => setState(() {
@@ -124,6 +147,10 @@ class _CalendarScreenState extends State<CalendarScreen> {
         const SizedBox(height: 16),
       ],
       content: (context, items, refresh) => [
+        if (_offlineSavedAt != null) ...[
+          OfflineCacheBanner(savedAtUtc: _offlineSavedAt!, onRetry: refresh),
+          const SizedBox(height: 12),
+        ],
         if (items.isEmpty)
           const Surface(
             child: Column(

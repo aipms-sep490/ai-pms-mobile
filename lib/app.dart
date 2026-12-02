@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
+import 'core/push/push_notification_service.dart';
 import 'core/realtime_hub_manager.dart';
 import 'features/ai/ai_screen.dart';
 import 'features/auth/auth_controller.dart';
@@ -19,11 +22,13 @@ class AiPmsApp extends StatefulWidget {
     super.key,
     required this.auth,
     this.realtime,
+    this.pushService,
     this.enableRealtime = false,
   });
 
   final AuthController auth;
   final RealtimeHubManager? realtime;
+  final PushNotificationService? pushService;
   final bool enableRealtime;
 
   @override
@@ -98,6 +103,7 @@ class _AiPmsAppState extends State<AiPmsApp> with WidgetsBindingObserver {
             key: ValueKey(widget.auth.user!.id),
             auth: widget.auth,
             realtime: _realtime,
+            pushService: widget.pushService,
           ),
         },
       ),
@@ -108,10 +114,16 @@ class _AiPmsAppState extends State<AiPmsApp> with WidgetsBindingObserver {
 enum _ShellMode { student, lecturer, basic }
 
 class _Workspace extends StatefulWidget {
-  const _Workspace({super.key, required this.auth, this.realtime});
+  const _Workspace({
+    super.key,
+    required this.auth,
+    this.realtime,
+    this.pushService,
+  });
 
   final AuthController auth;
   final RealtimeHubManager? realtime;
+  final PushNotificationService? pushService;
 
   @override
   State<_Workspace> createState() => _WorkspaceState();
@@ -122,6 +134,27 @@ class _WorkspaceState extends State<_Workspace> {
   int _revision = 0;
   final _visited = <int>{0};
   final _pages = PageController();
+  StreamSubscription<PushNotificationPayload>? _pushTapSub;
+
+  @override
+  void initState() {
+    super.initState();
+    final push = widget.pushService;
+    if (push != null) {
+      unawaited(push.syncRegistration());
+      _pushTapSub = push.provider.notificationTaps.listen((payload) {
+        if (!mounted) return;
+        unawaited(
+          push.handleNotificationTap(
+            context,
+            payload,
+            _changed,
+            realtime: widget.realtime,
+          ),
+        );
+      });
+    }
+  }
 
   _ShellMode get _mode {
     final user = widget.auth.user;
@@ -133,6 +166,7 @@ class _WorkspaceState extends State<_Workspace> {
 
   @override
   void dispose() {
+    _pushTapSub?.cancel();
     _pages.dispose();
     super.dispose();
   }
@@ -261,6 +295,7 @@ class _WorkspaceState extends State<_Workspace> {
             auth: widget.auth,
             onChanged: _changed,
             onOpenProjects: () => _select(1),
+            realtime: widget.realtime,
             revision: _revision,
             showHeading: false,
           ),
@@ -270,6 +305,7 @@ class _WorkspaceState extends State<_Workspace> {
               ? SupervisorProjectsScreen(
                   auth: widget.auth,
                   onChanged: _changed,
+                  realtime: widget.realtime,
                   revision: _revision,
                   showHeading: false,
                 )

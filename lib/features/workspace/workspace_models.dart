@@ -41,8 +41,21 @@ String statusText(Object? value) => switch (value) {
   'WEEKLY' => 'Báo cáo tuần',
   'MONTHLY' => 'Báo cáo tháng',
   'PENDING' || 'INVITED' => 'Đang chờ',
+  'PENDING_SUPERVISOR_LOCK' => 'Chờ GVHD ký khóa',
+  'LOCKED' => 'Đã khóa',
   'ACCEPTED' => 'Đã chấp nhận',
+  'VERIFIED' => 'Đã xác minh',
+  'PASSED' => 'Đạt',
+  'FAILED' => 'Không đạt',
+  'REVISE_REQUIRED' => 'Cần chỉnh sửa',
+  'UNDER_REVIEW' => 'Đang thẩm định',
+  'NOT_STARTED' => 'Chưa mở',
   'REJECTED' || 'DECLINED' => 'Đã từ chối',
+  'REVOKED' => 'Đã thu hồi',
+  'WITHDRAWN' => 'Đã rút',
+  'RESOLVED' => 'Đã giải quyết',
+  'SUPERSEDED' => 'Đã thay thế',
+  'DEFENSE_ABSENT' => 'Vắng bảo vệ',
   'EXPIRED' => 'Đã hết hạn',
   'TENTATIVE' => 'Chưa chắc chắn',
   'SCHEDULED' => 'Đã lên lịch',
@@ -55,10 +68,15 @@ String statusText(Object? value) => switch (value) {
   'HEALTHY' || 'GREEN' => 'Ổn định',
   'WATCH' || 'YELLOW' => 'Cần theo dõi',
   'AT_RISK' || 'RED' => 'Có rủi ro',
+  'INSUFFICIENT_DATA' => 'Chưa đủ dữ liệu',
+  'WAITING_FOR_IT' => 'Chờ IT bàn giao',
+  'WAITING_FOR_MKT' => 'Chờ MKT bàn giao',
   'LOW' => 'Thấp',
   'MEDIUM' => 'Trung bình',
   'HIGH' => 'Cao',
-  'CRITICAL' => 'Khẩn cấp',
+  'CRITICAL' => 'Nghiêm trọng',
+  'WARNING' => 'Cảnh báo',
+  'INFO' => 'Thông tin',
   _ => dashboardStatusLabel(value is String ? value : '—'),
 };
 
@@ -165,16 +183,32 @@ class EntityTarget {
     final id = json['relatedEntityId'];
     final type = json['relatedEntityType'];
     if (id is! int || id <= 0 || type is! String) return null;
+    final upper = type.trim().toUpperCase();
     return const {
           'TASK',
+          'TASK_BLOCKED_48H',
           'PROJECT',
           'MILESTONE',
           'MEETING',
+          'MEETING_SIGN_OFF',
           'PROGRESS_REPORT',
+          'PROGRESS_REVIEW',
           'TEAM_INVITATION',
           'TEAM',
-        }.contains(type.toUpperCase())
-        ? EntityTarget(type.toUpperCase(), id)
+          'SUPERVISOR_REQUEST',
+          'REVIEW_GATE',
+          'PROJECT_GATE',
+          'FINAL_SUBMISSION',
+          'FINAL_LOCK',
+          'FINAL_LOCK_APPROVAL',
+          'PROJECT_RESULT',
+          'RESULT_APPEAL',
+          'CORRECTION_REQUEST',
+          'GATE_REVIEW_ASSIGNMENT',
+          'EVALUATION_ASSIGNMENT',
+          'DEFENSE_COMMITTEE',
+        }.contains(upper)
+        ? EntityTarget(upper, id)
         : null;
   }
 }

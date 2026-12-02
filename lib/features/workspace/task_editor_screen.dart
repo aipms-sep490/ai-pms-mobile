@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
 import '../dashboard/dashboard_model.dart';
@@ -70,11 +71,14 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
   Json? _capability;
   Json? _task;
   List<Json> _milestones = [];
+  List<Json> _sprints = [];
   List<Json> _members = [];
   List<Json> _majors = [];
   final _assignees = <int>{};
   final _supporting = <int>{};
   int? _milestone;
+  int? _sprintId;
+  int? _storyPoints;
   int? _primary;
   String? _priority = 'MEDIUM';
   String _initialStatus = 'TODO';
@@ -176,6 +180,13 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                 '/api/v1/projects/${widget.projectId}/major-requirements',
               )
             : Future<Object?>.value({}),
+        _creating
+            ? widget.auth
+                  .request(
+                    '/api/v1/projects/${widget.projectId}/sprints?page=1&pageSize=20',
+                  )
+                  .catchError((_) => null)
+            : Future<Object?>.value(null),
       ]);
       final milestones = recordsOf(rest[0]);
       for (final row in milestones) {
@@ -187,12 +198,19 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
       final majors = _creating
           ? taskCreationMajors(project, objectOf(rest[2]))
           : <Json>[];
+      final rawSprints = rest[3];
+      final sprints = rawSprints is Json && rawSprints['items'] is List
+          ? recordsOf(rawSprints['items'])
+          : rawSprints is List
+          ? recordsOf(rawSprints)
+          : const <Json>[];
       if (!mounted) return;
       setState(() {
         _project = project;
         _capability = capability;
         _task = _creating ? null : task;
         _milestones = milestones;
+        _sprints = sprints;
         _members = members;
         _majors = majors;
         _needsReload = false;
@@ -411,6 +429,9 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                 ],
               if (_creating && _initialStatus != 'TODO')
                 'initialStatus': _initialStatus,
+              if (_creating && _sprintId != null) 'sprintId': _sprintId,
+              if (_creating && _storyPoints != null)
+                'storyPoints': _storyPoints,
               if (_creating && _parsedCriteria().isNotEmpty)
                 'initialCriteria': _parsedCriteria(),
               if (!_creating)
@@ -770,6 +791,90 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                                 _initialStatus = v ?? 'TODO';
                                                 _dirty = true;
                                               }),
+                                            ),
+                                            if (_sprints.isNotEmpty) ...[
+                                              const SizedBox(height: 14),
+                                              DropdownButtonFormField<int?>(
+                                                key: ValueKey(
+                                                  'sprint/$_sprintId',
+                                                ),
+                                                initialValue:
+                                                    _sprints.any(
+                                                      (s) =>
+                                                          s['id'] == _sprintId,
+                                                    )
+                                                    ? _sprintId
+                                                    : null,
+                                                isExpanded: true,
+                                                itemHeight: null,
+                                                decoration:
+                                                    const InputDecoration(
+                                                      labelText: 'Sprint (không bắt buộc)',
+                                                    ),
+                                                items: [
+                                                  const DropdownMenuItem<int?>(
+                                                    value: null,
+                                                    child: Text(
+                                                      'Chưa gắn Sprint',
+                                                    ),
+                                                  ),
+                                                  for (final s in _sprints)
+                                                    DropdownMenuItem<int?>(
+                                                      value: idOf(s),
+                                                      child: Text(
+                                                        textOf(s, 'name'),
+                                                        maxLines: 2,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                      ),
+                                                    ),
+                                                ],
+                                                onChanged: (v) => setState(() {
+                                                  _sprintId = v;
+                                                  _dirty = true;
+                                                }),
+                                              ),
+                                            ],
+                                            const SizedBox(height: 14),
+                                            const Text(
+                                              'Story Points (không bắt buộc)',
+                                              style: TextStyle(
+                                                fontSize: 13.5,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 6),
+                                            HorizontalChoices(
+                                              children: [
+                                                ChoiceChip(
+                                                  label: const Text('Chưa đặt'),
+                                                  selected:
+                                                      _storyPoints == null,
+                                                  onSelected: (_) =>
+                                                      setState(() {
+                                                        _storyPoints = null;
+                                                        _dirty = true;
+                                                      }),
+                                                ),
+                                                for (final pts in const [
+                                                  1,
+                                                  2,
+                                                  3,
+                                                  5,
+                                                  8,
+                                                  13,
+                                                ])
+                                                  ChoiceChip(
+                                                    label: Text('$pts SP'),
+                                                    selected:
+                                                        _storyPoints == pts,
+                                                    onSelected: (_) =>
+                                                        setState(() {
+                                                          _storyPoints = pts;
+                                                          _dirty = true;
+                                                        }),
+                                                  ),
+                                              ],
                                             ),
                                             const SizedBox(height: 14),
                                             TextFormField(

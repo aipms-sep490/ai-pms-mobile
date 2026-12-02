@@ -3,14 +3,12 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/realtime_hub_manager.dart';
+import '../../core/routing/deep_link_router.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/paged_records.dart';
 import '../../ui/remote_page.dart';
 import '../../ui/mobile_components.dart';
 import '../auth/auth_controller.dart';
-import 'activity_screen.dart';
-import 'project_screen.dart';
-import 'tasks_screen.dart';
 import 'workspace_models.dart';
 
 class InboxScreen extends StatefulWidget {
@@ -34,9 +32,11 @@ class InboxScreen extends StatefulWidget {
 }
 
 class _InboxScreenState extends State<InboxScreen> {
-  late bool _invites = widget.initialInvites;
+  late bool _invites =
+      widget.initialInvites && (widget.auth.user?.isStudent ?? true);
   bool _unread = false;
   bool _saving = false;
+  bool _offline = false;
   int _revision = 0;
   String? _message;
   bool _failed = false;
@@ -121,6 +121,14 @@ class _InboxScreenState extends State<InboxScreen> {
     title: 'Hộp thư',
     showHeading: widget.showHeading,
     revision: widget.revision + _revision,
+    cacheScope: 'inbox',
+    onOfflineChanged: (offline) {
+      if (mounted && _offline != offline) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) setState(() => _offline = offline);
+        });
+      }
+    },
     path: _invites
         ? '/api/v1/teams/invitations'
         : '/api/v1/notifications${_unread ? '?isRead=false' : ''}',
@@ -142,16 +150,17 @@ class _InboxScreenState extends State<InboxScreen> {
                     _message = null;
                   }),
           ),
-          ChoiceChip(
-            label: const Text('Lời mời nhóm'),
-            selected: _invites,
-            onSelected: _saving
-                ? null
-                : (_) => setState(() {
-                    _invites = true;
-                    _message = null;
-                  }),
-          ),
+          if (widget.auth.user?.isStudent ?? true)
+            ChoiceChip(
+              label: const Text('Lời mời nhóm'),
+              selected: _invites,
+              onSelected: _saving
+                  ? null
+                  : (_) => setState(() {
+                      _invites = true;
+                      _message = null;
+                    }),
+            ),
         ],
       ),
       if (!_invites)
@@ -168,7 +177,7 @@ class _InboxScreenState extends State<InboxScreen> {
                   : (value) => setState(() => _unread = value),
             ),
             TextButton(
-              onPressed: _saving
+              onPressed: _saving || _offline
                   ? null
                   : () => _mutate('/api/v1/notifications/read-all'),
               child: const Text('Đọc tất cả'),
@@ -252,7 +261,7 @@ class _InboxScreenState extends State<InboxScreen> {
                   runSpacing: 8,
                   children: [
                     FilledButton(
-                      onPressed: _saving
+                      onPressed: _saving || _offline
                           ? null
                           : () => _mutate(
                               '/api/v1/teams/invitations/${idOf(item)}/accept',
@@ -262,7 +271,7 @@ class _InboxScreenState extends State<InboxScreen> {
                       child: const Text('Chấp nhận'),
                     ),
                     TextButton(
-                      onPressed: _saving
+                      onPressed: _saving || _offline
                           ? null
                           : () => _mutate(
                               '/api/v1/teams/invitations/${idOf(item)}/reject',
@@ -317,7 +326,13 @@ class NotificationScreen extends StatelessWidget {
             FilledButton.icon(
               icon: const Icon(Icons.open_in_new),
               label: const Text('Xem nội dung liên quan'),
-              onPressed: () => openEntity(context, auth, target, onChanged),
+              onPressed: () => openEntity(
+                context,
+                auth,
+                target,
+                onChanged,
+                projectId: DeepLinkRouter.parseEntityId(item['projectId']),
+              ),
             )
           else
             const Text(
@@ -333,54 +348,14 @@ Future<void> openEntity(
   BuildContext context,
   AuthController auth,
   EntityTarget target,
-  VoidCallback onChanged,
-) async {
-  final Widget screen;
-  switch (target.type) {
-    case 'TASK':
-      screen = TaskDetailScreen(
-        auth: auth,
-        id: target.id,
-        onChanged: onChanged,
-      );
-    case 'MEETING':
-      screen = MeetingDetailScreen(
-        auth: auth,
-        id: target.id,
-        onChanged: onChanged,
-      );
-    case 'PROGRESS_REPORT':
-      screen = ReportDetailScreen(auth: auth, id: target.id);
-    case 'MILESTONE':
-      screen = MilestoneScreen(auth: auth, id: target.id, onChanged: onChanged);
-    case 'PROJECT':
-      screen = Scaffold(
-        appBar: AppBar(title: const Text('Đồ án')),
-        body: ProjectScreen(
-          auth: auth,
-          id: target.id,
-          onChanged: onChanged,
-          showHeading: false,
-        ),
-      );
-    case 'TEAM':
-      screen = TeamDetailScreen(auth: auth, id: target.id);
-    case 'TEAM_INVITATION':
-      screen = Scaffold(
-        appBar: AppBar(title: const Text('Lời mời nhóm')),
-        body: InboxScreen(
-          auth: auth,
-          initialInvites: true,
-          showHeading: false,
-          onChanged: onChanged,
-        ),
-      );
-    default:
-      return;
-  }
-  // Each destination loads its resource through the authorized API again.
-  await Navigator.push(
-    context,
-    MaterialPageRoute<void>(builder: (_) => screen),
-  );
-}
+  VoidCallback onChanged, {
+  RealtimeHubManager? realtime,
+  int? projectId,
+}) => DeepLinkRouter.openEntity(
+  context,
+  auth,
+  target,
+  onChanged,
+  realtime: realtime,
+  projectId: projectId,
+);

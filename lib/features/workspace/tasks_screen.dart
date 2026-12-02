@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/network/offline_cache_store.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
@@ -9,6 +10,18 @@ import '../dashboard/dashboard_model.dart';
 import 'workspace_models.dart';
 import 'task_editor_screen.dart';
 import 'task_extras_section.dart';
+import 'task_v4_sheets.dart';
+
+typedef _TasksLoadResult = ({
+  int? projectId,
+  String projectTitle,
+  String projectStatus,
+  DateTime asOfUtc,
+  PageData? page,
+  Json? capability,
+  List<Json> sprints,
+  DateTime? offlineSavedAt,
+});
 
 class TasksScreen extends StatefulWidget {
   const TasksScreen({
@@ -16,12 +29,16 @@ class TasksScreen extends StatefulWidget {
     required this.auth,
     required this.onChanged,
     this.revision = 0,
+    this.projectId,
+    this.projectTitle,
     this.milestoneId,
     this.showHeading = true,
   });
   final AuthController auth;
   final VoidCallback onChanged;
   final int revision;
+  final int? projectId;
+  final String? projectTitle;
   final int? milestoneId;
   final bool showHeading;
   @override
@@ -31,10 +48,17 @@ class TasksScreen extends StatefulWidget {
 class _TasksScreenState extends State<TasksScreen> {
   int _page = 1;
   String _filter = 'all';
+  int? _sprintId;
   String _search = '';
-  bool _mine = true;
+  late bool _mine =
+      widget.projectId == null && (widget.auth.user?.isStudent ?? true);
   int _revision = 0;
   final _searchController = TextEditingController();
+
+  bool get _canFilterMine =>
+      widget.milestoneId == null &&
+      widget.projectId == null &&
+      (widget.auth.user?.isStudent ?? false);
 
   @override
   void dispose() {
@@ -42,30 +66,125 @@ class _TasksScreenState extends State<TasksScreen> {
     super.dispose();
   }
 
-  Future<(StudentDashboard, PageData?, Json?)> _load() async {
-    final dashboard = StudentDashboard.fromJson(
-      await widget.auth.getJson('/api/v1/dashboards/student'),
-    );
-    final project = dashboard.project;
-    if (project == null) return (dashboard, null, null);
-    if (widget.milestoneId != null) {
-      final milestone = await widget.auth.getJson(
-        '/api/v1/milestones/${widget.milestoneId}',
+  Future<_TasksLoadResult> _load() async {
+    final userId = widget.auth.user?.id;
+    final cacheKey =
+        '${widget.projectId ?? 0}/${widget.milestoneId ?? 0}/$_page/$_filter/$_mine/${_sprintId ?? 0}/$_search';
+    try {
+      return await _loadRemote(userId, cacheKey);
+    } catch (error) {
+      if (OfflineCacheStore.isNetworkOfflineError(error)) {
+        final cached = OfflineCacheStore.instance.read(
+          userId,
+          'tasks',
+          cacheKey,
+        );
+        if (cached != null && cached.data is Json) {
+          final map = cached.data as Json;
+          return (
+            projectId: map['projectId'] as int?,
+            projectTitle: textOf(map, 'projectTitle', ''),
+            projectStatus: textOf(map, 'projectStatus', 'ACTIVE'),
+            asOfUtc:
+                parseUtcTimestamp(textOf(map, 'asOfUtc', '')) ??
+                DateTime.now().toUtc(),
+            page: map['page'] is Json ? PageData.fromJson(map['page']) : null,
+            capability: null,
+            sprints: map['sprints'] is List
+                ? recordsOf(map['sprints'])
+                : const <Json>[],
+            offlineSavedAt: cached.savedAtUtc,
+          );
+        }
+      }
+      rethrow;
+    }
+  }
+
+  Future<_TasksLoadResult> _loadRemote(int? userId, String cacheKey) async {
+    int? resolvedProjectId = widget.projectId;
+    var projectTitle = widget.projectTitle ?? '';
+    var projectStatus = 'ACTIVE';
+    var asOfUtc = DateTime.now().toUtc();
+
+    final isStudent = widget.auth.user?.isStudent ?? false;
+    if (resolvedProjectId == null && isStudent) {
+      final dashboard = StudentDashboard.fromJson(
+        await widget.auth.getJson('/api/v1/dashboards/student'),
       );
-      if (milestone['projectId'] != project.id) {
-        throw const ApiException(
-          'Mốc tiến độ không thuộc đồ án hiện tại.',
-          statusCode: 403,
+      asOfUtc = dashboard.asOfUtc;
+      final project = dashboard.project;
+      if (project == null) {
+        return (
+          projectId: null,
+          projectTitle: '',
+          projectStatus: '',
+          asOfUtc: asOfUtc,
+          page: null,
+          capability: null,
+          sprints: const <Json>[],
+          offlineSavedAt: null,
         );
       }
+      resolvedProjectId = project.id;
+      projectTitle = project.title;
+      projectStatus = project.status;
+      if (widget.milestoneId != null) {
+        final milestone = await widget.auth.getJson(
+          '/api/v1/milestones/${widget.milestoneId}',
+        );
+        if (milestone['projectId'] != resolvedProjectId) {
+          throw const ApiException(
+            'Mốc tiến độ không thuộc đồ án hiện tại.',
+            statusCode: 403,
+          );
+        }
+      }
+    } else {
+      if (resolvedProjectId == null && widget.milestoneId != null) {
+        final milestone = await widget.auth.getJson(
+          '/api/v1/milestones/${widget.milestoneId}',
+        );
+        resolvedProjectId = idOf(milestone, 'projectId');
+      }
+      if (resolvedProjectId == null) {
+        return (
+          projectId: null,
+          projectTitle: '',
+          projectStatus: '',
+          asOfUtc: asOfUtc,
+          page: null,
+          capability: null,
+          sprints: const <Json>[],
+          offlineSavedAt: null,
+        );
+      }
+      final project = await widget.auth.getJson(
+        '/api/v1/projects/$resolvedProjectId',
+      );
+      projectTitle = textOf(project, 'title', projectTitle);
+      projectStatus = textOf(project, 'status', 'ACTIVE');
+      if (widget.milestoneId != null) {
+        final milestone = await widget.auth.getJson(
+          '/api/v1/milestones/${widget.milestoneId}',
+        );
+        if (milestone['projectId'] != resolvedProjectId) {
+          throw const ApiException(
+            'Mốc tiến độ không thuộc đồ án hiện tại.',
+            statusCode: 403,
+          );
+        }
+      }
     }
+
     final query = Uri(
       queryParameters: {
         'page': '$_page',
         'pageSize': '20',
-        if (widget.milestoneId == null && _mine)
+        if (_canFilterMine && _mine && widget.auth.user != null)
           'assigneeUserId': '${widget.auth.user!.id}',
         if (widget.milestoneId != null) 'milestoneId': '${widget.milestoneId}',
+        if (_sprintId != null) 'sprintId': '$_sprintId',
         if (_filter == 'progress') 'status': 'IN_PROGRESS',
         if (_filter == 'done') 'status': 'DONE',
         if (_filter == 'overdue') 'isOverdue': 'true',
@@ -73,19 +192,51 @@ class _TasksScreenState extends State<TasksScreen> {
         if (_search.isNotEmpty) 'search': _search,
       },
     ).query;
-    final result = PageData.fromJson(
-      await widget.auth.request('/api/v1/tasks/project/${project.id}?$query'),
-    );
-    final capability = await widget.auth.getJson(
-      '/api/v1/projects/${project.id}/execution-actions',
-    );
+    final responses = await Future.wait<Object?>([
+      widget.auth.request('/api/v1/tasks/project/$resolvedProjectId?$query'),
+      widget.auth.getJson(
+        '/api/v1/projects/$resolvedProjectId/execution-actions',
+      ),
+      widget.auth
+          .request(
+            '/api/v1/projects/$resolvedProjectId/sprints?page=1&pageSize=20',
+          )
+          .catchError((_) => null),
+    ]);
+    final result = PageData.fromJson(responses[0]);
+    final capability = objectOf(responses[1]);
     recordsOf(capability['actions']);
     if (capability['resourceType'] != 'PROJECT' ||
-        capability['resourceId'] != project.id ||
-        capability['projectId'] != project.id) {
+        capability['resourceId'] != resolvedProjectId ||
+        capability['projectId'] != resolvedProjectId) {
       throw const FormatException('Invalid project capability');
     }
-    return (dashboard, result, capability);
+    final rawSprints = responses[2];
+    final sprints = rawSprints is Json && rawSprints['items'] is List
+        ? recordsOf(rawSprints['items'])
+        : rawSprints is List
+        ? recordsOf(rawSprints)
+        : const <Json>[];
+    if (responses[0] is Json) {
+      OfflineCacheStore.instance.save(userId, 'tasks', cacheKey, {
+        'projectId': resolvedProjectId,
+        'projectTitle': projectTitle,
+        'projectStatus': projectStatus,
+        'asOfUtc': asOfUtc.toIso8601String(),
+        'page': responses[0],
+        'sprints': sprints,
+      });
+    }
+    return (
+      projectId: resolvedProjectId,
+      projectTitle: projectTitle,
+      projectStatus: projectStatus,
+      asOfUtc: asOfUtc,
+      page: result,
+      capability: capability,
+      sprints: sprints,
+      offlineSavedAt: null,
+    );
   }
 
   Future<void> _create(int projectId, Future<void> Function() refresh) async {
@@ -105,6 +256,7 @@ class _TasksScreenState extends State<TasksScreen> {
       setState(() {
         _mine = false;
         _filter = 'all';
+        _sprintId = null;
         _search = '';
         _page = 1;
         _searchController.clear();
@@ -117,21 +269,23 @@ class _TasksScreenState extends State<TasksScreen> {
 
   void _resetFilters({bool restoreScope = false}) => setState(() {
     _filter = 'all';
+    _sprintId = null;
     _search = '';
     _page = 1;
-    if (restoreScope) _mine = true;
+    if (restoreScope) _mine = _canFilterMine;
     _searchController.clear();
   });
 
   @override
-  Widget build(
-    BuildContext context,
-  ) => RemotePage<(StudentDashboard, PageData?, Json?)>(
-    key: ValueKey('$_page/$_filter/$_search/$_mine'),
+  Widget build(BuildContext context) => RemotePage<_TasksLoadResult>(
+    key: ValueKey('$_page/$_filter/$_search/$_mine/$_sprintId'),
     revision: widget.revision + _revision,
     showHeading: widget.showHeading,
     errorActions: [
-      if (_filter != 'all' || _search.isNotEmpty || !_mine)
+      if (_filter != 'all' ||
+          _sprintId != null ||
+          _search.isNotEmpty ||
+          (_canFilterMine && !_mine))
         TextButton.icon(
           key: const Key('task-error-clear'),
           icon: const Icon(Icons.filter_alt_off_outlined),
@@ -140,12 +294,14 @@ class _TasksScreenState extends State<TasksScreen> {
         ),
     ],
     title: widget.milestoneId == null
-        ? (_mine ? 'Việc của tôi' : 'Việc của đồ án')
+        ? (_canFilterMine && _mine ? 'Việc của tôi' : 'Việc của đồ án')
         : 'Việc trong mốc',
     load: _load,
     content: (context, data, refresh) {
-      final (dashboard, page, capability) = data;
-      if (page == null) {
+      final page = data.page;
+      final projectId = data.projectId;
+      final capability = data.capability;
+      if (page == null || projectId == null) {
         return const [
           Surface(
             child: Text(
@@ -155,20 +311,28 @@ class _TasksScreenState extends State<TasksScreen> {
         ];
       }
       final canCreate =
+          data.offlineSavedAt == null &&
           capability != null &&
           executionAllowed(
             capability,
             type: 'PROJECT',
-            id: dashboard.project!.id,
-            projectId: dashboard.project!.id,
+            id: projectId,
+            projectId: projectId,
             action: 'create_task',
           );
       return [
+        if (data.offlineSavedAt != null) ...[
+          OfflineCacheBanner(
+            savedAtUtc: data.offlineSavedAt!,
+            onRetry: refresh,
+          ),
+          const SizedBox(height: 12),
+        ],
         Row(
           children: [
             Expanded(
               child: Text(
-                dashboard.project!.title,
+                data.projectTitle,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.bodyMedium,
@@ -186,14 +350,24 @@ class _TasksScreenState extends State<TasksScreen> {
                   ),
                   icon: const Icon(Icons.add),
                   label: const Text('Tạo', semanticsLabel: 'Tạo công việc'),
-                  onPressed: () => _create(dashboard.project!.id, refresh),
+                  onPressed: () => _create(projectId, refresh),
                 ),
               ),
             ],
           ],
         ),
         const SizedBox(height: 12),
-        if (widget.milestoneId == null)
+        if (data.projectStatus.isNotEmpty && data.projectStatus != 'ACTIVE')
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: AttentionBanner(
+              title: 'Đồ án chưa ở trạng thái Đang thực hiện',
+              message:
+                  'Trạng thái hiện tại: ${statusText(data.projectStatus)}. Bạn chỉ có thể xem công việc cho đến khi đồ án được kích hoạt.',
+              icon: Icons.lock_outline,
+            ),
+          ),
+        if (_canFilterMine)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: HorizontalChoices(
@@ -204,6 +378,33 @@ class _TasksScreenState extends State<TasksScreen> {
                     selected: _mine == mine,
                     onSelected: (_) => setState(() {
                       _mine = mine;
+                      _page = 1;
+                    }),
+                  ),
+              ],
+            ),
+          ),
+        if (data.sprints.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: HorizontalChoices(
+              children: [
+                ChoiceChip(
+                  label: const Text('Tất cả Sprint'),
+                  selected: _sprintId == null,
+                  onSelected: (_) => setState(() {
+                    _sprintId = null;
+                    _page = 1;
+                  }),
+                ),
+                for (final sprint in data.sprints)
+                  ChoiceChip(
+                    label: Text(
+                      '${textOf(sprint, 'name')}${sprint['status'] == 'ACTIVE' ? ' · Đang chạy' : ''}',
+                    ),
+                    selected: _sprintId == idOf(sprint),
+                    onSelected: (_) => setState(() {
+                      _sprintId = idOf(sprint);
                       _page = 1;
                     }),
                   ),
@@ -261,7 +462,9 @@ class _TasksScreenState extends State<TasksScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text('Không có công việc phù hợp bộ lọc.'),
-                if (_filter != 'all' || _search.isNotEmpty) ...[
+                if (_filter != 'all' ||
+                    _sprintId != null ||
+                    _search.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   TextButton.icon(
                     icon: const Icon(Icons.filter_alt_off_outlined),
@@ -278,8 +481,20 @@ class _TasksScreenState extends State<TasksScreen> {
               final due = parseUtcTimestamp(textOf(task, 'dueAt', ''));
               final overdue =
                   due != null &&
-                  due.isBefore(dashboard.asOfUtc) &&
+                  due.isBefore(data.asOfUtc) &&
                   !['DONE', 'CANCELLED'].contains(task['status']);
+              final code = textOf(task, 'taskCode', '');
+              final pts = task['storyPoints'] is int
+                  ? '${task['storyPoints']} SP'
+                  : '';
+              final handoff = textOf(task, 'handoffFlag', '');
+              final extras = [
+                if (code.isNotEmpty) code,
+                if (pts.isNotEmpty) pts,
+                if (task['isCoreGateTask'] == true) 'Cốt lõi Gate',
+                if (handoff.isNotEmpty && handoff != 'NONE')
+                  statusText(handoff),
+              ].join(' · ');
               return RecordTile(
                 title: textOf(task, 'title'),
                 icon: switch (task['status']) {
@@ -290,7 +505,7 @@ class _TasksScreenState extends State<TasksScreen> {
                 },
                 urgent: overdue,
                 subtitle:
-                    '${statusText(task['status'])} · Ưu tiên ${statusText(task['priority'])}\n${overdue ? 'Quá hạn' : 'Hạn'}: ${displayDate(task['dueAt'])}',
+                    '${statusText(task['status'])} · Ưu tiên ${statusText(task['priority'])}${extras.isNotEmpty ? ' · $extras' : ''}\n${overdue ? 'Quá hạn' : 'Hạn'}: ${displayDate(task['dueAt'])}',
                 onTap: () async {
                   await Navigator.of(context).push(
                     MaterialPageRoute<void>(
@@ -372,6 +587,26 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.pop(sheet, 'content'),
                 ),
+              if (access.allows('update_task'))
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.category_outlined),
+                  title: const Text('Phân loại 5 trục & bàn giao'),
+                  subtitle: const Text(
+                    'Danh mục, trạng thái chuyên môn, cờ bàn giao',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.pop(sheet, 'taxonomy'),
+                ),
+              if (access.allows('update_task'))
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.view_kanban_outlined),
+                  title: const Text('Sprint & Story Points'),
+                  subtitle: const Text('Gắn Sprint và điểm ước lượng'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.pop(sheet, 'board'),
+                ),
               if (access.allows('assign_task'))
                 ListTile(
                   contentPadding: EdgeInsets.zero,
@@ -430,7 +665,101 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       }
       return;
     }
+    if (action == 'taxonomy') {
+      final updated = await showTaskTaxonomySheet(
+        context,
+        auth: widget.auth,
+        task: access.task,
+        concurrencyToken: access.token,
+      );
+      if (mounted && updated != null) {
+        widget.onChanged();
+        setState(() {
+          _failed = false;
+          _message = 'Đã cập nhật phân loại 5 trục & cờ bàn giao.';
+          _revision++;
+        });
+      }
+      return;
+    }
+    if (action == 'board') {
+      final updated = await showTaskBoardSheet(
+        context,
+        auth: widget.auth,
+        projectId: idOf(access.capability, 'projectId'),
+        task: access.task,
+        concurrencyToken: access.token,
+      );
+      if (mounted && updated != null) {
+        widget.onChanged();
+        setState(() {
+          _failed = false;
+          _message = 'Đã cập nhật Sprint & Story Points.';
+          _revision++;
+        });
+      }
+      return;
+    }
     if (action != null) await _edit(access, assignment: action == 'assignment');
+  }
+
+  Future<void> _selfAssign(TaskAccess access) async {
+    final userId = widget.auth.user?.id;
+    if (_saving ||
+        _editing ||
+        userId == null ||
+        !access.allows('assign_task')) {
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _message = null;
+    });
+    try {
+      final latest = await widget.auth.getJson(
+        '/api/v1/tasks/${widget.id}/execution-actions',
+      );
+      final fresh = TaskAccess(access.task, latest);
+      if (!fresh.allows('assign_task')) {
+        throw const ApiException(
+          'Quyền phân công đã thay đổi. Hãy tải lại công việc.',
+          statusCode: 403,
+        );
+      }
+      final ids = {
+        for (final row in recordsOf(access.task['assignees']))
+          idOf(row, 'userId'),
+        userId,
+      }.toList();
+      final query = Uri(queryParameters: {'concurrencyToken': fresh.token})
+          .query;
+      await widget.auth.request(
+        '/api/v1/tasks/${widget.id}/assignees?$query',
+        method: 'POST',
+        body: ids,
+      );
+      widget.onChanged();
+      if (mounted) {
+        setState(() {
+          _failed = false;
+          _message = 'Đã tự nhận công việc này.';
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _message = errorText(error);
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _revision++;
+        });
+      }
+    }
   }
 
   Future<void> _edit(TaskAccess access, {bool assignment = false}) async {
@@ -509,7 +838,10 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       if (!mounted || target == null) return null;
       final reason = await showDialog<String>(
         context: context,
-        builder: (_) => _ChangeReasonDialog(target: target),
+        builder: (_) => _ChangeReasonDialog(
+          currentStatus: textOf(access.task, 'status'),
+          target: target,
+        ),
       );
       return reason == null ? null : (target, reason);
     } finally {
@@ -638,21 +970,109 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                   'Ưu tiên ${statusText(task['priority'])}',
                   tone: StatusBadge.toneForStatus(task['priority'] as String?),
                 ),
+                if (textOf(task, 'taskCode', '').isNotEmpty)
+                  StatusBadge(
+                    textOf(task, 'taskCode'),
+                    tone: StatusTone.neutral,
+                  ),
+                if (task['storyPoints'] is int)
+                  StatusBadge(
+                    '${task['storyPoints']} SP',
+                    tone: StatusTone.info,
+                  ),
+                if (task['isCoreGateTask'] == true)
+                  const StatusBadge(
+                    'Cốt lõi Gate',
+                    tone: StatusTone.primary,
+                    icon: Icons.verified_outlined,
+                  ),
+                if (textOf(task, 'taskCategory', '').isNotEmpty)
+                  StatusBadge(
+                    taskCategoryLabel(task['taskCategory'] as String?),
+                    tone: StatusTone.neutral,
+                  ),
+                if (textOf(task, 'disciplineSubStatus', '').isNotEmpty)
+                  StatusBadge(
+                    textOf(task, 'disciplineSubStatus'),
+                    tone: StatusTone.info,
+                  ),
+                if (textOf(task, 'handoffFlag', '').isNotEmpty &&
+                    task['handoffFlag'] != 'NONE')
+                  StatusBadge(
+                    statusText(task['handoffFlag']),
+                    tone: StatusTone.warning,
+                    icon: Icons.swap_horiz,
+                  ),
               ],
             ),
+            ...() {
+              final flag = textOf(task, 'handoffFlag', '');
+              final flaggedAt = parseUtcTimestamp(
+                textOf(task, 'handoffFlaggedAt', ''),
+              );
+              final overdueHandoff =
+                  (flag == 'WAITING_FOR_IT' || flag == 'WAITING_FOR_MKT') &&
+                  flaggedAt != null &&
+                  DateTime.now().toUtc().difference(flaggedAt).inHours >= 48;
+              final blockerReason = textOf(task, 'blockerReason', '');
+              return [
+                if (overdueHandoff) ...[
+                  const SizedBox(height: 12),
+                  AttentionBanner(
+                    title: 'Bàn giao liên ngành đã chờ trên 48 giờ',
+                    message:
+                        'Cờ hiện tại: ${statusText(flag)} từ ${displayDate(task['handoffFlaggedAt'])}. Hãy trao đổi trực tiếp trên kênh liên ngành.',
+                    icon: Icons.schedule_send_outlined,
+                  ),
+                ],
+                if (task['status'] == 'BLOCKED' &&
+                    blockerReason.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Surface(
+                    color: AppColors.dangerSoft,
+                    borderColor: AppColors.dangerBorder,
+                    child: ContentSection('Lý do bị chặn', blockerReason),
+                  ),
+                ],
+              ];
+            }(),
             const SizedBox(height: 16),
             if (access.allows('update_task') ||
                 access.allows('assign_task') ||
                 access.allows('delete_task')) ...[
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton.icon(
-                  onPressed: _saving || _editing
-                      ? null
-                      : () => _showActions(access),
-                  icon: const Icon(Icons.more_horiz),
-                  label: const Text('Tùy chọn công việc'),
-                ),
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (access.allows('assign_task') &&
+                      widget.auth.user != null &&
+                      ![
+                        'IN_REVIEW',
+                        'DONE',
+                        'CANCELLED',
+                      ].contains(task['status']) &&
+                      !recordsOf(task['assignees'])
+                          .any((p) => p['userId'] == widget.auth.user!.id))
+                    OutlinedButton.icon(
+                      key: const Key('task-self-assign-btn'),
+                      onPressed: _saving || _editing
+                          ? null
+                          : () => _selfAssign(access),
+                      icon: const Icon(
+                        Icons.person_add_alt_1_outlined,
+                        size: 18,
+                      ),
+                      label: const Text('Tự nhận việc'),
+                    ),
+                  TextButton.icon(
+                    onPressed: _saving || _editing
+                        ? null
+                        : () => _showActions(access),
+                    icon: const Icon(Icons.more_horiz),
+                    label: const Text('Tùy chọn công việc'),
+                  ),
+                ],
               ),
               const SizedBox(height: 8),
             ],
@@ -739,7 +1159,11 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
 }
 
 class _ChangeReasonDialog extends StatefulWidget {
-  const _ChangeReasonDialog({required this.target});
+  const _ChangeReasonDialog({
+    required this.currentStatus,
+    required this.target,
+  });
+  final String currentStatus;
   final String target;
   @override
   State<_ChangeReasonDialog> createState() => _ChangeReasonDialogState();
@@ -748,6 +1172,11 @@ class _ChangeReasonDialog extends StatefulWidget {
 class _ChangeReasonDialogState extends State<_ChangeReasonDialog> {
   final _reason = TextEditingController();
   final _form = GlobalKey<FormState>();
+
+  bool get _isReopenFromDone =>
+      widget.currentStatus == 'DONE' &&
+      (widget.target == 'IN_PROGRESS' || widget.target == 'CANCELLED');
+
   @override
   void dispose() {
     _reason.dispose();
@@ -768,17 +1197,26 @@ class _ChangeReasonDialogState extends State<_ChangeReasonDialog> {
           decoration: InputDecoration(
             labelText: widget.target == 'BLOCKED'
                 ? 'Lý do bị chặn (tối thiểu 15 ký tự)'
+                : _isReopenFromDone
+                ? 'Lý do mở lại / hủy việc đã xong (bắt buộc)'
                 : 'Ghi chú (không bắt buộc)',
             helperText: widget.target == 'BLOCKED'
                 ? 'Nêu rõ vướng mắc cần hỗ trợ (≥ 15 ký tự).'
+                : _isReopenFromDone
+                ? 'Cần ghi rõ lý do mở lại hoặc hủy công việc đã hoàn thành.'
                 : null,
           ),
           validator: (value) {
-            if (widget.target != 'BLOCKED') return null;
             final trimmed = value?.trim() ?? '';
-            if (trimmed.isEmpty) return 'Nhập lý do công việc bị chặn.';
-            if (trimmed.length < 15) {
-              return 'Lý do bị chặn cần tối thiểu 15 ký tự.';
+            if (widget.target == 'BLOCKED') {
+              if (trimmed.isEmpty) return 'Nhập lý do công việc bị chặn.';
+              if (trimmed.length < 15) {
+                return 'Lý do bị chặn cần tối thiểu 15 ký tự.';
+              }
+              return null;
+            }
+            if (_isReopenFromDone && trimmed.isEmpty) {
+              return 'Cần nhập lý do khi mở lại hoặc hủy công việc đã hoàn thành.';
             }
             return null;
           },

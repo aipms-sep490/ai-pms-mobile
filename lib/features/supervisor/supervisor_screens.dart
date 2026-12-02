@@ -1,5 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/network/offline_cache_store.dart';
+import '../../core/realtime_hub_manager.dart';
+import '../../core/routing/deep_link_router.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/paged_records.dart';
@@ -8,7 +11,13 @@ import '../ai/ai_screen.dart';
 import '../auth/auth_controller.dart';
 import '../calendar/calendar_screen.dart';
 import '../chat/chat_screen.dart';
+import '../collaboration/project_channels_screen.dart';
 import '../dashboard/dashboard_model.dart';
+import '../gates_final/final_lock_screen.dart';
+import '../gates_final/gate_timeline_screen.dart';
+import '../lecturer/lecturer_assignments_screen.dart';
+import '../lecturer/lecturer_health_heatmap_screen.dart';
+import '../lecturer/mentor_process_notes_screen.dart';
 import '../workspace/activity_screen.dart';
 import '../workspace/inbox_screen.dart';
 import '../workspace/tasks_screen.dart';
@@ -18,16 +27,18 @@ typedef _SupervisorHomeData = ({
   Json dashboard,
   List<Json> triageItems,
   int triageTotal,
+  DateTime? offlineSavedAt,
 });
 
-/// Lecturer / Supervisor companion overview using `/dashboards/supervisor`
+/// Lecturer / Supervisor Multi-Hat companion overview using `/dashboards/supervisor`
 /// and `/supervisors/me/triage-queue`. Strictly avoids web-only grading/admin forms.
-class SupervisorDashboardScreen extends StatelessWidget {
+class SupervisorDashboardScreen extends StatefulWidget {
   const SupervisorDashboardScreen({
     super.key,
     required this.auth,
     required this.onChanged,
     required this.onOpenProjects,
+    this.realtime,
     this.revision = 0,
     this.showHeading = false,
   });
@@ -35,32 +46,118 @@ class SupervisorDashboardScreen extends StatelessWidget {
   final AuthController auth;
   final VoidCallback onChanged;
   final VoidCallback onOpenProjects;
+  final RealtimeHubManager? realtime;
   final int revision;
   final bool showHeading;
 
+  @override
+  State<SupervisorDashboardScreen> createState() =>
+      _SupervisorDashboardScreenState();
+}
+
+class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
+  String _roleFilter = 'ALL';
+
   Future<_SupervisorHomeData> _load() async {
-    final results = await Future.wait<Object?>([
-      auth.getJson('/api/v1/dashboards/supervisor?page=1&pageSize=10'),
-      auth
-          .request('/api/v1/supervisors/me/triage-queue')
-          .catchError((_) => null),
-    ]);
-    final dashboard = objectOf(results[0]);
-    final triage = results[1] is Json ? results[1] as Json : null;
-    final items = triage != null && triage['items'] is List
-        ? recordsOf(triage['items'])
-        : <Json>[];
-    final total = triage != null && triage['totalCount'] is int
-        ? triage['totalCount'] as int
-        : items.length;
-    return (dashboard: dashboard, triageItems: items, triageTotal: total);
+    final userId = widget.auth.user?.id;
+    try {
+      final results = await Future.wait<Object?>([
+        widget.auth.getJson('/api/v1/dashboards/supervisor?page=1&pageSize=10'),
+        widget.auth
+            .request('/api/v1/supervisors/me/triage-queue')
+            .catchError((_) => null),
+      ]);
+      final dashboard = objectOf(results[0]);
+      final triage = results[1] is Json ? results[1] as Json : null;
+      final items = triage != null && triage['items'] is List
+          ? recordsOf(triage['items'])
+          : <Json>[];
+      final total = triage != null && triage['totalCount'] is int
+          ? triage['totalCount'] as int
+          : items.length;
+      OfflineCacheStore.instance.save(userId, 'supervisor_dashboard', 'home', {
+        'dashboard': dashboard,
+        'triageItems': items,
+        'triageTotal': total,
+      });
+      return (
+        dashboard: dashboard,
+        triageItems: items,
+        triageTotal: total,
+        offlineSavedAt: null,
+      );
+    } catch (error) {
+      if (OfflineCacheStore.isNetworkOfflineError(error)) {
+        final cached = OfflineCacheStore.instance.read(
+          userId,
+          'supervisor_dashboard',
+          'home',
+        );
+        if (cached != null && cached.data is Json) {
+          final map = cached.data as Json;
+          return (
+            dashboard: objectOf(map['dashboard']),
+            triageItems: map['triageItems'] is List
+                ? recordsOf(map['triageItems'])
+                : const <Json>[],
+            triageTotal: (map['triageTotal'] as num?)?.toInt() ?? 0,
+            offlineSavedAt: cached.savedAtUtc,
+          );
+        }
+      }
+      rethrow;
+    }
+  }
+
+  bool _matchesTriageRole(Json item) {
+    if (_roleFilter == 'ALL') return true;
+    final kind = textOf(item, 'kind', '').toUpperCase();
+    final role = textOf(item, 'role', '').toUpperCase();
+    return switch (_roleFilter) {
+      'PRIMARY' =>
+        const {
+              'PROGRESS_REVIEW',
+              'SUPERVISOR_REQUEST',
+              'MEETING_SIGN_OFF',
+              'TASK_BLOCKED_48H',
+              'FINAL_LOCK_APPROVAL',
+            }.contains(kind) ||
+            role.contains('PRIMARY') ||
+            role.contains('SUPERVISOR'),
+      'MENTOR' =>
+        role.contains('MENTOR') ||
+            kind == 'PROGRESS_REVIEW' ||
+            kind == 'MEETING_SIGN_OFF' ||
+            kind == 'TASK_BLOCKED_48H',
+      'REVIEWER' => const {
+        'GATE_REVIEW_ASSIGNMENT',
+        'EVALUATION_ASSIGNMENT',
+        'DEFENSE_COMMITTEE',
+      }.contains(kind),
+      _ => true,
+    };
+  }
+
+  bool _matchesProjectRole(Json project) {
+    if (_roleFilter == 'ALL' || _roleFilter == 'REVIEWER') return true;
+    final role = textOf(
+      project,
+      'supervisorRole',
+      textOf(project, 'myRole', textOf(project, 'role', '')),
+    ).toUpperCase();
+    if (role.isEmpty) return true;
+    if (_roleFilter == 'PRIMARY') {
+      return role.contains('PRIMARY') || !role.contains('MENTOR');
+    }
+    if (_roleFilter == 'MENTOR') return role.contains('MENTOR');
+    return true;
   }
 
   @override
   Widget build(BuildContext context) => RemotePage<_SupervisorHomeData>(
     title: 'Tổng quan giảng viên',
-    showHeading: showHeading,
-    revision: revision,
+    showHeading: widget.showHeading,
+    revision: widget.revision,
     load: _load,
     content: (context, data, refresh) {
       final dashboard = data.dashboard;
@@ -77,8 +174,21 @@ class SupervisorDashboardScreen extends StatelessWidget {
           ? PageData.fromJson(dashboard['projects'])
           : const PageData([], 1, 0, 0);
       final asOf = parseUtcTimestamp(textOf(dashboard, 'asOfUtc', ''));
+      final filteredTriage = data.triageItems
+          .where(_matchesTriageRole)
+          .toList();
+      final filteredProjects = projectsPage.items
+          .where(_matchesProjectRole)
+          .toList();
 
       return [
+        if (data.offlineSavedAt != null) ...[
+          OfflineCacheBanner(
+            savedAtUtc: data.offlineSavedAt!,
+            onRetry: refresh,
+          ),
+          const SizedBox(height: 14),
+        ],
         NavyHeroCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -109,7 +219,7 @@ class SupervisorDashboardScreen extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               Text(
-                'Xin chào, ${auth.user?.fullName ?? ''}',
+                'Xin chào, ${widget.auth.user?.fullName ?? ''}',
                 style: const TextStyle(
                   fontSize: 20,
                   fontWeight: FontWeight.w700,
@@ -142,7 +252,24 @@ class SupervisorDashboardScreen extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
+        HorizontalChoices(
+          children: [
+            for (final entry in const {
+              'ALL': 'Tất cả vai trò',
+              'PRIMARY': 'GVHD Chính',
+              'MENTOR': 'Mentor chuyên môn',
+              'REVIEWER': 'Phản biện & Hội đồng',
+            }.entries)
+              ChoiceChip(
+                key: ValueKey('lecturer-role/${entry.key}'),
+                label: Text(entry.value),
+                selected: _roleFilter == entry.key,
+                onSelected: (_) => setState(() => _roleFilter = entry.key),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
         HorizontalChoices(
           children: [
             ActionChip(
@@ -153,8 +280,25 @@ class SupervisorDashboardScreen extends StatelessWidget {
                   context,
                   MaterialPageRoute<void>(
                     builder: (_) => SupervisorRequestsScreen(
-                      auth: auth,
-                      onChanged: onChanged,
+                      auth: widget.auth,
+                      onChanged: widget.onChanged,
+                    ),
+                  ),
+                );
+                await refresh();
+              },
+            ),
+            ActionChip(
+              key: const Key('open-lecturer-assignments-chip'),
+              avatar: const Icon(Icons.gavel_outlined, size: 18),
+              label: const Text('Phản biện & Hội đồng'),
+              onPressed: () async {
+                await Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => LecturerAssignmentsScreen(
+                      auth: widget.auth,
+                      onChanged: widget.onChanged,
                     ),
                   ),
                 );
@@ -167,15 +311,17 @@ class SupervisorDashboardScreen extends StatelessWidget {
               onPressed: () => Navigator.push(
                 context,
                 MaterialPageRoute<void>(
-                  builder: (_) =>
-                      CalendarScreen(auth: auth, onChanged: onChanged),
+                  builder: (_) => CalendarScreen(
+                    auth: widget.auth,
+                    onChanged: widget.onChanged,
+                  ),
                 ),
               ),
             ),
             ActionChip(
               avatar: const Icon(Icons.folder_outlined, size: 18),
               label: const Text('Tất cả đồ án'),
-              onPressed: onOpenProjects,
+              onPressed: widget.onOpenProjects,
             ),
           ],
         ),
@@ -183,21 +329,21 @@ class SupervisorDashboardScreen extends StatelessWidget {
         SectionHeader(
           'Hàng đợi cần xử lý',
           trailing: StatusBadge(
-            '${data.triageTotal} mục',
-            tone: data.triageTotal > 0
+            '${_roleFilter == 'ALL' ? data.triageTotal : filteredTriage.length} mục',
+            tone: filteredTriage.isNotEmpty
                 ? StatusTone.warning
                 : StatusTone.neutral,
           ),
         ),
         const SizedBox(height: 10),
-        if (data.triageItems.isEmpty)
+        if (filteredTriage.isEmpty)
           const Surface(
             child: Text(
               'Hiện chưa có mục khẩn cấp cần giảng viên phản hồi ngay.',
             ),
           )
         else
-          for (final item in data.triageItems.take(8))
+          for (final item in filteredTriage.take(8))
             RecordTile(
               title: textOf(item, 'title'),
               icon: _triageIcon(textOf(item, 'kind', '')),
@@ -216,17 +362,17 @@ class SupervisorDashboardScreen extends StatelessWidget {
         SectionHeader(
           'Đồ án đang hướng dẫn',
           trailing: TextButton(
-            onPressed: onOpenProjects,
+            onPressed: widget.onOpenProjects,
             child: const Text('Xem tất cả'),
           ),
         ),
         const SizedBox(height: 8),
-        if (projectsPage.items.isEmpty)
+        if (filteredProjects.isEmpty)
           const Surface(
             child: Text('Chưa có đồ án nào được phân công hướng dẫn.'),
           )
         else
-          for (final project in projectsPage.items.take(5))
+          for (final project in filteredProjects.take(5))
             _SupervisorProjectCard(
               project: project,
               onTap: () async {
@@ -234,9 +380,10 @@ class SupervisorDashboardScreen extends StatelessWidget {
                   context,
                   MaterialPageRoute<void>(
                     builder: (_) => SupervisorProjectDetailScreen(
-                      auth: auth,
+                      auth: widget.auth,
                       projectId: idOf(project),
-                      onChanged: onChanged,
+                      onChanged: widget.onChanged,
+                      realtime: widget.realtime,
                     ),
                   ),
                 );
@@ -260,68 +407,14 @@ class SupervisorDashboardScreen extends StatelessWidget {
     Json item,
     Future<void> Function() refresh,
   ) async {
-    final kind = textOf(item, 'kind', '').toUpperCase();
-    final id = item['id'];
-    final projectId = item['projectId'];
-    if (kind.contains('REQUEST')) {
-      await Navigator.push(
-        context,
-        MaterialPageRoute<void>(
-          builder: (_) =>
-              SupervisorRequestsScreen(auth: auth, onChanged: onChanged),
-        ),
-      );
-      await refresh();
-      return;
-    }
-    if (id is int && id > 0) {
-      if (kind.contains('REPORT')) {
-        await Navigator.push(
-          context,
-          MaterialPageRoute<void>(
-            builder: (_) =>
-                ReportDetailScreen(auth: auth, id: id, onChanged: onChanged),
-          ),
-        );
-        await refresh();
-        return;
-      }
-      if (kind.contains('MEETING')) {
-        await Navigator.push(
-          context,
-          MaterialPageRoute<void>(
-            builder: (_) =>
-                MeetingDetailScreen(auth: auth, id: id, onChanged: onChanged),
-          ),
-        );
-        await refresh();
-        return;
-      }
-      if (kind.contains('TASK')) {
-        await Navigator.push(
-          context,
-          MaterialPageRoute<void>(
-            builder: (_) =>
-                TaskDetailScreen(auth: auth, id: id, onChanged: onChanged),
-          ),
-        );
-        await refresh();
-        return;
-      }
-    }
-    if (projectId is int && projectId > 0) {
-      await Navigator.push(
-        context,
-        MaterialPageRoute<void>(
-          builder: (_) => SupervisorProjectDetailScreen(
-            auth: auth,
-            projectId: projectId,
-            onChanged: onChanged,
-          ),
-        ),
-      );
-      await refresh();
-    }
+    await DeepLinkRouter.openTriageItem(
+      context,
+      widget.auth,
+      item,
+      widget.onChanged,
+      realtime: widget.realtime,
+    );
+    await refresh();
   }
 }
 
@@ -502,12 +595,14 @@ class SupervisorProjectsScreen extends StatefulWidget {
     super.key,
     required this.auth,
     required this.onChanged,
+    this.realtime,
     this.revision = 0,
     this.showHeading = false,
   });
 
   final AuthController auth;
   final VoidCallback onChanged;
+  final RealtimeHubManager? realtime;
   final int revision;
   final bool showHeading;
 
@@ -591,6 +686,7 @@ class _SupervisorProjectsScreenState extends State<SupervisorProjectsScreen> {
                   auth: widget.auth,
                   projectId: idOf(project),
                   onChanged: widget.onChanged,
+                  realtime: widget.realtime,
                 ),
               ),
             );
@@ -616,11 +712,13 @@ class SupervisorProjectDetailScreen extends StatelessWidget {
     required this.auth,
     required this.projectId,
     required this.onChanged,
+    this.realtime,
   });
 
   final AuthController auth;
   final int projectId;
   final VoidCallback onChanged;
+  final RealtimeHubManager? realtime;
 
   Future<({Json project, List<Json> milestones, List<Json> progress})>
   _load() async {
@@ -745,6 +843,7 @@ class SupervisorProjectDetailScreen extends StatelessWidget {
                             builder: (_) => ChatThreadScreen(
                               auth: auth,
                               id: '${conv['id']}',
+                              realtime: realtime,
                             ),
                           ),
                         );
@@ -756,6 +855,100 @@ class SupervisorProjectDetailScreen extends StatelessWidget {
                         }
                       }
                     },
+                  ),
+                  ActionChip(
+                    avatar: const Icon(Icons.monitor_heart_outlined, size: 18),
+                    label: const Text('Sức khỏe & đóng góp'),
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => LecturerHealthHeatmapScreen(
+                          auth: auth,
+                          projectId: projectId,
+                          projectTitle: textOf(project, 'title'),
+                          realtime: realtime,
+                        ),
+                      ),
+                    ),
+                  ),
+                  ActionChip(
+                    avatar: const Icon(Icons.flag_circle_outlined, size: 18),
+                    label: const Text('Cổng Gate G1–G3'),
+                    onPressed: () async {
+                      await Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => GateTimelineScreen(
+                            auth: auth,
+                            projectId: projectId,
+                            onChanged: onChanged,
+                          ),
+                        ),
+                      );
+                      await refresh();
+                    },
+                  ),
+                  ActionChip(
+                    avatar: const Icon(Icons.lock_clock_outlined, size: 18),
+                    label: const Text('Khóa hồ sơ Final'),
+                    onPressed: () async {
+                      await Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => FinalLockScreen(
+                            auth: auth,
+                            projectId: projectId,
+                            onChanged: onChanged,
+                          ),
+                        ),
+                      );
+                      await refresh();
+                    },
+                  ),
+                  ActionChip(
+                    avatar: const Icon(Icons.edit_note_outlined, size: 18),
+                    label: const Text('Ghi chú 20% & Mentor'),
+                    onPressed: () async {
+                      await Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => MentorProcessNotesScreen(
+                            auth: auth,
+                            projectId: projectId,
+                            onChanged: onChanged,
+                          ),
+                        ),
+                      );
+                      await refresh();
+                    },
+                  ),
+                  ActionChip(
+                    avatar: const Icon(Icons.check_box_outlined, size: 18),
+                    label: const Text('Công việc đồ án'),
+                    onPressed: () => openSub(
+                      TasksScreen(
+                        auth: auth,
+                        projectId: projectId,
+                        projectTitle: textOf(project, 'title'),
+                        showHeading: false,
+                        onChanged: onChanged,
+                      ),
+                      'Công việc đồ án',
+                    ),
+                  ),
+                  ActionChip(
+                    avatar: const Icon(Icons.forum_outlined, size: 18),
+                    label: const Text('Kênh thảo luận'),
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => ProjectChannelsScreen(
+                          auth: auth,
+                          projectId: projectId,
+                          projectTitle: textOf(project, 'title'),
+                        ),
+                      ),
+                    ),
                   ),
                   ActionChip(
                     avatar: const Icon(Icons.auto_awesome_outlined, size: 18),
@@ -1011,18 +1204,41 @@ class _SupervisorRequestsScreenState extends State<SupervisorRequestsScreen> {
 
 IconData _triageIcon(String kind) {
   final upper = kind.toUpperCase();
-  if (upper.contains('REPORT')) return Icons.fact_check_outlined;
-  if (upper.contains('MEETING')) return Icons.event_outlined;
-  if (upper.contains('REQUEST')) return Icons.assignment_ind_outlined;
-  if (upper.contains('TASK')) return Icons.check_box_outlined;
+  if (upper == 'PROGRESS_REVIEW' || upper.contains('REPORT')) {
+    return Icons.fact_check_outlined;
+  }
+  if (upper == 'MEETING_SIGN_OFF' || upper.contains('MEETING')) {
+    return Icons.event_outlined;
+  }
+  if (upper == 'SUPERVISOR_REQUEST' || upper.contains('REQUEST')) {
+    return Icons.assignment_ind_outlined;
+  }
+  if (upper == 'TASK_BLOCKED_48H' || upper.contains('TASK')) {
+    return Icons.block_outlined;
+  }
+  if (upper == 'FINAL_LOCK_APPROVAL') return Icons.lock_clock_outlined;
+  if (upper == 'GATE_REVIEW_ASSIGNMENT') return Icons.rule_folder_outlined;
+  if (upper == 'EVALUATION_ASSIGNMENT' || upper == 'DEFENSE_COMMITTEE') {
+    return Icons.gavel_outlined;
+  }
   return Icons.priority_high_outlined;
 }
 
 String _triageKind(String kind) {
   final upper = kind.toUpperCase();
-  if (upper.contains('REPORT')) return 'Báo cáo chờ nhận xét';
+  if (upper == 'PROGRESS_REVIEW' || upper.contains('REPORT')) {
+    return 'Báo cáo chờ nhận xét';
+  }
+  if (upper == 'MEETING_SIGN_OFF') return 'Biên bản họp chờ khóa';
   if (upper.contains('MEETING')) return 'Cuộc họp';
-  if (upper.contains('REQUEST')) return 'Yêu cầu hướng dẫn';
+  if (upper == 'SUPERVISOR_REQUEST' || upper.contains('REQUEST')) {
+    return 'Yêu cầu hướng dẫn';
+  }
+  if (upper == 'TASK_BLOCKED_48H') return 'Công việc bị chặn >48 giờ';
   if (upper.contains('TASK')) return 'Công việc cần lưu ý';
+  if (upper == 'FINAL_LOCK_APPROVAL') return 'Hồ sơ Final chờ GVHD ký khóa';
+  if (upper == 'GATE_REVIEW_ASSIGNMENT') return 'Phân công thẩm định Gate';
+  if (upper == 'EVALUATION_ASSIGNMENT') return 'Phân công chấm đánh giá';
+  if (upper == 'DEFENSE_COMMITTEE') return 'Lịch hội đồng bảo vệ';
   return 'Mục cần xử lý';
 }

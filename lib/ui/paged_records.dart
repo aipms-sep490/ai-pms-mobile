@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/network/offline_cache_store.dart';
 import '../features/auth/auth_controller.dart';
 import '../features/workspace/workspace_models.dart';
 import 'remote_page.dart';
@@ -15,6 +16,8 @@ class PagedRecords extends StatefulWidget {
     this.revision = 0,
     this.leading = const [],
     this.showHeading = true,
+    this.cacheScope,
+    this.onOfflineChanged,
   });
   final AuthController auth;
   final String path;
@@ -24,6 +27,8 @@ class PagedRecords extends StatefulWidget {
   final int revision;
   final List<Widget> leading;
   final bool showHeading;
+  final String? cacheScope;
+  final ValueChanged<bool>? onOfflineChanged;
   @override
   State<PagedRecords> createState() => _PagedRecordsState();
 }
@@ -31,33 +36,68 @@ class PagedRecords extends StatefulWidget {
 class _PagedRecordsState extends State<PagedRecords> {
   int _page = 1;
   int _loadVersion = 0;
+  DateTime? _offlineSavedAt;
+
   @override
   void didUpdateWidget(covariant PagedRecords oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.path != oldWidget.path) {
       _page = 1;
+      _offlineSavedAt = null;
       _loadVersion++;
     }
   }
 
   Future<PageData> _load(String path, int page) async {
     final version = ++_loadVersion;
+    final userId = widget.auth.user?.id;
     final separator = path.contains('?') ? '&' : '?';
-    final data = PageData.fromJson(
-      await widget.auth.request('$path${separator}page=$page&pageSize=20'),
-    );
-    // Move the actual page state too: later refreshes must not revisit a page
-    // that disappeared after a mutation. A superseded request cannot move it.
-    if (mounted &&
-        version == _loadVersion &&
-        widget.path == path &&
-        _page == page &&
-        data.items.isEmpty &&
-        page > 1 &&
-        data.totalPages < page) {
-      setState(() => _page = data.totalPages < 1 ? 1 : data.totalPages);
+    final cacheKey = '$path::$page';
+    try {
+      final raw = await widget.auth.request(
+        '$path${separator}page=$page&pageSize=20',
+      );
+      final data = PageData.fromJson(raw);
+      if (widget.cacheScope != null && raw is Json) {
+        OfflineCacheStore.instance.save(
+          userId,
+          widget.cacheScope!,
+          cacheKey,
+          raw,
+        );
+      }
+      if (_offlineSavedAt != null) {
+        _offlineSavedAt = null;
+        widget.onOfflineChanged?.call(false);
+      }
+      // Move the actual page state too: later refreshes must not revisit a page
+      // that disappeared after a mutation. A superseded request cannot move it.
+      if (mounted &&
+          version == _loadVersion &&
+          widget.path == path &&
+          _page == page &&
+          data.items.isEmpty &&
+          page > 1 &&
+          data.totalPages < page) {
+        setState(() => _page = data.totalPages < 1 ? 1 : data.totalPages);
+      }
+      return data;
+    } catch (error) {
+      if (widget.cacheScope != null &&
+          OfflineCacheStore.isNetworkOfflineError(error)) {
+        final cached = OfflineCacheStore.instance.read(
+          userId,
+          widget.cacheScope!,
+          cacheKey,
+        );
+        if (cached != null && cached.data is Json) {
+          _offlineSavedAt = cached.savedAtUtc;
+          widget.onOfflineChanged?.call(true);
+          return PageData.fromJson(cached.data);
+        }
+      }
+      rethrow;
     }
-    return data;
   }
 
   @override
@@ -72,6 +112,10 @@ class _PagedRecordsState extends State<PagedRecords> {
       leading: widget.leading,
       load: () => _load(path, page),
       content: (context, data, refresh) => [
+        if (_offlineSavedAt != null) ...[
+          OfflineCacheBanner(savedAtUtc: _offlineSavedAt!, onRetry: refresh),
+          const SizedBox(height: 12),
+        ],
         if (data.items.isEmpty) Surface(child: Text(widget.emptyText)),
         for (final row in data.items) widget.item(context, row, refresh),
         const SizedBox(height: 8),

@@ -12,6 +12,7 @@ import '../../ui/paged_records.dart';
 import '../auth/auth_controller.dart';
 import '../chat/composer_exit_guard.dart';
 import '../dashboard/dashboard_model.dart';
+import '../results/student_result_screen.dart';
 import '../workspace/inbox_screen.dart';
 import '../workspace/workspace_models.dart';
 import '../workspace/task_editor_screen.dart';
@@ -1518,36 +1519,6 @@ class PublishedResultScreen extends StatelessWidget {
   final AuthController auth;
   final int projectId;
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Kết quả đồ án')),
-    body: RemotePage<Json>(
-      title: 'Kết quả đã công bố',
-      showHeading: false,
-      load: () async {
-        await auth.getJson('/api/v1/projects/$projectId');
-        try {
-          return await auth.getJson('/api/v1/projects/$projectId/result');
-        } on ApiException catch (e) {
-          if (e.statusCode == 404) return {'published': false};
-          rethrow;
-        }
-      },
-      content: (context, data, refresh) => data['published'] == false
-          ? const [Surface(child: Text('Đồ án chưa có kết quả được công bố.'))]
-          : [
-              ContentSection(
-                'Kết quả',
-                data['outcome'] == 'PASS'
-                    ? 'Đạt'
-                    : data['outcome'] == 'FAIL'
-                    ? 'Chưa đạt'
-                    : textOf(data, 'outcome'),
-              ),
-              ContentSection('Điểm tổng kết', '${data['totalScore']}'),
-              ContentSection('Ngưỡng đạt', '${data['passThreshold']}'),
-              ContentSection('Công bố', displayDate(data['publishedAt'])),
-              ContentSection('Phiên bản', '${data['version'] ?? 1}'),
-            ],
-    ),
-  );
+  Widget build(BuildContext context) =>
+      StudentResultScreen(auth: auth, projectId: projectId);
 }

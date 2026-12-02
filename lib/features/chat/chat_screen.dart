@@ -161,6 +161,54 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
       }
       return;
     }
+    if (widget.auth.user?.isLecturer ?? false) {
+      try {
+        final dashboard = await widget.auth.getJson(
+          '/api/v1/dashboards/supervisor?page=1&pageSize=20',
+        );
+        final projects = dashboard['projects'] is Json
+            ? PageData.fromJson(dashboard['projects']).items
+            : const <Json>[];
+        if (!mounted) return;
+        if (projects.isEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Chưa có đồ án hướng dẫn để mở trò chuyện nhóm.'),
+            ),
+          );
+          return;
+        }
+        final picked = await showModalBottomSheet<int>(
+          context: context,
+          useSafeArea: true,
+          builder: (sheet) => SafeArea(
+            top: false,
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              children: [
+                for (final p in projects)
+                  ListTile(
+                    leading: const Icon(Icons.folder_outlined),
+                    title: Text(textOf(p, 'title')),
+                    subtitle: Text(textOf(p, 'code')),
+                    onTap: () => Navigator.pop(sheet, idOf(p)),
+                  ),
+              ],
+            ),
+          ),
+        );
+        if (mounted && picked != null) {
+          await _open('/api/v1/chat/projects/$picked/conversation');
+        }
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(errorText(error))));
+        }
+      }
+      return;
+    }
     try {
       final dashboard = StudentDashboard.fromJson(
         await widget.auth.getJson('/api/v1/dashboards/student'),
@@ -811,12 +859,18 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                 onTap: () => Navigator.pop(sheet, 'react'),
               ),
               if (_chat.conversation?['projectId'] is int &&
-                  (_chat.conversation!['projectId'] as int) > 0)
+                  (_chat.conversation!['projectId'] as int) > 0) ...[
                 ListTile(
                   leading: const Icon(Icons.add_task_outlined),
                   title: const Text('Chuyển thành công việc'),
                   onTap: () => Navigator.pop(sheet, 'to_task'),
                 ),
+                ListTile(
+                  leading: const Icon(Icons.gavel_outlined),
+                  title: const Text('Lưu thành Quyết định họp'),
+                  onTap: () => Navigator.pop(sheet, 'to_decision'),
+                ),
+              ],
             ],
           ),
         ),
@@ -847,6 +901,32 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                 created['alreadyExisted'] == true
                     ? 'Tin nhắn này đã được chuyển thành công việc trước đó.'
                     : 'Đã tạo công việc từ tin nhắn: ${textOf(created, 'title')}',
+              ),
+            ),
+          );
+        }
+      });
+      return;
+    }
+    if (choice == 'to_decision') {
+      final projectId = _chat.conversation?['projectId'] as int?;
+      if (projectId == null || projectId <= 0) return;
+      final bodyText = textOf(message, 'body', '').trim();
+      await _action(() async {
+        final created = objectOf(
+          await widget.auth.request(
+            '/api/v1/projects/$projectId/hub/chat/messages/${chatId(message)}/to-decision',
+            method: 'POST',
+            body: {if (bodyText.isNotEmpty) 'content': bodyText},
+          ),
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                created['alreadyExisted'] == true
+                    ? 'Tin nhắn này đã được lưu thành Quyết định họp trước đó.'
+                    : 'Đã lưu tin nhắn thành Quyết định họp.',
               ),
             ),
           );
