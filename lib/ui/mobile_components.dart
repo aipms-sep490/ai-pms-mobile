@@ -160,17 +160,25 @@ class MajorTag extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final custom = _parseHex(colorHex);
-    final key = (code ?? label).toUpperCase();
+    final rawKey = (code ?? label).trim().toUpperCase();
+    final tokens = rawKey
+        .split(RegExp(r'[^A-Z0-9]+'))
+        .where((token) => token.isNotEmpty)
+        .toSet();
+    bool hasAny(Set<String> candidates) =>
+        candidates.any((c) => rawKey == c || tokens.contains(c));
     final (fg, bg) = custom != null
-        ? (custom, custom.withAlpha(24))
-        : key.contains('SE') || key.contains('IT') || key.contains('BACK')
+        ? (_ensureAccessibleForeground(custom), custom.withAlpha(24))
+        : hasAny({'SE', 'IT', 'BE', 'BACKEND', 'FE', 'FRONTEND', 'SOFTWARE'})
         ? (const Color(0xFF1D4ED8), const Color(0xFFEFF6FF))
-        : key.contains('UI') || key.contains('UX') || key.contains('DESIGN')
+        : hasAny({'UI', 'UX', 'UIUX', 'DESIGN', 'GD'})
         ? (const Color(0xFF6D28D9), const Color(0xFFFAF5FF))
-        : key.contains('AI') || key.contains('MKT')
+        : hasAny({'AI', 'ML', 'DS', 'DATA', 'MKT', 'MARKETING'})
         ? (const Color(0xFFA94808), const Color(0xFFFFF8F1))
-        : key.contains('QA') || key.contains('TEST')
+        : hasAny({'QA', 'QC', 'TEST', 'TESTING'})
         ? (const Color(0xFF0B7B52), const Color(0xFFE8F9F1))
+        : hasAny({'IS', 'IA', 'SEC', 'SECURITY'})
+        ? (const Color(0xFF0F766E), const Color(0xFFF0FDFA))
         : (const Color(0xFF475569), const Color(0xFFF1F5F9));
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
@@ -191,6 +199,12 @@ class MajorTag extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  static Color _ensureAccessibleForeground(Color color) {
+    final hsl = HSLColor.fromColor(color);
+    if (hsl.lightness <= 0.38) return color;
+    return hsl.withLightness(0.34).toColor();
   }
 
   static Color? _parseHex(String? raw) {
@@ -305,27 +319,30 @@ class SectionHeader extends StatelessWidget {
   final Widget? trailing;
 
   @override
-  Widget build(BuildContext context) => Wrap(
-    alignment: WrapAlignment.spaceBetween,
-    crossAxisAlignment: WrapCrossAlignment.center,
-    spacing: 8,
-    runSpacing: 6,
-    children: [
-      Semantics(
-        header: true,
-        child: Text(
-          title,
-          style: const TextStyle(
-            fontSize: 18,
-            height: 1.35,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.2,
-            color: AppColors.navy,
+  Widget build(BuildContext context) => SizedBox(
+    width: double.infinity,
+    child: Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 8,
+      runSpacing: 6,
+      children: [
+        Semantics(
+          header: true,
+          child: Text(
+            title,
+            style: const TextStyle(
+              fontSize: 18,
+              height: 1.35,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.2,
+              color: AppColors.navy,
+            ),
           ),
         ),
-      ),
-      ?trailing,
-    ],
+        ?trailing,
+      ],
+    ),
   );
 }
 
@@ -373,12 +390,16 @@ class LiveStatusPill extends StatelessWidget {
             decoration: BoxDecoration(color: color, shape: BoxShape.circle),
           ),
           const SizedBox(width: 6),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: color,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
             ),
           ),
         ],

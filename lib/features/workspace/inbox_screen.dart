@@ -22,6 +22,7 @@ class InboxScreen extends StatefulWidget {
     this.revision = 0,
     this.initialInvites = false,
     this.showHeading = true,
+    this.isActiveTab = true,
   });
   final AuthController auth;
   final VoidCallback onChanged;
@@ -29,6 +30,7 @@ class InboxScreen extends StatefulWidget {
   final int revision;
   final bool initialInvites;
   final bool showHeading;
+  final bool isActiveTab;
   @override
   State<InboxScreen> createState() => _InboxScreenState();
 }
@@ -45,12 +47,25 @@ class _InboxScreenState extends State<InboxScreen> {
   @override
   void initState() {
     super.initState();
-    widget.realtime?.clearUnreadBump();
+    if (widget.isActiveTab) {
+      widget.realtime?.clearUnreadBump();
+    }
     _notifSub = widget.realtime?.notificationEvents.listen((_) {
       if (!mounted) return;
-      widget.realtime?.clearUnreadBump();
+      if (widget.isActiveTab) {
+        widget.realtime?.clearUnreadBump();
+      }
       setState(() => _revision++);
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant InboxScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.isActiveTab && widget.isActiveTab) {
+      widget.realtime?.clearUnreadBump();
+      setState(() => _revision++);
+    }
   }
 
   @override

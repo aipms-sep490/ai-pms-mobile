@@ -17,6 +17,7 @@ class DashboardScreen extends StatefulWidget {
     this.onOpenProject,
     this.onOpenDeadline,
     this.onChanged,
+    this.revision = 0,
     this.showHeading = true,
   });
 
@@ -24,6 +25,7 @@ class DashboardScreen extends StatefulWidget {
   final VoidCallback? onOpenProject;
   final ValueChanged<DashboardDeadline>? onOpenDeadline;
   final VoidCallback? onChanged;
+  final int revision;
   final bool showHeading;
 
   @override
@@ -46,6 +48,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
       _load();
     } else {
       _loading = false;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant DashboardScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.revision != widget.revision && _isStudent) {
+      _load(refresh: true);
     }
   }
 

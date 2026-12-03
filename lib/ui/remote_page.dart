@@ -14,6 +14,7 @@ class RemotePage<T> extends StatefulWidget {
     required this.load,
     required this.content,
     this.revision = 0,
+    this.scopeKey,
     this.actions = const [],
     this.leading = const [],
     this.errorActions = const [],
@@ -23,6 +24,7 @@ class RemotePage<T> extends StatefulWidget {
   final Future<T> Function() load;
   final List<Widget> Function(BuildContext, T, Future<void> Function()) content;
   final int revision;
+  final Object? scopeKey;
   final List<Widget> actions;
   final List<Widget> leading;
   final List<Widget> errorActions;
@@ -48,8 +50,13 @@ class RemotePageState<T> extends State<RemotePage<T>> {
   @override
   void didUpdateWidget(covariant RemotePage<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.revision != widget.revision) {
+    final scopeChanged = oldWidget.scopeKey != widget.scopeKey;
+    final revisionChanged = oldWidget.revision != widget.revision;
+    if (scopeChanged) {
       _data = null;
+      _load();
+    } else if (revisionChanged) {
+      // Preserve existing content & child form/search state during background refresh.
       _load();
     }
   }
@@ -83,132 +90,147 @@ class RemotePageState<T> extends State<RemotePage<T>> {
   }
 
   @override
-  Widget build(BuildContext context) => Center(
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 680),
-      child: Semantics(
-        customSemanticsActions: {
-          CustomSemanticsAction(label: 'Làm mới ${widget.title.toLowerCase()}'):
-              _load,
-        },
-        child: RefreshIndicator(
-          color: AppColors.primary,
-          onRefresh: _load,
-          child: Stack(
-            children: [
-              ListView(
-                key: PageStorageKey((widget.title, widget.key)),
-                physics: const BouncingScrollPhysics(
-                  parent: AlwaysScrollableScrollPhysics(),
-                ),
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
-                children: [
-                  if (widget.showHeading)
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Semantics(
-                            header: true,
-                            child: Text(
-                              widget.title,
-                              style: Theme.of(context).textTheme.headlineMedium,
-                            ),
-                          ),
-                        ),
-                        ...widget.actions,
-                        IconButton(
-                          tooltip: 'Làm mới ${widget.title.toLowerCase()}',
-                          constraints: const BoxConstraints(
-                            minWidth: 48,
-                            minHeight: 48,
-                          ),
-                          onPressed: _loading ? null : _load,
-                          icon: _loading
-                              ? const SizedBox.square(
-                                  dimension: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    semanticsLabel: 'Đang tải dữ liệu',
-                                  ),
-                                )
-                              : const Icon(Icons.refresh),
-                        ),
-                      ],
-                    ),
-                  if (widget.showHeading)
-                    const SizedBox(height: 18)
-                  else if (widget.actions.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: Wrap(
-                        alignment: WrapAlignment.end,
-                        spacing: 8,
-                        children: widget.actions,
-                      ),
-                    ),
-                  ...widget.leading,
-                  if (_error != null) ...[
-                    Notice(
-                      errorText(_error!),
-                      retry: _loading ? null : _load,
-                      detail: _data == null ? null : 'Đang hiển thị dữ liệu từ lần tải thành công gần nhất.',
-                    ),
-                    ...widget.errorActions,
-                    const SizedBox(height: 16),
-                  ],
-                  if (_data != null)
-                    ExcludeFocus(
-                      excluding: _loading,
-                      child: AbsorbPointer(
-                        absorbing: _loading,
-                        child: Semantics(
-                          container: true,
-                          explicitChildNodes: true,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: widget.content(
-                              context,
-                              _data as T,
-                              _load,
-                            ),
-                          ),
-                        ),
-                      ),
-                    )
-                  else if (_loading)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 32),
-                      child: Column(
+  Widget build(BuildContext context) => SafeArea(
+    top: false,
+    child: Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 680),
+        child: Semantics(
+          customSemanticsActions: {
+            CustomSemanticsAction(
+              label: 'Làm mới ${widget.title.toLowerCase()}',
+            ): _load,
+          },
+          child: RefreshIndicator(
+            color: AppColors.primary,
+            onRefresh: _load,
+            child: Stack(
+              children: [
+                ListView(
+                  key: PageStorageKey((widget.title, widget.key)),
+                  physics: const BouncingScrollPhysics(
+                    parent: AlwaysScrollableScrollPhysics(),
+                  ),
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+                  children: [
+                    if (widget.showHeading)
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          SizedBox.square(
-                            dimension: 24,
-                            child: CircularProgressIndicator(strokeWidth: 2),
+                          Expanded(
+                            child: Semantics(
+                              header: true,
+                              child: Text(
+                                widget.title,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .headlineMedium,
+                              ),
+                            ),
                           ),
-                          SizedBox(height: 16),
-                          Text('Đang tải dữ liệu…'),
+                          Flexible(
+                            flex: 0,
+                            child: Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                ...widget.actions,
+                                IconButton(
+                                  tooltip:
+                                      'Làm mới ${widget.title.toLowerCase()}',
+                                  constraints: const BoxConstraints(
+                                    minWidth: 48,
+                                    minHeight: 48,
+                                  ),
+                                  onPressed: _loading ? null : _load,
+                                  icon: _loading
+                                      ? const SizedBox.square(
+                                          dimension: 20,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            semanticsLabel: 'Đang tải dữ liệu',
+                                          ),
+                                        )
+                                      : const Icon(Icons.refresh),
+                                ),
+                              ],
+                            ),
+                          ),
                         ],
                       ),
-                    ),
-                ],
-              ),
-              if (_loading && _data != null && !widget.showHeading)
-                const Positioned(
-                  top: 0,
-                  left: 20,
-                  right: 20,
-                  child: IgnorePointer(
-                    child: LinearProgressIndicator(
-                      minHeight: 2,
-                      color: AppColors.primary,
-                      backgroundColor: AppColors.primarySoft,
-                      semanticsLabel: 'Đang cập nhật dữ liệu',
+                    if (widget.showHeading)
+                      const SizedBox(height: 18)
+                    else if (widget.actions.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Wrap(
+                          alignment: WrapAlignment.end,
+                          spacing: 8,
+                          children: widget.actions,
+                        ),
+                      ),
+                    ...widget.leading,
+                    if (_error != null) ...[
+                      Notice(
+                        errorText(_error!),
+                        retry: _loading ? null : _load,
+                        detail: _data == null ? null : 'Đang hiển thị dữ liệu từ lần tải thành công gần nhất.',
+                      ),
+                      ...widget.errorActions,
+                      const SizedBox(height: 16),
+                    ],
+                    if (_data != null)
+                      ExcludeFocus(
+                        excluding: _loading,
+                        child: AbsorbPointer(
+                          absorbing: _loading,
+                          child: Semantics(
+                            container: true,
+                            explicitChildNodes: true,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: widget.content(
+                                context,
+                                _data as T,
+                                _load,
+                              ),
+                            ),
+                          ),
+                        ),
+                      )
+                    else if (_loading)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 32),
+                        child: Column(
+                          children: [
+                            SizedBox.square(
+                              dimension: 24,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                            SizedBox(height: 16),
+                            Text('Đang tải dữ liệu…'),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+                if (_loading && _data != null && !widget.showHeading)
+                  const Positioned(
+                    top: 0,
+                    left: 20,
+                    right: 20,
+                    child: IgnorePointer(
+                      child: LinearProgressIndicator(
+                        minHeight: 2,
+                        color: AppColors.primary,
+                        backgroundColor: AppColors.primarySoft,
+                        semanticsLabel: 'Đang cập nhật dữ liệu',
+                      ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -351,8 +373,6 @@ class SelectableBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Semantics(
     container: true,
-    label: text,
-    excludeSemantics: true,
     child: SelectionArea(
       child: Text(text, style: style ?? Theme.of(context).textTheme.bodyLarge),
     ),
@@ -378,95 +398,90 @@ class RecordTile extends StatelessWidget {
   final String? badge;
   final StatusTone badgeTone;
   @override
-  Widget build(BuildContext context) => Semantics(
-    container: true,
-    button: onTap != null,
-    label: badge == null ? '$title\n$subtitle' : '$title\n$badge\n$subtitle',
-    onTap: onTap,
-    child: ExcludeSemantics(
-      child: Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: Material(
-          color: AppColors.surface,
-          elevation: 1,
-          shadowColor: AppColors.cardShadow,
-          surfaceTintColor: Colors.transparent,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: BorderSide(
-              color: urgent ? AppColors.dangerBorder : AppColors.border,
-            ),
+  Widget build(BuildContext context) => MergeSemantics(
+    child: Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: AppColors.surface,
+        elevation: 1,
+        shadowColor: AppColors.cardShadow,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(
+            color: urgent ? AppColors.dangerBorder : AppColors.border,
           ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  ExcludeSemantics(
-                    child: Container(
-                      padding: const EdgeInsets.all(9),
-                      decoration: BoxDecoration(
-                        color: urgent
-                            ? AppColors.dangerSoft
-                            : AppColors.primarySoft,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Icon(
-                        icon,
-                        size: 20,
-                        color: urgent ? AppColors.danger : AppColors.primary,
-                      ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ExcludeSemantics(
+                  child: Container(
+                    padding: const EdgeInsets.all(9),
+                    decoration: BoxDecoration(
+                      color: urgent
+                          ? AppColors.dangerSoft
+                          : AppColors.primarySoft,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(
+                      icon,
+                      size: 20,
+                      color: urgent ? AppColors.danger : AppColors.primary,
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          title,
-                          maxLines: onTap == null ? null : 2,
-                          overflow: onTap == null
-                              ? null
-                              : TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 15,
-                            height: 1.35,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.text,
-                          ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: onTap == null ? null : 2,
+                        overflow: onTap == null ? null : TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          height: 1.35,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.text,
                         ),
-                        if (badge != null) ...[
-                          const SizedBox(height: 6),
-                          StatusBadge(badge!, tone: badgeTone),
-                        ],
+                      ),
+                      if (badge != null) ...[
                         const SizedBox(height: 6),
-                        Text(
-                          subtitle,
-                          maxLines: onTap == null ? null : 3,
-                          overflow: onTap == null
-                              ? null
-                              : TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            height: 1.48,
-                            color: urgent
-                                ? AppColors.danger
-                                : AppColors.textMuted,
-                          ),
-                        ),
+                        StatusBadge(badge!, tone: badgeTone),
                       ],
+                      const SizedBox(height: 6),
+                      Text(
+                        subtitle,
+                        maxLines: onTap == null ? null : 3,
+                        overflow: onTap == null ? null : TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          height: 1.48,
+                          color: urgent
+                              ? AppColors.danger
+                              : AppColors.textMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (onTap != null) ...[
+                  const SizedBox(width: 8),
+                  const ExcludeSemantics(
+                    child: Icon(
+                      Icons.chevron_right,
+                      color: AppColors.textMuted,
                     ),
                   ),
-                  if (onTap != null) ...[
-                    const SizedBox(width: 8),
-                    const Icon(Icons.chevron_right, color: AppColors.textMuted),
-                  ],
                 ],
-              ),
+              ],
             ),
           ),
         ),

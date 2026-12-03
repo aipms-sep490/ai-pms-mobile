@@ -31,12 +31,15 @@ class PagedRecords extends StatefulWidget {
 class _PagedRecordsState extends State<PagedRecords> {
   int _page = 1;
   int _loadVersion = 0;
+  int _reloadTick = 0;
+
   @override
   void didUpdateWidget(covariant PagedRecords oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.path != oldWidget.path) {
       _page = 1;
       _loadVersion++;
+      _reloadTick++;
     }
   }
 
@@ -55,7 +58,10 @@ class _PagedRecordsState extends State<PagedRecords> {
         data.items.isEmpty &&
         page > 1 &&
         data.totalPages < page) {
-      setState(() => _page = data.totalPages < 1 ? 1 : data.totalPages);
+      setState(() {
+        _page = data.totalPages < 1 ? 1 : data.totalPages;
+        _reloadTick++;
+      });
     }
     return data;
   }
@@ -65,22 +71,25 @@ class _PagedRecordsState extends State<PagedRecords> {
     final path = widget.path;
     final page = _page;
     return RemotePage<PageData>(
-      key: ValueKey('$path/$page'),
       title: widget.title,
       showHeading: widget.showHeading,
-      revision: widget.revision,
+      scopeKey: path,
+      revision: widget.revision + _reloadTick,
       leading: widget.leading,
       load: () => _load(path, page),
       content: (context, data, refresh) => [
         if (data.items.isEmpty) Surface(child: Text(widget.emptyText)),
         for (final row in data.items) widget.item(context, row, refresh),
-        const SizedBox(height: 8),
-        Pagination(
-          data: data,
-          change: (page) => setState(() {
-            _page = page;
-          }),
-        ),
+        if (data.totalCount > 0) ...[
+          const SizedBox(height: 8),
+          Pagination(
+            data: data,
+            change: (nextPage) => setState(() {
+              _page = nextPage;
+              _reloadTick++;
+            }),
+          ),
+        ],
       ],
     );
   }

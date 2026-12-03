@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'core/realtime_hub_manager.dart';
+import 'core/sync/workspace_sync_bus.dart';
 import 'features/ai/ai_screen.dart';
 import 'features/auth/auth_controller.dart';
 import 'features/auth/sign_in_screen.dart';
@@ -51,6 +54,7 @@ class _AiPmsAppState extends State<AiPmsApp> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       hub.setAppPaused(false);
     } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
       hub.setAppPaused(true);
     }
@@ -67,40 +71,41 @@ class _AiPmsAppState extends State<AiPmsApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: widget.auth,
-      builder: (context, _) => MaterialApp(
-        // Reset every pushed detail route when identity/role changes, including logout.
-        key: ValueKey(
-          '${widget.auth.user?.id}/${widget.auth.user?.roles.join(',')}',
-        ),
-        title: 'AI-PMS',
-        debugShowCheckedModeBanner: false,
-        theme: buildAppTheme(),
-        locale: const Locale('vi'),
-        supportedLocales: const [Locale('vi'), Locale('en')],
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        home: switch (widget.auth.status) {
-          SessionStatus.loading => const Scaffold(
-            body: SafeArea(
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    CircularProgressIndicator(),
-                    SizedBox(height: 20),
-                    Text('Đang mở không gian của bạn…'),
-                  ],
+      builder: (context, _) {
+        final sortedRoles = [...?widget.auth.user?.roles]..sort();
+        return MaterialApp(
+          // Reset every pushed detail route when identity/role changes, including logout.
+          key: ValueKey('${widget.auth.user?.id}/${sortedRoles.join(',')}'),
+          title: 'AI-PMS',
+          debugShowCheckedModeBanner: false,
+          theme: buildAppTheme(),
+          locale: const Locale('vi'),
+          supportedLocales: const [Locale('vi'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: switch (widget.auth.status) {
+            SessionStatus.loading => const Scaffold(
+              body: SafeArea(
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      CircularProgressIndicator(),
+                      SizedBox(height: 20),
+                      Text('Đang mở không gian của bạn…'),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
-          SessionStatus.anonymous => SignInScreen(auth: widget.auth),
-          SessionStatus.authenticated => _Workspace(
-            key: ValueKey(widget.auth.user!.id),
-            auth: widget.auth,
-            realtime: _realtime,
-          ),
-        },
-      ),
+            SessionStatus.anonymous => SignInScreen(auth: widget.auth),
+            SessionStatus.authenticated => _Workspace(
+              key: ValueKey(widget.auth.user!.id),
+              auth: widget.auth,
+              realtime: _realtime,
+            ),
+          },
+        );
+      },
     );
   }
 }
@@ -119,9 +124,13 @@ class _Workspace extends StatefulWidget {
 
 class _WorkspaceState extends State<_Workspace> {
   int _selected = 0;
-  int _revision = 0;
+  int _dashboardRev = 0;
+  int _projectRev = 0;
+  int _tasksRev = 0;
+  int _inboxRev = 0;
   final _visited = <int>{0};
   final _pages = PageController();
+  StreamSubscription<SyncEvent>? _syncSub;
 
   _ShellMode get _mode {
     final user = widget.auth.user;
@@ -131,14 +140,87 @@ class _WorkspaceState extends State<_Workspace> {
     return _ShellMode.basic;
   }
 
+  int? get _inboxTabIndex => switch (_mode) {
+    _ShellMode.student => 3,
+    _ShellMode.lecturer => 2,
+    _ShellMode.basic => null,
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _syncSub = WorkspaceSyncBus.instance.stream.listen((event) {
+      if (!mounted) return;
+      _applyTopics(event.topics);
+    });
+  }
+
   @override
   void dispose() {
+    _syncSub?.cancel();
     _pages.dispose();
     super.dispose();
   }
 
+  void _applyTopics(Set<SyncTopic> topics) {
+    final inboxIdx = _inboxTabIndex;
+    var dash = false;
+    var proj = false;
+    var tasks = false;
+    var inbox = false;
+    if (topics.any(
+      const {
+        SyncTopic.dashboard,
+        SyncTopic.project,
+        SyncTopic.tasks,
+        SyncTopic.milestones,
+        SyncTopic.meetings,
+        SyncTopic.reports,
+        SyncTopic.inbox,
+      }.contains,
+    )) {
+      dash = true;
+    }
+    if (_visited.contains(1) &&
+        topics.any(
+          const {
+            SyncTopic.project,
+            SyncTopic.tasks,
+            SyncTopic.milestones,
+            SyncTopic.meetings,
+            SyncTopic.reports,
+          }.contains,
+        )) {
+      proj = true;
+    }
+    if (_mode == _ShellMode.student &&
+        _visited.contains(2) &&
+        topics.any(const {SyncTopic.tasks, SyncTopic.milestones}.contains)) {
+      tasks = true;
+    }
+    if (inboxIdx != null &&
+        _visited.contains(inboxIdx) &&
+        topics.contains(SyncTopic.inbox)) {
+      inbox = true;
+    }
+    if (!dash && !proj && !tasks && !inbox) return;
+    setState(() {
+      if (dash) _dashboardRev++;
+      if (proj) _projectRev++;
+      if (tasks) _tasksRev++;
+      if (inbox) _inboxRev++;
+    });
+  }
+
   void _changed() {
-    if (mounted) setState(() => _revision++);
+    if (!mounted) return;
+    final inboxIdx = _inboxTabIndex;
+    setState(() {
+      _dashboardRev++;
+      if (_visited.contains(1)) _projectRev++;
+      if (_mode == _ShellMode.student && _visited.contains(2)) _tasksRev++;
+      if (inboxIdx != null && _visited.contains(inboxIdx)) _inboxRev++;
+    });
   }
 
   void _select(int index) {
@@ -203,8 +285,8 @@ class _WorkspaceState extends State<_Workspace> {
       _ShellMode.student => [
         _RetainedPage(
           child: DashboardScreen(
-            key: ValueKey('dashboard/$_revision'),
             auth: widget.auth,
+            revision: _dashboardRev,
             showHeading: false,
             onChanged: _changed,
             onOpenProject: () => _select(1),
@@ -224,7 +306,7 @@ class _WorkspaceState extends State<_Workspace> {
               ? ProjectScreen(
                   auth: widget.auth,
                   onChanged: _changed,
-                  revision: _revision,
+                  revision: _projectRev,
                   showHeading: false,
                 )
               : const SizedBox.shrink(),
@@ -234,7 +316,7 @@ class _WorkspaceState extends State<_Workspace> {
               ? TasksScreen(
                   auth: widget.auth,
                   onChanged: _changed,
-                  revision: _revision,
+                  revision: _tasksRev,
                   showHeading: false,
                 )
               : const SizedBox.shrink(),
@@ -245,8 +327,9 @@ class _WorkspaceState extends State<_Workspace> {
                   auth: widget.auth,
                   realtime: widget.realtime,
                   onChanged: _changed,
-                  revision: _revision,
+                  revision: _inboxRev,
                   showHeading: false,
+                  isActiveTab: _selected == 3,
                 )
               : const SizedBox.shrink(),
         ),
@@ -257,11 +340,10 @@ class _WorkspaceState extends State<_Workspace> {
       _ShellMode.lecturer => [
         _RetainedPage(
           child: SupervisorDashboardScreen(
-            key: ValueKey('sup-dashboard/$_revision'),
             auth: widget.auth,
             onChanged: _changed,
             onOpenProjects: () => _select(1),
-            revision: _revision,
+            revision: _dashboardRev,
             showHeading: false,
           ),
         ),
@@ -270,7 +352,7 @@ class _WorkspaceState extends State<_Workspace> {
               ? SupervisorProjectsScreen(
                   auth: widget.auth,
                   onChanged: _changed,
-                  revision: _revision,
+                  revision: _projectRev,
                   showHeading: false,
                 )
               : const SizedBox.shrink(),
@@ -281,8 +363,9 @@ class _WorkspaceState extends State<_Workspace> {
                   auth: widget.auth,
                   realtime: widget.realtime,
                   onChanged: _changed,
-                  revision: _revision,
+                  revision: _inboxRev,
                   showHeading: false,
+                  isActiveTab: _selected == 2,
                 )
               : const SizedBox.shrink(),
         ),
@@ -293,8 +376,8 @@ class _WorkspaceState extends State<_Workspace> {
       _ShellMode.basic => [
         _RetainedPage(
           child: DashboardScreen(
-            key: ValueKey('dashboard/$_revision'),
             auth: widget.auth,
+            revision: _dashboardRev,
             showHeading: false,
           ),
         ),
@@ -408,7 +491,10 @@ class _WorkspaceState extends State<_Workspace> {
         child: NavigationBar(
           selectedIndex: _selected.clamp(0, destinations.length - 1),
           onDestinationSelected: _select,
-          height: 76,
+          height: (68 + MediaQuery.textScalerOf(context).scale(12)).clamp(
+            76.0,
+            108.0,
+          ),
           destinations: destinations,
         ),
       ),
