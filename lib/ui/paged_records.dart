@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../features/auth/auth_controller.dart';
 import '../features/workspace/workspace_models.dart';
+import 'mobile_components.dart';
 import 'remote_page.dart';
 
 class PagedRecords extends StatefulWidget {
@@ -78,7 +79,7 @@ class _PagedRecordsState extends State<PagedRecords> {
       leading: widget.leading,
       load: () => _load(path, page),
       content: (context, data, refresh) => [
-        if (data.items.isEmpty) Surface(child: Text(widget.emptyText)),
+        if (data.items.isEmpty) EmptyStateCard(title: widget.emptyText),
         for (final row in data.items) widget.item(context, row, refresh),
         if (data.totalCount > 0) ...[
           const SizedBox(height: 8),

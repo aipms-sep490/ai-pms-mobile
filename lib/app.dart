@@ -83,16 +83,67 @@ class _AiPmsAppState extends State<AiPmsApp> with WidgetsBindingObserver {
           supportedLocales: const [Locale('vi'), Locale('en')],
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
           home: switch (widget.auth.status) {
-            SessionStatus.loading => const Scaffold(
+            SessionStatus.loading => Scaffold(
               body: SafeArea(
                 child: Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      CircularProgressIndicator(),
-                      SizedBox(height: 20),
-                      Text('Đang mở không gian của bạn…'),
-                    ],
+                  child: Padding(
+                    padding: const EdgeInsets.all(28),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 64,
+                          height: 64,
+                          decoration: BoxDecoration(
+                            color: AppColors.navy,
+                            borderRadius: BorderRadius.circular(18),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x24151B27),
+                                blurRadius: 16,
+                                offset: Offset(0, 6),
+                              ),
+                            ],
+                          ),
+                          alignment: Alignment.center,
+                          child: const Icon(
+                            Icons.layers_outlined,
+                            size: 30,
+                            color: AppColors.amber,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        const Text(
+                          'AI-PMS',
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.3,
+                            color: AppColors.navy,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          'Đang mở không gian của bạn…',
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+                        const SizedBox(
+                          width: 140,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.all(Radius.circular(99)),
+                            child: LinearProgressIndicator(
+                              minHeight: 4,
+                              color: AppColors.primary,
+                              backgroundColor: AppColors.primarySoft,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -143,7 +194,7 @@ class _WorkspaceState extends State<_Workspace> {
   int? get _inboxTabIndex => switch (_mode) {
     _ShellMode.student => 3,
     _ShellMode.lecturer => 2,
-    _ShellMode.basic => null,
+    _ShellMode.basic => 1,
   };
 
   @override
@@ -244,17 +295,19 @@ class _WorkspaceState extends State<_Workspace> {
     }
   }
 
-  Widget _inboxIcon() {
+  Widget _inboxIcon({bool selected = false}) {
     final hub = widget.realtime;
-    if (hub == null) return const Icon(Icons.inbox_outlined);
+    final icon = Icon(selected ? Icons.inbox : Icons.inbox_outlined);
+    if (hub == null) return icon;
     return ListenableBuilder(
       listenable: hub,
       builder: (context, _) {
         final count = hub.unreadNotificationBump;
         return Badge(
           isLabelVisible: count > 0,
+          backgroundColor: AppColors.primary,
           label: Text(count > 99 ? '99+' : '$count'),
-          child: const Icon(Icons.inbox_outlined),
+          child: icon,
         );
       },
     );
@@ -263,7 +316,7 @@ class _WorkspaceState extends State<_Workspace> {
   @override
   Widget build(BuildContext context) {
     final mode = _mode;
-    final hasCollab = mode == _ShellMode.student || mode == _ShellMode.lecturer;
+    final hasChat = mode == _ShellMode.student || mode == _ShellMode.lecturer;
     final titles = switch (mode) {
       _ShellMode.student => const [
         'Tổng quan',
@@ -278,7 +331,7 @@ class _WorkspaceState extends State<_Workspace> {
         'Hộp thư',
         'Tài khoản',
       ],
-      _ShellMode.basic => const ['Tổng quan', 'Tài khoản'],
+      _ShellMode.basic => const ['Tổng quan', 'Hộp thư', 'Tài khoản'],
     };
 
     final pages = switch (mode) {
@@ -298,6 +351,7 @@ class _WorkspaceState extends State<_Workspace> {
                 deadline.id,
               ),
               _changed,
+              realtime: widget.realtime,
             ),
           ),
         ),
@@ -381,7 +435,20 @@ class _WorkspaceState extends State<_Workspace> {
             auth: widget.auth,
             revision: _dashboardRev,
             showHeading: false,
+            onChanged: _changed,
           ),
+        ),
+        _RetainedPage(
+          child: _visited.contains(1)
+              ? InboxScreen(
+                  auth: widget.auth,
+                  realtime: widget.realtime,
+                  onChanged: _changed,
+                  revision: _inboxRev,
+                  showHeading: false,
+                  isActiveTab: _selected == 1,
+                )
+              : const SizedBox.shrink(),
         ),
         _RetainedPage(
           child: ProfileScreen(auth: widget.auth, showHeading: false),
@@ -393,44 +460,66 @@ class _WorkspaceState extends State<_Workspace> {
       _ShellMode.student => [
         const NavigationDestination(
           icon: Icon(Icons.grid_view_outlined),
+          selectedIcon: Icon(Icons.grid_view_rounded),
           label: 'Tổng quan',
         ),
         const NavigationDestination(
           icon: Icon(Icons.folder_outlined),
+          selectedIcon: Icon(Icons.folder),
           label: 'Đồ án',
         ),
         const NavigationDestination(
           icon: Icon(Icons.check_box_outlined),
+          selectedIcon: Icon(Icons.check_box),
           label: 'Công việc',
         ),
-        NavigationDestination(icon: _inboxIcon(), label: 'Hộp thư'),
+        NavigationDestination(
+          icon: _inboxIcon(),
+          selectedIcon: _inboxIcon(selected: true),
+          label: 'Hộp thư',
+        ),
         const NavigationDestination(
           icon: Icon(Icons.person_outline),
+          selectedIcon: Icon(Icons.person),
           label: 'Tài khoản',
         ),
       ],
       _ShellMode.lecturer => [
         const NavigationDestination(
           icon: Icon(Icons.grid_view_outlined),
+          selectedIcon: Icon(Icons.grid_view_rounded),
           label: 'Tổng quan',
         ),
         const NavigationDestination(
           icon: Icon(Icons.folder_outlined),
+          selectedIcon: Icon(Icons.folder),
           label: 'Đồ án',
         ),
-        NavigationDestination(icon: _inboxIcon(), label: 'Hộp thư'),
+        NavigationDestination(
+          icon: _inboxIcon(),
+          selectedIcon: _inboxIcon(selected: true),
+          label: 'Hộp thư',
+        ),
         const NavigationDestination(
           icon: Icon(Icons.person_outline),
+          selectedIcon: Icon(Icons.person),
           label: 'Tài khoản',
         ),
       ],
-      _ShellMode.basic => const [
-        NavigationDestination(
+      _ShellMode.basic => [
+        const NavigationDestination(
           icon: Icon(Icons.grid_view_outlined),
+          selectedIcon: Icon(Icons.grid_view_rounded),
           label: 'Tổng quan',
         ),
         NavigationDestination(
+          icon: _inboxIcon(),
+          selectedIcon: _inboxIcon(selected: true),
+          label: 'Hộp thư',
+        ),
+        const NavigationDestination(
           icon: Icon(Icons.person_outline),
+          selectedIcon: Icon(Icons.person),
           label: 'Tài khoản',
         ),
       ],
@@ -444,7 +533,7 @@ class _WorkspaceState extends State<_Workspace> {
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
-          if (hasCollab) ...[
+          if (hasChat)
             IconButton(
               tooltip: 'Trò chuyện',
               icon: const Icon(Icons.chat_bubble_outline),
@@ -458,17 +547,20 @@ class _WorkspaceState extends State<_Workspace> {
                 ),
               ),
             ),
-            IconButton(
-              tooltip: 'Trợ lý AI',
-              icon: const Icon(Icons.auto_awesome_outlined),
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(
-                  builder: (_) => AiHomeScreen(auth: widget.auth),
-                ),
+          IconButton(
+            tooltip: 'Trợ lý AI',
+            icon: const Icon(
+              Icons.auto_awesome_outlined,
+              color: AppColors.primary,
+            ),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(
+                builder: (_) => AiHomeScreen(auth: widget.auth),
               ),
             ),
-          ],
+          ),
+          const SizedBox(width: 4),
         ],
       ),
       body: SafeArea(

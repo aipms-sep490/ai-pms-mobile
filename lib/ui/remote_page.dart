@@ -201,17 +201,8 @@ class RemotePageState<T> extends State<RemotePage<T>> {
                       )
                     else if (_loading)
                       const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 32),
-                        child: Column(
-                          children: [
-                            SizedBox.square(
-                              dimension: 24,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                            SizedBox(height: 16),
-                            Text('Đang tải dữ liệu…'),
-                          ],
-                        ),
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                        child: SkeletonList(itemCount: 3),
                       ),
                   ],
                 ),
@@ -385,109 +376,192 @@ class RecordTile extends StatelessWidget {
     required this.title,
     required this.subtitle,
     this.icon = Icons.article_outlined,
+    this.leadingWidget,
     this.onTap,
     this.urgent = false,
+    this.highlighted = false,
     this.badge,
     this.badgeTone = StatusTone.neutral,
+    this.secondaryBadge,
+    this.secondaryBadgeTone = StatusTone.neutral,
+    this.progress,
+    this.progressLabel,
+    this.footer,
   });
   final String title;
   final String subtitle;
   final IconData icon;
+  final Widget? leadingWidget;
   final VoidCallback? onTap;
   final bool urgent;
+  final bool highlighted;
   final String? badge;
   final StatusTone badgeTone;
+  final String? secondaryBadge;
+  final StatusTone secondaryBadgeTone;
+  final double? progress;
+  final String? progressLabel;
+  final Widget? footer;
+
   @override
-  Widget build(BuildContext context) => MergeSemantics(
-    child: Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Material(
-        color: AppColors.surface,
-        elevation: 1,
-        shadowColor: AppColors.cardShadow,
-        surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(
-            color: urgent ? AppColors.dangerBorder : AppColors.border,
+  Widget build(BuildContext context) {
+    final effectiveTone = urgent
+        ? StatusTone.danger
+        : badgeTone != StatusTone.neutral
+        ? badgeTone
+        : StatusTone.primary;
+    final (iconFg, iconBg, _) = statusTonePalette(effectiveTone);
+    final cardColor = highlighted ? AppColors.warmTint : AppColors.surface;
+    final borderColor = urgent
+        ? AppColors.dangerBorder
+        : highlighted
+        ? AppColors.attentionBorder.withAlpha(135)
+        : AppColors.border;
+
+    return MergeSemantics(
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Material(
+          color: cardColor,
+          elevation: highlighted ? 1.5 : 1,
+          shadowColor: AppColors.cardShadow,
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: borderColor),
           ),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                ExcludeSemantics(
-                  child: Container(
-                    padding: const EdgeInsets.all(9),
-                    decoration: BoxDecoration(
-                      color: urgent
-                          ? AppColors.dangerSoft
-                          : AppColors.primarySoft,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Icon(
-                      icon,
-                      size: 20,
-                      color: urgent ? AppColors.danger : AppColors.primary,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: onTap == null ? null : 2,
-                        overflow: onTap == null ? null : TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          height: 1.35,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.text,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  leadingWidget ??
+                      ExcludeSemantics(
+                        child: Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: iconBg,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          alignment: Alignment.center,
+                          child: Icon(icon, size: 20, color: iconFg),
                         ),
                       ),
-                      if (badge != null) ...[
-                        const SizedBox(height: 6),
-                        StatusBadge(badge!, tone: badgeTone),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                title,
+                                maxLines: onTap == null ? null : 2,
+                                overflow: onTap == null
+                                    ? null
+                                    : TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  height: 1.35,
+                                  fontWeight: highlighted
+                                      ? FontWeight.w700
+                                      : FontWeight.w600,
+                                  color: AppColors.text,
+                                ),
+                              ),
+                            ),
+                            if (highlighted) ...[
+                              const SizedBox(width: 8),
+                              Container(
+                                width: 8,
+                                height: 8,
+                                margin: const EdgeInsets.only(top: 6),
+                                decoration: const BoxDecoration(
+                                  color: AppColors.primary,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        if (badge != null || secondaryBadge != null) ...[
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              if (badge != null)
+                                StatusBadge(badge!, tone: badgeTone),
+                              if (secondaryBadge != null)
+                                StatusBadge(
+                                  secondaryBadge!,
+                                  tone: secondaryBadgeTone,
+                                ),
+                            ],
+                          ),
+                        ],
+                        if (subtitle.trim().isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            subtitle,
+                            maxLines: onTap == null ? null : 3,
+                            overflow: onTap == null
+                                ? null
+                                : TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              height: 1.48,
+                              color: urgent
+                                  ? AppColors.danger
+                                  : AppColors.textMuted,
+                            ),
+                          ),
+                        ],
+                        if (progress != null) ...[
+                          const SizedBox(height: 10),
+                          ProgressBarRow(
+                            label: progressLabel ?? 'Tiến độ',
+                            valueLabel: '${(progress! * 100).round()}%',
+                            progress: progress!,
+                            color: progress! >= 1.0
+                                ? AppColors.success
+                                : AppColors.primary,
+                          ),
+                        ],
+                        if (footer != null) ...[
+                          const SizedBox(height: 8),
+                          footer!,
+                        ],
                       ],
-                      const SizedBox(height: 6),
-                      Text(
-                        subtitle,
-                        maxLines: onTap == null ? null : 3,
-                        overflow: onTap == null ? null : TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          height: 1.48,
-                          color: urgent
-                              ? AppColors.danger
-                              : AppColors.textMuted,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (onTap != null) ...[
-                  const SizedBox(width: 8),
-                  const ExcludeSemantics(
-                    child: Icon(
-                      Icons.chevron_right,
-                      color: AppColors.textMuted,
                     ),
                   ),
+                  if (onTap != null) ...[
+                    const SizedBox(width: 6),
+                    const Padding(
+                      padding: EdgeInsets.only(top: 2),
+                      child: ExcludeSemantics(
+                        child: Icon(
+                          Icons.chevron_right,
+                          size: 20,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class Pagination extends StatelessWidget {
@@ -495,34 +569,44 @@ class Pagination extends StatelessWidget {
   final PageData data;
   final ValueChanged<int> change;
   @override
-  Widget build(BuildContext context) => Wrap(
-    alignment: WrapAlignment.center,
-    crossAxisAlignment: WrapCrossAlignment.center,
-    spacing: 12,
-    runSpacing: 8,
-    children: [
-      IconButton(
-        tooltip: 'Trang trước',
-        onPressed: data.page > 1 ? () => change(data.page - 1) : null,
-        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-        icon: const Icon(Icons.chevron_left),
+  Widget build(BuildContext context) => Center(
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.border),
       ),
-      Text(
-        'Trang ${data.page}/${data.totalPages == 0 ? 1 : data.totalPages} · ${data.totalCount} mục',
-        style: const TextStyle(
-          fontSize: 13,
-          fontWeight: FontWeight.w600,
-          color: AppColors.textSoft,
-        ),
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          IconButton(
+            tooltip: 'Trang trước',
+            onPressed: data.page > 1 ? () => change(data.page - 1) : null,
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            icon: const Icon(Icons.chevron_left),
+          ),
+          Text(
+            'Trang ${data.page}/${data.totalPages == 0 ? 1 : data.totalPages} · ${data.totalCount} mục',
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: AppColors.textSoft,
+            ),
+          ),
+          IconButton(
+            tooltip: 'Trang sau',
+            onPressed: data.page < data.totalPages
+                ? () => change(data.page + 1)
+                : null,
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            icon: const Icon(Icons.chevron_right),
+          ),
+        ],
       ),
-      IconButton(
-        tooltip: 'Trang sau',
-        onPressed: data.page < data.totalPages
-            ? () => change(data.page + 1)
-            : null,
-        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-        icon: const Icon(Icons.chevron_right),
-      ),
-    ],
+    ),
   );
 }
