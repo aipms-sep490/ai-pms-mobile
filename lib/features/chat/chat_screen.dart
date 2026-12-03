@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import '../../core/api_client.dart';
 import '../../core/realtime_hub_manager.dart';
 import '../../core/signalr_client.dart';
+import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
@@ -28,8 +29,10 @@ class ChatInboxScreen extends StatefulWidget {
 }
 
 class _ChatInboxScreenState extends State<ChatInboxScreen> {
+  final _searchCtrl = TextEditingController();
   int _revision = 0;
   bool _busy = false;
+  bool _openingNew = false;
   final _rows = <Json>[];
   String? _cursor;
   String? _nextCursor;
@@ -42,6 +45,7 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
     super.initState();
     _hubSub = widget.realtime?.chatEvents.listen((event) {
       if (!mounted) return;
+      if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
       if (const {
         'MessagesChanged',
         'ConversationChanged',
@@ -59,17 +63,20 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
   @override
   void dispose() {
     _hubSub?.cancel();
+    _searchCtrl.dispose();
     super.dispose();
   }
 
   Future<List<Json>> _load() async {
-    final query = Uri(queryParameters: {'pageSize': '30', 'cursor': ?_cursor})
+    final cursor = _cursor;
+    _cursor = null;
+    final query = Uri(queryParameters: {'pageSize': '30', 'cursor': ?cursor})
         .query;
     final page = ChatPage(
       await widget.auth.request('/api/v1/chat/conversations?$query'),
     );
     final rows = {
-      for (final row in _cursor == null ? <Json>[] : _rows) chatId(row): row,
+      for (final row in cursor == null ? <Json>[] : _rows) chatId(row): row,
     };
     for (final row in page.items) {
       rows[chatId(row)] = row;
@@ -78,7 +85,6 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
       ..clear()
       ..addAll(rows.values);
     _nextCursor = page.hasMore ? page.cursor : null;
-    _cursor = null;
     return List.of(_rows);
   }
 
@@ -117,34 +123,41 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
   }
 
   Future<void> _newConversation() async {
-    final kind = await showModalBottomSheet<String>(
-      context: context,
-      useSafeArea: true,
-      isScrollControlled: true,
-      builder: (sheet) => SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                leading: const Icon(Icons.person_outline),
-                title: const Text('Nhắn trực tiếp'),
-                subtitle: const Text('Chọn người nhận trong phạm vi của bạn'),
-                onTap: () => Navigator.pop(sheet, 'direct'),
-              ),
-              ListTile(
-                leading: const Icon(Icons.groups_outlined),
-                title: const Text('Chat nhóm / đồ án'),
-                subtitle: const Text('Mở không gian trao đổi của nhóm'),
-                onTap: () => Navigator.pop(sheet, 'group'),
-              ),
-            ],
+    if (_busy || _openingNew) return;
+    _openingNew = true;
+    final String? kind;
+    try {
+      kind = await showModalBottomSheet<String>(
+        context: context,
+        useSafeArea: true,
+        isScrollControlled: true,
+        builder: (sheet) => SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.person_outline),
+                  title: const Text('Nhắn trực tiếp'),
+                  subtitle: const Text('Chọn người nhận trong phạm vi của bạn'),
+                  onTap: () => Navigator.pop(sheet, 'direct'),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.groups_outlined),
+                  title: const Text('Chat nhóm / đồ án'),
+                  subtitle: const Text('Mở không gian trao đổi của nhóm'),
+                  onTap: () => Navigator.pop(sheet, 'group'),
+                ),
+              ],
+            ),
           ),
         ),
-      ),
-    );
+      );
+    } finally {
+      _openingNew = false;
+    }
     if (!mounted || kind == null) return;
     if (kind == 'direct') {
       final person = await Navigator.push<Json>(
@@ -162,21 +175,76 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
       return;
     }
     try {
-      final dashboard = StudentDashboard.fromJson(
-        await widget.auth.getJson('/api/v1/dashboards/student'),
-      );
-      if (!mounted) return;
-      if (dashboard.project != null) {
-        await _open(
-          '/api/v1/chat/projects/${dashboard.project!.id}/conversation',
+      final isStudent = widget.auth.user?.isStudent ?? false;
+      if (isStudent) {
+        final dashboard = StudentDashboard.fromJson(
+          await widget.auth.getJson('/api/v1/dashboards/student'),
         );
-      } else if (dashboard.teamId != null) {
-        await _open('/api/v1/chat/teams/${dashboard.teamId}/conversation');
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Bạn chưa có nhóm để trò chuyện.')),
-        );
+        if (!mounted) return;
+        if (dashboard.project != null) {
+          await _open(
+            '/api/v1/chat/projects/${dashboard.project!.id}/conversation',
+          );
+        } else if (dashboard.teamId != null) {
+          await _open('/api/v1/chat/teams/${dashboard.teamId}/conversation');
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Bạn chưa có nhóm để trò chuyện.')),
+          );
+        }
+        return;
       }
+      if (widget.auth.user?.isLecturer ?? false) {
+        final sup = await widget.auth.getJson(
+          '/api/v1/dashboards/supervisor?page=1&pageSize=20',
+        );
+        if (!mounted) return;
+        final projects = sup['projects'] is Json
+            ? PageData.fromJson(sup['projects']).items
+            : const <Json>[];
+        if (projects.isEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Bạn chưa có đồ án hướng dẫn nào để mở chat nhóm.'),
+            ),
+          );
+          return;
+        }
+        final selected = projects.length == 1
+            ? projects.first
+            : await showModalBottomSheet<Json>(
+                context: context,
+                useSafeArea: true,
+                isScrollControlled: true,
+                builder: (sheet) => SafeArea(
+                  top: false,
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final project in projects)
+                          ListTile(
+                            leading: const Icon(Icons.folder_outlined),
+                            title: Text(textOf(project, 'title')),
+                            subtitle: Text(textOf(project, 'code')),
+                            onTap: () => Navigator.pop(sheet, project),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+        if (mounted && selected != null) {
+          await _open('/api/v1/chat/projects/${idOf(selected)}/conversation');
+        }
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Tài khoản hiện không có nhóm đồ án để trò chuyện.'),
+        ),
+      );
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -212,7 +280,7 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
       showHeading: false,
       revision: _revision,
       load: _load,
-      content: (context, rows, refresh) => [
+      leading: [
         if (widget.realtime != null) ...[
           ListenableBuilder(
             listenable: widget.realtime!,
@@ -229,9 +297,20 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
           const SizedBox(height: 10),
         ],
         TextField(
-          decoration: const InputDecoration(
+          controller: _searchCtrl,
+          decoration: InputDecoration(
             hintText: 'Tìm cuộc trò chuyện đã tải',
-            prefixIcon: Icon(Icons.search),
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: _search.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: 'Xóa tìm kiếm',
+                    icon: const Icon(Icons.clear),
+                    onPressed: () => setState(() {
+                      _searchCtrl.clear();
+                      _search = '';
+                    }),
+                  ),
           ),
           onChanged: (value) =>
               setState(() => _search = value.trim().toLowerCase()),
@@ -252,6 +331,8 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
           ],
         ),
         const SizedBox(height: 12),
+      ],
+      content: (context, rows, refresh) => [
         if (rows.isEmpty) ...[
           const ContentSection(
             'Bắt đầu trao đổi',
@@ -425,17 +506,19 @@ class _ChatContactsScreenState extends State<ChatContactsScreen> {
       showHeading: false,
       revision: _revision,
       load: () async {
+        final cursor = _cursor;
+        _cursor = null;
         final query = Uri(
           queryParameters: {
             'search': _query,
             'pageSize': '30',
-            'cursor': ?_cursor,
+            'cursor': ?cursor,
           },
         ).query;
         final page = ChatPage(
           await widget.auth.request('/api/v1/chat/recipients?$query'),
         );
-        if (_cursor == null) _rows.clear();
+        if (cursor == null) _rows.clear();
         final merged = {
           for (final row in _rows) chatId(row, 'userId'): row,
           for (final row in page.items) chatId(row, 'userId'): row,
@@ -444,10 +527,9 @@ class _ChatContactsScreenState extends State<ChatContactsScreen> {
           ..clear()
           ..addAll(merged.values);
         _nextCursor = page.hasMore ? page.cursor : null;
-        _cursor = null;
         return List.of(_rows);
       },
-      content: (context, rows, refresh) => [
+      leading: [
         TextField(
           controller: _search,
           textInputAction: TextInputAction.search,
@@ -471,6 +553,8 @@ class _ChatContactsScreenState extends State<ChatContactsScreen> {
           }),
         ),
         const SizedBox(height: 16),
+      ],
+      content: (context, rows, refresh) => [
         if (rows.isEmpty)
           const Text('Không tìm thấy người nhận trong phạm vi của bạn.'),
         for (final person in rows)
@@ -525,6 +609,10 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
   bool _otherTyping = false;
   int _onlineCount = 0;
   DateTime? _lastTypingSent;
+  bool _sentTypingTrue = false;
+  bool _wasChatConnected = false;
+
+  bool get _isAtBottom => !_scroll.hasClients || _scroll.position.pixels < 80;
 
   @override
   void initState() {
@@ -537,13 +625,39 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
     _startPolling();
   }
 
+  void _onHubStatusChanged() {
+    final hub = widget.realtime;
+    if (hub == null || !mounted) return;
+    final connected = hub.chatConnected;
+    if (!_wasChatConnected && connected) {
+      // Catch up messages missed during disconnect or background pause.
+      _chat.refresh(quiet: true, markRead: _isAtBottom);
+    }
+    _wasChatConnected = connected;
+  }
+
   void _attachRealtime() {
     final hub = widget.realtime;
     if (hub == null) return;
+    _wasChatConnected = hub.chatConnected;
+    hub.addListener(_onHubStatusChanged);
     unawaited(hub.watchConversation(widget.id));
     _hubSub = hub.chatEvents.listen((event) {
       if (!mounted) return;
       if (event.conversationId != null && event.conversationId != widget.id) {
+        return;
+      }
+      if (event.type == 'AccessRevoked') {
+        unawaited(hub.dropConversationWatch(widget.id));
+        _typingClearTimer?.cancel();
+        setState(() {
+          _reply = null;
+          _attachments.clear();
+          _otherTyping = false;
+          _onlineCount = 0;
+          _error = null;
+        });
+        _chat.revokeAccess();
         return;
       }
       if (event.type == 'TypingChanged') {
@@ -563,10 +677,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
         setState(() => _onlineCount = event.onlineUserIds.length);
         return;
       }
-      _chat.refresh(
-        quiet: true,
-        markRead: !_scroll.hasClients || _scroll.position.pixels < 80,
-      );
+      _chat.refresh(quiet: true, markRead: _isAtBottom);
     });
   }
 
@@ -577,13 +688,17 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
     final hasText = _text.text.trim().isNotEmpty;
     final now = DateTime.now();
     if (!hasText) {
-      _lastTypingSent = null;
-      unawaited(hub.setTyping(widget.id, false));
+      if (_sentTypingTrue) {
+        _sentTypingTrue = false;
+        _lastTypingSent = null;
+        unawaited(hub.setTyping(widget.id, false));
+      }
       return;
     }
     if (_lastTypingSent == null ||
         now.difference(_lastTypingSent!) > const Duration(seconds: 3)) {
       _lastTypingSent = now;
+      _sentTypingTrue = true;
       unawaited(hub.setTyping(widget.id, true));
     }
   }
@@ -608,20 +723,14 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
     _timer = Timer.periodic(const Duration(seconds: 4), (_) {
       if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
       if (widget.realtime?.chatConnected == true) return;
-      _chat.refresh(
-        quiet: true,
-        markRead: !_scroll.hasClients || _scroll.position.pixels < 80,
-      );
+      _chat.refresh(quiet: true, markRead: _isAtBottom);
     });
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _chat.refresh(quiet: true);
-      if (widget.realtime != null) {
-        unawaited(widget.realtime!.watchConversation(widget.id));
-      }
+      _chat.refresh(quiet: true, markRead: _isAtBottom);
       _startPolling();
     } else {
       _timer?.cancel();
@@ -634,7 +743,10 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
     _typingClearTimer?.cancel();
     _hubSub?.cancel();
     if (widget.realtime != null) {
-      unawaited(widget.realtime!.setTyping(widget.id, false));
+      widget.realtime!.removeListener(_onHubStatusChanged);
+      if (_sentTypingTrue) {
+        unawaited(widget.realtime!.setTyping(widget.id, false));
+      }
       unawaited(widget.realtime!.unwatchConversation(widget.id));
     }
     WidgetsBinding.instance.removeObserver(this);
@@ -731,9 +843,14 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
         'Chọn tệp không vượt quá ${textOf(policy, 'maxBytesLabel')}.',
       );
     }
-    final extension = file.name.split('.').last.toLowerCase();
-    final allowed = (policy['allowedExtensions'] as List).whereType<String>();
-    if (!allowed.contains('.$extension')) {
+    final dot = file.name.lastIndexOf('.');
+    final extension = dot > 0 && dot < file.name.length - 1
+        ? file.name.substring(dot + 1).toLowerCase()
+        : '';
+    final allowed = (policy['allowedExtensions'] as List)
+        .whereType<String>()
+        .map((e) => e.toLowerCase());
+    if (extension.isEmpty || !allowed.contains('.$extension')) {
       throw const ApiException(
         'Định dạng tệp chưa được hỗ trợ cho trò chuyện.',
       );
@@ -782,7 +899,16 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
     );
   });
 
+  bool _hasMessageActions(Json message) {
+    final canSend = _chat.conversation?['canSend'] == true;
+    return canSend ||
+        message['canEdit'] == true ||
+        message['canRecall'] == true;
+  }
+
   Future<void> _messageMenu(Json message) async {
+    final canSend = _chat.conversation?['canSend'] == true;
+    if (!_hasMessageActions(message)) return;
     final choice = await showModalBottomSheet<String>(
       context: context,
       useSafeArea: true,
@@ -792,10 +918,11 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              ListTile(
-                title: const Text('Trả lời'),
-                onTap: () => Navigator.pop(sheet, 'reply'),
-              ),
+              if (canSend)
+                ListTile(
+                  title: const Text('Trả lời'),
+                  onTap: () => Navigator.pop(sheet, 'reply'),
+                ),
               if (message['canEdit'] == true)
                 ListTile(
                   title: const Text('Sửa tin nhắn'),
@@ -806,11 +933,13 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                   title: const Text('Thu hồi'),
                   onTap: () => Navigator.pop(sheet, 'recall'),
                 ),
-              ListTile(
-                title: const Text('Thích 👍'),
-                onTap: () => Navigator.pop(sheet, 'react'),
-              ),
-              if (_chat.conversation?['projectId'] is int &&
+              if (canSend)
+                ListTile(
+                  title: const Text('Thích 👍'),
+                  onTap: () => Navigator.pop(sheet, 'react'),
+                ),
+              if (canSend &&
+                  _chat.conversation?['projectId'] is int &&
                   (_chat.conversation!['projectId'] as int) > 0)
                 ListTile(
                   leading: const Icon(Icons.add_task_outlined),
@@ -827,19 +956,32 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
       final projectId = _chat.conversation?['projectId'] as int?;
       if (projectId == null || projectId <= 0) return;
       final bodyText = textOf(message, 'body', '').trim();
+      String? taskTitle;
+      if (bodyText.isNotEmpty) {
+        final runes = bodyText.runes;
+        taskTitle = runes.length > 120
+            ? String.fromCharCodes(runes.take(120))
+            : bodyText;
+      } else {
+        taskTitle = await showDialog<String>(
+          context: context,
+          builder: (_) => const _ChatToTaskTitleDialog(),
+        );
+        if (!mounted || taskTitle == null || taskTitle.trim().isEmpty) return;
+      }
       await _action(() async {
         final created = objectOf(
           await widget.auth.request(
             '/api/v1/projects/$projectId/hub/chat/messages/${chatId(message)}/to-task',
             method: 'POST',
-            body: {
-              if (bodyText.isNotEmpty)
-                'title': bodyText.length > 120
-                    ? bodyText.substring(0, 120)
-                    : bodyText,
-            },
+            body: {'title': taskTitle!.trim()},
           ),
         );
+        WorkspaceSyncBus.instance.emit(const {
+          SyncTopic.tasks,
+          SyncTopic.dashboard,
+          SyncTopic.project,
+        }, projectId: projectId);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -875,6 +1017,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
       final confirm = await showDialog<bool>(
         context: context,
         builder: (dialog) => AlertDialog(
+          scrollable: true,
           title: const Text('Thu hồi tin nhắn?'),
           actions: [
             TextButton(
@@ -945,7 +1088,11 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                       borderRadius: BorderRadius.circular(18),
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
-                        onLongPress: recalled || _busy || _sending
+                        onLongPress:
+                            recalled ||
+                                _busy ||
+                                _sending ||
+                                !_hasMessageActions(message)
                             ? null
                             : () => _messageMenu(message),
                         child: Padding(
@@ -1023,7 +1170,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                   ],
                 ),
               ),
-              if (!recalled)
+              if (!recalled && _hasMessageActions(message))
                 IconButton(
                   tooltip: 'Thao tác tin nhắn',
                   onPressed: _busy || _sending
@@ -1041,7 +1188,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
   @override
   Widget build(BuildContext context) => ComposerExitGuard(
     controller: _text,
-    sending: _sending,
+    sending: _sending || _busy,
     hasContext: _reply != null || _attachments.isNotEmpty,
     child: Scaffold(
       appBar: AppBar(
@@ -1066,10 +1213,11 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                   ),
                 );
               } else {
-                final until = DateTime.tryParse(
+                final nowUtc = widget.auth.api.serverNowUtc();
+                final until = parseUtcTimestamp(
                   textOf(_chat.conversation ?? {}, 'mutedUntil', ''),
                 );
-                final muted = until != null && until.isAfter(DateTime.now());
+                final muted = until != null && until.isAfter(nowUtc);
                 await _action(() async {
                   await widget.auth.request(
                     '/api/v1/chat/conversations/${widget.id}/mute',
@@ -1077,8 +1225,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                     body: {
                       'mutedUntil': muted
                           ? null
-                          : DateTime.now()
-                                .toUtc()
+                          : nowUtc
                                 .add(const Duration(hours: 8))
                                 .toIso8601String(),
                     },
@@ -1361,6 +1508,55 @@ class _ChatEditDialogState extends State<ChatEditDialog> {
           }
         },
         child: const Text('Lưu'),
+      ),
+    ],
+  );
+}
+
+class _ChatToTaskTitleDialog extends StatefulWidget {
+  const _ChatToTaskTitleDialog();
+
+  @override
+  State<_ChatToTaskTitleDialog> createState() => _ChatToTaskTitleDialogState();
+}
+
+class _ChatToTaskTitleDialogState extends State<_ChatToTaskTitleDialog> {
+  final _title = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _title.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: const Text('Tên công việc mới'),
+    content: TextField(
+      controller: _title,
+      maxLength: 120,
+      decoration: InputDecoration(
+        labelText: 'Tiêu đề công việc',
+        errorText: _error,
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Hủy'),
+      ),
+      FilledButton(
+        onPressed: () {
+          final text = _title.text.trim();
+          if (text.isEmpty) {
+            setState(() => _error = 'Nhập tiêu đề công việc.');
+            return;
+          }
+          Navigator.pop(context, text);
+        },
+        child: const Text('Tạo'),
       ),
     ],
   );

@@ -26,15 +26,17 @@ class _ChatMembersScreenState extends State<ChatMembersScreen> {
       showHeading: false,
       revision: _revision,
       load: () async {
+        final cursor = _before;
+        _before = null;
         final query = Uri(
-          queryParameters: {'pageSize': '50', 'cursor': ?_before},
+          queryParameters: {'pageSize': '50', 'cursor': ?cursor},
         ).query;
         final page = ChatPage(
           await widget.auth.request(
             '/api/v1/chat/conversations/${widget.id}/members?$query',
           ),
         );
-        if (_before == null) _rows.clear();
+        if (cursor == null) _rows.clear();
         final merged = {
           for (final row in _rows) chatId(row, 'userId'): row,
           for (final row in page.items) chatId(row, 'userId'): row,
@@ -43,7 +45,6 @@ class _ChatMembersScreenState extends State<ChatMembersScreen> {
           ..clear()
           ..addAll(merged.values);
         _next = page.hasMore ? page.cursor : null;
-        _before = null;
         return List.of(_rows);
       },
       content: (context, rows, refresh) => [
