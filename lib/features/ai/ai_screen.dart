@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/routing/deep_link_router.dart';
+import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
@@ -12,10 +14,9 @@ import '../../ui/paged_records.dart';
 import '../auth/auth_controller.dart';
 import '../chat/composer_exit_guard.dart';
 import '../dashboard/dashboard_model.dart';
-import '../results/student_result_screen.dart';
-import '../workspace/inbox_screen.dart';
 import '../workspace/workspace_models.dart';
 import '../workspace/task_editor_screen.dart';
+import 'ai_suite_screens.dart';
 
 const _aiTimeout = Duration(seconds: 90);
 
@@ -43,7 +44,13 @@ class _AiQuestion extends StatelessWidget {
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: AppColors.primarySoft,
-          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: AppColors.attentionBorder.withAlpha(90)),
+          borderRadius: const BorderRadius.only(
+            topLeft: Radius.circular(18),
+            topRight: Radius.circular(18),
+            bottomLeft: Radius.circular(18),
+            bottomRight: Radius.circular(6),
+          ),
         ),
         child: Padding(
           padding: const EdgeInsets.all(14),
@@ -145,9 +152,16 @@ EntityTarget? aiEvidenceTarget(Json source) {
     'MILESTONE' => 'MS-',
     'MEETING' => 'MTG-',
     'PROGRESS_REPORT' => 'PR-',
+    'ACTION_ITEM' || 'MEETING_ACTION_ITEM' => 'AI-',
+    'WORKING_AGREEMENT' => 'WA-',
+    'PROJECT_RESULT' || 'RESULT' => 'RES-',
     _ => null,
   };
   if (prefix == null) return null;
+  final rawValue = source['sourceId'];
+  if (rawValue is int) {
+    return rawValue > 0 ? EntityTarget(type, rawValue) : null;
+  }
   var raw = textOf(source, 'sourceId', '');
   if (raw.startsWith(prefix)) raw = raw.substring(prefix.length);
   if (!RegExp(r'^[1-9][0-9]*$').hasMatch(raw)) return null;
@@ -181,22 +195,49 @@ class AiHomeScreen extends StatelessWidget {
           MaterialPageRoute<void>(builder: (_) => screen),
         );
         return [
-          Surface(
+          NavyHeroCard(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Icon(
-                  Icons.auto_awesome_outlined,
-                  color: AppColors.primary,
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const Text(
+                      'TRỢ LÝ AI HỌC VỤ',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.9,
+                        color: AppColors.amber,
+                      ),
+                    ),
+                    StatusBadge(
+                      id != null ? 'Đồ án & học vụ' : 'Học vụ',
+                      tone: StatusTone.primary,
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 12),
-                Text(
+                const SizedBox(height: 10),
+                const Text(
                   'Cùng tìm bước tiếp theo',
-                  style: Theme.of(context).textTheme.titleLarge,
+                  style: TextStyle(
+                    fontSize: 21,
+                    height: 1.25,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.3,
+                    color: AppColors.onNavy,
+                  ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
                 const Text(
                   'Hỏi về đồ án hoặc học vụ. Xem nguồn tham chiếu trước khi áp dụng gợi ý.',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    height: 1.45,
+                    color: AppColors.onNavyMuted,
+                  ),
                 ),
                 const SizedBox(height: 16),
                 FilledButton.icon(
@@ -208,71 +249,134 @@ class AiHomeScreen extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: 12),
-          _AiShortcut(
+          const SizedBox(height: 18),
+          const SectionHeader('Hội thoại & lưu trữ', icon: Icons.history),
+          const SizedBox(height: 10),
+          RecordTile(
             title: 'Lịch sử hội thoại',
             subtitle: 'Mở lại trao đổi trước đây',
             icon: Icons.history,
+            badgeTone: StatusTone.info,
             onTap: () =>
                 open(AssistantHistoryScreen(auth: auth, projectId: id)),
           ),
           if (id != null) ...[
-            _AiShortcut(
+            RecordTile(
               title: 'Lịch sử học vụ chung',
               subtitle: 'Các hội thoại không gắn với đồ án',
               icon: Icons.menu_book_outlined,
+              badgeTone: StatusTone.neutral,
               onTap: () => open(AssistantHistoryScreen(auth: auth)),
             ),
-            const SizedBox(height: 20),
-            const ContentSection('Theo dõi đồ án', null),
-            _AiShortcut(
-              title: 'Cảnh báo & tiến độ AI',
-              subtitle: 'Rủi ro, dấu hiệu và việc nên ưu tiên',
-              icon: Icons.insights_outlined,
-              onTap: () => open(
-                AiDocumentScreen(
-                  auth: auth,
-                  title: 'Tiến độ & rủi ro',
-                  load: () => auth.request('/api/v1/projects/$id/ai/digest'),
-                ),
-              ),
+            const SizedBox(height: 18),
+            const SectionHeader(
+              'Theo dõi đồ án',
+              icon: Icons.auto_awesome_outlined,
             ),
-            for (final entry in const {
-              'NEXT_STEPS': 'Bây giờ cần làm gì?',
-              'BLOCKERS': 'Vì sao bị chặn?',
-              'SUBMISSION_CHECK': 'Kiểm tra trước khi nộp',
-            }.entries)
-              _AiShortcut(
-                title: entry.value,
-                subtitle: 'Gợi ý theo trạng thái hiện tại',
-                icon: Icons.assistant_outlined,
-                onTap: () => open(
-                  AiDocumentScreen(
-                    auth: auth,
-                    title: entry.value,
-                    load: () => auth.request(
-                      '/api/v1/projects/$id/ai/workflow-assistance?mode=${entry.key}',
-                      requestTimeout: _aiTimeout,
+            const SizedBox(height: 10),
+            QuickActionGrid(
+              items: [
+                QuickActionItem(
+                  label: 'Cảnh báo & tiến độ AI',
+                  subtitle: 'Rủi ro & ưu tiên',
+                  icon: Icons.insights_outlined,
+                  tone: StatusTone.primary,
+                  onTap: () => open(
+                    AiDocumentScreen(
+                      auth: auth,
+                      title: 'Tiến độ & rủi ro',
+                      projectId: id,
+                      load: () =>
+                          auth.request('/api/v1/projects/$id/ai/digest'),
                     ),
                   ),
                 ),
-              ),
-            const SizedBox(height: 20),
-            const ContentSection('Phân tích & kết quả', null),
-            _AiShortcut(
+                QuickActionItem(
+                  label: 'Bây giờ cần làm gì?',
+                  subtitle: 'Gợi ý bước tiếp theo',
+                  icon: Icons.assistant_outlined,
+                  tone: StatusTone.success,
+                  onTap: () => open(
+                    AiDocumentScreen(
+                      auth: auth,
+                      title: 'Bây giờ cần làm gì?',
+                      projectId: id,
+                      load: () => auth.request(
+                        '/api/v1/projects/$id/ai/workflow-assistance?mode=NEXT_STEPS',
+                        requestTimeout: _aiTimeout,
+                      ),
+                    ),
+                  ),
+                ),
+                QuickActionItem(
+                  label: 'Vì sao bị chặn?',
+                  subtitle: 'Rà soát điểm nghẽn',
+                  icon: Icons.report_problem_outlined,
+                  tone: StatusTone.warning,
+                  onTap: () => open(
+                    AiDocumentScreen(
+                      auth: auth,
+                      title: 'Vì sao bị chặn?',
+                      projectId: id,
+                      load: () => auth.request(
+                        '/api/v1/projects/$id/ai/workflow-assistance?mode=BLOCKERS',
+                        requestTimeout: _aiTimeout,
+                      ),
+                    ),
+                  ),
+                ),
+                QuickActionItem(
+                  label: 'Kiểm tra trước khi nộp',
+                  subtitle: 'Preflight & điểm sẵn sàng',
+                  icon: Icons.fact_check_outlined,
+                  tone: StatusTone.info,
+                  onTap: () => open(
+                    SubmissionPreflightScreen(auth: auth, projectId: id),
+                  ),
+                ),
+                QuickActionItem(
+                  label: 'Luyện bảo vệ thử (AI)',
+                  subtitle: 'Hỏi đáp & chấm trả lời',
+                  icon: Icons.record_voice_over_outlined,
+                  tone: StatusTone.primary,
+                  onTap: () =>
+                      open(DefenseMockScreen(auth: auth, projectId: id)),
+                ),
+                QuickActionItem(
+                  label: 'Công bằng đóng góp',
+                  subtitle: 'Phân tích AI & Heatmap',
+                  icon: Icons.balance_outlined,
+                  tone: StatusTone.success,
+                  onTap: () => open(
+                    ContributionFairnessScreen(auth: auth, projectId: id),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            const SectionHeader(
+              'Phân tích & kết quả',
+              icon: Icons.analytics_outlined,
+            ),
+            const SizedBox(height: 10),
+            RecordTile(
               title: 'Lịch sử phân tích AI',
               subtitle: 'Các kết quả đã được lưu trên hệ thống',
               icon: Icons.manage_search,
+              badgeTone: StatusTone.info,
               onTap: () => open(AiRunsScreen(auth: auth, projectId: id)),
             ),
-            _AiShortcut(
+            RecordTile(
               title: 'Phân tích tiến độ mới',
               subtitle: 'Tạo và lưu một lần phân tích theo dữ liệu hiện tại',
               icon: Icons.analytics_outlined,
+              badgeTone: StatusTone.primary,
               onTap: () => open(
                 AiDocumentScreen(
                   auth: auth,
                   title: 'Phân tích tiến độ',
+                  projectId: id,
+                  isMutation: true,
                   load: () => auth.request(
                     '/api/v1/projects/$id/ai/progress-analysis',
                     method: 'POST',
@@ -281,10 +385,11 @@ class AiHomeScreen extends StatelessWidget {
                 ),
               ),
             ),
-            _AiShortcut(
+            RecordTile(
               title: 'Kết quả đã công bố',
               subtitle: 'Điểm và kết quả do hệ thống công bố',
               icon: Icons.school_outlined,
+              badgeTone: StatusTone.success,
               onTap: () =>
                   open(PublishedResultScreen(auth: auth, projectId: id)),
             ),
@@ -295,46 +400,84 @@ class AiHomeScreen extends StatelessWidget {
   );
 }
 
-class _AiShortcut extends StatelessWidget {
-  const _AiShortcut({
-    required this.title,
-    required this.subtitle,
-    required this.icon,
-    required this.onTap,
-  });
-  final String title;
-  final String subtitle;
-  final IconData icon;
-  final VoidCallback onTap;
-  @override
-  Widget build(BuildContext context) => ListTile(
-    contentPadding: const EdgeInsets.symmetric(vertical: 4),
-    leading: Icon(icon, color: AppColors.primary),
-    title: Text(title),
-    subtitle: Text(subtitle),
-    trailing: const Icon(Icons.chevron_right),
-    onTap: onTap,
-  );
-}
-
-class AiDocumentScreen extends StatelessWidget {
+class AiDocumentScreen extends StatefulWidget {
   const AiDocumentScreen({
     super.key,
     required this.auth,
     required this.title,
     required this.load,
+    this.projectId,
+    this.isMutation = false,
   });
   final AuthController auth;
   final String title;
   final Future<Object?> Function() load;
+  final int? projectId;
+  final bool isMutation;
+
+  @override
+  State<AiDocumentScreen> createState() => _AiDocumentScreenState();
+}
+
+class _AiDocumentScreenState extends State<AiDocumentScreen> {
+  Json? _cached;
+  int _revision = 0;
+
+  Future<Json> _loadDocument() async {
+    if (widget.isMutation && _cached != null) return _cached!;
+    final result = objectOf(await widget.load());
+    if (widget.isMutation) _cached = result;
+    return result;
+  }
+
+  Future<void> _confirmRegenerate() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        scrollable: true,
+        title: const Text('Tạo phân tích AI mới?'),
+        content: const Text(
+          'Thao tác này sẽ chạy lại phân tích AI theo dữ liệu mới nhất và lưu thêm một bản ghi vào lịch sử AI.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Tạo mới'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    setState(() {
+      _cached = null;
+      _revision++;
+    });
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(title)),
+    appBar: AppBar(
+      title: Text(widget.title),
+      actions: [
+        if (widget.isMutation)
+          IconButton(
+            tooltip: 'Tạo phân tích mới',
+            onPressed: _confirmRegenerate,
+            icon: const Icon(Icons.refresh),
+          ),
+      ],
+    ),
     body: RemotePage<Json>(
-      title: title,
+      title: widget.title,
       showHeading: false,
-      load: () async => objectOf(await load()),
-      content: (context, data, refresh) => aiContent(context, auth, data),
+      revision: _revision,
+      load: _loadDocument,
+      content: (context, data, refresh) =>
+          aiContent(context, widget.auth, data, projectId: widget.projectId),
     ),
   );
 }
@@ -348,6 +491,12 @@ List<Widget> aiContent(
 }) {
   final draftProjectId =
       projectId ?? (data['projectId'] is int ? data['projectId'] as int : null);
+  Json mergeEnvelope(Json inner) => {
+    if (data['runId'] != null && inner['runId'] == null) 'runId': data['runId'],
+    if (draftProjectId != null && inner['projectId'] == null)
+      'projectId': draftProjectId,
+    ...inner,
+  };
   if (data['errorCode'] == 'AI_HISTORY_SCOPE_CHANGED') {
     return const [
       Notice(
@@ -359,7 +508,7 @@ List<Widget> aiContent(
     return aiContent(
       context,
       auth,
-      data['answer'] as Json,
+      mergeEnvelope(data['answer'] as Json),
       projectId: draftProjectId,
       includeFooter: includeFooter,
     );
@@ -368,7 +517,7 @@ List<Widget> aiContent(
     return aiContent(
       context,
       auth,
-      data['reportSummary'] as Json,
+      mergeEnvelope(data['reportSummary'] as Json),
       projectId: draftProjectId,
       includeFooter: includeFooter,
     );
@@ -377,7 +526,7 @@ List<Widget> aiContent(
     return aiContent(
       context,
       auth,
-      data['progressAnalysis'] as Json,
+      mergeEnvelope(data['progressAnalysis'] as Json),
       projectId: draftProjectId,
       includeFooter: includeFooter,
     );
@@ -430,12 +579,27 @@ List<Widget> aiContent(
   }
   if (data['progressSummary'] is Json && data['dataStatus'] == 'SUFFICIENT') {
     final progress = data['progressSummary'] as Json;
-    widgets.add(
-      _AiReadingSection(
-        'Tiến độ công việc',
-        '${progress['progressPercentage']}% · ${progress['doneTasks']}/${progress['totalTasks']} việc hoàn tất\n${progress['overdueTasks']} quá hạn · ${progress['blockedTasks']} bị chặn',
-      ),
-    );
+    final pct = progress['progressPercentage'];
+    final done = progress['doneTasks'];
+    final total = progress['totalTasks'];
+    final overdue = progress['overdueTasks'];
+    final blocked = progress['blockedTasks'];
+    if (pct != null || total != null) {
+      final line1 = [
+        if (pct != null) '$pct%',
+        if (done != null && total != null) '$done/$total việc hoàn tất',
+      ].join(' · ');
+      final line2 = [
+        if (overdue != null) '$overdue quá hạn',
+        if (blocked != null) '$blocked bị chặn',
+      ].join(' · ');
+      widgets.add(
+        _AiReadingSection(
+          'Tiến độ công việc',
+          [if (line1.isNotEmpty) line1, if (line2.isNotEmpty) line2].join('\n'),
+        ),
+      );
+    }
   }
   for (final key in ['signals', 'factors', 'items']) {
     for (final item in recordsOf(data[key] ?? [])) {
@@ -498,7 +662,12 @@ List<Widget> aiContent(
       TextButton.icon(
         icon: const Icon(Icons.copy),
         label: const Text('Sao chép gợi ý'),
-        onPressed: () => Clipboard.setData(ClipboardData(text: text)),
+        onPressed: () {
+          Clipboard.setData(ClipboardData(text: text));
+          ScaffoldMessenger.maybeOf(
+            context,
+          )?.showSnackBar(const SnackBar(content: Text('Đã sao chép gợi ý.')));
+        },
       ),
     );
     if (draft['kind'] == 'TASK' &&
@@ -508,16 +677,26 @@ List<Widget> aiContent(
         OutlinedButton.icon(
           icon: const Icon(Icons.add_task),
           label: const Text('Kiểm tra & tạo công việc'),
-          onPressed: () => Navigator.push(
-            context,
-            MaterialPageRoute<Json>(
-              builder: (_) => TaskEditorScreen(
-                auth: auth,
-                projectId: draftProjectId,
-                initialDraft: draft,
+          onPressed: () async {
+            final created = await Navigator.push<Json>(
+              context,
+              MaterialPageRoute<Json>(
+                builder: (_) => TaskEditorScreen(
+                  auth: auth,
+                  projectId: draftProjectId,
+                  initialDraft: draft,
+                ),
               ),
-            ),
-          ),
+            );
+            if (created != null) {
+              WorkspaceSyncBus.instance.emit(const {
+                SyncTopic.tasks,
+                SyncTopic.milestones,
+                SyncTopic.dashboard,
+                SyncTopic.project,
+              }, projectId: draftProjectId);
+            }
+          },
         ),
       );
     }
@@ -535,7 +714,12 @@ List<Widget> aiContent(
         icon: Icons.source_outlined,
         onTap: target == null
             ? null
-            : () => openEntity(context, auth, target, () {}),
+            : () => DeepLinkRouter.openTarget(
+                context,
+                auth: auth,
+                target: target,
+                onChanged: () {},
+              ),
       ),
     );
   }
@@ -544,11 +728,19 @@ List<Widget> aiContent(
     final citation = citations[index];
     final runId = data['runId'];
     final citationIndex = index;
+    final meta = [
+      textOf(citation, 'version', ''),
+      textOf(citation, 'section', ''),
+    ].where((part) => part.isNotEmpty).join(' · ');
+    final excerpt = textOf(citation, 'excerpt', '');
+    final subtitle = [
+      if (meta.isNotEmpty) meta,
+      if (excerpt.isNotEmpty) excerpt,
+    ].join('\n');
     widgets.add(
       RecordTile(
         title: textOf(citation, 'title'),
-        subtitle:
-            '${textOf(citation, 'version', '')} · ${textOf(citation, 'section', '')}\n${textOf(citation, 'excerpt', '')}',
+        subtitle: subtitle,
         icon: Icons.menu_book_outlined,
         onTap: runId is int && runId > 0
             ? () => Navigator.push(
@@ -557,6 +749,7 @@ List<Widget> aiContent(
                   builder: (_) => AiDocumentScreen(
                     auth: auth,
                     title: 'Nguồn học vụ',
+                    projectId: draftProjectId,
                     load: () => auth.request(
                       '/api/v1/academic/assistant/runs/$runId/citations/$citationIndex',
                     ),
@@ -597,38 +790,63 @@ class AssistantHistoryScreen extends StatefulWidget {
   State<AssistantHistoryScreen> createState() => _AssistantHistoryScreenState();
 }
 
+class _RenameConversationDialog extends StatefulWidget {
+  const _RenameConversationDialog({required this.initialTitle});
+  final String initialTitle;
+
+  @override
+  State<_RenameConversationDialog> createState() =>
+      _RenameConversationDialogState();
+}
+
+class _RenameConversationDialogState extends State<_RenameConversationDialog> {
+  late final TextEditingController _ctrl = TextEditingController(
+    text: widget.initialTitle,
+  );
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: const Text('Đổi tên hội thoại'),
+    content: TextField(
+      controller: _ctrl,
+      maxLength: 160,
+      decoration: const InputDecoration(labelText: 'Tên mới'),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Hủy'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, _ctrl.text.trim()),
+        child: const Text('Lưu'),
+      ),
+    ],
+  );
+}
+
 class _AssistantHistoryScreenState extends State<AssistantHistoryScreen> {
   int? _before;
   int? _nextBefore;
   bool _hasMore = false;
   int _revision = 0;
+  int _loadVersion = 0;
   bool _mutating = false;
   final _rows = <Json>[];
 
   Future<void> _rename(Json row) async {
-    final ctrl = TextEditingController(text: textOf(row, 'title', ''));
     final updated = await showDialog<String>(
       context: context,
-      builder: (dialog) => AlertDialog(
-        title: const Text('Đổi tên hội thoại'),
-        content: TextField(
-          controller: ctrl,
-          maxLength: 160,
-          decoration: const InputDecoration(labelText: 'Tên mới'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialog),
-            child: const Text('Hủy'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialog, ctrl.text.trim()),
-            child: const Text('Lưu'),
-          ),
-        ],
-      ),
+      builder: (_) =>
+          _RenameConversationDialog(initialTitle: textOf(row, 'title', '')),
     );
-    ctrl.dispose();
     if (!mounted || updated == null || updated.isEmpty) return;
     setState(() => _mutating = true);
     try {
@@ -681,6 +899,7 @@ class _AssistantHistoryScreenState extends State<AssistantHistoryScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
+        scrollable: true,
         title: const Text('Xóa hội thoại AI?'),
         content: const Text('Hội thoại này sẽ bị xóa khỏi danh sách lịch sử.'),
         actions: [
@@ -727,18 +946,22 @@ class _AssistantHistoryScreenState extends State<AssistantHistoryScreen> {
       showHeading: false,
       revision: _revision,
       load: () async {
+        final version = ++_loadVersion;
+        final beforeCursor = _before;
+        _before = null;
         final query = Uri(
           queryParameters: {
             if (widget.projectId != null) 'projectId': '${widget.projectId}',
-            if (_before != null) 'beforeId': '$_before',
+            if (beforeCursor != null) 'beforeId': '$beforeCursor',
           },
         ).query;
-        final rows = recordsOf(
-          await widget.auth.request(
-            '/api/v1/academic/assistant/conversations?$query',
-          ),
-        );
-        if (_before == null) _rows.clear();
+        final path = query.isEmpty
+            ? '/api/v1/academic/assistant/conversations'
+            : '/api/v1/academic/assistant/conversations?$query';
+        final raw = await widget.auth.request(path);
+        final rows = recordsOf(raw);
+        if (version != _loadVersion) return List.of(_rows);
+        if (beforeCursor == null) _rows.clear();
         final merged = {
           for (final row in _rows) idOf(row): row,
           for (final row in rows) idOf(row): row,
@@ -746,33 +969,57 @@ class _AssistantHistoryScreenState extends State<AssistantHistoryScreen> {
         _rows
           ..clear()
           ..addAll(merged.values);
-        _hasMore = rows.length == 20;
+        final explicitHasMore = raw is Map ? raw['hasMore'] : null;
+        _hasMore = explicitHasMore is bool
+            ? explicitHasMore
+            : rows.length >= 20;
         _nextBefore = rows.isEmpty ? null : idOf(rows.last);
-        _before = null;
         return List.of(_rows);
       },
       content: (context, rows, refresh) => [
-        if (rows.isEmpty) const Text('Bạn chưa có hội thoại AI được lưu.'),
+        if (rows.isEmpty)
+          const EmptyStateCard(
+            icon: Icons.history,
+            tone: StatusTone.primary,
+            title: 'Bạn chưa có hội thoại AI được lưu.',
+            subtitle: 'Đặt câu hỏi cho trợ lý AI để lưu lại lịch sử trao đổi và nguồn tham chiếu.',
+          ),
         for (final row in rows)
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
             child: Surface(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              accentColor: row['isPinned'] == true ? AppColors.primary : null,
               child: ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: Icon(
-                  row['isPinned'] == true
-                      ? Icons.push_pin
-                      : Icons.chat_outlined,
-                  color: row['isPinned'] == true
-                      ? AppColors.primary
-                      : AppColors.textMuted,
+                leading: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: row['isPinned'] == true
+                        ? AppColors.primarySoft
+                        : AppColors.surfaceMuted,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    row['isPinned'] == true
+                        ? Icons.push_pin
+                        : Icons.chat_outlined,
+                    size: 20,
+                    color: row['isPinned'] == true
+                        ? AppColors.primary
+                        : AppColors.textSoft,
+                  ),
                 ),
                 title: Text(
                   textOf(row, 'title'),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.navy,
+                  ),
                 ),
                 subtitle: Text(
                   '${_scopeLabel(textOf(row, 'scope', 'ACADEMIC'))} · ${displayDate(row['updatedAt'])}',
@@ -869,6 +1116,7 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
   String? _streamPreview;
   String? _streamingQuery;
   final _feedbackSent = <int, int>{};
+  final _sendingFeedback = <int>{};
   String _mode = 'CHAT';
   @override
   void initState() {
@@ -913,11 +1161,27 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
       final conversation = objectOf(data['conversation']);
       final rows = recordsOf(data['turns']);
       setState(() {
-        _revision = conversation['revision'] as int;
-        _scope = textOf(conversation, 'scope', 'ACADEMIC');
+        if (conversation['revision'] is int) {
+          _revision = conversation['revision'] as int;
+        }
+        _scope = textOf(conversation, 'scope', _scope);
         _more = data['hasMore'] == true;
-        if (!older) _turns.clear();
-        _turns.insertAll(0, rows);
+        if (!older) {
+          _turns
+            ..clear()
+            ..addAll(rows);
+        } else {
+          final merged = <int, Json>{};
+          for (final row in rows) {
+            merged[idOf(row)] = row;
+          }
+          for (final row in _turns) {
+            merged.putIfAbsent(idOf(row), () => row);
+          }
+          _turns
+            ..clear()
+            ..addAll(merged.values);
+        }
         _error = null;
         _unsyncedResponse = null;
         _unsyncedQuery = null;
@@ -930,6 +1194,7 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
           if (error is ApiException &&
               [401, 403, 404].contains(error.statusCode)) {
             _turns.clear();
+            _more = false;
             _unsyncedResponse = null;
             _unsyncedQuery = null;
           }
@@ -951,29 +1216,31 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
       _revealLatest();
       return;
     }
+    final effectiveProjectId = _scope == 'ACADEMIC' ? null : widget.projectId;
     setState(() {
       _busy = true;
       _error = null;
       _streamPreview = null;
       _streamingQuery = query;
     });
+    _revealLatest();
     try {
       if (_id == null) {
         final c = objectOf(
           await widget.auth.request(
             '/api/v1/academic/assistant/conversations',
             method: 'POST',
-            body: {'projectId': widget.projectId, 'scope': _scope},
+            body: {'projectId': effectiveProjectId, 'scope': _scope},
           ),
         );
         _id = idOf(c);
-        _revision = c['revision'] as int;
+        _revision = c['revision'] is int ? c['revision'] as int : 0;
         if (!mounted) return;
       }
       final body = <String, dynamic>{
         'query': query,
         'scope': _scope,
-        'projectId': widget.projectId,
+        'projectId': effectiveProjectId,
         'conversationId': _id,
         'expectedRevision': _revision,
         'pageContext': 'Mobile',
@@ -986,6 +1253,7 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
       };
       Json? response;
       var fallback = false;
+      var streamSawEvent = false;
       try {
         await for (final line in widget.auth.requestNdjsonStream(
           '/api/v1/academic/assistant/stream',
@@ -994,11 +1262,19 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
           requestTimeout: _aiTimeout,
         )) {
           if (!mounted) return;
-          final event = jsonDecode(line);
-          if (event is! Map<String, dynamic>) continue;
+          Object? decoded;
+          try {
+            decoded = jsonDecode(line);
+          } on FormatException {
+            continue;
+          }
+          if (decoded is! Map<String, dynamic>) continue;
+          final event = decoded;
+          streamSawEvent = true;
           final type = event['type'];
           if (type == 'preview' && event['text'] is String) {
-            setState(() => _streamPreview = event['text'] as String);
+            final preview = event['text'] as String;
+            setState(() => _streamPreview = preview);
             _revealLatest();
           } else if (type == 'completed' && event['response'] is Json) {
             response = objectOf(event['response']);
@@ -1013,7 +1289,7 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
           rethrow;
         }
       }
-      if (fallback || response == null) {
+      if (fallback || (response == null && !streamSawEvent)) {
         response = objectOf(
           await widget.auth.request(
             _file == null
@@ -1025,8 +1301,24 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
             requestTimeout: _aiTimeout,
           ),
         );
+      } else if (response == null && streamSawEvent) {
+        if (!mounted) return;
+        setState(() {
+          _streamPreview = null;
+          _streamingQuery = null;
+        });
+        await _load();
+        if (mounted && _error == null) {
+          setState(
+            () => _error = 'Luồng phản hồi bị gián đoạn trước khi hoàn tất. Hội thoại đã được đồng bộ lại.',
+          );
+        }
+        return;
       }
       if (!mounted) return;
+      final nextRev =
+          response?['revision'] ?? response?['conversationRevision'];
+      if (nextRev is int) _revision = nextRev;
       _query.clear();
       setState(() {
         _file = null;
@@ -1052,6 +1344,8 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
   }
 
   Future<void> _sendFeedback(int runId, int rating) async {
+    if (_sendingFeedback.contains(runId)) return;
+    setState(() => _sendingFeedback.add(runId));
     try {
       await widget.auth.request(
         '/api/v1/academic/assistant/runs/$runId/feedback',
@@ -1066,14 +1360,19 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(errorText(error))));
       }
+    } finally {
+      if (mounted) setState(() => _sendingFeedback.remove(runId));
     }
   }
 
   Widget _turnExtras(Json response) {
     final runId = response['runId'];
-    final existingRating = response['feedbackRating'] is int
-        ? response['feedbackRating'] as int
-        : (runId is int ? _feedbackSent[runId] : null);
+    final existingRating =
+        (runId is int ? _feedbackSent[runId] : null) ??
+        (response['feedbackRating'] is int
+            ? response['feedbackRating'] as int
+            : null);
+    final feedbackBusy = runId is int && _sendingFeedback.contains(runId);
     final followUps = response['followUpSuggestions'] is List
         ? (response['followUpSuggestions'] as List)
               .whereType<String>()
@@ -1097,7 +1396,9 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
               ),
               IconButton(
                 tooltip: 'Hữu ích',
-                onPressed: _busy ? null : () => _sendFeedback(runId, 1),
+                onPressed: _busy || feedbackBusy
+                    ? null
+                    : () => _sendFeedback(runId, 1),
                 icon: Icon(
                   existingRating == 1
                       ? Icons.thumb_up
@@ -1110,7 +1411,9 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
               ),
               IconButton(
                 tooltip: 'Chưa hữu ích',
-                onPressed: _busy ? null : () => _sendFeedback(runId, -1),
+                onPressed: _busy || feedbackBusy
+                    ? null
+                    : () => _sendFeedback(runId, -1),
                 icon: Icon(
                   existingRating == -1
                       ? Icons.thumb_down
@@ -1156,7 +1459,10 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
     try {
       final file = await FilePicker.pickFile();
       if (file == null) return;
-      final extension = file.name.split('.').last.toLowerCase();
+      final dot = file.name.lastIndexOf('.');
+      final extension = dot > 0 && dot < file.name.length - 1
+          ? file.name.substring(dot + 1).toLowerCase()
+          : '';
       const mime = {
         'pdf': 'application/pdf',
         'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -1308,9 +1614,21 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
                       ScrollViewKeyboardDismissBehavior.onDrag,
                   padding: const EdgeInsets.all(20),
                   children: [
-                    Text(
-                      '${_scopeLabel(_scope)} · ${_modeLabel(_mode)}',
-                      style: Theme.of(context).textTheme.bodyMedium,
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        StatusBadge(
+                          _scopeLabel(_scope),
+                          tone: StatusTone.info,
+                          icon: Icons.public_outlined,
+                        ),
+                        StatusBadge(
+                          _modeLabel(_mode),
+                          tone: StatusTone.primary,
+                          icon: Icons.auto_awesome_outlined,
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 12),
                     if (_loading || _busy)
@@ -1325,24 +1643,29 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
                       ),
                     if (_turns.isEmpty &&
                         !_loading &&
+                        !_busy &&
+                        _streamingQuery == null &&
                         _unsyncedResponse == null)
                       Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          const ContentSection(
-                            'Bạn muốn hỏi gì?',
-                            'Chọn một gợi ý hoặc viết câu hỏi bên dưới. AI chỉ dùng dữ liệu trong phạm vi bạn được phép xem.',
+                          const AttentionBanner(
+                            title: 'Bạn muốn hỏi gì?',
+                            message: 'Chọn một gợi ý hoặc viết câu hỏi bên dưới. AI chỉ dùng dữ liệu trong phạm vi bạn được phép xem.',
+                            icon: Icons.auto_awesome_outlined,
                           ),
+                          const SizedBox(height: 12),
                           for (final prompt in [
                             if (widget.projectId != null)
                               'Việc nào đang chặn tiến độ?',
                             'Cần chuẩn bị gì trước buổi họp?',
                             'Quy định nộp báo cáo là gì?',
                           ])
-                            ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              title: Text(prompt),
-                              trailing: const Icon(Icons.north_west, size: 18),
+                            RecordTile(
+                              title: prompt,
+                              subtitle: 'Nhấn để điền vào ô hỏi',
+                              icon: Icons.north_west,
+                              badgeTone: StatusTone.primary,
                               onTap: _busy ? null : () => _query.text = prompt,
                             ),
                         ],
@@ -1360,10 +1683,13 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
                       _turnExtras(objectOf(turn['response'])),
                       const Divider(height: 32),
                     ],
-                    if (_streamPreview != null && _streamingQuery != null) ...[
+                    if (_streamingQuery != null) ...[
                       _AiQuestion(_streamingQuery!),
                       const SizedBox(height: 16),
-                      _AiReadingSection('Đang trả lời…', _streamPreview!),
+                      _AiReadingSection(
+                        'Đang trả lời…',
+                        _streamPreview ?? 'Đang tổng hợp dữ liệu…',
+                      ),
                     ],
                     if (_unsyncedResponse != null) ...[
                       _AiQuestion(_unsyncedQuery!),
@@ -1388,78 +1714,88 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
                   ],
                 ),
               ),
-              ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: viewport.maxHeight * .5),
-                child: SingleChildScrollView(
-                  reverse: true,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (_file != null)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: InputChip(
-                              label: ConstrainedBox(
-                                constraints: BoxConstraints(
-                                  maxWidth:
-                                      MediaQuery.sizeOf(context).width - 120,
+              DecoratedBox(
+                decoration: const BoxDecoration(
+                  color: AppColors.surface,
+                  border: Border(top: BorderSide(color: AppColors.border)),
+                ),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: viewport.maxHeight * .5,
+                  ),
+                  child: SingleChildScrollView(
+                    reverse: true,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (_file != null)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: InputChip(
+                                label: ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth:
+                                        (MediaQuery.sizeOf(context).width - 120)
+                                            .clamp(120.0, 480.0),
+                                  ),
+                                  child: Text(
+                                    _file!.name,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
                                 ),
-                                child: Text(
-                                  _file!.name,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
+                                onDeleted: _busy
+                                    ? null
+                                    : () => setState(() => _file = null),
                               ),
-                              onDeleted: _busy
-                                  ? null
-                                  : () => setState(() => _file = null),
                             ),
                           ),
-                        ),
-                      Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            IconButton(
-                              tooltip: 'Đính kèm tài liệu cho AI',
-                              onPressed: _busy || _mode == 'PROGRESS'
-                                  ? null
-                                  : _attach,
-                              icon: const Icon(Icons.attach_file),
-                            ),
-                            Expanded(
-                              child: TextField(
-                                controller: _query,
-                                enabled: !_busy,
-                                minLines: 1,
-                                maxLines: 4,
-                                maxLength: 2000,
-                                decoration: const InputDecoration(
-                                  hintText: 'Câu hỏi của bạn…',
-                                  counterText: '',
+                        Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              IconButton(
+                                tooltip: 'Đính kèm tài liệu cho AI',
+                                onPressed: _busy || _mode == 'PROGRESS'
+                                    ? null
+                                    : _attach,
+                                icon: const Icon(Icons.attach_file),
+                              ),
+                              Expanded(
+                                child: TextField(
+                                  controller: _query,
+                                  enabled: !_busy,
+                                  minLines: 1,
+                                  maxLines: 4,
+                                  maxLength: 2000,
+                                  decoration: const InputDecoration(
+                                    hintText: 'Câu hỏi của bạn…',
+                                    counterText: '',
+                                  ),
                                 ),
                               ),
-                            ),
-                            IconButton.filled(
-                              tooltip: _mode == 'PROGRESS'
-                                  ? 'Xem tiến độ'
-                                  : 'Gửi câu hỏi',
-                              onPressed: _busy || _loading ? null : _ask,
-                              icon: _busy
-                                  ? const SizedBox.square(
-                                      dimension: 20,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    )
-                                  : const Icon(Icons.arrow_upward),
-                            ),
-                          ],
+                              const SizedBox(width: 6),
+                              IconButton.filled(
+                                tooltip: _mode == 'PROGRESS'
+                                    ? 'Xem tiến độ'
+                                    : 'Gửi câu hỏi',
+                                onPressed: _busy || _loading ? null : _ask,
+                                icon: _busy
+                                    ? const SizedBox.square(
+                                        dimension: 20,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : const Icon(Icons.arrow_upward),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -1484,28 +1820,48 @@ class AiRunsScreen extends StatelessWidget {
       path: '/api/v1/projects/$projectId/ai/runs',
       title: 'Phân tích đã lưu',
       emptyText: 'Chưa có phân tích AI được lưu.',
-      item: (context, row, refresh) => RecordTile(
-        title: switch (row['kind']) {
-          'PROJECT_ASK' => 'Hỏi đáp đồ án',
-          'REPORT_SUMMARY' => 'Tóm tắt báo cáo',
-          'PROGRESS_ANALYSIS' => 'Phân tích tiến độ',
-          _ => 'Kết quả AI',
-        },
-        subtitle: displayDate(row['startedAt']),
-        icon: Icons.auto_awesome_outlined,
-        onTap: () => Navigator.push(
-          context,
-          MaterialPageRoute<void>(
-            builder: (_) => AiDocumentScreen(
-              auth: auth,
-              title: 'Kết quả AI',
-              load: () => auth.request(
-                '/api/v1/projects/$projectId/ai/runs/${idOf(row)}',
+      item: (context, row, refresh) {
+        final kind = row['kind'] as String?;
+        return RecordTile(
+          title: switch (kind) {
+            'PROJECT_ASK' => 'Hỏi đáp đồ án',
+            'REPORT_SUMMARY' => 'Tóm tắt báo cáo',
+            'PROGRESS_ANALYSIS' => 'Phân tích tiến độ',
+            _ => 'Kết quả AI',
+          },
+          subtitle: displayDate(row['startedAt']),
+          badge: switch (kind) {
+            'PROJECT_ASK' => 'Hỏi đáp',
+            'REPORT_SUMMARY' => 'Báo cáo',
+            'PROGRESS_ANALYSIS' => 'Tiến độ',
+            _ => 'AI',
+          },
+          badgeTone: switch (kind) {
+            'PROGRESS_ANALYSIS' => StatusTone.primary,
+            'REPORT_SUMMARY' => StatusTone.info,
+            _ => StatusTone.success,
+          },
+          icon: switch (kind) {
+            'PROJECT_ASK' => Icons.question_answer_outlined,
+            'REPORT_SUMMARY' => Icons.summarize_outlined,
+            'PROGRESS_ANALYSIS' => Icons.analytics_outlined,
+            _ => Icons.auto_awesome_outlined,
+          },
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) => AiDocumentScreen(
+                auth: auth,
+                title: 'Kết quả AI',
+                projectId: projectId,
+                load: () => auth.request(
+                  '/api/v1/projects/$projectId/ai/runs/${idOf(row)}',
+                ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     ),
   );
 }
@@ -1518,7 +1874,332 @@ class PublishedResultScreen extends StatelessWidget {
   });
   final AuthController auth;
   final int projectId;
+
+  static bool _isUnpublishedError(ApiException error) =>
+      error.statusCode == 404 ||
+      (error.statusCode == 403 &&
+          (error.errorCode == 'RESULT_NOT_PUBLISHED' ||
+              error.errorCode == 'STUDENT_RESULT_NOT_PUBLISHED'));
+
+  static String _formatScore(Object? value) {
+    if (value is num) return value.toStringAsFixed(2);
+    if (value is String && value.trim().isNotEmpty) return value.trim();
+    return 'Chưa có';
+  }
+
+  static String _outcomeLabel(String raw) => switch (raw.toUpperCase()) {
+    'PASS' => 'Đạt',
+    'FAIL' => 'Chưa đạt',
+    'DEFENSE_ABSENT' => 'Vắng bảo vệ (Chưa đạt)',
+    'INCOMPLETE' => 'Chưa đủ điều kiện',
+    '' => 'Chưa xác định',
+    _ => raw,
+  };
+
   @override
-  Widget build(BuildContext context) =>
-      StudentResultScreen(auth: auth, projectId: projectId);
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Kết quả đồ án')),
+    body: RemotePage<Json>(
+      title: 'Kết quả đã công bố',
+      showHeading: false,
+      load: () async {
+        await auth.getJson('/api/v1/projects/$projectId');
+        final user = auth.user;
+        if (user != null && user.isStudent && user.id > 0) {
+          try {
+            return await auth.getJson(
+              '/api/v1/projects/$projectId/students/${user.id}/result',
+            );
+          } on ApiException catch (error) {
+            if (!_isUnpublishedError(error)) rethrow;
+          }
+        }
+        try {
+          return await auth.getJson('/api/v1/projects/$projectId/result');
+        } on ApiException catch (error) {
+          if (_isUnpublishedError(error)) return {'published': false};
+          rethrow;
+        }
+      },
+      content: (context, data, refresh) {
+        final unpublished =
+            data['published'] == false ||
+            data['isPublished'] == false ||
+            (data['publishedAt'] == null &&
+                data['outcome'] == null &&
+                data['totalScore'] == null);
+        if (unpublished) {
+          return const [
+            EmptyStateCard(
+              icon: Icons.school_outlined,
+              tone: StatusTone.info,
+              title: 'Chưa có kết quả công bố',
+              subtitle: 'Đồ án chưa có kết quả được công bố chính thức. Khi Hội đồng và Bộ môn hoàn tất phê duyệt, điểm và chi tiết thành phần sẽ hiển thị tại đây.',
+            ),
+          ];
+        }
+        final rawOutcome = textOf(data, 'outcome', '');
+        final outcomeTone = StatusBadge.toneForStatus(rawOutcome);
+        final outcomeDetail = textOf(data, 'outcomeDetail', '');
+        final version = data['version'] is int ? data['version'] as int : 1;
+        final supersedes = data['supersedesVersion'];
+        final breakdown = data['breakdown'] is Map
+            ? objectOf(data['breakdown'])
+            : null;
+        final components = breakdown != null
+            ? recordsOf(breakdown['components'] ?? const [])
+            : const <Json>[];
+        final warnings = data['warnings'] is List
+            ? (data['warnings'] as List)
+                  .whereType<String>()
+                  .where((w) => w.trim().isNotEmpty)
+                  .toList()
+            : const <String>[];
+        return [
+          if (breakdown?['isDemo'] == true)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 14),
+              child: AttentionBanner(
+                title: 'Biểu điểm thử nghiệm (DEMO)',
+                message: 'Kết quả này sử dụng biểu điểm thử nghiệm (DEMO), không phải kết quả chính thức.',
+                icon: Icons.science_outlined,
+              ),
+            ),
+          NavyHeroCard(
+            accentColor: outcomeTone == StatusTone.danger
+                ? AppColors.danger
+                : outcomeTone == StatusTone.success
+                ? AppColors.teal
+                : AppColors.attentionBorder,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const Text(
+                      'KẾT QUẢ CHÍNH THỨC',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.9,
+                        color: AppColors.amber,
+                      ),
+                    ),
+                    StatusBadge(_outcomeLabel(rawOutcome), tone: outcomeTone),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.end,
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    Text(
+                      _formatScore(data['totalScore']),
+                      style: const TextStyle(
+                        fontSize: 38,
+                        height: 1.05,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.8,
+                        color: AppColors.onNavy,
+                      ),
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 5),
+                      child: Text(
+                        'Điểm tổng kết',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          color: AppColors.onNavyMuted,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (outcomeDetail.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    outcomeDetail,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      height: 1.45,
+                      color: AppColors.onNavyMuted,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (data['passThreshold'] != null)
+                      HeroMetricPill(
+                        icon: Icons.flag_outlined,
+                        label: 'Ngưỡng đạt',
+                        value: _formatScore(data['passThreshold']),
+                      ),
+                    HeroMetricPill(
+                      icon: Icons.verified_outlined,
+                      label: 'Phiên bản',
+                      value: supersedes is int
+                          ? 'v$version (thay v$supersedes)'
+                          : 'v$version',
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          InfoMetaGrid(
+            items: [
+              if (data['publishedAt'] != null)
+                InfoMetaItem(
+                  label: 'Thời điểm công bố',
+                  value: displayDate(data['publishedAt']),
+                  icon: Icons.event_available_outlined,
+                  tone: StatusTone.success,
+                ),
+              InfoMetaItem(
+                label: 'Phiên bản công bố',
+                value: supersedes is int
+                    ? 'Phiên bản $version (thay thế bản $supersedes)'
+                    : 'Phiên bản $version',
+                icon: Icons.history_edu_outlined,
+                tone: StatusTone.info,
+              ),
+            ],
+          ),
+          if (breakdown != null &&
+              (breakdown['schemeName'] is String ||
+                  breakdown['commonScore'] != null ||
+                  breakdown['majorAggregate'] != null)) ...[
+            const SizedBox(height: 14),
+            FormSectionCard(
+              title: textOf(breakdown, 'schemeName', 'Chi tiết biểu điểm'),
+              icon: Icons.analytics_outlined,
+              children: [
+                if (breakdown['commonScore'] != null)
+                  ProgressBarRow(
+                    label: 'Điểm thành phần chung',
+                    valueLabel: _formatScore(breakdown['commonScore']),
+                    progress: breakdown['commonScore'] is num
+                        ? ((breakdown['commonScore'] as num) / 10)
+                              .clamp(0.0, 1.0)
+                              .toDouble()
+                        : 0,
+                    color: AppColors.info,
+                  ),
+                if (breakdown['commonScore'] != null &&
+                    breakdown['majorAggregate'] != null)
+                  const SizedBox(height: 12),
+                if (breakdown['majorAggregate'] != null)
+                  ProgressBarRow(
+                    label: 'Điểm tổng hợp chuyên ngành',
+                    valueLabel: _formatScore(breakdown['majorAggregate']),
+                    progress: breakdown['majorAggregate'] is num
+                        ? ((breakdown['majorAggregate'] as num) / 10)
+                              .clamp(0.0, 1.0)
+                              .toDouble()
+                        : 0,
+                    color: AppColors.teal,
+                  ),
+              ],
+            ),
+          ],
+          if (components.isNotEmpty) ...[
+            const SizedBox(height: 18),
+            SectionHeader(
+              'Chi tiết điểm thành phần',
+              icon: Icons.grading_outlined,
+              trailing: StatusBadge('${components.length}'),
+            ),
+            const SizedBox(height: 10),
+            for (final comp in components)
+              Builder(
+                builder: (context) {
+                  final score = comp['score'];
+                  final belowFloor = score is num && score < 4.0;
+                  final weight = comp['weightPercent'];
+                  final stage = textOf(comp, 'stage', '');
+                  final finalized = comp['finalizedEvaluators'];
+                  final required = comp['requiredEvaluators'];
+                  final meta = [
+                    if (weight is num) 'Trọng số ${weight.toStringAsFixed(0)}%',
+                    if (stage.isNotEmpty) stage,
+                    if (finalized is int && required is int)
+                      'Giám khảo $finalized/$required',
+                  ].join(' · ');
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Surface(
+                      accentColor: belowFloor
+                          ? AppColors.danger
+                          : AppColors.success,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                textOf(comp, 'name', 'Thành phần đánh giá'),
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.navy,
+                                ),
+                              ),
+                              StatusBadge(
+                                _formatScore(score),
+                                tone: belowFloor
+                                    ? StatusTone.danger
+                                    : StatusTone.success,
+                              ),
+                            ],
+                          ),
+                          if (score is num) ...[
+                            const SizedBox(height: 10),
+                            ProgressBarRow(
+                              label: meta.isEmpty ? 'Thang điểm 10' : meta,
+                              valueLabel: '${_formatScore(score)}/10',
+                              progress: (score / 10).clamp(0.0, 1.0).toDouble(),
+                              color: belowFloor
+                                  ? AppColors.danger
+                                  : AppColors.teal,
+                            ),
+                          ] else if (meta.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              meta,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                          if (belowFloor) ...[
+                            const SizedBox(height: 10),
+                            const FeedbackBanner(
+                              'Cảnh báo POL-01: điểm thành phần dưới mức điểm liệt (< 4.00).',
+                              failed: true,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+          ],
+          if (warnings.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Notice(warnings.map((w) => '• $w').join('\n')),
+          ],
+        ];
+      },
+    ),
+  );
 }

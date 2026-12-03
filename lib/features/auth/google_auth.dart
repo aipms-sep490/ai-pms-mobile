@@ -27,7 +27,7 @@ class GoogleChallengeData {
     final clientId = body['clientId'];
     final nonce = body['nonce'];
     final expiry = body['expiresAtUtc'];
-    final expiresAt = expiry is String ? DateTime.tryParse(expiry) : null;
+    final expiresAt = expiry is String ? parseApiUtcTimestamp(expiry) : null;
     if (challengeId is! String ||
         challengeId.isEmpty ||
         clientId is! String ||
@@ -51,7 +51,8 @@ class GoogleChallengeData {
 String? extractGoogleBindingCookie(Map<String, String> headers) {
   final raw = headers['set-cookie'] ?? headers['Set-Cookie'];
   if (raw == null || raw.isEmpty) return null;
-  final match = RegExp(r'aipms-google-binding=([^;,\s]+)').firstMatch(raw);
+  final match = RegExp(r'(?:^|[,;\s])aipms-google-binding=([^;,\s]+)')
+      .firstMatch(raw);
   return match == null ? null : 'aipms-google-binding=${match.group(1)}';
 }
 
@@ -63,8 +64,14 @@ abstract class GoogleIdTokenProvider {
   });
 }
 
+/// Optional cleanup capability implemented by platform Google providers.
+abstract interface class GoogleSessionCleaner {
+  Future<void> signOut();
+}
+
 /// Default provider backed by official `google_sign_in` 7.2.0.
-class PlatformGoogleIdTokenProvider implements GoogleIdTokenProvider {
+class PlatformGoogleIdTokenProvider
+    implements GoogleIdTokenProvider, GoogleSessionCleaner {
   PlatformGoogleIdTokenProvider();
 
   String? _lastClientId;
@@ -77,6 +84,8 @@ class PlatformGoogleIdTokenProvider implements GoogleIdTokenProvider {
   }) async {
     final signIn = GoogleSignIn.instance;
     try {
+      // Re-initialize whenever clientId or per-challenge nonce changes so
+      // subsequent Google login/link attempts bind to the fresh backend nonce.
       if (_lastClientId != clientId || _lastNonce != nonce) {
         await signIn.initialize(
           clientId: kIsWeb ? clientId : null,
@@ -118,13 +127,35 @@ class PlatformGoogleIdTokenProvider implements GoogleIdTokenProvider {
       );
     }
   }
+
+  @override
+  Future<void> signOut() async {
+    _lastNonce = null;
+    try {
+      await GoogleSignIn.instance.signOut();
+    } catch (_) {
+      // Ignore if Google Sign-In was never initialized on this device.
+    }
+  }
 }
 
-String googleAuthErrorMessage(Object error) {
+String googleAuthErrorMessage(
+  Object error, {
+  bool isLinking = false,
+  bool isUnlinking = false,
+}) {
   if (error is ApiException) {
+    if (error.errorCode == 'GOOGLE_CHALLENGE_EXPIRED') {
+      return error.message;
+    }
     return switch (error.statusCode) {
       403 => 'Nguồn truy cập này chưa được cấu hình cho đăng nhập Google. Vui lòng đăng nhập bằng mật khẩu.',
-      401 => 'Chưa thể đăng nhập bằng tài khoản Google này. Nếu chưa liên kết, hãy đăng nhập bằng mật khẩu rồi liên kết Google trong tài khoản.',
+      401 =>
+        isLinking
+            ? 'Mật khẩu hiện tại chưa đúng hoặc phiên xác thực Google đã hết hạn. Vui lòng thử lại.'
+            : isUnlinking
+            ? 'Mật khẩu hiện tại chưa đúng hoặc phiên đăng nhập đã hết hạn.'
+            : 'Chưa thể đăng nhập bằng tài khoản Google này. Nếu chưa liên kết, hãy đăng nhập bằng mật khẩu rồi liên kết Google trong tài khoản.',
       409 => 'Tài khoản Google này đã được liên kết với tài khoản khác.',
       429 => 'Bạn đã thử nhiều lần. Chờ một chút rồi thử lại.',
       503 => 'Dịch vụ đăng nhập Google tạm thời chưa sẵn sàng. Bạn có thể đăng nhập bằng mật khẩu.',

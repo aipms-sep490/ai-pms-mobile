@@ -1,8 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/sync/workspace_sync_bus.dart';
+import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
+import '../ai/ai_suite_screens.dart';
 import '../auth/auth_controller.dart';
 import '../dashboard/dashboard_model.dart';
 import 'workspace_models.dart';
@@ -86,10 +89,13 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
   DateTime? _due;
   bool _loading = true;
   bool _saving = false;
+  bool _breakingDown = false;
+  bool _pickingDate = false;
   bool _initialized = false;
   bool _dirty = false;
   bool _needsReload = false;
   bool _uncertainCreate = false;
+  int _loadVersion = 0;
   String? _error;
   String? _notice;
   bool get _creating => widget.taskId == null;
@@ -134,6 +140,7 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
 
   Future<void> _load() async {
     if (_saving) return;
+    final loadVersion = ++_loadVersion;
     setState(() => _loading = true);
     try {
       final first = await Future.wait([
@@ -204,7 +211,7 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
           : rawSprints is List
           ? recordsOf(rawSprints)
           : const <Json>[];
-      if (!mounted) return;
+      if (!mounted || loadVersion != _loadVersion) return;
       setState(() {
         _project = project;
         _capability = capability;
@@ -221,9 +228,17 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
         } else {
           _notice = 'Đã tải dữ liệu mới. Bản đang soạn được giữ lại; kiểm tra thông tin trước khi lưu.';
         }
+        if (!widget.assignmentOnly &&
+            _milestone != null &&
+            !_milestones.any((row) => row['id'] == _milestone)) {
+          _milestone = null;
+          _notice = 'Mốc đồ án đã chọn không còn tồn tại. Vui lòng chọn lại mốc trước khi lưu.';
+        }
         if (_creating || widget.assignmentOnly) {
           final memberIds = _members.map((row) => idOf(row, 'userId')).toSet();
-          if (!_assignees.every(memberIds.contains)) _notice = 'Một số người không còn trong nhóm và đã được bỏ khỏi lựa chọn. Kiểm tra phân công trước khi lưu.';
+          if (!_assignees.every(memberIds.contains)) {
+            _notice = 'Một số người không còn trong nhóm và đã được bỏ khỏi lựa chọn. Kiểm tra phân công trước khi lưu.';
+          }
           _assignees.retainWhere(memberIds.contains);
         }
         if (_creating) {
@@ -237,7 +252,7 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
         }
       });
     } catch (error) {
-      if (mounted) {
+      if (mounted && loadVersion == _loadVersion) {
         setState(() {
           _error = errorText(error);
           _needsReload = true;
@@ -248,7 +263,9 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
         });
       }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && loadVersion == _loadVersion) {
+        setState(() => _loading = false);
+      }
     }
   }
 
@@ -265,16 +282,26 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
   }
 
   void _hydrate() {
+    const validPriorities = {'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'};
     if (!_creating) {
       final task = _task!;
       _title.text = textOf(task, 'title', '');
       _description.text = textOf(task, 'description', '');
-      _priority = task['priority'] as String?;
-      _milestone = idOf(task, 'milestoneId');
+      final rawPriority = task['priority'] is String
+          ? (task['priority'] as String).trim().toUpperCase()
+          : null;
+      _priority = validPriorities.contains(rawPriority) ? rawPriority : null;
+      final rawMilestone = task['milestoneId'];
+      _milestone = rawMilestone is int && rawMilestone > 0
+          ? rawMilestone
+          : (widget.assignmentOnly ? null : idOf(task, 'milestoneId'));
       _start = parseUtcTimestamp(textOf(task, 'startAt', ''));
       _due = parseUtcTimestamp(textOf(task, 'dueAt', ''));
       _assignees.addAll(
-        recordsOf(task['assignees']).map((row) => idOf(row, 'userId')),
+        (task['assignees'] is List
+                ? recordsOf(task['assignees'])
+                : const <Json>[])
+            .map((row) => idOf(row, 'userId')),
       );
       return;
     }
@@ -314,34 +341,40 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
   }
 
   Future<void> _pickDate(bool start) async {
-    final existing = (start ? _start : _due)?.toLocal() ?? DateTime.now();
-    final date = await showDatePicker(
-      context: context,
-      initialDate: existing,
-      firstDate: DateTime(1970),
-      lastDate: DateTime(2100),
-    );
-    if (date == null || !mounted) return;
-    final time = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay.fromDateTime(existing),
-    );
-    if (time == null || !mounted) return;
-    setState(() {
-      final value = DateTime(
-        date.year,
-        date.month,
-        date.day,
-        time.hour,
-        time.minute,
+    if (_pickingDate || _saving) return;
+    _pickingDate = true;
+    try {
+      final existing = (start ? _start : _due)?.toLocal() ?? DateTime.now();
+      final date = await showDatePicker(
+        context: context,
+        initialDate: existing,
+        firstDate: DateTime(1970),
+        lastDate: DateTime(2100),
       );
-      if (start) {
-        _start = value;
-      } else {
-        _due = value;
-      }
-      _dirty = true;
-    });
+      if (date == null || !mounted) return;
+      final time = await showTimePicker(
+        context: context,
+        initialTime: TimeOfDay.fromDateTime(existing),
+      );
+      if (time == null || !mounted) return;
+      setState(() {
+        final value = DateTime(
+          date.year,
+          date.month,
+          date.day,
+          time.hour,
+          time.minute,
+        );
+        if (start) {
+          _start = value;
+        } else {
+          _due = value;
+        }
+        _dirty = true;
+      });
+    } finally {
+      _pickingDate = false;
+    }
   }
 
   Future<void> _save() async {
@@ -456,6 +489,11 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
         );
       }
       if (mounted) {
+        WorkspaceSyncBus.instance.emit(const {
+          SyncTopic.tasks,
+          SyncTopic.dashboard,
+          SyncTopic.project,
+        }, projectId: widget.projectId);
         setState(() {
           _dirty = false;
           _saving = false;
@@ -487,6 +525,64 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
       }
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _runAiBreakdown() async {
+    if (_breakingDown || _saving || _loading) return;
+    final title = _title.text.trim();
+    if (title.isEmpty) {
+      setState(() => _error = 'Nhập tên công việc trước khi dùng AI chia nhỏ.');
+      _revealError();
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _breakingDown = true;
+      _error = null;
+    });
+    try {
+      final result = await showTaskBreakdownAiSheet(
+        context,
+        auth: widget.auth,
+        projectId: widget.projectId,
+        taskId: widget.taskId,
+        title: title,
+        description: _description.text.trim(),
+        milestoneId: _milestone,
+      );
+      if (!mounted || result == null) return;
+      final criteria = result['criteria'] is List
+          ? recordsOf(result['criteria'])
+                .map((c) => textOf(c, 'title', ''))
+                .where((t) => t.isNotEmpty)
+                .toList()
+          : const <String>[];
+      final prio = textOf(result, 'suggestedPriority', '').toUpperCase();
+      setState(() {
+        if (const {'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'}.contains(prio)) {
+          _priority = prio;
+        }
+        if (_creating && criteria.isNotEmpty) {
+          final existing = _parsedCriteria();
+          final merged = <String>[
+            ...existing,
+            for (final line in criteria)
+              if (!existing.contains(line)) line,
+          ];
+          _initialCriteria.text = merged.join('\n');
+        } else if (!_creating &&
+            textOf(result, 'implementationSummary', '').isNotEmpty &&
+            _description.text.trim().isEmpty) {
+          _description.text = result['implementationSummary'] as String;
+        }
+        _dirty = true;
+        _notice = criteria.isNotEmpty && _creating
+            ? 'Đã thêm ${criteria.length} tiêu chí hoàn thành từ AI.'
+            : 'Đã áp dụng gợi ý chia nhỏ từ AI.';
+      });
+    } finally {
+      if (mounted) setState(() => _breakingDown = false);
     }
   }
 
@@ -525,17 +621,23 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
     }
   }
 
-  Widget _section(String title, String? description, List<Widget> children) =>
-      Padding(
-        padding: const EdgeInsets.only(bottom: 16),
-        child: Surface(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [ContentSection(title, description), ...children],
-          ),
-        ),
-      );
+  Widget _section(String title, String? description, List<Widget> children) {
+    final icon = switch (title) {
+      'Nội dung' => Icons.edit_note_outlined,
+      'Kế hoạch' => Icons.event_note_outlined,
+      'Phạm vi ngành' => Icons.category_outlined,
+      _ => Icons.people_outline,
+    };
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: FormSectionCard(
+        title: title,
+        subtitle: description,
+        icon: icon,
+        children: children,
+      ),
+    );
+  }
 
   Widget _saveAction() {
     if (_uncertainCreate) {
@@ -623,16 +725,13 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                           if (_notice != null)
                             Padding(
                               padding: const EdgeInsets.only(bottom: 16),
-                              child: Semantics(
-                                liveRegion: true,
-                                child: Text(_notice!),
+                              child: FeedbackBanner(
+                                _notice!,
+                                tone: StatusTone.info,
                               ),
                             ),
                           if (!_initialized && _loading)
-                            const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 24),
-                              child: Text('Đang tải thông tin công việc…'),
-                            ),
+                            const SkeletonList(itemCount: 3),
                           if (_initialized && _capability != null) ...[
                             Text(
                               textOf(_project!, 'title'),
@@ -733,6 +832,35 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                               (v?.length ?? 0) > 10000
                                               ? 'Mô tả tối đa 10000 ký tự.'
                                               : null,
+                                        ),
+                                        const SizedBox(height: 12),
+                                        Align(
+                                          alignment: Alignment.centerLeft,
+                                          child: OutlinedButton.icon(
+                                            key: const Key(
+                                              'task-ai-breakdown-btn',
+                                            ),
+                                            onPressed: _saving || _breakingDown
+                                                ? null
+                                                : _runAiBreakdown,
+                                            icon: _breakingDown
+                                                ? const SizedBox.square(
+                                                    dimension: 16,
+                                                    child:
+                                                        CircularProgressIndicator(
+                                                          strokeWidth: 2,
+                                                        ),
+                                                  )
+                                                : const Icon(
+                                                    Icons.auto_awesome_outlined,
+                                                    size: 18,
+                                                  ),
+                                            label: Text(
+                                              _breakingDown
+                                                  ? 'AI đang chia nhỏ…'
+                                                  : 'AI chia nhỏ tiêu chí',
+                                            ),
+                                          ),
                                         ),
                                       ]),
                                       _section(
@@ -1070,8 +1198,12 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                   ),
                 ),
                 if (_initialized)
-                  Padding(
+                  Container(
                     padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+                    decoration: const BoxDecoration(
+                      color: AppColors.surface,
+                      border: Border(top: BorderSide(color: AppColors.border)),
+                    ),
                     child: _saveAction(),
                   ),
               ],

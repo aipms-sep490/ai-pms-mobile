@@ -1,16 +1,21 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/realtime_hub_manager.dart';
 import '../../ui/app_theme.dart';
-import '../../ui/remote_page.dart';
 import '../../ui/mobile_components.dart';
-import '../auth/auth_controller.dart';
+import '../../ui/remote_page.dart';
 import '../ai/ai_screen.dart';
+import '../ai/ai_suite_screens.dart';
+import '../auth/auth_controller.dart';
+import '../chat/chat_controller.dart';
+import '../chat/chat_screen.dart';
 import '../collaboration/project_channels_screen.dart';
 import '../dashboard/dashboard_model.dart';
 import '../gates_final/final_lock_screen.dart';
 import '../gates_final/gate_timeline_screen.dart';
 import '../results/student_result_screen.dart';
 import 'activity_screen.dart';
+import 'pinned_resources_screen.dart';
 import 'project_quick_actions_screen.dart';
 import 'tasks_screen.dart';
 import 'workspace_models.dart';
@@ -23,52 +28,71 @@ typedef _ProjectData = ({
   List<Json> progress,
 });
 
-class ProjectScreen extends StatelessWidget {
+class ProjectScreen extends StatefulWidget {
   const ProjectScreen({
     super.key,
     required this.auth,
     required this.onChanged,
+    this.realtime,
     this.revision = 0,
     this.id,
     this.showHeading = true,
   });
   final AuthController auth;
   final VoidCallback onChanged;
+  final RealtimeHubManager? realtime;
   final int revision;
   final int? id;
   final bool showHeading;
 
+  @override
+  State<ProjectScreen> createState() => _ProjectScreenState();
+}
+
+class _ProjectScreenState extends State<ProjectScreen> {
+  bool _openingChat = false;
+
   Future<_ProjectData> _load() async {
-    final isStudent = auth.user?.isStudent ?? false;
-    final StudentDashboard? overview = (id == null || isStudent)
-        ? StudentDashboard.fromJson(
-            await auth.getJson('/api/v1/dashboards/student'),
-          )
-        : null;
-    final projectId = id ?? overview?.project?.id;
+    StudentDashboard? overview;
+    if (widget.id == null || (widget.auth.user?.isStudent ?? false)) {
+      try {
+        overview = StudentDashboard.fromJson(
+          await widget.auth.getJson('/api/v1/dashboards/student'),
+        );
+      } catch (_) {
+        if (widget.id == null) rethrow;
+      }
+    }
+    final projectId = widget.id ?? overview?.project?.id;
     final project = projectId == null
         ? null
-        : await auth.getJson('/api/v1/projects/$projectId');
+        : await widget.auth.getJson('/api/v1/projects/$projectId');
     if (project != null) idOf(project);
-    final teamId = project == null
-        ? overview?.teamId
-        : project['teamId'] is int && (project['teamId'] as int) > 0
-        ? project['teamId'] as int
-        : null;
-    final data = await Future.wait([
+    final rawTeamId = project == null ? overview?.teamId : project['teamId'];
+    final teamId = rawTeamId is int && rawTeamId > 0 ? rawTeamId : null;
+    final data = await Future.wait<Object?>([
       teamId == null
           ? Future<Object?>.value(null)
-          : auth.request('/api/v1/teams/$teamId'),
+          : widget.auth
+                .request('/api/v1/teams/$teamId')
+                .catchError((_) => null),
       projectId == null
           ? Future<Object?>.value(<dynamic>[])
-          : auth.request('/api/v1/milestones/project/$projectId'),
+          : widget.auth.request('/api/v1/milestones/project/$projectId'),
       projectId == null
           ? Future<Object?>.value(<dynamic>[])
-          : auth.request('/api/v1/milestones/project/$projectId/progress'),
+          : widget.auth
+                .request('/api/v1/milestones/project/$projectId/progress')
+                .catchError((_) => <dynamic>[]),
     ]);
     final milestones = recordsOf(data[1]);
-    if (data[0] != null) {
-      recordsOf(objectOf(data[0])['members']);
+    Json? team;
+    if (data[0] is Json) {
+      final candidate = data[0] as Json;
+      if (candidate['members'] is List) {
+        recordsOf(candidate['members']);
+      }
+      team = candidate;
     }
     for (final milestone in milestones) {
       idOf(milestone);
@@ -78,20 +102,57 @@ class ProjectScreen extends StatelessWidget {
         (b['sortOrder'] as num?) ?? 0,
       ),
     );
+    final progress = data[2] is List ? recordsOf(data[2]) : const <Json>[];
     return (
       overview: overview,
       project: project,
-      team: data[0] == null ? null : objectOf(data[0]),
+      team: team,
       milestones: milestones,
-      progress: recordsOf(data[2]),
+      progress: progress,
     );
+  }
+
+  Future<void> _openGroupChat(
+    int projectId,
+    Future<void> Function() refresh,
+  ) async {
+    if (_openingChat) return;
+    setState(() => _openingChat = true);
+    try {
+      final conv = objectOf(
+        await widget.auth.request(
+          '/api/v1/chat/projects/$projectId/conversation',
+          method: 'POST',
+        ),
+      );
+      final convId = chatId(conv);
+      if (!mounted) return;
+      await Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) => ChatThreadScreen(
+            auth: widget.auth,
+            id: convId,
+            realtime: widget.realtime,
+          ),
+        ),
+      );
+      if (mounted) await refresh();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(errorText(error))));
+      }
+    } finally {
+      if (mounted) setState(() => _openingChat = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) => RemotePage<_ProjectData>(
     title: 'Đồ án',
-    showHeading: showHeading,
-    revision: revision,
+    showHeading: widget.showHeading,
+    revision: widget.revision,
     load: _load,
     content: (context, data, refresh) {
       final project = data.project;
@@ -100,7 +161,10 @@ class ProjectScreen extends StatelessWidget {
           project != null && data.overview?.project?.id == idOf(project)
           ? data.overview?.project
           : null;
-      void open(Widget screen, String title) async {
+      final majors = project != null && project['majors'] is List
+          ? recordsOf(project['majors'])
+          : const <Json>[];
+      Future<void> open(Widget screen, String title) async {
         await Navigator.push(
           context,
           MaterialPageRoute<void>(
@@ -110,15 +174,16 @@ class ProjectScreen extends StatelessWidget {
             ),
           ),
         );
-        await refresh();
+        if (mounted) await refresh();
       }
 
       return [
         if (project == null) ...[
-          const Surface(
-            child: Text(
-              'Chưa có đồ án. Hoàn tất đăng ký trên web; dữ liệu sẽ được cập nhật tại đây.',
-            ),
+          const EmptyStateCard(
+            icon: Icons.folder_open_outlined,
+            tone: StatusTone.primary,
+            title: 'Chưa có đồ án. Hoàn tất đăng ký trên web; dữ liệu sẽ được cập nhật tại đây.',
+            subtitle: 'Sau khi được phê duyệt đề tài, các mốc tiến độ, lịch họp và công việc sẽ đồng bộ tự động.',
           ),
           const SizedBox(height: 20),
         ] else ...[
@@ -126,26 +191,31 @@ class ProjectScreen extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(
-                      textOf(project, 'code'),
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.amber,
+                SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      Text(
+                        textOf(project, 'code'),
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.4,
+                          color: AppColors.amber,
+                        ),
                       ),
-                    ),
-                    StatusBadge(
-                      statusText(project['status']),
-                      tone: StatusBadge.toneForStatus(
-                        project['status'] as String?,
+                      StatusBadge(
+                        statusText(project['status']),
+                        tone: StatusBadge.toneForStatus(
+                          project['status'] as String?,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 10),
                 Text(
@@ -161,35 +231,50 @@ class ProjectScreen extends StatelessWidget {
                 ),
                 if (current?.supervisorName != null) ...[
                   const SizedBox(height: 8),
-                  Text(
-                    'GVHD: ${current!.supervisorName}',
-                    style: const TextStyle(
-                      fontSize: 13.5,
-                      color: AppColors.onNavyMuted,
-                    ),
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.school_outlined,
+                        size: 16,
+                        color: AppColors.amber,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'GVHD: ${current!.supervisorName}',
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            color: AppColors.onNavyMuted,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                if (majors.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final major in majors)
+                        MajorTag(
+                          textOf(major, 'code', textOf(major, 'name')),
+                          code: textOf(major, 'code', ''),
+                        ),
+                    ],
                   ),
                 ],
                 const SizedBox(height: 16),
-                if (current?.progressPercentage != null) ...[
-                  Text(
-                    'Tiến độ công việc · ${current!.progressPercentage!.round()}%',
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.onNavy,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  LinearProgressIndicator(
-                    value: (current.progressPercentage! / 100).clamp(0.0, 1.0),
-                    minHeight: 7,
+                if (current?.progressPercentage != null)
+                  ProgressBarRow(
+                    label: 'Tiến độ công việc',
+                    valueLabel: '${current!.progressPercentage!.round()}%',
+                    progress: current.progressPercentage! / 100,
+                    darkSurface: true,
                     color: AppColors.teal,
-                    backgroundColor: AppColors.navyRaised,
-                    borderRadius: BorderRadius.circular(4),
-                    semanticsLabel: 'Tiến độ đồ án',
-                    semanticsValue: '${current.progressPercentage!.round()}%',
-                  ),
-                ] else
+                  )
+                else
                   const Text(
                     'Chưa đủ dữ liệu tiến độ.',
                     style: TextStyle(color: AppColors.onNavyMuted),
@@ -198,169 +283,255 @@ class ProjectScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-          HorizontalChoices(
-            children: [
-              ActionChip(
-                avatar: const Icon(Icons.auto_awesome_outlined, size: 18),
-                label: const Text('Trợ lý AI'),
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) =>
-                        AiHomeScreen(auth: auth, projectId: idOf(project)),
-                  ),
-                ),
-              ),
-              ActionChip(
-                avatar: const Icon(Icons.event_outlined, size: 18),
-                label: const Text('Lịch họp'),
-                onPressed: () => open(
+          const SectionHeader('Công cụ đồ án', icon: Icons.apps_outlined),
+          const SizedBox(height: 10),
+          QuickActionGrid(
+            items: [
+              QuickActionItem(
+                label: 'Lịch họp',
+                subtitle: 'RSVP & phòng video',
+                icon: Icons.event_outlined,
+                tone: StatusTone.info,
+                onTap: () => open(
                   ActivityScreen(
-                    auth: auth,
+                    auth: widget.auth,
                     projectId: idOf(project),
                     meetings: true,
-                    onChanged: onChanged,
+                    onChanged: widget.onChanged,
                   ),
                   'Lịch họp',
                 ),
               ),
-              ActionChip(
-                avatar: const Icon(Icons.fact_check_outlined, size: 18),
-                label: const Text('Báo cáo & phản hồi'),
-                onPressed: () => open(
+              QuickActionItem(
+                label: 'Báo cáo & phản hồi',
+                subtitle: 'Nộp gọn & xem nhận xét',
+                icon: Icons.fact_check_outlined,
+                tone: StatusTone.primary,
+                onTap: () => open(
                   ActivityScreen(
-                    auth: auth,
+                    auth: widget.auth,
                     projectId: idOf(project),
                     meetings: false,
-                    onChanged: onChanged,
+                    onChanged: widget.onChanged,
                   ),
                   'Báo cáo & phản hồi',
                 ),
               ),
-              ActionChip(
-                avatar: const Icon(Icons.handshake_outlined, size: 18),
-                label: const Text('Quy ước nhóm'),
-                onPressed: () async {
+              QuickActionItem(
+                label: _openingChat ? 'Đang mở chat…' : 'Chat nhóm',
+                subtitle: 'Trao đổi trực tiếp',
+                icon: Icons.chat_bubble_outline,
+                tone: StatusTone.success,
+                onTap: _openingChat
+                    ? null
+                    : () => _openGroupChat(idOf(project), refresh),
+              ),
+              QuickActionItem(
+                label: 'Trợ lý AI',
+                subtitle: 'Gợi ý & phân tích rủi ro',
+                icon: Icons.auto_awesome_outlined,
+                tone: StatusTone.primary,
+                onTap: () async {
                   await Navigator.push(
                     context,
                     MaterialPageRoute<void>(
-                      builder: (_) => WorkingAgreementScreen(
-                        auth: auth,
+                      builder: (_) => AiHomeScreen(
+                        auth: widget.auth,
                         projectId: idOf(project),
-                        onChanged: onChanged,
                       ),
                     ),
                   );
-                  await refresh();
+                  if (mounted) await refresh();
                 },
               ),
-              ActionChip(
-                avatar: const Icon(Icons.groups_outlined, size: 18),
-                label: const Text('Đánh giá chéo'),
-                onPressed: () async {
-                  await Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(
-                      builder: (_) => PeerEvaluationScreen(
-                        auth: auth,
-                        projectId: idOf(project),
-                        onChanged: onChanged,
-                      ),
-                    ),
-                  );
-                  await refresh();
-                },
-              ),
-              ActionChip(
-                avatar: const Icon(Icons.checklist_outlined, size: 18),
-                label: const Text('Action Items'),
-                onPressed: () async {
+              QuickActionItem(
+                label: 'Action Items',
+                subtitle: 'Việc phát sinh sau họp',
+                icon: Icons.checklist_outlined,
+                tone: StatusTone.warning,
+                onTap: () async {
                   await Navigator.push(
                     context,
                     MaterialPageRoute<void>(
                       builder: (_) => ActionItemsScreen(
-                        auth: auth,
+                        auth: widget.auth,
                         projectId: idOf(project),
-                        onChanged: onChanged,
+                        onChanged: widget.onChanged,
                       ),
                     ),
                   );
-                  await refresh();
+                  if (mounted) await refresh();
                 },
               ),
-              ActionChip(
-                avatar: const Icon(Icons.flag_circle_outlined, size: 18),
-                label: const Text('Cổng Gate G1–G3'),
-                onPressed: () async {
+              QuickActionItem(
+                label: 'Cổng Gate G1–G3',
+                subtitle: 'Tiến độ & nhận xét Gate',
+                icon: Icons.flag_circle_outlined,
+                tone: StatusTone.primary,
+                onTap: () async {
                   await Navigator.push(
                     context,
                     MaterialPageRoute<void>(
                       builder: (_) => GateTimelineScreen(
-                        auth: auth,
+                        auth: widget.auth,
                         projectId: idOf(project),
-                        onChanged: onChanged,
+                        onChanged: widget.onChanged,
                       ),
                     ),
                   );
-                  await refresh();
+                  if (mounted) await refresh();
                 },
               ),
-              ActionChip(
-                avatar: const Icon(Icons.lock_outline, size: 18),
-                label: const Text('Khóa Final'),
-                onPressed: () async {
+              QuickActionItem(
+                label: 'Khóa Final',
+                subtitle: 'Bàn giao & ký khóa 2 bước',
+                icon: Icons.lock_outline,
+                tone: StatusTone.warning,
+                onTap: () async {
                   await Navigator.push(
                     context,
                     MaterialPageRoute<void>(
                       builder: (_) => FinalLockScreen(
-                        auth: auth,
+                        auth: widget.auth,
                         projectId: idOf(project),
-                        onChanged: onChanged,
+                        onChanged: widget.onChanged,
                       ),
                     ),
                   );
-                  await refresh();
+                  if (mounted) await refresh();
                 },
               ),
-              ActionChip(
-                avatar: const Icon(Icons.school_outlined, size: 18),
-                label: const Text('Kết quả & phúc khảo'),
-                onPressed: () async {
+              QuickActionItem(
+                label: 'Kết quả & phúc khảo',
+                subtitle: 'Điểm công bố & khiếu nại',
+                icon: Icons.school_outlined,
+                tone: StatusTone.success,
+                onTap: () async {
                   await Navigator.push(
                     context,
                     MaterialPageRoute<void>(
                       builder: (_) => StudentResultScreen(
-                        auth: auth,
+                        auth: widget.auth,
                         projectId: idOf(project),
-                        onChanged: onChanged,
+                        onChanged: widget.onChanged,
                       ),
                     ),
                   );
-                  await refresh();
+                  if (mounted) await refresh();
                 },
               ),
-              ActionChip(
-                avatar: const Icon(Icons.forum_outlined, size: 18),
-                label: const Text('Kênh thảo luận'),
-                onPressed: () => Navigator.push(
+              QuickActionItem(
+                label: 'Kênh thảo luận',
+                subtitle: 'Kênh dự án & phản hồi',
+                icon: Icons.forum_outlined,
+                tone: StatusTone.info,
+                onTap: () => Navigator.push(
                   context,
                   MaterialPageRoute<void>(
                     builder: (_) => ProjectChannelsScreen(
-                      auth: auth,
+                      auth: widget.auth,
                       projectId: idOf(project),
                       projectTitle: textOf(project, 'title'),
                     ),
                   ),
                 ),
               ),
-              ActionChip(
-                avatar: const Icon(Icons.monitor_heart_outlined, size: 18),
-                label: const Text('Hồ sơ & tài nguyên'),
-                onPressed: () => Navigator.push(
+              QuickActionItem(
+                label: 'Quy ước nhóm',
+                subtitle: 'Đồng thuận thành viên',
+                icon: Icons.handshake_outlined,
+                tone: StatusTone.info,
+                onTap: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => WorkingAgreementScreen(
+                        auth: widget.auth,
+                        projectId: idOf(project),
+                        onChanged: widget.onChanged,
+                      ),
+                    ),
+                  );
+                  if (mounted) await refresh();
+                },
+              ),
+              QuickActionItem(
+                label: 'Đánh giá chéo',
+                subtitle: 'Chấm đóng góp thành viên',
+                icon: Icons.groups_outlined,
+                tone: StatusTone.warning,
+                onTap: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => PeerEvaluationScreen(
+                        auth: widget.auth,
+                        projectId: idOf(project),
+                        onChanged: widget.onChanged,
+                      ),
+                    ),
+                  );
+                  if (mounted) await refresh();
+                },
+              ),
+              QuickActionItem(
+                label: 'Hồ sơ & sức khỏe',
+                subtitle: 'COLD & lịch sử điểm',
+                icon: Icons.monitor_heart_outlined,
+                tone: StatusTone.success,
+                onTap: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => ProjectTrackingScreen(
+                        auth: widget.auth,
+                        projectId: idOf(project),
+                      ),
+                    ),
+                  );
+                  if (mounted) await refresh();
+                },
+              ),
+              QuickActionItem(
+                label: 'Luyện bảo vệ AI',
+                subtitle: 'Câu hỏi hội đồng & chấm',
+                icon: Icons.record_voice_over_outlined,
+                tone: StatusTone.primary,
+                onTap: () => Navigator.push(
                   context,
                   MaterialPageRoute<void>(
-                    builder: (_) => ProjectTrackingScreen(
-                      auth: auth,
+                    builder: (_) => DefenseMockScreen(
+                      auth: widget.auth,
+                      projectId: idOf(project),
+                    ),
+                  ),
+                ),
+              ),
+              QuickActionItem(
+                label: 'Đóng góp & Heatmap',
+                subtitle: 'Cân bằng thành viên',
+                icon: Icons.balance_outlined,
+                tone: StatusTone.info,
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => ContributionFairnessScreen(
+                      auth: widget.auth,
+                      projectId: idOf(project),
+                    ),
+                  ),
+                ),
+              ),
+              QuickActionItem(
+                label: 'Tài nguyên ghim',
+                subtitle: 'Figma, Drive, Repo',
+                icon: Icons.push_pin_outlined,
+                tone: StatusTone.warning,
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => PinnedResourcesScreen(
+                      auth: widget.auth,
                       projectId: idOf(project),
                     ),
                   ),
@@ -373,8 +544,19 @@ class ProjectScreen extends StatelessWidget {
             padding: EdgeInsets.zero,
             child: ExpansionTile(
               key: const PageStorageKey('project-description'),
-              title: const Text('Nội dung đồ án'),
-              childrenPadding: const EdgeInsets.all(20),
+              leading: const Icon(
+                Icons.description_outlined,
+                color: AppColors.primary,
+              ),
+              title: const Text(
+                'Nội dung đồ án',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              subtitle: const Text(
+                'Mô tả, mục tiêu và kết quả dự kiến',
+                style: TextStyle(fontSize: 12.5, color: AppColors.textMuted),
+              ),
+              childrenPadding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
               children: [
                 ContentSection('Tên đồ án', textOf(project, 'title')),
                 for (final entry in const {
@@ -390,58 +572,130 @@ class ProjectScreen extends StatelessWidget {
           const SizedBox(height: 24),
           SectionHeader(
             'Mốc tiến độ',
+            icon: Icons.flag_outlined,
             trailing: StatusBadge('${data.milestones.length} mốc'),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           if (data.milestones.isEmpty)
-            const Surface(child: Text('Đồ án chưa có mốc tiến độ.')),
-          for (final milestone in data.milestones)
-            RecordTile(
-              title: textOf(milestone, 'title'),
+            const EmptyStateCard(
               icon: Icons.flag_outlined,
-              badge: statusText(milestone['status']),
-              badgeTone: StatusBadge.toneForStatus(
-                milestone['status'] as String?,
-              ),
-              subtitle:
-                  '${statusText(milestone['status'])}\nHạn: ${displayDate(milestone['dueDate'])}${_progressText(data.progress, idOf(milestone))}',
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(
-                  builder: (_) => MilestoneScreen(
-                    auth: auth,
-                    id: idOf(milestone),
-                    onChanged: onChanged,
+              title: 'Đồ án chưa có mốc tiến độ.',
+              subtitle: 'Các mốc kiểm tra sẽ hiển thị sau khi được khởi tạo.',
+            ),
+          for (final milestone in data.milestones)
+            Builder(
+              builder: (context) {
+                final mProgress = _milestoneProgressRow(
+                  data.progress,
+                  idOf(milestone),
+                );
+                final pct = mProgress?['progressPercentage'] as num?;
+                return RecordTile(
+                  title: textOf(milestone, 'title'),
+                  icon: Icons.flag_outlined,
+                  badge: statusText(milestone['status']),
+                  badgeTone: StatusBadge.toneForStatus(
+                    milestone['status'] as String?,
                   ),
-                ),
-              ),
+                  subtitle: 'Hạn: ${displayDate(milestone['dueDate'])}',
+                  progress: pct == null ? null : (pct / 100).clamp(0.0, 1.0),
+                  progressLabel: mProgress == null
+                      ? null
+                      : '${mProgress['doneTasks'] ?? 0}/${mProgress['totalTasks'] ?? 0} việc hoàn tất',
+                  onTap: () async {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => MilestoneScreen(
+                          auth: widget.auth,
+                          id: idOf(milestone),
+                          onChanged: widget.onChanged,
+                        ),
+                      ),
+                    );
+                    if (mounted) await refresh();
+                  },
+                );
+              },
             ),
         ],
         const SizedBox(height: 24),
-        const SectionHeader('Nhóm thực hiện'),
-        const SizedBox(height: 12),
+        const SectionHeader('Nhóm thực hiện', icon: Icons.groups_outlined),
+        const SizedBox(height: 10),
         if (team == null)
-          const Surface(
-            child: Text(
-              'Bạn chưa có nhóm trong học kỳ hiện tại. Xem lời mời trong Hộp thư.',
-            ),
+          const EmptyStateCard(
+            icon: Icons.group_add_outlined,
+            tone: StatusTone.info,
+            title: 'Bạn chưa có nhóm trong học kỳ hiện tại. Xem lời mời trong Hộp thư.',
           )
         else ...[
-          ContentSection(
-            textOf(team, 'name'),
-            '${textOf(team, 'code')} · ${statusText(team['status'])}',
+          Surface(
+            child: Row(
+              children: [
+                InitialsAvatar(
+                  name: textOf(team, 'name'),
+                  size: 44,
+                  isGroup: true,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        textOf(team, 'name'),
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 4),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            textOf(team, 'code'),
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textMuted,
+                            ),
+                          ),
+                          StatusBadge(
+                            statusText(team['status']),
+                            tone: StatusBadge.toneForStatus(
+                              team['status'] as String?,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
-          for (final member in recordsOf(team['members']))
-            RecordTile(
-              title: textOf(member, 'fullName'),
-              badge: member['isLeader'] == true ? 'Trưởng nhóm' : 'Thành viên',
-              badgeTone: member['isLeader'] == true
-                  ? StatusTone.primary
-                  : StatusTone.neutral,
-              subtitle: member['isLeader'] == true
-                  ? 'Trưởng nhóm'
-                  : 'Thành viên',
-              icon: Icons.person_outline,
+          const SizedBox(height: 10),
+          for (final member
+              in team['members'] is List
+                  ? recordsOf(team['members'])
+                  : const <Json>[])
+            Builder(
+              builder: (context) {
+                final fullName = textOf(member, 'fullName');
+                final isLeader = member['isLeader'] == true;
+                final email = textOf(member, 'email', '');
+                return RecordTile(
+                  title: fullName,
+                  leadingWidget: InitialsAvatar(
+                    name: fullName,
+                    size: 40,
+                    highlighted: isLeader,
+                  ),
+                  badge: isLeader ? 'Trưởng nhóm' : 'Thành viên',
+                  badgeTone: isLeader ? StatusTone.primary : StatusTone.neutral,
+                  subtitle: email,
+                );
+              },
             ),
         ],
       ];
@@ -449,13 +703,13 @@ class ProjectScreen extends StatelessWidget {
   );
 }
 
-String _progressText(List<Json> progress, int milestoneId) {
+Json? _milestoneProgressRow(List<Json> progress, int milestoneId) {
   for (final row in progress) {
     if (row['milestoneId'] == milestoneId && row['progressPercentage'] is num) {
-      return '\nTiến độ ${(row['progressPercentage'] as num).round()}% · ${row['doneTasks']}/${row['totalTasks']} việc';
+      return row;
     }
   }
-  return '';
+  return null;
 }
 
 class TeamDetailScreen extends StatelessWidget {
@@ -473,19 +727,83 @@ class TeamDetailScreen extends StatelessWidget {
         recordsOf(team['members']);
         return team;
       },
-      content: (context, team, refresh) => [
-        ContentSection(
-          textOf(team, 'name'),
-          '${textOf(team, 'code')} · ${statusText(team['status'])}',
-        ),
-        ContentSection('Giới thiệu', textOf(team, 'description', '')),
-        for (final member in recordsOf(team['members']))
-          RecordTile(
-            title: textOf(member, 'fullName'),
-            subtitle: member['isLeader'] == true ? 'Trưởng nhóm' : 'Thành viên',
-            icon: Icons.person_outline,
+      content: (context, team, refresh) {
+        final members = recordsOf(team['members']);
+        final desc = textOf(team, 'description', '');
+        return [
+          NavyHeroCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      textOf(team, 'code'),
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.amber,
+                      ),
+                    ),
+                    StatusBadge(
+                      statusText(team['status']),
+                      tone: StatusBadge.toneForStatus(
+                        team['status'] as String?,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  textOf(team, 'name'),
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.onNavy,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '${members.length} thành viên',
+                  style: const TextStyle(color: AppColors.onNavyMuted),
+                ),
+              ],
+            ),
           ),
-      ],
+          if (desc.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Surface(child: ContentSection('Giới thiệu', desc)),
+          ],
+          const SizedBox(height: 20),
+          SectionHeader(
+            'Thành viên nhóm',
+            icon: Icons.groups_outlined,
+            trailing: StatusBadge('${members.length} người'),
+          ),
+          const SizedBox(height: 10),
+          for (final member in members)
+            Builder(
+              builder: (context) {
+                final fullName = textOf(member, 'fullName');
+                final isLeader = member['isLeader'] == true;
+                return RecordTile(
+                  title: fullName,
+                  leadingWidget: InitialsAvatar(
+                    name: fullName,
+                    size: 40,
+                    highlighted: isLeader,
+                  ),
+                  badge: isLeader ? 'Trưởng nhóm' : 'Thành viên',
+                  badgeTone: isLeader ? StatusTone.primary : StatusTone.neutral,
+                  subtitle: textOf(member, 'email', ''),
+                );
+              },
+            ),
+        ];
+      },
     ),
   );
 }
@@ -507,38 +825,83 @@ class MilestoneScreen extends StatelessWidget {
       title: 'Mốc tiến độ',
       showHeading: false,
       load: () => auth.getJson('/api/v1/milestones/$id'),
-      content: (context, milestone, refresh) => [
-        ContentSection(
-          textOf(milestone, 'title'),
-          statusText(milestone['status']),
-        ),
-        ContentSection('Mô tả', textOf(milestone, 'description', '')),
-        ContentSection(
-          'Thời gian',
-          'Bắt đầu: ${displayDate(milestone['startDate'])}\nHạn: ${displayDate(milestone['dueDate'])}',
-        ),
-        FilledButton.icon(
-          icon: const Icon(Icons.check_box_outlined),
-          label: const Text('Xem công việc trong mốc'),
-          onPressed: () => Navigator.push(
-            context,
-            MaterialPageRoute<void>(
-              builder: (_) => Scaffold(
-                appBar: AppBar(title: const Text('Công việc trong mốc')),
-                body: TasksScreen(
-                  auth: auth,
-                  showHeading: false,
-                  projectId: milestone['projectId'] is int
-                      ? milestone['projectId'] as int
-                      : null,
-                  milestoneId: id,
-                  onChanged: onChanged,
+      content: (context, milestone, refresh) {
+        final desc = textOf(milestone, 'description', '');
+        return [
+          NavyHeroCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                StatusBadge(
+                  statusText(milestone['status']),
+                  tone: StatusBadge.toneForStatus(
+                    milestone['status'] as String?,
+                  ),
                 ),
-              ),
+                const SizedBox(height: 10),
+                Text(
+                  textOf(milestone, 'title'),
+                  style: const TextStyle(
+                    fontSize: 20,
+                    height: 1.3,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.onNavy,
+                  ),
+                ),
+              ],
             ),
           ),
-        ),
-      ],
+          const SizedBox(height: 14),
+          InfoMetaGrid(
+            items: [
+              InfoMetaItem(
+                label: 'Ngày bắt đầu',
+                value: displayDate(milestone['startDate']),
+                icon: Icons.play_circle_outline,
+                tone: StatusTone.info,
+              ),
+              InfoMetaItem(
+                label: 'Hạn hoàn thành',
+                value: displayDate(milestone['dueDate']),
+                icon: Icons.event_outlined,
+                tone: StatusTone.primary,
+              ),
+            ],
+          ),
+          if (desc.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Surface(child: ContentSection('Mô tả mốc tiến độ', desc)),
+          ],
+          const SizedBox(height: 18),
+          FilledButton.icon(
+            icon: const Icon(Icons.check_box_outlined),
+            label: const Text('Xem công việc trong mốc'),
+            onPressed: () async {
+              final milestoneProjectId =
+                  milestone['projectId'] is int &&
+                      (milestone['projectId'] as int) > 0
+                  ? milestone['projectId'] as int
+                  : null;
+              await Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => Scaffold(
+                    appBar: AppBar(title: const Text('Công việc trong mốc')),
+                    body: TasksScreen(
+                      auth: auth,
+                      showHeading: false,
+                      projectId: milestoneProjectId,
+                      milestoneId: id,
+                      onChanged: onChanged,
+                    ),
+                  ),
+                ),
+              );
+              await refresh();
+            },
+          ),
+        ];
+      },
     ),
   );
 }

@@ -36,49 +36,54 @@ String displayDate(Object? value) {
   return '${two(date.day)}/${two(date.month)}/${date.year} · ${two(date.hour)}:${two(date.minute)}';
 }
 
-String statusText(Object? value) => switch (value) {
-  'SUBMITTED' => 'Đã nộp',
-  'WEEKLY' => 'Báo cáo tuần',
-  'MONTHLY' => 'Báo cáo tháng',
-  'PENDING' || 'INVITED' => 'Đang chờ',
-  'PENDING_SUPERVISOR_LOCK' => 'Chờ GVHD ký khóa',
-  'LOCKED' => 'Đã khóa',
-  'ACCEPTED' => 'Đã chấp nhận',
-  'VERIFIED' => 'Đã xác minh',
-  'PASSED' => 'Đạt',
-  'FAILED' => 'Không đạt',
-  'REVISE_REQUIRED' => 'Cần chỉnh sửa',
-  'UNDER_REVIEW' => 'Đang thẩm định',
-  'NOT_STARTED' => 'Chưa mở',
-  'REJECTED' || 'DECLINED' => 'Đã từ chối',
-  'REVOKED' => 'Đã thu hồi',
-  'WITHDRAWN' => 'Đã rút',
-  'RESOLVED' => 'Đã giải quyết',
-  'SUPERSEDED' => 'Đã thay thế',
-  'DEFENSE_ABSENT' => 'Vắng bảo vệ',
-  'EXPIRED' => 'Đã hết hạn',
-  'TENTATIVE' => 'Chưa chắc chắn',
-  'SCHEDULED' => 'Đã lên lịch',
-  'REVIEWED' => 'Đã phản hồi',
-  'PUBLISHED' => 'Đã ban hành',
-  'OPEN' => 'Đang mở',
-  'CLOSED' => 'Đã đóng',
-  'DRAFT' => 'Bản nháp',
-  'READY' => 'Hợp lệ',
-  'HEALTHY' || 'GREEN' => 'Ổn định',
-  'WATCH' || 'YELLOW' => 'Cần theo dõi',
-  'AT_RISK' || 'RED' => 'Có rủi ro',
-  'INSUFFICIENT_DATA' => 'Chưa đủ dữ liệu',
-  'WAITING_FOR_IT' => 'Chờ IT bàn giao',
-  'WAITING_FOR_MKT' => 'Chờ MKT bàn giao',
-  'LOW' => 'Thấp',
-  'MEDIUM' => 'Trung bình',
-  'HIGH' => 'Cao',
-  'CRITICAL' => 'Nghiêm trọng',
-  'WARNING' => 'Cảnh báo',
-  'INFO' => 'Thông tin',
-  _ => dashboardStatusLabel(value is String ? value : '—'),
-};
+String statusText(Object? value) {
+  final key = value is String ? value.trim().toUpperCase() : '';
+  return switch (key) {
+    'SUBMITTED' => 'Đã nộp',
+    'WEEKLY' => 'Báo cáo tuần',
+    'MONTHLY' => 'Báo cáo tháng',
+    'PENDING' || 'INVITED' => 'Đang chờ',
+    'PENDING_SUPERVISOR_LOCK' => 'Chờ GVHD ký khóa',
+    'LOCKED' => 'Đã khóa',
+    'ACCEPTED' => 'Đã chấp nhận',
+    'VERIFIED' => 'Đã xác minh',
+    'PASS' || 'PASSED' => 'Đạt',
+    'FAIL' || 'FAILED' => 'Không đạt',
+    'REVISE_REQUIRED' => 'Cần chỉnh sửa',
+    'UNDER_REVIEW' => 'Đang thẩm định',
+    'NOT_STARTED' => 'Chưa mở',
+    'REJECTED' || 'DECLINED' => 'Đã từ chối',
+    'REVOKED' => 'Đã thu hồi',
+    'WITHDRAWN' => 'Đã rút',
+    'RESOLVED' => 'Đã giải quyết',
+    'SUPERSEDED' => 'Đã thay thế',
+    'DEFENSE_ABSENT' => 'Vắng bảo vệ',
+    'EXPIRED' => 'Đã hết hạn',
+    'TENTATIVE' => 'Chưa chắc chắn',
+    'SCHEDULED' => 'Đã lên lịch',
+    'REVIEWED' => 'Đã phản hồi',
+    'PUBLISHED' => 'Đã ban hành',
+    'OPEN' => 'Đang mở',
+    'CLOSED' => 'Đã đóng',
+    'DRAFT' => 'Bản nháp',
+    'READY' => 'Hợp lệ',
+    'OVERDUE' => 'Quá hạn',
+    'HEALTHY' || 'GREEN' => 'Ổn định',
+    'WATCH' || 'YELLOW' => 'Cần theo dõi',
+    'AT_RISK' || 'RED' => 'Có rủi ro',
+    'INSUFFICIENT_DATA' => 'Chưa đủ dữ liệu',
+    'WAITING_FOR_IT' => 'Chờ IT bàn giao',
+    'WAITING_FOR_MKT' => 'Chờ MKT bàn giao',
+    'LOW' => 'Thấp',
+    'MEDIUM' => 'Trung bình',
+    'HIGH' => 'Cao',
+    'CRITICAL' => 'Nghiêm trọng',
+    'WARNING' => 'Cảnh báo',
+    'INFO' => 'Thông tin',
+    '' => '—',
+    _ => dashboardStatusLabel(key),
+  };
+}
 
 // Mirrors the backend TaskStateMachine; the capability gate and mutation API
 // remain authoritative. Unknown states expose no mutation.
@@ -123,8 +128,8 @@ class PageData {
 
 class TaskAccess {
   TaskAccess(this.task, this.capability) {
-    recordsOf(task['assignees']);
-    recordsOf(task['dependencies']);
+    if (task['assignees'] != null) recordsOf(task['assignees']);
+    if (task['dependencies'] != null) recordsOf(task['dependencies']);
     recordsOf(capability['actions']);
     if (capability['resourceType'] != 'TASK' ||
         idOf(capability, 'resourceId') != idOf(task)) {
@@ -175,40 +180,53 @@ String errorText(Object error) => error is ApiException
     : 'Không thể đọc dữ liệu. Vui lòng thử lại.';
 
 class EntityTarget {
-  const EntityTarget(this.type, this.id);
+  const EntityTarget(this.type, this.id, {this.projectId, this.label});
   final String type;
   final int id;
+  final int? projectId;
+  final String? label;
+
+  static const supportedTypes = <String>{
+    'TASK',
+    'TASK_BLOCKED_48H',
+    'PROJECT',
+    'MILESTONE',
+    'MEETING',
+    'MEETING_SIGN_OFF',
+    'MEETING_ACTION_ITEM',
+    'PROGRESS_REPORT',
+    'PROGRESS_REVIEW',
+    'PROGRESS_REPORT_REVIEW',
+    'TEAM_INVITATION',
+    'TEAM',
+    'SUPERVISOR_REQUEST',
+    'WORKING_AGREEMENT',
+    'PEER_EVALUATION',
+    'PROJECT_RESULT',
+    'RESULT_APPEAL',
+    'CORRECTION_REQUEST',
+    'REVIEW_GATE',
+    'PROJECT_GATE',
+    'GATE_REVIEW_ASSIGNMENT',
+    'EVALUATION_ASSIGNMENT',
+    'FINAL_SUBMISSION',
+    'FINAL_LOCK',
+    'FINAL_LOCK_APPROVAL',
+    'DEFENSE_COMMITTEE',
+    'DEFENSE_SESSION',
+    'DELIVERABLE_VERSION',
+  };
 
   static EntityTarget? fromNotification(Json json) {
     final id = json['relatedEntityId'];
     final type = json['relatedEntityType'];
     if (id is! int || id <= 0 || type is! String) return null;
-    final upper = type.trim().toUpperCase();
-    return const {
-          'TASK',
-          'TASK_BLOCKED_48H',
-          'PROJECT',
-          'MILESTONE',
-          'MEETING',
-          'MEETING_SIGN_OFF',
-          'PROGRESS_REPORT',
-          'PROGRESS_REVIEW',
-          'TEAM_INVITATION',
-          'TEAM',
-          'SUPERVISOR_REQUEST',
-          'REVIEW_GATE',
-          'PROJECT_GATE',
-          'FINAL_SUBMISSION',
-          'FINAL_LOCK',
-          'FINAL_LOCK_APPROVAL',
-          'PROJECT_RESULT',
-          'RESULT_APPEAL',
-          'CORRECTION_REQUEST',
-          'GATE_REVIEW_ASSIGNMENT',
-          'EVALUATION_ASSIGNMENT',
-          'DEFENSE_COMMITTEE',
-        }.contains(upper)
-        ? EntityTarget(upper, id)
+    final normalized = type.trim().toUpperCase();
+    if (!supportedTypes.contains(normalized)) return null;
+    final rawProjectId = json['projectId'];
+    final projectId = rawProjectId is int && rawProjectId > 0
+        ? rawProjectId
         : null;
+    return EntityTarget(normalized, id, projectId: projectId);
   }
 }

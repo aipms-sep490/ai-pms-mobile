@@ -6,6 +6,9 @@ import 'package:http/http.dart' as http;
 
 import 'network/v4_error_mapper.dart';
 
+export 'network/v4_error_mapper.dart'
+    show ApiProblemBlocker, V4ErrorMapper, V4MappedError, parseApiUtcTimestamp;
+
 class ApiException implements Exception {
   const ApiException(
     this.message, {
@@ -18,6 +21,12 @@ class ApiException implements Exception {
   final int statusCode;
   final String? errorCode;
   final List<String> blockingRequirements;
+
+  bool get hasBlockers => blockingRequirements.isNotEmpty;
+  bool get requiresReload =>
+      statusCode == 409 ||
+      errorCode == 'STALE_CONCURRENCY_TOKEN' ||
+      errorCode == 'CONCURRENCY_CONFLICT';
 
   @override
   String toString() => message;
@@ -59,8 +68,20 @@ class ApiClient {
   final String _origin;
   final http.Client _client;
   final Duration timeout;
+  Duration _serverClockOffset = Duration.zero;
 
   String get origin => _origin;
+  Duration get serverClockOffset => _serverClockOffset;
+
+  DateTime serverNowUtc() => DateTime.now().toUtc().add(_serverClockOffset);
+
+  void _recordServerDate(Map<String, String> headers) {
+    final rawDate = headers['date'] ?? headers['Date'];
+    final serverUtc = parseHttpDateUtc(rawDate);
+    if (serverUtc != null) {
+      _serverClockOffset = serverUtc.difference(DateTime.now().toUtc());
+    }
+  }
 
   Uri validatedOrigin() {
     final base = Uri.tryParse(_origin);
@@ -123,16 +144,28 @@ class ApiClient {
     if (allUploads.isNotEmpty || accept == 'application/x-ndjson') {
       final multipart = http.MultipartRequest(method, uri);
       for (final file in allUploads) {
+        final http.MediaType mediaType;
+        try {
+          mediaType = http.MediaType.parse(file.contentType);
+        } on FormatException {
+          throw const ApiException('Định dạng tệp tải lên không hợp lệ.');
+        }
         multipart.files.add(
           http.MultipartFile.fromBytes(
             file.field,
             file.bytes,
             filename: file.name,
-            contentType: http.MediaType.parse(file.contentType),
+            contentType: mediaType,
           ),
         );
       }
-      if (body is Map<String, String>) multipart.fields.addAll(body);
+      if (body is Map) {
+        for (final entry in body.entries) {
+          if (entry.value != null) {
+            multipart.fields['${entry.key}'] = '${entry.value}';
+          }
+        }
+      }
       request = multipart;
     } else {
       final jsonRequest = http.Request(method, uri);
@@ -182,18 +215,19 @@ class ApiClient {
     bool allowHub = false,
   }) async {
     final uri = _requestUri(path, allowHub: allowHub);
-    final req = _buildRequest(
-      uri,
-      method: method,
-      headers: headers,
-      body: body,
-      upload: upload,
-    );
     try {
+      final req = _buildRequest(
+        uri,
+        method: method,
+        headers: headers,
+        body: body,
+        upload: upload,
+      );
       final response = await (() async {
         final stream = await _client.send(req);
         return http.Response.fromStream(stream);
       })().timeout(requestTimeout ?? timeout);
+      _recordServerDate(response.headers);
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw _errorFromResponse(response.statusCode, response.bodyBytes);
       }
@@ -239,49 +273,139 @@ class ApiClient {
     Map<String, String>? fields,
     List<ApiUpload> uploads = const [],
     Duration? requestTimeout,
-  }) async* {
+    Duration? idleTimeout,
+  }) {
     final uri = _requestUri(path);
-    final req = _buildRequest(
-      uri,
-      method: method,
-      headers: headers,
-      body: fields,
-      uploads: uploads,
-      accept: 'application/x-ndjson',
-    );
-    final http.StreamedResponse response;
-    try {
-      response = await _client
-          .send(req)
-          .timeout(requestTimeout ?? const Duration(seconds: 90));
-    } on TimeoutException {
-      throw const ApiException('Kết nối quá thời gian chờ. Vui lòng thử lại.');
-    } catch (_) {
-      throw const ApiException(
-        'Không kết nối được máy chủ. Kiểm tra mạng và thử lại.',
-      );
-    }
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      final bytes = await response.stream.toBytes();
-      throw _errorFromResponse(response.statusCode, bytes);
-    }
-    try {
-      await for (final line
-          in response.stream
-              .transform(utf8.decoder)
-              .transform(const LineSplitter())) {
-        final trimmed = line.trim();
-        if (trimmed.isNotEmpty) yield trimmed;
+    final controller = StreamController<String>();
+    StreamSubscription<String>? sub;
+    Timer? idleTimer;
+    var cancelled = false;
+
+    void finishError(Object error) {
+      idleTimer?.cancel();
+      idleTimer = null;
+      if (!controller.isClosed) {
+        controller.addError(error);
+        unawaited(controller.close());
       }
-    } on ApiException {
-      rethrow;
-    } on TimeoutException {
-      throw const ApiException('Kết nối quá thời gian chờ. Vui lòng thử lại.');
-    } catch (_) {
-      throw const ApiException(
-        'Kết nối bị gián đoạn trong khi nhận phản hồi. Mở lại lịch sử để kiểm tra.',
-      );
     }
+
+    controller.onCancel = () {
+      cancelled = true;
+      idleTimer?.cancel();
+      idleTimer = null;
+      final active = sub;
+      sub = null;
+      return active?.cancel();
+    };
+
+    controller.onListen = () {
+      unawaited(() async {
+        final http.BaseRequest req;
+        final http.StreamedResponse response;
+        try {
+          req = _buildRequest(
+            uri,
+            method: method,
+            headers: headers,
+            body: fields,
+            uploads: uploads,
+            accept: 'application/x-ndjson',
+          );
+          response = await _client
+              .send(req)
+              .timeout(requestTimeout ?? const Duration(seconds: 90));
+        } on ApiException catch (error) {
+          finishError(error);
+          return;
+        } on TimeoutException {
+          finishError(
+            const ApiException('Kết nối quá thời gian chờ. Vui lòng thử lại.'),
+          );
+          return;
+        } catch (_) {
+          finishError(
+            const ApiException(
+              'Không kết nối được máy chủ. Kiểm tra mạng và thử lại.',
+            ),
+          );
+          return;
+        }
+        if (cancelled || controller.isClosed) {
+          unawaited(response.stream.drain<void>().catchError((Object _) {}));
+          return;
+        }
+        _recordServerDate(response.headers);
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          Uint8List bytes;
+          try {
+            bytes = await response.stream.toBytes().timeout(
+              const Duration(seconds: 15),
+            );
+          } catch (_) {
+            bytes = Uint8List(0);
+          }
+          finishError(_errorFromResponse(response.statusCode, bytes));
+          return;
+        }
+        final chunkTimeout = idleTimeout ?? const Duration(seconds: 30);
+        void armIdleTimer() {
+          idleTimer?.cancel();
+          idleTimer = Timer(chunkTimeout, () {
+            final active = sub;
+            sub = null;
+            unawaited(active?.cancel());
+            finishError(
+              const ApiException(
+                'Kết nối quá thời gian chờ. Vui lòng thử lại.',
+              ),
+            );
+          });
+        }
+
+        armIdleTimer();
+        sub = response.stream
+            .transform(const Utf8Decoder(allowMalformed: true))
+            .transform(const LineSplitter())
+            .listen(
+              (line) {
+                armIdleTimer();
+                final trimmed = line.trim();
+                if (trimmed.isNotEmpty && !controller.isClosed) {
+                  controller.add(trimmed);
+                }
+              },
+              onError: (Object error) {
+                if (error is ApiException) {
+                  finishError(error);
+                } else if (error is TimeoutException) {
+                  finishError(
+                    const ApiException(
+                      'Kết nối quá thời gian chờ. Vui lòng thử lại.',
+                    ),
+                  );
+                } else {
+                  finishError(
+                    const ApiException(
+                      'Kết nối bị gián đoạn trong khi nhận phản hồi. Mở lại lịch sử để kiểm tra.',
+                    ),
+                  );
+                }
+              },
+              onDone: () {
+                idleTimer?.cancel();
+                idleTimer = null;
+                sub = null;
+                if (!controller.isClosed) {
+                  unawaited(controller.close());
+                }
+              },
+              cancelOnError: true,
+            );
+      }());
+    };
+
+    return controller.stream;
   }
 
   void close() => _client.close();

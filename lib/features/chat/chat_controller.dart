@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../../core/api_client.dart';
@@ -41,6 +43,9 @@ List<Json> mergeChatMessages(List<Json> current, List<Json> incoming) {
 
 class ChatController extends ChangeNotifier {
   ChatController(this.auth, this.id);
+
+  static const int _maxCatchUpPages = 5;
+
   final AuthController auth;
   final String id;
   Json? conversation;
@@ -52,6 +57,23 @@ class ChatController extends ChangeNotifier {
   String? _lastRead;
   bool _disposed = false;
   DateTime? _backoff;
+  bool _pendingRefresh = false;
+  bool _pendingQuiet = true;
+  bool _pendingMarkRead = false;
+
+  void revokeAccess([
+    String message = 'Bạn không còn quyền truy cập cuộc trò chuyện này.',
+  ]) {
+    if (_disposed) return;
+    conversation = null;
+    messages = [];
+    hasMore = false;
+    _cursor = null;
+    _lastRead = null;
+    _pendingRefresh = false;
+    error = message;
+    notifyListeners();
+  }
 
   Future<void> refresh({
     bool older = false,
@@ -59,8 +81,16 @@ class ChatController extends ChangeNotifier {
     bool markRead = true,
   }) async {
     if (_disposed ||
-        loading ||
         (quiet && _backoff != null && DateTime.now().isBefore(_backoff!))) {
+      return;
+    }
+    if (loading) {
+      // Coalesce concurrent realtime/lifecycle refreshes instead of dropping them.
+      if (!older) {
+        _pendingRefresh = true;
+        _pendingQuiet = _pendingQuiet && quiet;
+        _pendingMarkRead = _pendingMarkRead || markRead;
+      }
       return;
     }
     loading = true;
@@ -68,11 +98,29 @@ class ChatController extends ChangeNotifier {
       error = null;
       notifyListeners();
     }
+    var shouldReadLatest = false;
     try {
+      if (older && conversation != null) {
+        if (_cursor == null) return;
+        final query = Uri(
+          queryParameters: {'pageSize': '50', 'before': _cursor!},
+        ).query;
+        final page = ChatPage(
+          await auth.request('/api/v1/chat/conversations/$id/messages?$query'),
+        );
+        if (_disposed) return;
+        // Preserve conversation version so older pagination never skips newer messages.
+        messages = mergeChatMessages(messages, page.items);
+        _cursor = page.cursor;
+        hasMore = page.hasMore;
+        error = null;
+        return;
+      }
+
       final detail = await auth.getJson('/api/v1/chat/conversations/$id');
       if (_disposed) return;
       if (quiet && detail['version'] == conversation?['version']) {
-        if (markRead) await _readLatest();
+        shouldReadLatest = markRead;
         return;
       }
       final oldest = messages.isEmpty
@@ -81,6 +129,7 @@ class ChatController extends ChangeNotifier {
       final fetched = <Json>[];
       String? before = older ? _cursor : null;
       ChatPage page;
+      var pagesFetched = 0;
       do {
         final query = Uri(
           queryParameters: {'pageSize': '50', 'before': ?before},
@@ -91,7 +140,12 @@ class ChatController extends ChangeNotifier {
         if (_disposed) return;
         fetched.addAll(page.items);
         before = page.cursor;
-        if (older || oldest == null || !page.hasMore || page.items.isEmpty) {
+        pagesFetched++;
+        if (older ||
+            oldest == null ||
+            !page.hasMore ||
+            page.items.isEmpty ||
+            pagesFetched >= _maxCatchUpPages) {
           break;
         }
         final earliest = page.items
@@ -104,7 +158,7 @@ class ChatController extends ChangeNotifier {
       _cursor = page.cursor;
       hasMore = page.hasMore;
       error = null;
-      if (markRead && !older) await _readLatest();
+      shouldReadLatest = markRead && !older;
     } catch (failure) {
       if (_disposed) return;
       error = errorText(failure);
@@ -112,6 +166,10 @@ class ChatController extends ChangeNotifier {
         if ([401, 403, 404].contains(failure.statusCode)) {
           conversation = null;
           messages = [];
+          hasMore = false;
+          _cursor = null;
+          _lastRead = null;
+          _pendingRefresh = false;
         }
         if (failure.statusCode == 429) {
           _backoff = DateTime.now().add(const Duration(seconds: 30));
@@ -120,6 +178,23 @@ class ChatController extends ChangeNotifier {
     } finally {
       loading = false;
       if (!_disposed) notifyListeners();
+    }
+
+    if (shouldReadLatest && !_disposed) {
+      try {
+        await _readLatest();
+      } catch (_) {
+        // Read receipt failure must never wipe loaded messages or break chat UX.
+      }
+    }
+
+    if (_pendingRefresh && !_disposed) {
+      final nextQuiet = _pendingQuiet;
+      final nextMarkRead = _pendingMarkRead;
+      _pendingRefresh = false;
+      _pendingQuiet = true;
+      _pendingMarkRead = false;
+      unawaited(refresh(quiet: nextQuiet, markRead: nextMarkRead));
     }
   }
 

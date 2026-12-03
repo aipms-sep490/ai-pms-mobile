@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
 import '../workspace/workspace_models.dart';
@@ -26,15 +27,17 @@ class _ChatMembersScreenState extends State<ChatMembersScreen> {
       showHeading: false,
       revision: _revision,
       load: () async {
+        final cursor = _before;
+        _before = null;
         final query = Uri(
-          queryParameters: {'pageSize': '50', 'cursor': ?_before},
+          queryParameters: {'pageSize': '50', 'cursor': ?cursor},
         ).query;
         final page = ChatPage(
           await widget.auth.request(
             '/api/v1/chat/conversations/${widget.id}/members?$query',
           ),
         );
-        if (_before == null) _rows.clear();
+        if (cursor == null) _rows.clear();
         final merged = {
           for (final row in _rows) chatId(row, 'userId'): row,
           for (final row in page.items) chatId(row, 'userId'): row,
@@ -43,18 +46,28 @@ class _ChatMembersScreenState extends State<ChatMembersScreen> {
           ..clear()
           ..addAll(merged.values);
         _next = page.hasMore ? page.cursor : null;
-        _before = null;
         return List.of(_rows);
       },
       content: (context, rows, refresh) => [
-        if (rows.isEmpty) const Text('Chưa có thành viên để hiển thị.'),
+        if (rows.isEmpty)
+          const EmptyStateCard(
+            icon: Icons.groups_outlined,
+            title: 'Chưa có thành viên để hiển thị.',
+          ),
         for (final row in rows)
           RecordTile(
             title: textOf(row, 'fullName'),
             subtitle: row['lastReadSequence'] == null
                 ? 'Chưa có trạng thái đọc'
                 : 'Đã đọc đến tin số ${row['lastReadSequence']}',
-            icon: Icons.person_outline,
+            leadingWidget: InitialsAvatar(
+              name: textOf(row, 'fullName'),
+              size: 40,
+            ),
+            badge: row['lastReadSequence'] == null ? 'Chưa đọc' : 'Đã xem',
+            badgeTone: row['lastReadSequence'] == null
+                ? StatusTone.neutral
+                : StatusTone.success,
           ),
         if (_next != null)
           OutlinedButton(

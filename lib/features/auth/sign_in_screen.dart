@@ -87,6 +87,8 @@ class _SignInScreenState extends State<SignInScreen> {
             constraints: const BoxConstraints(maxWidth: 500),
             child: AutofillGroup(
               child: ListView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
                 padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
                 children: [
                   NavyHeroCard(
@@ -157,6 +159,28 @@ class _SignInScreenState extends State<SignInScreen> {
                             color: AppColors.onNavyMuted,
                           ),
                         ),
+                        const SizedBox(height: 14),
+                        const Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            StatusBadge(
+                              'Sinh viên',
+                              tone: StatusTone.primary,
+                              icon: Icons.school_outlined,
+                            ),
+                            StatusBadge(
+                              'Giảng viên',
+                              tone: StatusTone.info,
+                              icon: Icons.supervisor_account_outlined,
+                            ),
+                            StatusBadge(
+                              'Đồng bộ Web',
+                              tone: StatusTone.success,
+                              icon: Icons.sync,
+                            ),
+                          ],
+                        ),
                       ],
                     ),
                   ),
@@ -166,12 +190,12 @@ class _SignInScreenState extends State<SignInScreen> {
                     decoration: BoxDecoration(
                       color: AppColors.surface,
                       border: Border.all(color: AppColors.border),
-                      borderRadius: BorderRadius.circular(18),
+                      borderRadius: BorderRadius.circular(20),
                       boxShadow: const [
                         BoxShadow(
                           color: AppColors.cardShadow,
-                          blurRadius: 12,
-                          offset: Offset(0, 4),
+                          blurRadius: 14,
+                          offset: Offset(0, 5),
                         ),
                       ],
                     ),
@@ -180,6 +204,11 @@ class _SignInScreenState extends State<SignInScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
+                          Text(
+                            'Đăng nhập tài khoản',
+                            style: textTheme.titleLarge,
+                          ),
+                          const SizedBox(height: 4),
                           Text(
                             'Sử dụng tài khoản được trường cấp.',
                             style: textTheme.bodyMedium,
@@ -191,11 +220,15 @@ class _SignInScreenState extends State<SignInScreen> {
                             enabled: !_anyBusy,
                             keyboardType: TextInputType.emailAddress,
                             textInputAction: TextInputAction.next,
-                            autofillHints: const [AutofillHints.username],
+                            autofillHints: const [
+                              AutofillHints.username,
+                              AutofillHints.email,
+                            ],
                             autocorrect: false,
                             decoration: const InputDecoration(
                               hintText: 'ban@truong.edu.vn',
                               labelText: 'Email',
+                              prefixIcon: Icon(Icons.mail_outline, size: 20),
                               floatingLabelBehavior:
                                   FloatingLabelBehavior.always,
                             ),
@@ -207,7 +240,7 @@ class _SignInScreenState extends State<SignInScreen> {
                                 ? null
                                 : 'Nhập địa chỉ email hợp lệ.',
                           ),
-                          const SizedBox(height: 20),
+                          const SizedBox(height: 18),
                           TextFormField(
                             key: const Key('password-field'),
                             controller: _password,
@@ -221,6 +254,10 @@ class _SignInScreenState extends State<SignInScreen> {
                             decoration: InputDecoration(
                               hintText: 'Nhập mật khẩu',
                               labelText: 'Mật khẩu',
+                              prefixIcon: const Icon(
+                                Icons.lock_outline,
+                                size: 20,
+                              ),
                               floatingLabelBehavior:
                                   FloatingLabelBehavior.always,
                               suffixIcon: IconButton(
@@ -267,27 +304,7 @@ class _SignInScreenState extends State<SignInScreen> {
                           ),
                           if (_error != null) ...[
                             const SizedBox(height: 16),
-                            Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: AppColors.dangerSoft,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                  color: AppColors.dangerBorder,
-                                ),
-                              ),
-                              child: Semantics(
-                                liveRegion: true,
-                                child: Text(
-                                  _error!,
-                                  style: const TextStyle(
-                                    color: AppColors.danger,
-                                    fontWeight: FontWeight.w500,
-                                    height: 1.5,
-                                  ),
-                                ),
-                              ),
-                            ),
+                            FeedbackBanner(_error!, failed: true),
                           ],
                           const SizedBox(height: 20),
                           FilledButton(
@@ -354,23 +371,31 @@ class _SignInScreenState extends State<SignInScreen> {
                                   ),
                                   const SizedBox(width: 10),
                                 ] else ...[
-                                  Container(
-                                    width: 22,
-                                    height: 22,
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      color: AppColors.infoBg,
-                                      borderRadius: BorderRadius.circular(6),
-                                      border: Border.all(
-                                        color: AppColors.infoBorder,
+                                  ExcludeSemantics(
+                                    child: Container(
+                                      constraints: const BoxConstraints(
+                                        minWidth: 22,
+                                        minHeight: 22,
                                       ),
-                                    ),
-                                    child: const Text(
-                                      'G',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w800,
-                                        fontSize: 13,
-                                        color: AppColors.info,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 5,
+                                        vertical: 1,
+                                      ),
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        color: AppColors.infoBg,
+                                        borderRadius: BorderRadius.circular(6),
+                                        border: Border.all(
+                                          color: AppColors.infoBorder,
+                                        ),
+                                      ),
+                                      child: const Text(
+                                        'G',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 13,
+                                          color: AppColors.info,
+                                        ),
                                       ),
                                     ),
                                   ),

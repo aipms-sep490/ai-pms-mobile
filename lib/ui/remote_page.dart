@@ -14,6 +14,7 @@ class RemotePage<T> extends StatefulWidget {
     required this.load,
     required this.content,
     this.revision = 0,
+    this.scopeKey,
     this.actions = const [],
     this.leading = const [],
     this.errorActions = const [],
@@ -23,6 +24,7 @@ class RemotePage<T> extends StatefulWidget {
   final Future<T> Function() load;
   final List<Widget> Function(BuildContext, T, Future<void> Function()) content;
   final int revision;
+  final Object? scopeKey;
   final List<Widget> actions;
   final List<Widget> leading;
   final List<Widget> errorActions;
@@ -33,6 +35,7 @@ class RemotePage<T> extends StatefulWidget {
 }
 
 class RemotePageState<T> extends State<RemotePage<T>> {
+  final _scrollController = ScrollController();
   T? _data;
   Object? _error;
   bool _loading = true;
@@ -46,10 +49,21 @@ class RemotePageState<T> extends State<RemotePage<T>> {
   }
 
   @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
   void didUpdateWidget(covariant RemotePage<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.revision != widget.revision) {
+    final scopeChanged = oldWidget.scopeKey != widget.scopeKey;
+    final revisionChanged = oldWidget.revision != widget.revision;
+    if (scopeChanged) {
       _data = null;
+      _load();
+    } else if (revisionChanged) {
+      // Preserve existing content & child form/search state during background refresh.
       _load();
     }
   }
@@ -79,136 +93,146 @@ class RemotePageState<T> extends State<RemotePage<T>> {
           _data = null;
         }
       });
+      if (_scrollController.hasClients && _scrollController.offset > 0) {
+        _scrollController.jumpTo(0);
+      }
     }
   }
 
   @override
-  Widget build(BuildContext context) => Center(
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 680),
-      child: Semantics(
-        customSemanticsActions: {
-          CustomSemanticsAction(label: 'Làm mới ${widget.title.toLowerCase()}'):
-              _load,
-        },
-        child: RefreshIndicator(
-          color: AppColors.primary,
-          onRefresh: _load,
-          child: Stack(
-            children: [
-              ListView(
-                key: PageStorageKey((widget.title, widget.key)),
-                physics: const BouncingScrollPhysics(
-                  parent: AlwaysScrollableScrollPhysics(),
-                ),
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
-                children: [
-                  if (widget.showHeading)
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Semantics(
-                            header: true,
-                            child: Text(
-                              widget.title,
-                              style: Theme.of(context).textTheme.headlineMedium,
-                            ),
-                          ),
-                        ),
-                        ...widget.actions,
-                        IconButton(
-                          tooltip: 'Làm mới ${widget.title.toLowerCase()}',
-                          constraints: const BoxConstraints(
-                            minWidth: 48,
-                            minHeight: 48,
-                          ),
-                          onPressed: _loading ? null : _load,
-                          icon: _loading
-                              ? const SizedBox.square(
-                                  dimension: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    semanticsLabel: 'Đang tải dữ liệu',
-                                  ),
-                                )
-                              : const Icon(Icons.refresh),
-                        ),
-                      ],
-                    ),
-                  if (widget.showHeading)
-                    const SizedBox(height: 18)
-                  else if (widget.actions.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: Wrap(
-                        alignment: WrapAlignment.end,
-                        spacing: 8,
-                        children: widget.actions,
-                      ),
-                    ),
-                  ...widget.leading,
-                  if (_error != null) ...[
-                    Notice(
-                      errorText(_error!),
-                      retry: _loading ? null : _load,
-                      detail: _data == null ? null : 'Đang hiển thị dữ liệu từ lần tải thành công gần nhất.',
-                    ),
-                    ...widget.errorActions,
-                    const SizedBox(height: 16),
-                  ],
-                  if (_data != null)
-                    ExcludeFocus(
-                      excluding: _loading,
-                      child: AbsorbPointer(
-                        absorbing: _loading,
-                        child: Semantics(
-                          container: true,
-                          explicitChildNodes: true,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: widget.content(
-                              context,
-                              _data as T,
-                              _load,
-                            ),
-                          ),
-                        ),
-                      ),
-                    )
-                  else if (_loading)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 32),
-                      child: Column(
+  Widget build(BuildContext context) => SafeArea(
+    top: false,
+    child: Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 680),
+        child: Semantics(
+          customSemanticsActions: {
+            CustomSemanticsAction(
+              label: 'Làm mới ${widget.title.toLowerCase()}',
+            ): _load,
+          },
+          child: RefreshIndicator(
+            color: AppColors.primary,
+            onRefresh: _load,
+            child: Stack(
+              children: [
+                ListView(
+                  controller: _scrollController,
+                  key: PageStorageKey((widget.title, widget.key)),
+                  physics: const BouncingScrollPhysics(
+                    parent: AlwaysScrollableScrollPhysics(),
+                  ),
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+                  children: [
+                    if (widget.showHeading)
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          SizedBox.square(
-                            dimension: 24,
-                            child: CircularProgressIndicator(strokeWidth: 2),
+                          Expanded(
+                            child: Semantics(
+                              header: true,
+                              child: Text(
+                                widget.title,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .headlineMedium,
+                              ),
+                            ),
                           ),
-                          SizedBox(height: 16),
-                          Text('Đang tải dữ liệu…'),
+                          Flexible(
+                            flex: 0,
+                            child: Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                ...widget.actions,
+                                IconButton(
+                                  tooltip:
+                                      'Làm mới ${widget.title.toLowerCase()}',
+                                  constraints: const BoxConstraints(
+                                    minWidth: 48,
+                                    minHeight: 48,
+                                  ),
+                                  onPressed: _loading ? null : _load,
+                                  icon: _loading
+                                      ? const SizedBox.square(
+                                          dimension: 20,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            semanticsLabel: 'Đang tải dữ liệu',
+                                          ),
+                                        )
+                                      : const Icon(Icons.refresh),
+                                ),
+                              ],
+                            ),
+                          ),
                         ],
                       ),
-                    ),
-                ],
-              ),
-              if (_loading && _data != null && !widget.showHeading)
-                const Positioned(
-                  top: 0,
-                  left: 20,
-                  right: 20,
-                  child: IgnorePointer(
-                    child: LinearProgressIndicator(
-                      minHeight: 2,
-                      color: AppColors.primary,
-                      backgroundColor: AppColors.primarySoft,
-                      semanticsLabel: 'Đang cập nhật dữ liệu',
+                    if (widget.showHeading)
+                      const SizedBox(height: 18)
+                    else if (widget.actions.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Wrap(
+                          alignment: WrapAlignment.end,
+                          spacing: 8,
+                          children: widget.actions,
+                        ),
+                      ),
+                    ...widget.leading,
+                    if (_error != null) ...[
+                      Notice(
+                        errorText(_error!),
+                        retry: _loading ? null : _load,
+                        detail: _data == null ? null : 'Đang hiển thị dữ liệu từ lần tải thành công gần nhất.',
+                      ),
+                      ...widget.errorActions,
+                      const SizedBox(height: 16),
+                    ],
+                    if (_data != null)
+                      ExcludeFocus(
+                        excluding: _loading,
+                        child: AbsorbPointer(
+                          absorbing: _loading,
+                          child: Semantics(
+                            container: true,
+                            explicitChildNodes: true,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: widget.content(
+                                context,
+                                _data as T,
+                                _load,
+                              ),
+                            ),
+                          ),
+                        ),
+                      )
+                    else if (_loading)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                        child: SkeletonList(itemCount: 3),
+                      ),
+                  ],
+                ),
+                if (_loading && _data != null && !widget.showHeading)
+                  const Positioned(
+                    top: 0,
+                    left: 20,
+                    right: 20,
+                    child: IgnorePointer(
+                      child: LinearProgressIndicator(
+                        minHeight: 2,
+                        color: AppColors.primary,
+                        backgroundColor: AppColors.primarySoft,
+                        semanticsLabel: 'Đang cập nhật dữ liệu',
+                      ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -351,8 +375,6 @@ class SelectableBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Semantics(
     container: true,
-    label: text,
-    excludeSemantics: true,
     child: SelectionArea(
       child: Text(text, style: style ?? Theme.of(context).textTheme.bodyLarge),
     ),
@@ -365,37 +387,59 @@ class RecordTile extends StatelessWidget {
     required this.title,
     required this.subtitle,
     this.icon = Icons.article_outlined,
+    this.leadingWidget,
     this.onTap,
     this.urgent = false,
+    this.highlighted = false,
     this.badge,
     this.badgeTone = StatusTone.neutral,
+    this.secondaryBadge,
+    this.secondaryBadgeTone = StatusTone.neutral,
+    this.progress,
+    this.progressLabel,
+    this.footer,
   });
   final String title;
   final String subtitle;
   final IconData icon;
+  final Widget? leadingWidget;
   final VoidCallback? onTap;
   final bool urgent;
+  final bool highlighted;
   final String? badge;
   final StatusTone badgeTone;
+  final String? secondaryBadge;
+  final StatusTone secondaryBadgeTone;
+  final double? progress;
+  final String? progressLabel;
+  final Widget? footer;
+
   @override
-  Widget build(BuildContext context) => Semantics(
-    container: true,
-    button: onTap != null,
-    label: badge == null ? '$title\n$subtitle' : '$title\n$badge\n$subtitle',
-    onTap: onTap,
-    child: ExcludeSemantics(
+  Widget build(BuildContext context) {
+    final effectiveTone = urgent
+        ? StatusTone.danger
+        : badgeTone != StatusTone.neutral
+        ? badgeTone
+        : StatusTone.primary;
+    final (iconFg, iconBg, _) = statusTonePalette(effectiveTone);
+    final cardColor = highlighted ? AppColors.warmTint : AppColors.surface;
+    final borderColor = urgent
+        ? AppColors.dangerBorder
+        : highlighted
+        ? AppColors.attentionBorder.withAlpha(135)
+        : AppColors.border;
+
+    return MergeSemantics(
       child: Padding(
         padding: const EdgeInsets.only(bottom: 10),
         child: Material(
-          color: AppColors.surface,
-          elevation: 1,
+          color: cardColor,
+          elevation: highlighted ? 1.5 : 1,
           shadowColor: AppColors.cardShadow,
           surfaceTintColor: Colors.transparent,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
-            side: BorderSide(
-              color: urgent ? AppColors.dangerBorder : AppColors.border,
-            ),
+            side: BorderSide(color: borderColor),
           ),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
@@ -405,65 +449,121 @@ class RecordTile extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  ExcludeSemantics(
-                    child: Container(
-                      padding: const EdgeInsets.all(9),
-                      decoration: BoxDecoration(
-                        color: urgent
-                            ? AppColors.dangerSoft
-                            : AppColors.primarySoft,
-                        borderRadius: BorderRadius.circular(12),
+                  leadingWidget ??
+                      ExcludeSemantics(
+                        child: Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: iconBg,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          alignment: Alignment.center,
+                          child: Icon(icon, size: 20, color: iconFg),
+                        ),
                       ),
-                      child: Icon(
-                        icon,
-                        size: 20,
-                        color: urgent ? AppColors.danger : AppColors.primary,
-                      ),
-                    ),
-                  ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          title,
-                          maxLines: onTap == null ? null : 2,
-                          overflow: onTap == null
-                              ? null
-                              : TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 15,
-                            height: 1.35,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.text,
-                          ),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                title,
+                                maxLines: onTap == null ? null : 2,
+                                overflow: onTap == null
+                                    ? null
+                                    : TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  height: 1.35,
+                                  fontWeight: highlighted
+                                      ? FontWeight.w700
+                                      : FontWeight.w600,
+                                  color: AppColors.text,
+                                ),
+                              ),
+                            ),
+                            if (highlighted) ...[
+                              const SizedBox(width: 8),
+                              Container(
+                                width: 8,
+                                height: 8,
+                                margin: const EdgeInsets.only(top: 6),
+                                decoration: const BoxDecoration(
+                                  color: AppColors.primary,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
-                        if (badge != null) ...[
+                        if (badge != null || secondaryBadge != null) ...[
                           const SizedBox(height: 6),
-                          StatusBadge(badge!, tone: badgeTone),
-                        ],
-                        const SizedBox(height: 6),
-                        Text(
-                          subtitle,
-                          maxLines: onTap == null ? null : 3,
-                          overflow: onTap == null
-                              ? null
-                              : TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            height: 1.48,
-                            color: urgent
-                                ? AppColors.danger
-                                : AppColors.textMuted,
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              if (badge != null)
+                                StatusBadge(badge!, tone: badgeTone),
+                              if (secondaryBadge != null)
+                                StatusBadge(
+                                  secondaryBadge!,
+                                  tone: secondaryBadgeTone,
+                                ),
+                            ],
                           ),
-                        ),
+                        ],
+                        if (subtitle.trim().isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            subtitle,
+                            maxLines: onTap == null ? null : 3,
+                            overflow: onTap == null
+                                ? null
+                                : TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              height: 1.48,
+                              color: urgent
+                                  ? AppColors.danger
+                                  : AppColors.textMuted,
+                            ),
+                          ),
+                        ],
+                        if (progress != null) ...[
+                          const SizedBox(height: 10),
+                          ProgressBarRow(
+                            label: progressLabel ?? 'Tiến độ',
+                            valueLabel: '${(progress! * 100).round()}%',
+                            progress: progress!,
+                            color: progress! >= 1.0
+                                ? AppColors.success
+                                : AppColors.primary,
+                          ),
+                        ],
+                        if (footer != null) ...[
+                          const SizedBox(height: 8),
+                          footer!,
+                        ],
                       ],
                     ),
                   ),
                   if (onTap != null) ...[
-                    const SizedBox(width: 8),
-                    const Icon(Icons.chevron_right, color: AppColors.textMuted),
+                    const SizedBox(width: 6),
+                    const Padding(
+                      padding: EdgeInsets.only(top: 2),
+                      child: ExcludeSemantics(
+                        child: Icon(
+                          Icons.chevron_right,
+                          size: 20,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                    ),
                   ],
                 ],
               ),
@@ -471,8 +571,8 @@ class RecordTile extends StatelessWidget {
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class Pagination extends StatelessWidget {
@@ -480,34 +580,44 @@ class Pagination extends StatelessWidget {
   final PageData data;
   final ValueChanged<int> change;
   @override
-  Widget build(BuildContext context) => Wrap(
-    alignment: WrapAlignment.center,
-    crossAxisAlignment: WrapCrossAlignment.center,
-    spacing: 12,
-    runSpacing: 8,
-    children: [
-      IconButton(
-        tooltip: 'Trang trước',
-        onPressed: data.page > 1 ? () => change(data.page - 1) : null,
-        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-        icon: const Icon(Icons.chevron_left),
+  Widget build(BuildContext context) => Center(
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.border),
       ),
-      Text(
-        'Trang ${data.page}/${data.totalPages == 0 ? 1 : data.totalPages} · ${data.totalCount} mục',
-        style: const TextStyle(
-          fontSize: 13,
-          fontWeight: FontWeight.w600,
-          color: AppColors.textSoft,
-        ),
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          IconButton(
+            tooltip: 'Trang trước',
+            onPressed: data.page > 1 ? () => change(data.page - 1) : null,
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            icon: const Icon(Icons.chevron_left),
+          ),
+          Text(
+            'Trang ${data.page}/${data.totalPages == 0 ? 1 : data.totalPages} · ${data.totalCount} mục',
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: AppColors.textSoft,
+            ),
+          ),
+          IconButton(
+            tooltip: 'Trang sau',
+            onPressed: data.page < data.totalPages
+                ? () => change(data.page + 1)
+                : null,
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            icon: const Icon(Icons.chevron_right),
+          ),
+        ],
       ),
-      IconButton(
-        tooltip: 'Trang sau',
-        onPressed: data.page < data.totalPages
-            ? () => change(data.page + 1)
-            : null,
-        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-        icon: const Icon(Icons.chevron_right),
-      ),
-    ],
+    ),
   );
 }

@@ -54,7 +54,9 @@ class _ComposerExitGuardState extends State<ComposerExitGuard> {
           ],
         ),
       );
-      if (discard == true && mounted) Navigator.pop(context);
+      if (discard == true && mounted && Navigator.canPop(context)) {
+        Navigator.pop(context);
+      }
     } finally {
       _confirming = false;
     }

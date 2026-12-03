@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
@@ -16,6 +17,7 @@ class TaskExtrasSection extends StatefulWidget {
     required this.projectId,
     required this.canEdit,
     required this.onChanged,
+    this.onTaskMetadataChanged,
   });
 
   final AuthController auth;
@@ -23,6 +25,7 @@ class TaskExtrasSection extends StatefulWidget {
   final int projectId;
   final bool canEdit;
   final VoidCallback onChanged;
+  final VoidCallback? onTaskMetadataChanged;
 
   @override
   State<TaskExtrasSection> createState() => _TaskExtrasSectionState();
@@ -39,6 +42,8 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
   bool _postingComment = false;
   bool _togglingCriterion = false;
   bool _savingLabels = false;
+  bool _openingLabels = false;
+  String? _loadError;
   String? _notice;
   bool _failed = false;
 
@@ -67,32 +72,53 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _loadError = null;
+    });
+    String? err;
+    void recordError(Object e) {
+      if (e is ApiException && e.statusCode == 404) return;
+      err ??= errorText(e);
+    }
+
     try {
       final results = await Future.wait<Object?>([
-        widget.auth
-            .request('/api/v1/tasks/$_taskId/criteria')
-            .catchError((_) => null),
+        widget.auth.request('/api/v1/tasks/$_taskId/criteria').catchError((
+          Object e,
+        ) {
+          recordError(e);
+          return null;
+        }),
         widget.auth
             .request('/api/v1/tasks/$_taskId/comments?page=1&pageSize=30')
-            .catchError((_) => null),
+            .catchError((Object e) {
+              recordError(e);
+              return null;
+            }),
         widget.auth
             .request('/api/v1/projects/${widget.projectId}/labels')
             .catchError((_) => null),
       ]);
       if (!mounted) return;
       setState(() {
-        _criteria = results[0] is Json ? results[0] as Json : null;
+        _criteria = results[0] is Json ? results[0] as Json : _criteria;
         if (results[1] is Json && (results[1] as Json)['items'] is List) {
           _comments = recordsOf((results[1] as Json)['items']);
         }
         if (results[2] is List) {
           _projectLabels = recordsOf(results[2]);
         }
+        _loadError = err;
         _loading = false;
       });
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _loadError = errorText(error);
+          _loading = false;
+        });
+      }
     }
   }
 
@@ -133,12 +159,17 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
   Future<void> _addCriterion() async {
     final title = _criterionCtrl.text.trim();
     if (_togglingCriterion || title.isEmpty || _criteria == null) return;
-    final items = recordsOf(_criteria!['items'] ?? const <dynamic>[]);
     setState(() {
       _togglingCriterion = true;
       _notice = null;
     });
     try {
+      // Re-fetch latest criteria before PUT to prevent overwriting teammate edits.
+      final latestRaw = await widget.auth
+          .request('/api/v1/tasks/$_taskId/criteria')
+          .catchError((_) => _criteria);
+      final latestCriteria = latestRaw is Json ? latestRaw : _criteria!;
+      final items = recordsOf(latestCriteria['items'] ?? const <dynamic>[]);
       final updated = objectOf(
         await widget.auth.request(
           '/api/v1/tasks/$_taskId/criteria',
@@ -177,59 +208,65 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
   }
 
   Future<void> _editLabels() async {
-    if (_savingLabels || _projectLabels.isEmpty) return;
+    if (_savingLabels || _openingLabels || _projectLabels.isEmpty) return;
+    _openingLabels = true;
     final currentLabels = ((widget.task['labels'] as List?) ?? const [])
         .map((e) => '$e')
         .toSet();
     final selected = Set<String>.of(currentLabels);
-    final saved = await showModalBottomSheet<bool>(
-      context: context,
-      useSafeArea: true,
-      isScrollControlled: true,
-      builder: (sheet) => StatefulBuilder(
-        builder: (context, update) => SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  'Gắn nhãn công việc',
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final label in _projectLabels)
-                      FilterChip(
-                        label: Text(textOf(label, 'name')),
-                        selected: selected.contains(textOf(label, 'slug')),
-                        onSelected: (checked) => update(() {
-                          final slug = textOf(label, 'slug');
-                          if (checked) {
-                            selected.add(slug);
-                          } else {
-                            selected.remove(slug);
-                          }
-                        }),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 20),
-                FilledButton(
-                  onPressed: () => Navigator.pop(sheet, true),
-                  child: const Text('Lưu nhãn'),
-                ),
-              ],
+    final bool? saved;
+    try {
+      saved = await showModalBottomSheet<bool>(
+        context: context,
+        useSafeArea: true,
+        isScrollControlled: true,
+        builder: (sheet) => StatefulBuilder(
+          builder: (context, update) => SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Gắn nhãn công việc',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final label in _projectLabels)
+                        FilterChip(
+                          label: Text(textOf(label, 'name')),
+                          selected: selected.contains(textOf(label, 'slug')),
+                          onSelected: (checked) => update(() {
+                            final slug = textOf(label, 'slug');
+                            if (checked) {
+                              selected.add(slug);
+                            } else {
+                              selected.remove(slug);
+                            }
+                          }),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(sheet, true),
+                    child: const Text('Lưu nhãn'),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
-      ),
-    );
+      );
+    } finally {
+      _openingLabels = false;
+    }
     if (!mounted || saved != true) return;
     setState(() {
       _savingLabels = true;
@@ -244,7 +281,7 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
           'concurrencyToken': widget.task['concurrencyToken'],
         },
       );
-      widget.onChanged();
+      (widget.onTaskMetadataChanged ?? widget.onChanged)();
       if (mounted) {
         setState(() {
           _failed = false;
@@ -316,23 +353,40 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (_notice != null) ...[
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              _notice!,
-              style: TextStyle(
-                color: _failed ? AppColors.danger : AppColors.success,
-                fontWeight: FontWeight.w600,
-              ),
+        if (_loadError != null) ...[
+          Surface(
+            color: AppColors.dangerSoft,
+            borderColor: AppColors.dangerBorder,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _loadError!,
+                  style: const TextStyle(
+                    color: AppColors.danger,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: _loading ? null : _load,
+                  icon: const Icon(Icons.refresh, size: 18),
+                  label: const Text('Tải lại mục bổ sung'),
+                ),
+              ],
             ),
           ),
+          const SizedBox(height: 12),
+        ],
+        if (_notice != null) ...[
+          FeedbackBanner(_notice!, failed: _failed),
           const SizedBox(height: 12),
         ],
         if (labels.isNotEmpty ||
             (widget.canEdit && _projectLabels.isNotEmpty)) ...[
           SectionHeader(
             'Nhãn & phân loại',
+            icon: Icons.label_outline,
             trailing: widget.canEdit && _projectLabels.isNotEmpty
                 ? TextButton.icon(
                     onPressed: _savingLabels ? null : _editLabels,
@@ -364,6 +418,7 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
         ],
         SectionHeader(
           'Tiêu chí hoàn thành',
+          icon: Icons.checklist_outlined,
           trailing: totalCount > 0
               ? StatusBadge(
                   '$completedCount/$totalCount',
@@ -377,17 +432,30 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
         if (_loading && _criteria == null)
           const Text('Đang tải tiêu chí…')
         else if (criteriaItems.isEmpty)
-          const Text(
-            'Chưa có tiêu chí hoàn thành.',
-            style: TextStyle(color: AppColors.textMuted),
+          const EmptyStateCard(
+            icon: Icons.checklist_outlined,
+            title: 'Chưa có tiêu chí hoàn thành.',
           )
         else
           Surface(
-            padding: const EdgeInsets.symmetric(vertical: 6),
+            padding: const EdgeInsets.symmetric(vertical: 8),
             child: Column(
               children: [
+                if (totalCount > 0)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                    child: ProgressBarRow(
+                      label: 'Mức hoàn thành tiêu chí',
+                      valueLabel:
+                          '${((completedCount / totalCount) * 100).round()}%',
+                      progress: completedCount / totalCount,
+                      color: completedCount == totalCount
+                          ? AppColors.success
+                          : AppColors.info,
+                    ),
+                  ),
                 for (var i = 0; i < criteriaItems.length; i++) ...[
-                  if (i > 0) const Divider(),
+                  if (i > 0 || totalCount > 0) const Divider(),
                   CheckboxListTile(
                     value: criteriaItems[i]['isCompleted'] == true,
                     onChanged: canToggle && !_togglingCriterion
@@ -433,50 +501,70 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
         const SizedBox(height: 24),
         SectionHeader(
           'Bình luận',
+          icon: Icons.chat_bubble_outline,
           trailing: StatusBadge('${_comments.length}'),
         ),
         const SizedBox(height: 10),
         if (_loading && _comments.isEmpty)
           const Text('Đang tải bình luận…')
         else if (_comments.isEmpty)
-          const Text(
-            'Chưa có bình luận nào cho công việc này.',
-            style: TextStyle(color: AppColors.textMuted),
+          const EmptyStateCard(
+            icon: Icons.forum_outlined,
+            title: 'Chưa có bình luận nào cho công việc này.',
           )
         else
           for (final comment in _comments)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Surface(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
+            Builder(
+              builder: (context) {
+                final author = textOf(comment, 'authorName', 'Thành viên');
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Surface(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(
-                          child: Text(
-                            textOf(comment, 'authorName', 'Thành viên'),
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.text,
-                            ),
+                        SizedBox(
+                          width: double.infinity,
+                          child: Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 8,
+                            runSpacing: 4,
+                            children: [
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  InitialsAvatar(name: author, size: 28),
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: Text(
+                                      author,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.text,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              Text(
+                                displayDate(comment['createdAt']),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.textMuted,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        Text(
-                          displayDate(comment['createdAt']),
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: AppColors.textMuted,
-                          ),
-                        ),
+                        const SizedBox(height: 8),
+                        SelectableBody(textOf(comment, 'content')),
                       ],
                     ),
-                    const SizedBox(height: 6),
-                    SelectableBody(textOf(comment, 'content')),
-                  ],
-                ),
-              ),
+                  ),
+                );
+              },
             ),
         const SizedBox(height: 8),
         Row(
@@ -566,6 +654,12 @@ Future<bool> deleteTaskWithUndo(
       : '?${Uri(queryParameters: {'concurrencyToken': concurrencyToken}).query}';
   await auth.request('/api/v1/tasks/$taskId$query', method: 'DELETE');
   onChanged();
+  WorkspaceSyncBus.instance.emit(const {
+    SyncTopic.tasks,
+    SyncTopic.dashboard,
+    SyncTopic.project,
+  });
+  if (!messenger.mounted) return true;
   messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(
@@ -581,15 +675,26 @@ Future<bool> deleteTaskWithUndo(
                 method: 'POST',
               );
               onChanged();
-              messenger.showSnackBar(
-                const SnackBar(content: Text('Đã khôi phục công việc.')),
-              );
+              WorkspaceSyncBus.instance.emit(const {
+                SyncTopic.tasks,
+                SyncTopic.dashboard,
+                SyncTopic.project,
+              });
+              if (messenger.mounted) {
+                messenger.showSnackBar(
+                  const SnackBar(content: Text('Đã khôi phục công việc.')),
+                );
+              }
             } on ApiException catch (error) {
-              messenger.showSnackBar(SnackBar(content: Text(error.message)));
+              if (messenger.mounted) {
+                messenger.showSnackBar(SnackBar(content: Text(error.message)));
+              }
             } catch (_) {
-              messenger.showSnackBar(
-                const SnackBar(content: Text('Không thể hoàn tác lúc này.')),
-              );
+              if (messenger.mounted) {
+                messenger.showSnackBar(
+                  const SnackBar(content: Text('Không thể hoàn tác lúc này.')),
+                );
+              }
             }
           },
         ),
