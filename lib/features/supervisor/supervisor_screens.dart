@@ -17,6 +17,7 @@ import '../chat/chat_screen.dart';
 import '../dashboard/dashboard_model.dart';
 import '../workspace/activity_screen.dart';
 import '../workspace/inbox_screen.dart';
+import '../workspace/pinned_resources_screen.dart';
 import '../workspace/project_quick_actions_screen.dart';
 import '../workspace/workspace_models.dart';
 
@@ -904,6 +905,21 @@ class _SupervisorProjectDetailScreenState
                       context,
                       MaterialPageRoute<void>(
                         builder: (_) => SubmissionPreflightScreen(
+                          auth: widget.auth,
+                          projectId: widget.projectId,
+                        ),
+                      ),
+                    ),
+                  ),
+                  QuickActionItem(
+                    label: 'Tài nguyên ghim',
+                    subtitle: 'Figma, Drive, Repo',
+                    icon: Icons.push_pin_outlined,
+                    tone: StatusTone.primary,
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => PinnedResourcesScreen(
                           auth: widget.auth,
                           projectId: widget.projectId,
                         ),

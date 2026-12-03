@@ -12,6 +12,7 @@ import '../calendar/calendar_screen.dart';
 import '../chat/chat_screen.dart';
 import '../workspace/workspace_models.dart';
 import 'dashboard_model.dart';
+import 'portfolio_dashboard_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({
@@ -354,6 +355,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget _unsupportedRole() {
     final user = widget.auth.user;
     final roles = user?.roles ?? const <String>[];
+    final canSeePortfolio =
+        (user?.isAdmin ?? false) || (user?.isDepartmentStaff ?? false);
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
       children: [
@@ -373,9 +376,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'AI-PMS MOBILE',
-                          style: TextStyle(
+                        Text(
+                          (user?.isAdmin ?? false)
+                              ? 'KHÔNG GIAN QUẢN TRỊ'
+                              : (user?.isDepartmentStaff ?? false)
+                              ? 'KHÔNG GIAN BỘ MÔN'
+                              : 'AI-PMS MOBILE',
+                          style: const TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w700,
                             letterSpacing: 0.6,
@@ -413,9 +420,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
               ],
               const SizedBox(height: 12),
-              const Text(
-                'Tài khoản đã được kết nối đồng bộ. Bạn có thể theo dõi lịch, thông báo hệ thống và hỏi trợ lý AI học vụ ngay trên ứng dụng.',
-                style: TextStyle(
+              Text(
+                canSeePortfolio
+                    ? 'Theo dõi nhanh danh mục đồ án, mức rủi ro, bản tin điều hành AI hàng tuần và thông báo hệ thống ngay trên điện thoại.'
+                    : 'Tài khoản đã được kết nối đồng bộ. Bạn có thể theo dõi lịch, thông báo hệ thống và hỏi trợ lý AI học vụ ngay trên ứng dụng.',
+                style: const TextStyle(
                   fontSize: 13.5,
                   height: 1.5,
                   color: AppColors.onNavyMuted,
@@ -429,6 +438,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
         const SizedBox(height: 10),
         QuickActionGrid(
           items: [
+            if (canSeePortfolio)
+              QuickActionItem(
+                label: 'Bản tin AI Bộ môn',
+                subtitle: 'Rủi ro & ưu tiên tuần',
+                icon: Icons.summarize_outlined,
+                tone: StatusTone.primary,
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) =>
+                        DepartmentExecutiveBriefScreen(auth: widget.auth),
+                  ),
+                ),
+              ),
             QuickActionItem(
               label: 'Lịch tổng hợp',
               subtitle: 'Lịch họp & mốc liên quan',
@@ -448,8 +471,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
               ),
             ),
+            QuickActionItem(
+              label: 'Trò chuyện',
+              subtitle: 'Nhắn tin nội bộ',
+              icon: Icons.chat_bubble_outline,
+              tone: StatusTone.success,
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => ChatInboxScreen(
+                    auth: widget.auth,
+                    realtime: widget.realtime,
+                  ),
+                ),
+              ),
+            ),
           ],
         ),
+        if (canSeePortfolio)
+          PortfolioOverviewSection(
+            auth: widget.auth,
+            isAdmin: user?.isAdmin ?? false,
+          ),
         const SizedBox(height: 16),
         const AttentionBanner(
           title: 'Nghiệp vụ chuyên sâu trên AI-PMS Web',

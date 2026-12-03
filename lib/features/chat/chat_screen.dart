@@ -975,12 +975,18 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                 ),
               if (canSend &&
                   _chat.conversation?['projectId'] is int &&
-                  (_chat.conversation!['projectId'] as int) > 0)
+                  (_chat.conversation!['projectId'] as int) > 0) ...[
                 ListTile(
                   leading: const Icon(Icons.add_task_outlined),
                   title: const Text('Chuyển thành công việc'),
                   onTap: () => Navigator.pop(sheet, 'to_task'),
                 ),
+                ListTile(
+                  leading: const Icon(Icons.gavel_outlined),
+                  title: const Text('Chuyển thành quyết định'),
+                  onTap: () => Navigator.pop(sheet, 'to_decision'),
+                ),
+              ],
             ],
           ),
         ),
@@ -1024,6 +1030,49 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                 created['alreadyExisted'] == true
                     ? 'Tin nhắn này đã được chuyển thành công việc trước đó.'
                     : 'Đã tạo công việc từ tin nhắn: ${textOf(created, 'title')}',
+              ),
+            ),
+          );
+        }
+      });
+      return;
+    }
+    if (choice == 'to_decision') {
+      final projectId = _chat.conversation?['projectId'] as int?;
+      if (projectId == null || projectId <= 0) return;
+      final bodyText = textOf(message, 'body', '').trim();
+      String? content = bodyText.isNotEmpty ? bodyText : null;
+      if (content == null) {
+        content = await showDialog<String>(
+          context: context,
+          builder: (_) => const _ChatToTaskTitleDialog(
+            dialogTitle: 'Nội dung quyết định',
+            fieldLabel: 'Nội dung quyết định',
+            emptyError: 'Nhập nội dung quyết định.',
+            confirmLabel: 'Lưu quyết định',
+          ),
+        );
+        if (!mounted || content == null || content.trim().isEmpty) return;
+      }
+      await _action(() async {
+        final created = objectOf(
+          await widget.auth.request(
+            '/api/v1/projects/$projectId/hub/chat/messages/${chatId(message)}/to-decision',
+            method: 'POST',
+            body: {'content': content!.trim()},
+          ),
+        );
+        WorkspaceSyncBus.instance.emit(const {
+          SyncTopic.meetings,
+          SyncTopic.project,
+        }, projectId: projectId);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                created['alreadyExisted'] == true
+                    ? 'Tin nhắn này đã được chuyển thành quyết định trước đó.'
+                    : 'Đã lưu quyết định từ tin nhắn: ${textOf(created, 'content')}',
               ),
             ),
           );
@@ -1632,7 +1681,17 @@ class _ChatEditDialogState extends State<ChatEditDialog> {
 }
 
 class _ChatToTaskTitleDialog extends StatefulWidget {
-  const _ChatToTaskTitleDialog();
+  const _ChatToTaskTitleDialog({
+    this.dialogTitle = 'Tên công việc mới',
+    this.fieldLabel = 'Tiêu đề công việc',
+    this.emptyError = 'Nhập tiêu đề công việc.',
+    this.confirmLabel = 'Tạo',
+  });
+
+  final String dialogTitle;
+  final String fieldLabel;
+  final String emptyError;
+  final String confirmLabel;
 
   @override
   State<_ChatToTaskTitleDialog> createState() => _ChatToTaskTitleDialogState();
@@ -1651,12 +1710,12 @@ class _ChatToTaskTitleDialogState extends State<_ChatToTaskTitleDialog> {
   @override
   Widget build(BuildContext context) => AlertDialog(
     scrollable: true,
-    title: const Text('Tên công việc mới'),
+    title: Text(widget.dialogTitle),
     content: TextField(
       controller: _title,
-      maxLength: 120,
+      maxLength: 500,
       decoration: InputDecoration(
-        labelText: 'Tiêu đề công việc',
+        labelText: widget.fieldLabel,
         errorText: _error,
       ),
     ),
@@ -1669,12 +1728,12 @@ class _ChatToTaskTitleDialogState extends State<_ChatToTaskTitleDialog> {
         onPressed: () {
           final text = _title.text.trim();
           if (text.isEmpty) {
-            setState(() => _error = 'Nhập tiêu đề công việc.');
+            setState(() => _error = widget.emptyError);
             return;
           }
           Navigator.pop(context, text);
         },
-        child: const Text('Tạo'),
+        child: Text(widget.confirmLabel),
       ),
     ],
   );

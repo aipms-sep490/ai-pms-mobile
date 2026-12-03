@@ -11,6 +11,7 @@ import '../chat/chat_controller.dart';
 import '../chat/chat_screen.dart';
 import '../dashboard/dashboard_model.dart';
 import 'activity_screen.dart';
+import 'pinned_resources_screen.dart';
 import 'project_quick_actions_screen.dart';
 import 'tasks_screen.dart';
 import 'workspace_models.dart';
@@ -438,6 +439,21 @@ class _ProjectScreenState extends State<ProjectScreen> {
                   context,
                   MaterialPageRoute<void>(
                     builder: (_) => ContributionFairnessScreen(
+                      auth: widget.auth,
+                      projectId: idOf(project),
+                    ),
+                  ),
+                ),
+              ),
+              QuickActionItem(
+                label: 'Tài nguyên ghim',
+                subtitle: 'Figma, Drive, Repo',
+                icon: Icons.push_pin_outlined,
+                tone: StatusTone.warning,
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => PinnedResourcesScreen(
                       auth: widget.auth,
                       projectId: idOf(project),
                     ),

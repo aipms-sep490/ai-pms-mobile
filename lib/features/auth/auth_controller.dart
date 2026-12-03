@@ -24,6 +24,10 @@ class AuthUser {
   bool get isStudent => roles.contains('STUDENT');
   bool get isLecturer =>
       roles.contains('LECTURER') || roles.contains('SUPERVISOR');
+  bool get isAdmin => roles.contains('ADMIN');
+  bool get isDepartmentStaff =>
+      roles.contains('DEPARTMENT_STAFF') ||
+      roles.contains('HEAD_OF_DEPARTMENT');
 
   factory AuthUser.fromJson(Object? value) {
     if (value is! Map<String, dynamic> ||
