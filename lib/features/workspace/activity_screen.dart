@@ -100,38 +100,50 @@ class _ActivityScreenState extends State<ActivityScreen> {
         ),
         const SizedBox(height: 16),
       ],
-      item: (context, row, refresh) => RecordTile(
-        title: widget.meetings
-            ? textOf(row, 'title')
-            : '${statusText(row['reportType'])} · ${displayDate(row['periodStart'])}',
-        badge: statusText(row['status']),
-        badgeTone: StatusBadge.toneForStatus(row['status'] as String?),
-        subtitle: widget.meetings
-            ? '${displayDate(row['startAt'])}\n${statusText(row['status'])}'
-            : '${statusText(row['status'])} · ${textOf(row, 'submittedByName')}\nĐến ${displayDate(row['periodEnd'])}',
-        icon: widget.meetings
-            ? Icons.event_outlined
-            : Icons.fact_check_outlined,
-        onTap: () async {
-          await Navigator.push(
-            context,
-            MaterialPageRoute<void>(
-              builder: (_) => widget.meetings
-                  ? MeetingDetailScreen(
-                      auth: widget.auth,
-                      id: idOf(row),
-                      onChanged: widget.onChanged,
-                    )
-                  : ReportDetailScreen(
-                      auth: widget.auth,
-                      id: idOf(row),
-                      onChanged: widget.onChanged,
-                    ),
-            ),
-          );
-          if (mounted) await refresh();
-        },
-      ),
+      item: (context, row, refresh) {
+        final meetingTime = widget.meetings
+            ? parseApiUtcTimestamp(row['startAt'])?.toLocal()
+            : null;
+        return RecordTile(
+          title: widget.meetings
+              ? textOf(row, 'title')
+              : '${statusText(row['reportType'])} · ${displayDate(row['periodStart'])}',
+          leadingWidget: meetingTime == null
+              ? null
+              : DateBadge(
+                  day: meetingTime.day.toString().padLeft(2, '0'),
+                  month: 'Th${meetingTime.month}',
+                  urgent: row['status'] == 'CANCELLED',
+                ),
+          badge: statusText(row['status']),
+          badgeTone: StatusBadge.toneForStatus(row['status'] as String?),
+          subtitle: widget.meetings
+              ? displayDate(row['startAt'])
+              : '${textOf(row, 'submittedByName')} · Đến ${displayDate(row['periodEnd'])}',
+          icon: widget.meetings
+              ? Icons.event_outlined
+              : Icons.fact_check_outlined,
+          onTap: () async {
+            await Navigator.push(
+              context,
+              MaterialPageRoute<void>(
+                builder: (_) => widget.meetings
+                    ? MeetingDetailScreen(
+                        auth: widget.auth,
+                        id: idOf(row),
+                        onChanged: widget.onChanged,
+                      )
+                    : ReportDetailScreen(
+                        auth: widget.auth,
+                        id: idOf(row),
+                        onChanged: widget.onChanged,
+                      ),
+              ),
+            );
+            if (mounted) await refresh();
+          },
+        );
+      },
     );
   }
 }
@@ -340,65 +352,143 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
               project['status'] == 'ACTIVE' &&
               meeting['status'] == 'SCHEDULED';
           final isLecturer = widget.auth.user?.isLecturer ?? false;
+          final location = textOf(meeting, 'location', '');
+          final participants = recordsOf(meeting['participants']);
+          final externalMeetingUri = meeting['status'] == 'SCHEDULED'
+              ? externalUri(meeting['onlineUrl'])
+              : null;
+          final hasVideo = meeting['videoChannel'] == 'IN_APP_VIDEO';
+          final notesSections = <(String, String)>[
+            for (final entry in const {
+              'agenda': 'Nội dung họp',
+              'meetingNotes': 'Ghi chú',
+              'minutes': 'Biên bản',
+              'decisions': 'Quyết định',
+              'blockers': 'Vướng mắc',
+            }.entries)
+              if (textOf(meeting, entry.key, '').isNotEmpty)
+                (entry.value, meeting[entry.key] as String),
+          ];
 
           return [
             if (_message != null) ...[
-              Semantics(
-                liveRegion: true,
-                child: Text(
-                  _message!,
-                  style: TextStyle(
-                    color: _failed ? AppColors.danger : AppColors.success,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-            ],
-            ContentSection(
-              textOf(meeting, 'title'),
-              statusText(meeting['status']),
-            ),
-            ContentSection(
-              'Thời gian',
-              '${displayDate(meeting['startAt'])}\nĐến ${displayDate(meeting['endAt'])}\nGiờ theo thiết bị.',
-            ),
-            if (textOf(meeting, 'location', '').isNotEmpty)
-              ContentSection('Địa điểm', textOf(meeting, 'location', '')),
-            if (meeting['status'] == 'SCHEDULED' &&
-                externalUri(meeting['onlineUrl']) != null) ...[
-              ExternalLinkButton(uri: externalUri(meeting['onlineUrl'])!),
+              FeedbackBanner(_message!, failed: _failed),
               const SizedBox(height: 14),
             ],
-            if (meeting['videoChannel'] == 'IN_APP_VIDEO')
-              Padding(
-                padding: const EdgeInsets.only(bottom: 14),
-                child: FilledButton.icon(
-                  label: Text(
-                    meeting['status'] == 'SCHEDULED'
-                        ? 'Phòng họp video'
-                        : 'Xem phòng họp',
-                  ),
-                  icon: const Icon(Icons.video_call_outlined),
-                  onPressed: () async {
-                    await Navigator.push(
-                      context,
-                      MaterialPageRoute<void>(
-                        builder: (_) => VideoMeetingScreen(
-                          auth: widget.auth,
-                          meetingId: widget.id,
+            NavyHeroCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      const Text(
+                        'LỊCH HỌP ĐỒ ÁN',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.9,
+                          color: AppColors.amber,
                         ),
                       ),
-                    );
-                    if (mounted) await refresh();
-                  },
-                ),
+                      StatusBadge(
+                        statusText(meeting['status']),
+                        tone: StatusBadge.toneForStatus(
+                          meeting['status'] as String?,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    textOf(meeting, 'title'),
+                    style: const TextStyle(
+                      fontSize: 20,
+                      height: 1.3,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.3,
+                      color: AppColors.onNavy,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      HeroMetricPill(
+                        icon: Icons.schedule_outlined,
+                        label: 'Bắt đầu',
+                        value: displayDate(meeting['startAt']),
+                      ),
+                      if (location.isNotEmpty)
+                        HeroMetricPill(
+                          icon: Icons.place_outlined,
+                          label: 'Địa điểm',
+                          value: location,
+                        ),
+                    ],
+                  ),
+                  if (hasVideo || externalMeetingUri != null) ...[
+                    const SizedBox(height: 14),
+                    if (hasVideo)
+                      FilledButton.icon(
+                        label: Text(
+                          meeting['status'] == 'SCHEDULED'
+                              ? 'Phòng họp video'
+                              : 'Xem phòng họp',
+                        ),
+                        icon: const Icon(Icons.video_call_outlined),
+                        onPressed: () async {
+                          await Navigator.push(
+                            context,
+                            MaterialPageRoute<void>(
+                              builder: (_) => VideoMeetingScreen(
+                                auth: widget.auth,
+                                meetingId: widget.id,
+                              ),
+                            ),
+                          );
+                          if (mounted) await refresh();
+                        },
+                      ),
+                    if (hasVideo && externalMeetingUri != null)
+                      const SizedBox(height: 10),
+                    if (externalMeetingUri != null)
+                      ExternalLinkButton(uri: externalMeetingUri),
+                  ],
+                ],
               ),
-            HorizontalChoices(
-              children: [
-                ActionChip(
-                  avatar: const Icon(Icons.auto_awesome_outlined, size: 18),
-                  label: const Text('Chuẩn bị họp với AI'),
-                  onPressed: () => Navigator.push(
+            ),
+            const SizedBox(height: 14),
+            InfoMetaGrid(
+              items: [
+                InfoMetaItem(
+                  label: 'Thời gian (giờ thiết bị)',
+                  value:
+                      '${displayDate(meeting['startAt'])}\nĐến ${displayDate(meeting['endAt'])}',
+                  icon: Icons.event_outlined,
+                  tone: StatusTone.primary,
+                ),
+                if (location.isNotEmpty)
+                  InfoMetaItem(
+                    label: 'Địa điểm',
+                    value: location,
+                    icon: Icons.place_outlined,
+                    tone: StatusTone.info,
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            QuickActionGrid(
+              items: [
+                QuickActionItem(
+                  label: 'Chuẩn bị họp với AI',
+                  subtitle: 'Gợi ý agenda & trọng tâm',
+                  icon: Icons.auto_awesome_outlined,
+                  tone: StatusTone.primary,
+                  onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute<void>(
                       builder: (_) => AiDocumentScreen(
@@ -412,10 +502,12 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                     ),
                   ),
                 ),
-                ActionChip(
-                  avatar: const Icon(Icons.summarize_outlined, size: 18),
-                  label: const Text('Tóm tắt AI sau họp'),
-                  onPressed: () => Navigator.push(
+                QuickActionItem(
+                  label: 'Tóm tắt AI sau họp',
+                  subtitle: 'Quyết định & rủi ro',
+                  icon: Icons.summarize_outlined,
+                  tone: StatusTone.info,
+                  onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute<void>(
                       builder: (_) => _MeetingAiInsightsScreen(
@@ -425,10 +517,12 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                     ),
                   ),
                 ),
-                ActionChip(
-                  avatar: const Icon(Icons.checklist_outlined, size: 18),
-                  label: const Text('Action Items'),
-                  onPressed: () async {
+                QuickActionItem(
+                  label: 'Action Items',
+                  subtitle: 'Việc phát sinh sau họp',
+                  icon: Icons.checklist_outlined,
+                  tone: StatusTone.success,
+                  onTap: () async {
                     await Navigator.push(
                       context,
                       MaterialPageRoute<void>(
@@ -445,72 +539,126 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 16),
-            if (mine != null)
-              ContentSection('Phản hồi của bạn', statusText(mine['status'])),
-            if (canRespond) ...[
-              Align(
-                alignment: Alignment.centerLeft,
-                child: OutlinedButton.icon(
-                  onPressed: _saving || _choosingRsvp
-                      ? null
-                      : () => _chooseRsvp(mine),
-                  icon: const Icon(Icons.how_to_reg_outlined),
-                  label: const Text('Phản hồi tham gia'),
-                ),
-              ),
-              if (_saving)
-                const Padding(
-                  padding: EdgeInsets.only(top: 12),
-                  child: Text('Đang cập nhật phản hồi…'),
-                ),
-              const SizedBox(height: 20),
-            ],
-            for (final entry in const {
-              'agenda': 'Nội dung họp',
-              'meetingNotes': 'Ghi chú',
-              'minutes': 'Biên bản',
-              'decisions': 'Quyết định',
-              'blockers': 'Vướng mắc',
-            }.entries)
-              if (textOf(meeting, entry.key, '').isNotEmpty)
-                ContentSection(entry.value, meeting[entry.key] as String),
-            const ContentSection('Người tham gia', null),
-            for (final person in recordsOf(meeting['participants']))
-              RecordTile(
-                title: textOf(person, 'fullName'),
-                subtitle: statusText(person['rsvpStatus']),
-                icon: Icons.person_outline,
-              ),
-            ...feedbackSections(recordsOf(meeting['feedbacks'])),
-            if (isLecturer && meeting['status'] != 'CANCELLED') ...[
-              const SizedBox(height: 12),
+            if (mine != null) ...[
+              const SizedBox(height: 14),
               Surface(
+                accentColor: statusTonePalette(
+                  StatusBadge.toneForStatus(mine['status'] as String?),
+                ).$1,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Text(
-                      'Viết nhận xét giảng viên',
-                      style: TextStyle(fontWeight: FontWeight.w700),
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Phản hồi của bạn',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.navy,
+                            ),
+                          ),
+                        ),
+                        StatusBadge(
+                          statusText(mine['status']),
+                          tone: StatusBadge.toneForStatus(
+                            mine['status'] as String?,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: _feedbackCtrl,
-                      enabled: !_saving,
-                      minLines: 2,
-                      maxLines: 5,
-                      maxLength: 2000,
-                      decoration: const InputDecoration(
-                        hintText: 'Nhập nhận xét ngắn cho buổi họp…',
+                    if (canRespond) ...[
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        onPressed: _saving || _choosingRsvp
+                            ? null
+                            : () => _chooseRsvp(mine),
+                        icon: const Icon(Icons.how_to_reg_outlined),
+                        label: const Text('Phản hồi tham gia'),
                       ),
-                    ),
-                    const SizedBox(height: 10),
-                    FilledButton(
-                      onPressed: _saving ? null : _submitMeetingFeedback,
-                      child: Text(_saving ? 'Đang gửi…' : 'Gửi nhận xét'),
-                    ),
+                      if (_saving)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 10),
+                          child: Text(
+                            'Đang cập nhật phản hồi…',
+                            style: TextStyle(color: AppColors.textMuted),
+                          ),
+                        ),
+                    ],
                   ],
                 ),
+              ),
+            ],
+            if (notesSections.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Surface(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (var i = 0; i < notesSections.length; i++) ...[
+                      if (i > 0)
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 14),
+                          child: Divider(),
+                        ),
+                      ContentSection(notesSections[i].$1, notesSections[i].$2),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 18),
+            SectionHeader(
+              'Người tham gia',
+              icon: Icons.groups_outlined,
+              trailing: StatusBadge('${participants.length}'),
+            ),
+            const SizedBox(height: 10),
+            if (participants.isEmpty)
+              const EmptyStateCard(
+                icon: Icons.person_outline,
+                title: 'Chưa có danh sách người tham gia.',
+              )
+            else
+              for (final person in participants)
+                RecordTile(
+                  title: textOf(person, 'fullName'),
+                  subtitle: statusText(person['rsvpStatus']),
+                  leadingWidget: InitialsAvatar(
+                    name: textOf(person, 'fullName'),
+                    size: 40,
+                  ),
+                  badge: statusText(person['rsvpStatus']),
+                  badgeTone: StatusBadge.toneForStatus(
+                    person['rsvpStatus'] as String?,
+                  ),
+                ),
+            const SizedBox(height: 18),
+            ...feedbackSections(recordsOf(meeting['feedbacks'])),
+            if (isLecturer && meeting['status'] != 'CANCELLED') ...[
+              const SizedBox(height: 14),
+              FormSectionCard(
+                title: 'Viết nhận xét giảng viên',
+                icon: Icons.rate_review_outlined,
+                children: [
+                  TextField(
+                    controller: _feedbackCtrl,
+                    enabled: !_saving,
+                    minLines: 2,
+                    maxLines: 5,
+                    maxLength: 2000,
+                    decoration: const InputDecoration(
+                      hintText: 'Nhập nhận xét ngắn cho buổi họp…',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  FilledButton.icon(
+                    onPressed: _saving ? null : _submitMeetingFeedback,
+                    icon: const Icon(Icons.send_outlined, size: 18),
+                    label: Text(_saving ? 'Đang gửi…' : 'Gửi nhận xét'),
+                  ),
+                ],
               ),
             ],
           ];
@@ -541,10 +689,11 @@ class _MeetingAiInsightsScreen extends StatelessWidget {
       content: (context, insights, refresh) {
         if (insights.isEmpty) {
           return const [
-            Surface(
-              child: Text(
-                'Chưa có bản tóm tắt AI nào được tạo cho cuộc họp này.',
-              ),
+            EmptyStateCard(
+              icon: Icons.auto_awesome_outlined,
+              tone: StatusTone.primary,
+              title: 'Chưa có bản tóm tắt AI nào được tạo cho cuộc họp này.',
+              subtitle: 'Sau khi kết thúc phòng họp video, bản tóm tắt quyết định và rủi ro sẽ hiển thị tại đây.',
             ),
           ];
         }
@@ -710,69 +859,7 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
           final isDraft = report['status'] == 'DRAFT';
           final isStudent = widget.auth.user?.isStudent ?? false;
           final isLecturer = widget.auth.user?.isLecturer ?? false;
-          return [
-            if (_notice != null) ...[
-              Semantics(
-                liveRegion: true,
-                child: Text(
-                  _notice!,
-                  style: TextStyle(
-                    color: _failed ? AppColors.danger : AppColors.success,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-            ],
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                if (isDraft && isStudent)
-                  FilledButton.icon(
-                    onPressed: () async {
-                      final saved = await Navigator.push<Json>(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => ReportEditorScreen(
-                            auth: widget.auth,
-                            projectId: idOf(report, 'projectId'),
-                            existingReport: report,
-                          ),
-                        ),
-                      );
-                      if (saved != null && mounted) {
-                        widget.onChanged?.call();
-                        setState(() => _revision++);
-                      }
-                    },
-                    icon: const Icon(Icons.edit_outlined, size: 18),
-                    label: const Text('Sửa & nộp báo cáo'),
-                  ),
-                TextButton.icon(
-                  label: const Text('Tóm tắt báo cáo bằng AI'),
-                  icon: const Icon(Icons.auto_awesome_outlined),
-                  onPressed: () => Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(
-                      builder: (_) => AiDocumentScreen(
-                        auth: widget.auth,
-                        title: 'Tóm tắt báo cáo',
-                        load: () => widget.auth.request(
-                          '/api/v1/projects/${idOf(report, 'projectId')}/reports/${widget.id}/summary',
-                          requestTimeout: const Duration(seconds: 90),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            ContentSection(
-              '${statusText(report['reportType'])} · ${statusText(report['status'])}',
-              '${displayDate(report['periodStart'])} – ${displayDate(report['periodEnd'])}\nNgười báo cáo: ${textOf(report, 'submittedByName')}',
-            ),
+          final bodyEntries = <(String, String)>[
             for (final entry in const {
               'summary': 'Tóm tắt',
               'completedWork': 'Đã hoàn thành',
@@ -784,38 +871,176 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
               'nextActions': 'Bước tiếp theo',
             }.entries)
               if (textOf(report, entry.key, '').isNotEmpty)
-                ContentSection(entry.value, report[entry.key] as String),
-            ...feedbackSections(recordsOf(report['feedbacks'])),
-            if (isLecturer && !isDraft) ...[
-              const SizedBox(height: 12),
+                (entry.value, report[entry.key] as String),
+          ];
+          return [
+            if (_notice != null) ...[
+              FeedbackBanner(_notice!, failed: _failed),
+              const SizedBox(height: 14),
+            ],
+            NavyHeroCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      const Text(
+                        'BÁO CÁO TIẾN ĐỘ',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.9,
+                          color: AppColors.amber,
+                        ),
+                      ),
+                      StatusBadge(
+                        statusText(report['status']),
+                        tone: StatusBadge.toneForStatus(
+                          report['status'] as String?,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    statusText(report['reportType']),
+                    style: const TextStyle(
+                      fontSize: 20,
+                      height: 1.3,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.3,
+                      color: AppColors.onNavy,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${displayDate(report['periodStart'])} – ${displayDate(report['periodEnd'])}',
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      color: AppColors.onNavyMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      HeroMetricPill(
+                        icon: Icons.person_outline,
+                        label: 'Người báo cáo',
+                        value: textOf(report, 'submittedByName'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (isDraft && isStudent) ...[
+                        FilledButton.icon(
+                          onPressed: () async {
+                            final saved = await Navigator.push<Json>(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => ReportEditorScreen(
+                                  auth: widget.auth,
+                                  projectId: idOf(report, 'projectId'),
+                                  existingReport: report,
+                                ),
+                              ),
+                            );
+                            if (saved != null && mounted) {
+                              widget.onChanged?.call();
+                              setState(() => _revision++);
+                            }
+                          },
+                          icon: const Icon(Icons.edit_outlined, size: 18),
+                          label: const Text(
+                            'Sửa & nộp báo cáo',
+                            softWrap: true,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.onNavy,
+                          side: BorderSide(
+                            color: AppColors.onNavy.withAlpha(110),
+                          ),
+                        ),
+                        label: const Text(
+                          'Tóm tắt báo cáo bằng AI',
+                          softWrap: true,
+                        ),
+                        icon: const Icon(Icons.auto_awesome_outlined, size: 18),
+                        onPressed: () => Navigator.push(
+                          context,
+                          MaterialPageRoute<void>(
+                            builder: (_) => AiDocumentScreen(
+                              auth: widget.auth,
+                              title: 'Tóm tắt báo cáo',
+                              load: () => widget.auth.request(
+                                '/api/v1/projects/${idOf(report, 'projectId')}/reports/${widget.id}/summary',
+                                requestTimeout: const Duration(seconds: 90),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            if (bodyEntries.isNotEmpty) ...[
+              const SizedBox(height: 14),
               Surface(
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Viết nhận xét giảng viên',
-                      style: TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      key: const Key('report-feedback-input'),
-                      controller: _feedbackCtrl,
-                      enabled: !_saving,
-                      minLines: 2,
-                      maxLines: 5,
-                      maxLength: 2000,
-                      decoration: const InputDecoration(
-                        hintText: 'Nhập nhận xét ngắn cho báo cáo tiến độ…',
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    FilledButton(
-                      key: const Key('report-feedback-submit'),
-                      onPressed: _saving ? null : () => _submitFeedback(report),
-                      child: Text(_saving ? 'Đang gửi…' : 'Gửi nhận xét'),
-                    ),
+                    for (var i = 0; i < bodyEntries.length; i++) ...[
+                      if (i > 0)
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 14),
+                          child: Divider(),
+                        ),
+                      ContentSection(bodyEntries[i].$1, bodyEntries[i].$2),
+                    ],
                   ],
                 ),
+              ),
+            ],
+            const SizedBox(height: 18),
+            ...feedbackSections(recordsOf(report['feedbacks'])),
+            if (isLecturer && !isDraft) ...[
+              const SizedBox(height: 14),
+              FormSectionCard(
+                title: 'Viết nhận xét giảng viên',
+                icon: Icons.rate_review_outlined,
+                children: [
+                  TextField(
+                    key: const Key('report-feedback-input'),
+                    controller: _feedbackCtrl,
+                    enabled: !_saving,
+                    minLines: 2,
+                    maxLines: 5,
+                    maxLength: 2000,
+                    decoration: const InputDecoration(
+                      hintText: 'Nhập nhận xét ngắn cho báo cáo tiến độ…',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  FilledButton.icon(
+                    key: const Key('report-feedback-submit'),
+                    onPressed: _saving ? null : () => _submitFeedback(report),
+                    icon: const Icon(Icons.send_outlined, size: 18),
+                    label: Text(_saving ? 'Đang gửi…' : 'Gửi nhận xét'),
+                  ),
+                ],
               ),
             ],
           ];
@@ -826,8 +1051,17 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
 }
 
 List<Widget> feedbackSections(List<Json> feedbacks) => [
-  const ContentSection('Phản hồi giảng viên', null),
-  if (feedbacks.isEmpty) const Text('Chưa có phản hồi.'),
+  SectionHeader(
+    'Phản hồi giảng viên',
+    icon: Icons.rate_review_outlined,
+    trailing: StatusBadge('${feedbacks.length}'),
+  ),
+  const SizedBox(height: 10),
+  if (feedbacks.isEmpty)
+    const EmptyStateCard(
+      icon: Icons.chat_bubble_outline,
+      title: 'Chưa có phản hồi.',
+    ),
   for (final feedback in feedbacks)
     Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -836,14 +1070,36 @@ List<Widget> feedbackSections(List<Json> feedbacks) => [
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              textOf(feedback, 'supervisorName'),
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              displayDate(feedback['createdAt']),
-              style: const TextStyle(color: AppColors.textMuted),
+            Row(
+              children: [
+                InitialsAvatar(
+                  name: textOf(feedback, 'supervisorName'),
+                  size: 36,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        textOf(feedback, 'supervisorName'),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.navy,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        displayDate(feedback['createdAt']),
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 12),
             SelectableBody(textOf(feedback, 'feedbackText')),

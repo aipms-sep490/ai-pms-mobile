@@ -367,7 +367,17 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
         ],
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? SafeArea(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 680),
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+                    children: const [SkeletonList(itemCount: 3)],
+                  ),
+                ),
+              ),
+            )
           : SafeArea(
               child: Center(
                 child: ConstrainedBox(
@@ -387,7 +397,7 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                             message: _notice!,
                             icon: Icons.auto_awesome_outlined,
                           ),
-                          const SizedBox(height: 16),
+                          const SizedBox(height: 14),
                         ],
                         if (_error != null) ...[
                           Notice(
@@ -396,118 +406,142 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                                 ? _reloadExistingAfterConflict
                                 : null,
                           ),
-                          const SizedBox(height: 16),
+                          const SizedBox(height: 14),
                         ],
-                        if (!_editing) ...[
-                          HorizontalChoices(
-                            children: [
-                              for (final entry in const {
-                                'WEEKLY': 'Báo cáo tuần',
-                                'MONTHLY': 'Báo cáo tháng',
-                              }.entries)
-                                ChoiceChip(
-                                  label: Text(entry.value),
-                                  selected: _reportType == entry.key,
-                                  onSelected: _saving
-                                      ? null
-                                      : (_) => _selectReportType(entry.key),
-                                ),
+                        FormSectionCard(
+                          title: 'Thông tin kỳ báo cáo',
+                          subtitle:
+                              '${displayDate(_periodStart)} – ${displayDate(_periodEnd)}',
+                          icon: Icons.summarize_outlined,
+                          children: [
+                            if (!_editing) ...[
+                              HorizontalChoices(
+                                children: [
+                                  for (final entry in const {
+                                    'WEEKLY': 'Báo cáo tuần',
+                                    'MONTHLY': 'Báo cáo tháng',
+                                  }.entries)
+                                    ChoiceChip(
+                                      label: Text(entry.value),
+                                      selected: _reportType == entry.key,
+                                      onSelected: _saving
+                                          ? null
+                                          : (_) => _selectReportType(entry.key),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 14),
                             ],
-                          ),
-                          const SizedBox(height: 16),
-                        ],
-                        TextFormField(
-                          key: const Key('report-summary-field'),
-                          controller: _summary,
-                          enabled: !_saving,
-                          minLines: 2,
-                          maxLines: 5,
-                          maxLength: 2000,
-                          decoration: const InputDecoration(
-                            labelText: 'Tóm tắt kỳ báo cáo (bắt buộc)',
-                            hintText: 'Tóm tắt ngắn tiến độ đạt được trong kỳ…',
-                          ),
-                          validator: (v) => (v?.trim().isEmpty ?? true)
-                              ? 'Nhập tóm tắt báo cáo tiến độ.'
-                              : null,
+                            TextFormField(
+                              key: const Key('report-summary-field'),
+                              controller: _summary,
+                              enabled: !_saving,
+                              minLines: 2,
+                              maxLines: 5,
+                              maxLength: 2000,
+                              decoration: const InputDecoration(
+                                labelText: 'Tóm tắt kỳ báo cáo (bắt buộc)',
+                                hintText:
+                                    'Tóm tắt ngắn tiến độ đạt được trong kỳ…',
+                              ),
+                              validator: (v) => (v?.trim().isEmpty ?? true)
+                                  ? 'Nhập tóm tắt báo cáo tiến độ.'
+                                  : null,
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 14),
-                        TextFormField(
-                          controller: _completed,
-                          enabled: !_saving,
-                          minLines: 2,
-                          maxLines: 5,
-                          decoration: const InputDecoration(
-                            labelText: 'Công việc đã hoàn thành',
-                          ),
+                        FormSectionCard(
+                          title: 'Tiến độ công việc',
+                          icon: Icons.task_alt_outlined,
+                          children: [
+                            TextFormField(
+                              controller: _completed,
+                              enabled: !_saving,
+                              minLines: 2,
+                              maxLines: 5,
+                              decoration: const InputDecoration(
+                                labelText: 'Công việc đã hoàn thành',
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            TextFormField(
+                              controller: _inProgress,
+                              enabled: !_saving,
+                              minLines: 2,
+                              maxLines: 4,
+                              decoration: const InputDecoration(
+                                labelText: 'Đang thực hiện',
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            TextFormField(
+                              controller: _planned,
+                              enabled: !_saving,
+                              minLines: 2,
+                              maxLines: 4,
+                              decoration: const InputDecoration(
+                                labelText: 'Kế hoạch dự kiến',
+                              ),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 14),
-                        TextFormField(
-                          controller: _inProgress,
-                          enabled: !_saving,
-                          minLines: 2,
-                          maxLines: 4,
-                          decoration: const InputDecoration(
-                            labelText: 'Đang thực hiện',
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        TextFormField(
-                          controller: _planned,
-                          enabled: !_saving,
-                          minLines: 2,
-                          maxLines: 4,
-                          decoration: const InputDecoration(
-                            labelText: 'Kế hoạch dự kiến',
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        TextFormField(
-                          controller: _blockers,
-                          enabled: !_saving,
-                          minLines: 2,
-                          maxLines: 4,
-                          decoration: const InputDecoration(
-                            labelText: 'Vướng mắc hiện tại',
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        TextFormField(
-                          controller: _risks,
-                          enabled: !_saving,
-                          minLines: 2,
-                          maxLines: 4,
-                          decoration: const InputDecoration(
-                            labelText: 'Rủi ro & vấn đề cần lưu ý',
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        TextFormField(
-                          controller: _nextActions,
-                          enabled: !_saving,
-                          minLines: 2,
-                          maxLines: 4,
-                          decoration: const InputDecoration(
-                            labelText: 'Bước tiếp theo',
-                          ),
+                        FormSectionCard(
+                          title: 'Vướng mắc & Bước tiếp theo',
+                          icon: Icons.flag_outlined,
+                          children: [
+                            TextFormField(
+                              controller: _blockers,
+                              enabled: !_saving,
+                              minLines: 2,
+                              maxLines: 4,
+                              decoration: const InputDecoration(
+                                labelText: 'Vướng mắc hiện tại',
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            TextFormField(
+                              controller: _risks,
+                              enabled: !_saving,
+                              minLines: 2,
+                              maxLines: 4,
+                              decoration: const InputDecoration(
+                                labelText: 'Rủi ro & vấn đề cần lưu ý',
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            TextFormField(
+                              controller: _nextActions,
+                              enabled: !_saving,
+                              minLines: 2,
+                              maxLines: 4,
+                              decoration: const InputDecoration(
+                                labelText: 'Bước tiếp theo',
+                              ),
+                            ),
+                          ],
                         ),
                         if (_evidence.isNotEmpty) ...[
-                          const SizedBox(height: 20),
-                          SectionHeader(
-                            'Dữ liệu tham chiếu (${_evidence.length})',
-                          ),
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
+                          const SizedBox(height: 14),
+                          FormSectionCard(
+                            title: 'Dữ liệu tham chiếu',
+                            icon: Icons.link_outlined,
+                            trailing: StatusBadge('${_evidence.length}'),
                             children: [
-                              for (final item in _evidence.take(10))
-                                StatusBadge(
-                                  textOf(item, 'title'),
-                                  tone: StatusBadge.toneForStatus(
-                                    item['status'] as String?,
-                                  ),
-                                ),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  for (final item in _evidence.take(10))
+                                    StatusBadge(
+                                      textOf(item, 'title'),
+                                      tone: StatusBadge.toneForStatus(
+                                        item['status'] as String?,
+                                      ),
+                                    ),
+                                ],
+                              ),
                             ],
                           ),
                         ],

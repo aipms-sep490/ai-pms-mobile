@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
 import '../../ui/app_theme.dart';
+import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
 import '../workspace/workspace_models.dart';
@@ -520,77 +521,153 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
                               retry: _busy ? null : _refresh,
                             ),
                           ),
-                        if (room == null)
-                          Surface(
+                        if (room == null) ...[
+                          NavyHeroCard(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Icon(
-                                  Icons.video_call_outlined,
-                                  color: AppColors.primary,
-                                  size: 28,
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 6,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    const Text(
+                                      'PHÒNG HỌP VIDEO',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: 0.9,
+                                        color: AppColors.amber,
+                                      ),
+                                    ),
+                                    StatusBadge(
+                                      canJoin
+                                          ? 'Sẵn sàng vào phòng'
+                                          : canStart
+                                          ? 'Có thể mở phòng'
+                                          : 'Đang chờ',
+                                      tone: canJoin
+                                          ? StatusTone.success
+                                          : canStart
+                                          ? StatusTone.primary
+                                          : StatusTone.neutral,
+                                    ),
+                                  ],
                                 ),
-                                const SizedBox(height: 16),
+                                const SizedBox(height: 10),
                                 Text(
                                   _sessionLabel,
-                                  style: Theme.of(context).textTheme.titleLarge,
+                                  style: const TextStyle(
+                                    fontSize: 20,
+                                    height: 1.3,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: -0.3,
+                                    color: AppColors.onNavy,
+                                  ),
                                 ),
-                                const SizedBox(height: 8),
+                                const SizedBox(height: 6),
                                 const Text(
                                   'Mic và camera mặc định tắt. Bạn có thể bật sau khi vào phòng.',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    height: 1.45,
+                                    color: AppColors.onNavyMuted,
+                                  ),
                                 ),
-                                if (_joinWindow != null) ...[
-                                  const SizedBox(height: 20),
-                                  const ContentSection(
-                                    'Thời gian tham gia',
-                                    null,
-                                  ),
-                                  Text(_joinWindow!),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    'Giờ theo múi giờ thiết bị.',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodySmall,
-                                  ),
-                                ],
-                                if (reasons.isNotEmpty) ...[
-                                  const SizedBox(height: 20),
-                                  for (final reason in reasons)
-                                    Padding(
-                                      padding: const EdgeInsets.only(bottom: 8),
-                                      child: Text(videoDenial(reason)),
+                                const SizedBox(height: 14),
+                                const Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    HeroMetricPill(
+                                      icon: Icons.mic_off_outlined,
+                                      label: 'Micro',
+                                      value: 'Tắt sẵn',
                                     ),
-                                ] else if (_session != null &&
-                                    !canJoin &&
-                                    !canStart) ...[
-                                  const SizedBox(height: 20),
-                                  const Text(
-                                    'Hiện bạn chưa thể tham gia. Cập nhật quyền hoặc đợi người chủ trì mở phòng.',
-                                  ),
-                                ],
+                                    HeroMetricPill(
+                                      icon: Icons.videocam_off_outlined,
+                                      label: 'Camera',
+                                      value: 'Tắt sẵn',
+                                    ),
+                                  ],
+                                ),
                               ],
                             ),
-                          )
-                        else ...[
+                          ),
+                          if (_joinWindow != null) ...[
+                            const SizedBox(height: 14),
+                            InfoMetaGrid(
+                              items: [
+                                InfoMetaItem(
+                                  label: 'Thời gian tham gia (giờ thiết bị)',
+                                  value: _joinWindow!,
+                                  icon: Icons.schedule_outlined,
+                                  tone: StatusTone.info,
+                                ),
+                              ],
+                            ),
+                          ],
+                          if (reasons.isNotEmpty) ...[
+                            const SizedBox(height: 14),
+                            AttentionBanner(
+                              title: 'Điều kiện tham gia',
+                              message: reasons.map(videoDenial).join('\n'),
+                              icon: Icons.info_outline,
+                            ),
+                          ] else if (_session != null &&
+                              !canJoin &&
+                              !canStart) ...[
+                            const SizedBox(height: 14),
+                            const AttentionBanner(
+                              title: 'Chưa thể vào phòng',
+                              message: 'Hiện bạn chưa thể tham gia. Cập nhật quyền hoặc đợi người chủ trì mở phòng.',
+                              icon: Icons.hourglass_empty_outlined,
+                            ),
+                          ],
+                        ] else ...[
                           Surface(
                             padding: const EdgeInsets.all(16),
+                            accentColor: connected
+                                ? AppColors.success
+                                : AppColors.warning,
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Text(
-                                  switch (room.connectionState) {
-                                    lk.ConnectionState.connected =>
-                                      'Đã kết nối',
-                                    lk.ConnectionState.reconnecting =>
-                                      'Đang kết nối lại…',
-                                    lk.ConnectionState.connecting =>
-                                      'Đang kết nối…',
-                                    _ => 'Kết nối đã đóng',
-                                  },
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleMedium,
+                                Row(
+                                  children: [
+                                    Icon(
+                                      connected
+                                          ? Icons.wifi_tethering
+                                          : Icons.sync_problem_outlined,
+                                      size: 20,
+                                      color: connected
+                                          ? AppColors.success
+                                          : AppColors.warning,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        switch (room.connectionState) {
+                                          lk.ConnectionState.connected =>
+                                            'Đã kết nối',
+                                          lk.ConnectionState.reconnecting =>
+                                            'Đang kết nối lại…',
+                                          lk.ConnectionState.connecting =>
+                                            'Đang kết nối…',
+                                          _ => 'Kết nối đã đóng',
+                                        },
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .titleMedium,
+                                      ),
+                                    ),
+                                    StatusBadge(
+                                      connected ? 'Trực tiếp' : 'Đang đồng bộ',
+                                      tone: connected
+                                          ? StatusTone.success
+                                          : StatusTone.warning,
+                                    ),
+                                  ],
                                 ),
                                 if (room.connectionState ==
                                     lk.ConnectionState.reconnecting) ...[
@@ -609,21 +686,28 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
                                             lk.ConnectionState.reconnecting
                                         ? 'Đang khôi phục kết nối. Chờ một chút để dùng mic và camera.'
                                         : 'Rời phòng rồi tham gia lại để kết nối.',
+                                    style: const TextStyle(
+                                      color: AppColors.textSoft,
+                                    ),
                                   ),
                                 ],
                               ],
                             ),
                           ),
-                          const SizedBox(height: 20),
-                          ContentSection(
+                          const SizedBox(height: 18),
+                          SectionHeader(
                             'Người trong phòng (${participants.length})',
-                            null,
+                            icon: Icons.groups_outlined,
                           ),
+                          const SizedBox(height: 10),
                           if (participants.isEmpty)
-                            const Text('Đang tải người tham gia…'),
+                            const EmptyStateCard(
+                              icon: Icons.person_outline,
+                              title: 'Đang tải người tham gia…',
+                            ),
                           for (final participant in participants)
                             Padding(
-                              padding: const EdgeInsets.only(bottom: 16),
+                              padding: const EdgeInsets.only(bottom: 14),
                               child: _ParticipantView(participant: participant),
                             ),
                         ],
@@ -631,8 +715,14 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
                     ),
                   ),
                   if (room == null)
-                    Padding(
+                    Container(
                       padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+                      decoration: const BoxDecoration(
+                        color: AppColors.surface,
+                        border: Border(
+                          top: BorderSide(color: AppColors.border),
+                        ),
+                      ),
                       child: FilledButton.icon(
                         onPressed: _busy
                             ? null
@@ -658,8 +748,14 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
                       ),
                     )
                   else
-                    Padding(
+                    Container(
                       padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+                      decoration: const BoxDecoration(
+                        color: AppColors.surface,
+                        border: Border(
+                          top: BorderSide(color: AppColors.border),
+                        ),
+                      ),
                       child: LayoutBuilder(
                         builder: (context, constraints) {
                           final stacked =
@@ -737,30 +833,54 @@ class _ParticipantView extends StatelessWidget {
           .where((p) => p.track is lk.VideoTrack && !p.muted)
           .map((p) => p.track as lk.VideoTrack)
           .toList();
+      final displayName = participant.name.isEmpty
+          ? 'Người tham gia'
+          : participant.name;
+      final micOn = participant.isMicrophoneEnabled();
       return Surface(
+        padding: const EdgeInsets.all(14),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              '${participant.name.isEmpty ? 'Người tham gia' : participant.name}${participant is lk.LocalParticipant ? ' · Bạn' : ''}',
-              style: Theme.of(context).textTheme.titleMedium,
+            Row(
+              children: [
+                InitialsAvatar(name: displayName, size: 34),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    '$displayName${participant is lk.LocalParticipant ? ' · Bạn' : ''}',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                StatusBadge(
+                  micOn ? 'Mic đang bật' : 'Mic đang tắt',
+                  tone: micOn ? StatusTone.success : StatusTone.neutral,
+                ),
+              ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             if (tracks.isEmpty)
-              const SizedBox(
-                height: 100,
-                child: Center(child: Icon(Icons.person_outline, size: 48)),
+              Container(
+                height: 112,
+                decoration: BoxDecoration(
+                  color: AppColors.navyDeep,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                alignment: Alignment.center,
+                child: InitialsAvatar(
+                  name: displayName,
+                  size: 52,
+                  highlighted: true,
+                ),
               ),
             for (final track in tracks)
-              AspectRatio(
-                aspectRatio: 16 / 9,
-                child: lk.VideoTrackRenderer(track),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: AspectRatio(
+                  aspectRatio: 16 / 9,
+                  child: lk.VideoTrackRenderer(track),
+                ),
               ),
-            Text(
-              participant.isMicrophoneEnabled()
-                  ? 'Mic đang bật'
-                  : 'Mic đang tắt',
-            ),
           ],
         ),
       );

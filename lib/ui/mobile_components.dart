@@ -347,13 +347,17 @@ class HeroMetricPill extends StatelessWidget {
               ),
               const SizedBox(width: 6),
             ],
-            Text(
-              value,
-              style: TextStyle(
-                fontSize: 19,
-                height: 1.2,
-                fontWeight: FontWeight.w800,
-                color: highlight ? AppColors.amber : AppColors.onNavy,
+            Flexible(
+              child: Text(
+                value,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 18,
+                  height: 1.2,
+                  fontWeight: FontWeight.w800,
+                  color: highlight ? AppColors.amber : AppColors.onNavy,
+                ),
               ),
             ),
           ],
@@ -361,6 +365,8 @@ class HeroMetricPill extends StatelessWidget {
         const SizedBox(height: 3),
         Text(
           label,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
           style: const TextStyle(
             fontSize: 12,
             height: 1.3,
