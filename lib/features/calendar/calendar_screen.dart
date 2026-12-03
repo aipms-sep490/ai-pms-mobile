@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/api_client.dart';
 import '../../core/routing/deep_link_router.dart';
 import '../../core/sync/workspace_sync_bus.dart';
-import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
@@ -162,35 +162,49 @@ class _CalendarScreenState extends State<CalendarScreen> {
       ],
       content: (context, items, refresh) => [
         if (items.isEmpty)
-          const Surface(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  Icons.calendar_today_outlined,
-                  color: AppColors.primary,
-                  size: 28,
-                ),
-                SizedBox(height: 12),
-                Text(
-                  'Không có lịch họp hoặc hạn công việc trong khoảng thời gian đã chọn.',
-                ),
-              ],
-            ),
+          const EmptyStateCard(
+            icon: Icons.calendar_today_outlined,
+            tone: StatusTone.info,
+            title: 'Không có lịch họp hoặc hạn công việc trong khoảng thời gian đã chọn.',
+            subtitle: 'Thử mở rộng khoảng ngày hoặc đổi bộ lọc loại sự kiện.',
           ),
         for (final item in items)
           Builder(
             builder: (context) {
               final type = textOf(item, 'sourceType', '');
               final target = _targetFor(item);
+              final rawWhen = item['startAt'] ?? item['dueAt'];
+              final parsedWhen = rawWhen is String
+                  ? parseApiUtcTimestamp(rawWhen)?.toLocal()
+                  : null;
+              final status = textOf(item, 'status', '');
+              final urgent = const {
+                'OVERDUE',
+                'BLOCKED',
+              }.contains(status.toUpperCase());
               return RecordTile(
                 title: textOf(item, 'title'),
+                leadingWidget: parsedWhen == null
+                    ? null
+                    : DateBadge(
+                        day: parsedWhen.day.toString().padLeft(2, '0'),
+                        month: 'Th${parsedWhen.month}',
+                        urgent: urgent,
+                      ),
                 icon: DeepLinkRouter.iconForKind(type),
-                badge:
-                    '${DeepLinkRouter.labelForKind(type)} · ${statusText(item['status'])}',
-                badgeTone: StatusBadge.toneForStatus(item['status'] as String?),
+                urgent: urgent,
+                badge: DeepLinkRouter.labelForKind(type),
+                badgeTone: switch (type.toUpperCase()) {
+                  'MEETING' => StatusTone.info,
+                  'MILESTONE' => StatusTone.primary,
+                  _ => StatusTone.neutral,
+                },
+                secondaryBadge: statusText(item['status']),
+                secondaryBadgeTone: StatusBadge.toneForStatus(
+                  item['status'] as String?,
+                ),
                 subtitle:
-                    '${textOf(item, 'projectCode')} · ${displayDate(item['startAt'] ?? item['dueAt'])}',
+                    '${textOf(item, 'projectCode')} · ${displayDate(rawWhen)}',
                 onTap: target == null
                     ? null
                     : () async {

@@ -339,6 +339,7 @@ class _WorkspaceState extends State<_Workspace> {
         _RetainedPage(
           child: DashboardScreen(
             auth: widget.auth,
+            realtime: widget.realtime,
             revision: _dashboardRev,
             showHeading: false,
             onChanged: _changed,

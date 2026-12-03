@@ -1,12 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/realtime_hub_manager.dart';
 import '../../core/routing/deep_link_router.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
+import '../ai/ai_screen.dart';
 import '../auth/auth_controller.dart';
 import '../calendar/calendar_screen.dart';
+import '../chat/chat_screen.dart';
 import '../workspace/workspace_models.dart';
 import 'dashboard_model.dart';
 
@@ -14,6 +17,7 @@ class DashboardScreen extends StatefulWidget {
   const DashboardScreen({
     super.key,
     required this.auth,
+    this.realtime,
     this.onOpenProject,
     this.onOpenDeadline,
     this.onChanged,
@@ -22,6 +26,7 @@ class DashboardScreen extends StatefulWidget {
   });
 
   final AuthController auth;
+  final RealtimeHubManager? realtime;
   final VoidCallback? onOpenProject;
   final ValueChanged<DashboardDeadline>? onOpenDeadline;
   final VoidCallback? onChanged;
@@ -147,8 +152,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  Future<void> _openCalendar() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => CalendarScreen(
+          auth: widget.auth,
+          onChanged: widget.onChanged ?? () {},
+        ),
+      ),
+    );
+    if (mounted && _isStudent) await _load(refresh: true);
+  }
+
   Widget _overview() {
     final dashboard = _data;
+    final userName = widget.auth.user?.fullName ?? '';
     return RefreshIndicator(
       onRefresh: () => _load(refresh: true),
       color: AppColors.primary,
@@ -157,8 +176,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
         padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
         children: [
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
+              InitialsAvatar(name: userName, size: 42),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -171,13 +192,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           style: Theme.of(context).textTheme.headlineMedium,
                         ),
                       ),
-                    const SizedBox(height: 2),
                     Text(
-                      'Xin chào, ${widget.auth.user?.fullName ?? ''}',
+                      'Xin chào, $userName',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.text,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.navy,
                       ),
                     ),
                     if (dashboard?.semesterName != null) ...[
@@ -193,18 +215,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               const SizedBox(width: 4),
               IconButton(
                 tooltip: 'Lịch tổng hợp',
-                onPressed: () async {
-                  await Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(
-                      builder: (_) => CalendarScreen(
-                        auth: widget.auth,
-                        onChanged: widget.onChanged ?? () {},
-                      ),
-                    ),
-                  );
-                  if (mounted) await _load(refresh: true);
-                },
+                onPressed: _openCalendar,
                 icon: const Icon(Icons.calendar_month_outlined),
               ),
               IconButton(
@@ -226,19 +237,67 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
           const SizedBox(height: 16),
           if (_loading && dashboard == null)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 48),
-              child: Text('Đang tải tổng quan…', style: _body),
-            ),
+            const SkeletonList(includeHero: true, itemCount: 3),
           if (_error != null) ...[_errorNotice(), const SizedBox(height: 18)],
           if (dashboard != null) ...[
             _project(dashboard),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
             _metrics(dashboard),
+            const SizedBox(height: 14),
+            QuickActionGrid(
+              items: [
+                QuickActionItem(
+                  label: 'Lịch tổng hợp',
+                  subtitle: 'Họp & hạn sắp tới',
+                  icon: Icons.calendar_month_outlined,
+                  tone: StatusTone.info,
+                  onTap: _openCalendar,
+                ),
+                QuickActionItem(
+                  label: 'Trợ lý AI',
+                  subtitle: 'Hỏi đáp & tiến độ',
+                  icon: Icons.auto_awesome_outlined,
+                  tone: StatusTone.primary,
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => AiHomeScreen(
+                        auth: widget.auth,
+                        projectId: dashboard.project?.id,
+                      ),
+                    ),
+                  ),
+                ),
+                QuickActionItem(
+                  label: 'Trò chuyện',
+                  subtitle: 'Nhắn tin với nhóm',
+                  icon: Icons.chat_bubble_outline,
+                  tone: StatusTone.success,
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => ChatInboxScreen(
+                        auth: widget.auth,
+                        realtime: widget.realtime,
+                      ),
+                    ),
+                  ),
+                ),
+                if (widget.onOpenProject != null)
+                  QuickActionItem(
+                    label: 'Không gian đồ án',
+                    subtitle: dashboard.project?.code ?? 'Xem mốc & nhóm',
+                    icon: Icons.folder_outlined,
+                    tone: StatusTone.warning,
+                    onTap: widget.onOpenProject,
+                  ),
+              ],
+            ),
             if (_nextActions.isNotEmpty || _nextActionsError != null) ...[
               const SizedBox(height: 22),
               SectionHeader(
                 'Việc cần xử lý ngay',
+                icon: Icons.bolt_outlined,
                 trailing: _nextActionsError == null
                     ? StatusBadge(
                         '${_nextActions.length} mục',
@@ -275,6 +334,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             const SizedBox(height: 22),
             SectionHeader(
               'Hạn cần theo dõi',
+              icon: Icons.event_note_outlined,
               trailing: StatusBadge('${dashboard.deadlines.length} mục'),
             ),
             const SizedBox(height: 10),
@@ -291,46 +351,114 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _unsupportedRole() => ListView(
-    padding: const EdgeInsets.all(20),
-    children: const [
-      NavyHeroCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'AI-PMS MOBILE',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.6,
-                color: AppColors.amber,
+  Widget _unsupportedRole() {
+    final user = widget.auth.user;
+    final roles = user?.roles ?? const <String>[];
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+      children: [
+        NavyHeroCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  InitialsAvatar(
+                    name: user?.fullName ?? 'AI-PMS',
+                    size: 46,
+                    darkSurface: true,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'AI-PMS MOBILE',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.6,
+                            color: AppColors.amber,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          'Xin chào, ${user?.fullName ?? ''}',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.onNavy,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-            ),
-            SizedBox(height: 8),
-            Text(
-              'Tài khoản đã được kết nối',
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.w700,
-                color: AppColors.onNavy,
+              if (roles.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    for (final role in roles)
+                      StatusBadge(
+                        roleDisplayName(role),
+                        tone: roleStatusTone(role),
+                      ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 12),
+              const Text(
+                'Tài khoản đã được kết nối đồng bộ. Bạn có thể theo dõi lịch, thông báo hệ thống và hỏi trợ lý AI học vụ ngay trên ứng dụng.',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  height: 1.5,
+                  color: AppColors.onNavyMuted,
+                ),
               ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        const SectionHeader('Truy cập nhanh', icon: Icons.bolt_outlined),
+        const SizedBox(height: 10),
+        QuickActionGrid(
+          items: [
+            QuickActionItem(
+              label: 'Lịch tổng hợp',
+              subtitle: 'Lịch họp & mốc liên quan',
+              icon: Icons.calendar_month_outlined,
+              tone: StatusTone.info,
+              onTap: _openCalendar,
             ),
-            SizedBox(height: 8),
-            Text(
-              'Các nghiệp vụ quản trị học vụ chuyên sâu được tối ưu trên AI-PMS web. '
-              'Bạn có thể xem thông tin tài khoản tại ứng dụng này.',
-              style: TextStyle(
-                fontSize: 14,
-                height: 1.5,
-                color: AppColors.onNavyMuted,
+            QuickActionItem(
+              label: 'Trợ lý AI học vụ',
+              subtitle: 'Tra cứu quy chế & hướng dẫn',
+              icon: Icons.auto_awesome_outlined,
+              tone: StatusTone.primary,
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => AiHomeScreen(auth: widget.auth),
+                ),
               ),
             ),
           ],
         ),
-      ),
-    ],
-  );
+        const SizedBox(height: 16),
+        const AttentionBanner(
+          title: 'Nghiệp vụ chuyên sâu trên AI-PMS Web',
+          message: 'Các biểu mẫu quản trị học kỳ, phân công hội đồng, thiết lập rubric và phê duyệt chính thức được tối ưu đầy đủ trên phiên bản web.',
+          icon: Icons.laptop_mac_outlined,
+        ),
+      ],
+    );
+  }
 
   Widget _errorNotice() => Semantics(
     liveRegion: true,
@@ -574,22 +702,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Widget _deadlines(StudentDashboard dashboard) {
     if (dashboard.deadlines.isEmpty) {
-      return const Surface(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(
-              Icons.calendar_month_outlined,
-              color: AppColors.textMuted,
-              size: 28,
-            ),
-            SizedBox(height: 12),
-            Text(
-              'Chưa có hạn công việc hoặc mốc tiến độ cần theo dõi.',
-              style: _body,
-            ),
-          ],
-        ),
+      return const EmptyStateCard(
+        icon: Icons.event_available_outlined,
+        tone: StatusTone.success,
+        title: 'Chưa có hạn công việc hoặc mốc tiến độ cần theo dõi.',
+        subtitle:
+            'Mọi hạn mới của đồ án và công việc sẽ tự động hiển thị tại đây.',
       );
     }
     return Surface(
@@ -636,22 +754,32 @@ class _Metric extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = danger ? AppColors.danger : AppColors.text;
+    final color = danger ? AppColors.danger : AppColors.navy;
     final valueText = Text(
       '$value',
       style: TextStyle(
-        fontSize: 23,
-        height: 1.25,
+        fontSize: 22,
+        height: 1.2,
         fontWeight: FontWeight.w800,
         color: color,
       ),
+    );
+    final iconBox = Container(
+      width: 30,
+      height: 30,
+      decoration: BoxDecoration(
+        color: accent.withAlpha(24),
+        borderRadius: BorderRadius.circular(9),
+      ),
+      alignment: Alignment.center,
+      child: Icon(icon, size: 17, color: accent),
     );
     return Padding(
       padding: const EdgeInsets.all(13),
       child: horizontal
           ? Row(
               children: [
-                Icon(icon, size: 20, color: accent),
+                iconBox,
                 const SizedBox(width: 12),
                 Expanded(child: Text(label, style: _caption)),
                 const SizedBox(width: 12),
@@ -665,7 +793,7 @@ class _Metric extends StatelessWidget {
                   children: [
                     Expanded(child: valueText),
                     const SizedBox(width: 4),
-                    Icon(icon, size: 18, color: accent),
+                    iconBox,
                   ],
                 ),
                 const SizedBox(height: 6),

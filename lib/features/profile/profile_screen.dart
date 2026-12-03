@@ -266,13 +266,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget build(BuildContext context) {
     final user = widget.auth.user;
     final textTheme = Theme.of(context).textTheme;
-    const roleNames = {
-      'STUDENT': 'Sinh viên',
-      'LECTURER': 'Giảng viên',
-      'SUPERVISOR': 'Giảng viên hướng dẫn',
-      'DEPARTMENT_STAFF': 'Cán bộ bộ môn',
-      'ADMIN': 'Quản trị viên',
-    };
     final googleLogin = _externalLogins?.cast<Json?>().firstWhere(
       (row) =>
           textOf(row ?? const {}, 'provider', '').toUpperCase() == 'GOOGLE',
@@ -297,144 +290,120 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 const SizedBox(height: 14),
               ],
               NavyHeroCard(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    CircleAvatar(
-                      radius: 30,
-                      backgroundColor: AppColors.navyRaised,
-                      backgroundImage: _avatarBytes != null
-                          ? MemoryImage(_avatarBytes!)
-                          : null,
-                      onBackgroundImageError: _avatarBytes != null
-                          ? (_, _) {
-                              if (mounted) {
-                                setState(() => _avatarBytes = null);
-                              }
-                            }
-                          : null,
-                      child: _avatarBytes == null
-                          ? const Icon(
-                              Icons.person_outline,
-                              size: 28,
-                              color: AppColors.amber,
-                            )
-                          : null,
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        InitialsAvatar(
+                          name: user?.fullName ?? 'AI-PMS',
+                          size: 60,
+                          darkSurface: true,
+                          imageBytes: _avatarBytes,
+                          onImageError: () {
+                            if (mounted) setState(() => _avatarBytes = null);
+                          },
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                user?.fullName ?? '',
+                                style: const TextStyle(
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.onNavy,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                user?.email ?? '',
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  color: AppColors.onNavyMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                    if ((user?.roles ?? const <String>[]).isNotEmpty) ...[
+                      const SizedBox(height: 14),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
                         children: [
-                          Text(
-                            user?.fullName ?? '',
-                            style: const TextStyle(
-                              fontSize: 19,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.onNavy,
+                          for (final role in user?.roles ?? const <String>[])
+                            StatusBadge(
+                              roleDisplayName(role),
+                              tone: roleStatusTone(role),
                             ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            user?.email ?? '',
-                            style: const TextStyle(
-                              fontSize: 13.5,
-                              color: AppColors.onNavyMuted,
-                            ),
-                          ),
                         ],
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),
               const SizedBox(height: 14),
-              Wrap(
-                spacing: 10,
-                runSpacing: 8,
+              FormSectionCard(
+                title: 'Ảnh đại diện',
+                subtitle: 'Hỗ trợ PNG, JPG hoặc WebP (tối đa 3 MB)',
+                icon: Icons.photo_camera_outlined,
                 children: [
-                  OutlinedButton.icon(
-                    onPressed: _anyBusy ? null : _uploadAvatar,
-                    icon: const Icon(Icons.photo_camera_outlined, size: 18),
-                    label: Text(
-                      _avatarBusy ? 'Đang xử lý…' : 'Đổi ảnh đại diện',
-                    ),
-                  ),
-                  if (_hasAvatar)
-                    TextButton.icon(
-                      onPressed: _anyBusy ? null : _removeAvatar,
-                      icon: const Icon(Icons.delete_outline, size: 18),
-                      label: const Text('Xóa ảnh'),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Surface(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Vai trò', style: textTheme.bodyMedium),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: [
-                        for (final role in user?.roles ?? const <String>[])
-                          StatusBadge(
-                            roleNames[role] ?? role,
-                            tone: role == 'STUDENT'
-                                ? StatusTone.primary
-                                : role == 'LECTURER' || role == 'SUPERVISOR'
-                                ? StatusTone.info
-                                : StatusTone.neutral,
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: _anyBusy ? null : _uploadAvatar,
+                        icon: const Icon(Icons.photo_camera_outlined, size: 18),
+                        label: Text(
+                          _avatarBusy ? 'Đang xử lý…' : 'Đổi ảnh đại diện',
+                        ),
+                      ),
+                      if (_hasAvatar)
+                        TextButton.icon(
+                          onPressed: _anyBusy ? null : _removeAvatar,
+                          style: TextButton.styleFrom(
+                            foregroundColor: AppColors.danger,
                           ),
-                      ],
-                    ),
-                  ],
-                ),
+                          icon: const Icon(Icons.delete_outline, size: 18),
+                          label: const Text('Xóa ảnh'),
+                        ),
+                    ],
+                  ),
+                ],
               ),
               if (_externalLogins != null) ...[
                 const SizedBox(height: 14),
-                Surface(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SizedBox(
-                        width: double.infinity,
-                        child: Wrap(
-                          alignment: WrapAlignment.spaceBetween,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 8,
-                          runSpacing: 6,
-                          children: [
-                            const Text(
-                              'Đăng nhập bằng Google',
-                              style: TextStyle(fontWeight: FontWeight.w700),
-                            ),
-                            StatusBadge(
-                              googleLogin != null
-                                  ? 'Đã liên kết'
-                                  : 'Chưa liên kết',
-                              tone: googleLogin != null
-                                  ? StatusTone.success
-                                  : StatusTone.neutral,
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        googleLogin != null
-                            ? textOf(
-                                googleLogin,
-                                'email',
-                                'Tài khoản Google đã được liên kết.',
-                              )
-                            : 'Liên kết Google để đăng nhập nhanh hơn trên web và di động.',
-                        style: textTheme.bodyMedium,
-                      ),
-                      const SizedBox(height: 12),
-                      OutlinedButton(
+                FormSectionCard(
+                  title: 'Đăng nhập bằng Google',
+                  icon: Icons.verified_user_outlined,
+                  trailing: StatusBadge(
+                    googleLogin != null ? 'Đã liên kết' : 'Chưa liên kết',
+                    tone: googleLogin != null
+                        ? StatusTone.success
+                        : StatusTone.neutral,
+                  ),
+                  children: [
+                    Text(
+                      googleLogin != null
+                          ? textOf(
+                              googleLogin,
+                              'email',
+                              'Tài khoản Google đã được liên kết.',
+                            )
+                          : 'Liên kết Google để đăng nhập nhanh hơn trên web và di động.',
+                      style: textTheme.bodyMedium,
+                    ),
+                    const SizedBox(height: 12),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton(
                         onPressed: _anyBusy
                             ? null
                             : () => _manageGoogleLink(
@@ -448,8 +417,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               : 'Liên kết Google',
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ] else if (_externalLoginsError != null) ...[
                 const SizedBox(height: 14),
@@ -461,49 +430,36 @@ class _ProfileScreenState extends State<ProfileScreen> {
               if (_notice != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 14),
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      _notice!,
-                      style: const TextStyle(
-                        color: AppColors.success,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
+                  child: FeedbackBanner(_notice!),
                 ),
               if (_error != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 14),
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      _error!,
-                      style: const TextStyle(color: AppColors.danger),
+                  child: FeedbackBanner(_error!, failed: true),
+                ),
+              const SizedBox(height: 16),
+              FormSectionCard(
+                title: 'Phiên đăng nhập & ứng dụng',
+                subtitle: 'AI-PMS · Phiên bản $_appVersion',
+                icon: Icons.settings_outlined,
+                children: [
+                  OutlinedButton.icon(
+                    key: const Key('sign-out-button'),
+                    onPressed: _anyBusy ? null : _signOut,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.danger,
+                      backgroundColor: AppColors.dangerSoft,
+                      side: const BorderSide(color: AppColors.dangerBorder),
                     ),
+                    icon: _busy
+                        ? const SizedBox.square(
+                            dimension: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.logout),
+                    label: const Text('Đăng xuất'),
                   ),
-                ),
-              const SizedBox(height: 22),
-              OutlinedButton.icon(
-                key: const Key('sign-out-button'),
-                onPressed: _anyBusy ? null : _signOut,
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.danger,
-                  side: const BorderSide(color: AppColors.dangerBorder),
-                ),
-                icon: _busy
-                    ? const SizedBox.square(
-                        dimension: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.logout),
-                label: const Text('Đăng xuất'),
-              ),
-              const SizedBox(height: 20),
-              const Text(
-                'AI-PMS · Phiên bản $_appVersion',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 13, color: AppColors.textMuted),
+                ],
               ),
             ],
           ),
