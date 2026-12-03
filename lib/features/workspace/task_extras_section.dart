@@ -379,22 +379,14 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
           const SizedBox(height: 12),
         ],
         if (_notice != null) ...[
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              _notice!,
-              style: TextStyle(
-                color: _failed ? AppColors.danger : AppColors.success,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
+          FeedbackBanner(_notice!, failed: _failed),
           const SizedBox(height: 12),
         ],
         if (labels.isNotEmpty ||
             (widget.canEdit && _projectLabels.isNotEmpty)) ...[
           SectionHeader(
             'Nhãn & phân loại',
+            icon: Icons.label_outline,
             trailing: widget.canEdit && _projectLabels.isNotEmpty
                 ? TextButton.icon(
                     onPressed: _savingLabels ? null : _editLabels,
@@ -426,6 +418,7 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
         ],
         SectionHeader(
           'Tiêu chí hoàn thành',
+          icon: Icons.checklist_outlined,
           trailing: totalCount > 0
               ? StatusBadge(
                   '$completedCount/$totalCount',
@@ -439,17 +432,30 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
         if (_loading && _criteria == null)
           const Text('Đang tải tiêu chí…')
         else if (criteriaItems.isEmpty)
-          const Text(
-            'Chưa có tiêu chí hoàn thành.',
-            style: TextStyle(color: AppColors.textMuted),
+          const EmptyStateCard(
+            icon: Icons.checklist_outlined,
+            title: 'Chưa có tiêu chí hoàn thành.',
           )
         else
           Surface(
-            padding: const EdgeInsets.symmetric(vertical: 6),
+            padding: const EdgeInsets.symmetric(vertical: 8),
             child: Column(
               children: [
+                if (totalCount > 0)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                    child: ProgressBarRow(
+                      label: 'Mức hoàn thành tiêu chí',
+                      valueLabel:
+                          '${((completedCount / totalCount) * 100).round()}%',
+                      progress: completedCount / totalCount,
+                      color: completedCount == totalCount
+                          ? AppColors.success
+                          : AppColors.info,
+                    ),
+                  ),
                 for (var i = 0; i < criteriaItems.length; i++) ...[
-                  if (i > 0) const Divider(),
+                  if (i > 0 || totalCount > 0) const Divider(),
                   CheckboxListTile(
                     value: criteriaItems[i]['isCompleted'] == true,
                     onChanged: canToggle && !_togglingCriterion
@@ -495,55 +501,70 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
         const SizedBox(height: 24),
         SectionHeader(
           'Bình luận',
+          icon: Icons.chat_bubble_outline,
           trailing: StatusBadge('${_comments.length}'),
         ),
         const SizedBox(height: 10),
         if (_loading && _comments.isEmpty)
           const Text('Đang tải bình luận…')
         else if (_comments.isEmpty)
-          const Text(
-            'Chưa có bình luận nào cho công việc này.',
-            style: TextStyle(color: AppColors.textMuted),
+          const EmptyStateCard(
+            icon: Icons.forum_outlined,
+            title: 'Chưa có bình luận nào cho công việc này.',
           )
         else
           for (final comment in _comments)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Surface(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(
-                      width: double.infinity,
-                      child: Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 8,
-                        runSpacing: 4,
-                        children: [
-                          Text(
-                            textOf(comment, 'authorName', 'Thành viên'),
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.text,
-                            ),
+            Builder(
+              builder: (context) {
+                final author = textOf(comment, 'authorName', 'Thành viên');
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Surface(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          width: double.infinity,
+                          child: Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 8,
+                            runSpacing: 4,
+                            children: [
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  InitialsAvatar(name: author, size: 28),
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: Text(
+                                      author,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.text,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              Text(
+                                displayDate(comment['createdAt']),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.textMuted,
+                                ),
+                              ),
+                            ],
                           ),
-                          Text(
-                            displayDate(comment['createdAt']),
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: AppColors.textMuted,
-                            ),
-                          ),
-                        ],
-                      ),
+                        ),
+                        const SizedBox(height: 8),
+                        SelectableBody(textOf(comment, 'content')),
+                      ],
                     ),
-                    const SizedBox(height: 6),
-                    SelectableBody(textOf(comment, 'content')),
-                  ],
-                ),
-              ),
+                  ),
+                );
+              },
             ),
         const SizedBox(height: 8),
         Row(

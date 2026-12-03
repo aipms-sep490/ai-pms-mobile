@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
 import '../../core/sync/workspace_sync_bus.dart';
+import '../../ui/app_theme.dart';
+import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
 import '../dashboard/dashboard_model.dart';
@@ -539,17 +541,23 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
     }
   }
 
-  Widget _section(String title, String? description, List<Widget> children) =>
-      Padding(
-        padding: const EdgeInsets.only(bottom: 16),
-        child: Surface(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [ContentSection(title, description), ...children],
-          ),
-        ),
-      );
+  Widget _section(String title, String? description, List<Widget> children) {
+    final icon = switch (title) {
+      'Nội dung' => Icons.edit_note_outlined,
+      'Kế hoạch' => Icons.event_note_outlined,
+      'Phạm vi ngành' => Icons.category_outlined,
+      _ => Icons.people_outline,
+    };
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: FormSectionCard(
+        title: title,
+        subtitle: description,
+        icon: icon,
+        children: children,
+      ),
+    );
+  }
 
   Widget _saveAction() {
     if (_uncertainCreate) {
@@ -637,16 +645,13 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                           if (_notice != null)
                             Padding(
                               padding: const EdgeInsets.only(bottom: 16),
-                              child: Semantics(
-                                liveRegion: true,
-                                child: Text(_notice!),
+                              child: FeedbackBanner(
+                                _notice!,
+                                tone: StatusTone.info,
                               ),
                             ),
                           if (!_initialized && _loading)
-                            const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 24),
-                              child: Text('Đang tải thông tin công việc…'),
-                            ),
+                            const SkeletonList(itemCount: 3),
                           if (_initialized && _capability != null) ...[
                             Text(
                               textOf(_project!, 'title'),
@@ -1000,8 +1005,12 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                   ),
                 ),
                 if (_initialized)
-                  Padding(
+                  Container(
                     padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+                    decoration: const BoxDecoration(
+                      color: AppColors.surface,
+                      border: Border(top: BorderSide(color: AppColors.border)),
+                    ),
                     child: _saveAction(),
                   ),
               ],

@@ -35,6 +35,7 @@ class RemotePage<T> extends StatefulWidget {
 }
 
 class RemotePageState<T> extends State<RemotePage<T>> {
+  final _scrollController = ScrollController();
   T? _data;
   Object? _error;
   bool _loading = true;
@@ -45,6 +46,12 @@ class RemotePageState<T> extends State<RemotePage<T>> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
   }
 
   @override
@@ -86,6 +93,9 @@ class RemotePageState<T> extends State<RemotePage<T>> {
           _data = null;
         }
       });
+      if (_scrollController.hasClients && _scrollController.offset > 0) {
+        _scrollController.jumpTo(0);
+      }
     }
   }
 
@@ -107,6 +117,7 @@ class RemotePageState<T> extends State<RemotePage<T>> {
             child: Stack(
               children: [
                 ListView(
+                  controller: _scrollController,
                   key: PageStorageKey((widget.title, widget.key)),
                   physics: const BouncingScrollPhysics(
                     parent: AlwaysScrollableScrollPhysics(),
