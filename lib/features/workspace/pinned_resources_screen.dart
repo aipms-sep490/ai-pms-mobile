@@ -270,6 +270,7 @@ class _AddPinnedResourceDialogState extends State<_AddPinnedResourceDialog> {
         children: [
           DropdownButtonFormField<String>(
             initialValue: _type,
+            isExpanded: true,
             decoration: const InputDecoration(labelText: 'Loại tài nguyên'),
             items: const [
               DropdownMenuItem(

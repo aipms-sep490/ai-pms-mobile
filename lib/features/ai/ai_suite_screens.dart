@@ -1111,6 +1111,7 @@ class _ContributionFairnessScreenState
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 InitialsAvatar(
                   name: textOf(m, 'fullName'),
@@ -1136,43 +1137,48 @@ class _ContributionFairnessScreenState
                           color: AppColors.textMuted,
                         ),
                       ),
+                      if (silent) ...[
+                        const SizedBox(height: 6),
+                        const StatusBadge(
+                          'Ít tương tác',
+                          tone: StatusTone.danger,
+                        ),
+                      ],
                     ],
                   ),
                 ),
-                if (silent)
-                  const StatusBadge('Ít tương tác', tone: StatusTone.danger),
               ],
             ),
             if (counts.isNotEmpty) ...[
               const SizedBox(height: 10),
-              Row(
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
                 children: [
-                  for (var i = 0; i < counts.length; i++) ...[
-                    if (i > 0) const SizedBox(width: 6),
-                    Expanded(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        decoration: BoxDecoration(
-                          color: counts[i] == 0
-                              ? AppColors.surfaceMuted
-                              : AppColors.teal.withAlpha(
-                                  (60 + (counts[i] / maxCount) * 160).round(),
-                                ),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: AppColors.border),
-                        ),
-                        alignment: Alignment.center,
-                        child: Text(
-                          'T${i + 1}: ${counts[i]}',
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.navy,
-                          ),
+                  for (var i = 0; i < counts.length; i++)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: counts[i] == 0
+                            ? AppColors.surfaceMuted
+                            : AppColors.teal.withAlpha(
+                                (60 + (counts[i] / maxCount) * 160).round(),
+                              ),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: AppColors.border),
+                      ),
+                      child: Text(
+                        'T${i + 1}: ${counts[i]}',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.navy,
                         ),
                       ),
                     ),
-                  ],
                 ],
               ),
             ],
