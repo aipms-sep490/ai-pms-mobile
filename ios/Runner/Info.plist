@@ -6,8 +6,13 @@
     <string>AI-PMS sử dụng camera khi bạn bật video trong cuộc họp.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>AI-PMS sử dụng micro khi bạn bật âm thanh trong cuộc họp.</string>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>AI-PMS sử dụng thư viện ảnh khi bạn tải lên ảnh đại diện hoặc tệp đính kèm.</string>
     <key>UIBackgroundModes</key>
-    <array><string>audio</string></array>
+    <array>
+        <string>audio</string>
+        <string>remote-notification</string>
+    </array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

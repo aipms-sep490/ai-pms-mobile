@@ -9,7 +9,11 @@ import '../ai/ai_suite_screens.dart';
 import '../auth/auth_controller.dart';
 import '../chat/chat_controller.dart';
 import '../chat/chat_screen.dart';
+import '../collaboration/project_channels_screen.dart';
 import '../dashboard/dashboard_model.dart';
+import '../gates_final/final_lock_screen.dart';
+import '../gates_final/gate_timeline_screen.dart';
+import '../results/student_result_screen.dart';
 import 'activity_screen.dart';
 import 'pinned_resources_screen.dart';
 import 'project_quick_actions_screen.dart';
@@ -358,6 +362,79 @@ class _ProjectScreenState extends State<ProjectScreen> {
                   );
                   if (mounted) await refresh();
                 },
+              ),
+              QuickActionItem(
+                label: 'Cổng Gate G1–G3',
+                subtitle: 'Tiến độ & nhận xét Gate',
+                icon: Icons.flag_circle_outlined,
+                tone: StatusTone.primary,
+                onTap: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => GateTimelineScreen(
+                        auth: widget.auth,
+                        projectId: idOf(project),
+                        onChanged: widget.onChanged,
+                      ),
+                    ),
+                  );
+                  if (mounted) await refresh();
+                },
+              ),
+              QuickActionItem(
+                label: 'Khóa Final',
+                subtitle: 'Bàn giao & ký khóa 2 bước',
+                icon: Icons.lock_outline,
+                tone: StatusTone.warning,
+                onTap: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => FinalLockScreen(
+                        auth: widget.auth,
+                        projectId: idOf(project),
+                        onChanged: widget.onChanged,
+                      ),
+                    ),
+                  );
+                  if (mounted) await refresh();
+                },
+              ),
+              QuickActionItem(
+                label: 'Kết quả & phúc khảo',
+                subtitle: 'Điểm công bố & khiếu nại',
+                icon: Icons.school_outlined,
+                tone: StatusTone.success,
+                onTap: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => StudentResultScreen(
+                        auth: widget.auth,
+                        projectId: idOf(project),
+                        onChanged: widget.onChanged,
+                      ),
+                    ),
+                  );
+                  if (mounted) await refresh();
+                },
+              ),
+              QuickActionItem(
+                label: 'Kênh thảo luận',
+                subtitle: 'Kênh dự án & phản hồi',
+                icon: Icons.forum_outlined,
+                tone: StatusTone.info,
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => ProjectChannelsScreen(
+                      auth: widget.auth,
+                      projectId: idOf(project),
+                      projectTitle: textOf(project, 'title'),
+                    ),
+                  ),
+                ),
               ),
               QuickActionItem(
                 label: 'Quy ước nhóm',

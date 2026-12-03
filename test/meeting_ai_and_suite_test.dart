@@ -770,7 +770,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Thao tác tin nhắn'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Chuyển thành quyết định'));
+      await tester.tap(find.text('Lưu thành Quyết định họp'));
       await tester.pumpAndSettle();
       expect(convertedDecision, isTrue);
       expect(tester.takeException(), isNull);

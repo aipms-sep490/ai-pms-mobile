@@ -4,16 +4,14 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/web_app_config.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
 import '../workspace/workspace_models.dart';
-
-const _appVersion = String.fromEnvironment(
-  'APP_VERSION',
-  defaultValue: '1.0.0',
-);
+import 'academic_profile_sheet.dart';
+import 'change_password_sheet.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key, required this.auth, this.showHeading = true});
@@ -378,6 +376,40 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                 ],
               ),
+              if (user?.isStudent == true) ...[
+                const SizedBox(height: 14),
+                AcademicProfileCard(auth: widget.auth),
+              ],
+              const SizedBox(height: 14),
+              FormSectionCard(
+                title: 'Bảo mật tài khoản',
+                subtitle: 'Đổi mật khẩu định kỳ để bảo vệ tài khoản học vụ.',
+                icon: Icons.lock_reset_outlined,
+                children: [
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      key: const Key('open-change-password-btn'),
+                      onPressed: _anyBusy
+                          ? null
+                          : () async {
+                              final changed = await showChangePasswordSheet(
+                                context,
+                                widget.auth,
+                              );
+                              if (changed && mounted) {
+                                setState(() {
+                                  _error = null;
+                                  _notice = 'Đã đổi mật khẩu thành công.';
+                                });
+                              }
+                            },
+                      icon: const Icon(Icons.lock_reset_outlined, size: 18),
+                      label: const Text('Đổi mật khẩu'),
+                    ),
+                  ),
+                ],
+              ),
               if (_externalLogins != null) ...[
                 const SizedBox(height: 14),
                 FormSectionCard(
@@ -440,7 +472,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               const SizedBox(height: 16),
               FormSectionCard(
                 title: 'Phiên đăng nhập & ứng dụng',
-                subtitle: 'AI-PMS · Phiên bản $_appVersion',
+                subtitle: 'AI-PMS · Phiên bản $appVersion',
                 icon: Icons.settings_outlined,
                 children: [
                   OutlinedButton.icon(

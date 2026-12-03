@@ -174,6 +174,54 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
       }
       return;
     }
+    if (widget.auth.user?.isLecturer ?? false) {
+      try {
+        final dashboard = await widget.auth.getJson(
+          '/api/v1/dashboards/supervisor?page=1&pageSize=20',
+        );
+        final projects = dashboard['projects'] is Json
+            ? PageData.fromJson(dashboard['projects']).items
+            : const <Json>[];
+        if (!mounted) return;
+        if (projects.isEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Chưa có đồ án hướng dẫn để mở trò chuyện nhóm.'),
+            ),
+          );
+          return;
+        }
+        final picked = await showModalBottomSheet<int>(
+          context: context,
+          useSafeArea: true,
+          builder: (sheet) => SafeArea(
+            top: false,
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              children: [
+                for (final p in projects)
+                  ListTile(
+                    leading: const Icon(Icons.folder_outlined),
+                    title: Text(textOf(p, 'title')),
+                    subtitle: Text(textOf(p, 'code')),
+                    onTap: () => Navigator.pop(sheet, idOf(p)),
+                  ),
+              ],
+            ),
+          ),
+        );
+        if (mounted && picked != null) {
+          await _open('/api/v1/chat/projects/$picked/conversation');
+        }
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(errorText(error))));
+        }
+      }
+      return;
+    }
     try {
       final isStudent = widget.auth.user?.isStudent ?? false;
       if (isStudent) {
@@ -983,7 +1031,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                 ),
                 ListTile(
                   leading: const Icon(Icons.gavel_outlined),
-                  title: const Text('Chuyển thành quyết định'),
+                  title: const Text('Lưu thành Quyết định họp'),
                   onTap: () => Navigator.pop(sheet, 'to_decision'),
                 ),
               ],
@@ -1071,8 +1119,8 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
             SnackBar(
               content: Text(
                 created['alreadyExisted'] == true
-                    ? 'Tin nhắn này đã được chuyển thành quyết định trước đó.'
-                    : 'Đã lưu quyết định từ tin nhắn: ${textOf(created, 'content')}',
+                    ? 'Tin nhắn này đã được lưu thành Quyết định họp trước đó.'
+                    : 'Đã lưu tin nhắn thành Quyết định họp.',
               ),
             ),
           );

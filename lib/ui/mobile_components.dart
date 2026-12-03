@@ -112,24 +112,31 @@ class StatusBadge extends StatelessWidget {
     'READY' ||
     'PASS' ||
     'PASSED' ||
+    'VERIFIED' ||
+    'RESOLVED' ||
     'REVIEWED' => StatusTone.success,
     'IN_PROGRESS' ||
     'IN_REVIEW' ||
+    'UNDER_REVIEW' ||
     'SUBMITTED' ||
     'SCHEDULED' ||
+    'LOCKED' ||
     'OPEN' => StatusTone.info,
     'BLOCKED' ||
     'OVERDUE' ||
     'REJECTED' ||
     'DECLINED' ||
-    'CRITICAL' ||
-    'HIGH' ||
     'FAIL' ||
     'FAILED' ||
+    'REVOKED' ||
     'DEFENSE_ABSENT' ||
+    'CRITICAL' ||
+    'HIGH' ||
     'RED' ||
     'AT_RISK' => StatusTone.danger,
     'PENDING' ||
+    'PENDING_SUPERVISOR_LOCK' ||
+    'REVISE_REQUIRED' ||
     'INVITED' ||
     'TENTATIVE' ||
     'DRAFT' ||
@@ -137,6 +144,7 @@ class StatusBadge extends StatelessWidget {
     'YELLOW' ||
     'WATCH' ||
     'WARNING' => StatusTone.warning,
+    'INSUFFICIENT_DATA' || 'WITHDRAWN' || 'SUPERSEDED' => StatusTone.neutral,
     _ => StatusTone.neutral,
   };
 
@@ -484,6 +492,7 @@ class InitialsAvatar extends StatelessWidget {
 /// Model describing a single tile inside `QuickActionGrid`.
 class QuickActionItem {
   const QuickActionItem({
+    this.key,
     required this.label,
     required this.icon,
     this.subtitle,
@@ -492,6 +501,7 @@ class QuickActionItem {
     this.badge,
   });
 
+  final Key? key;
   final String label;
   final String? subtitle;
   final IconData icon;
@@ -567,6 +577,7 @@ class _QuickActionTile extends StatelessWidget {
     final (fg, bg, border) = statusTonePalette(item.tone);
     final disabled = item.onTap == null;
     return Material(
+      key: item.key,
       color: AppColors.surface,
       elevation: 1,
       shadowColor: AppColors.cardShadow,

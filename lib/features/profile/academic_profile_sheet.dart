@@ -1,0 +1,412 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/api_client.dart';
+import '../../ui/app_theme.dart';
+import '../../ui/mobile_components.dart';
+import '../../ui/remote_page.dart';
+import '../auth/auth_controller.dart';
+import '../workspace/workspace_models.dart';
+
+/// Displays and optionally edits the Student Academic Profile (`/api/v1/users/me/academic-profile`).
+/// Fails gracefully if the endpoint is unavailable so core Profile / Sign-Out never breaks.
+class AcademicProfileCard extends StatefulWidget {
+  const AcademicProfileCard({super.key, required this.auth});
+
+  final AuthController auth;
+
+  @override
+  State<AcademicProfileCard> createState() => _AcademicProfileCardState();
+}
+
+class _AcademicProfileCardState extends State<AcademicProfileCard> {
+  Json? _profile;
+  bool _loading = true;
+  bool _saving = false;
+  String? _notice;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      final data = await widget.auth.getJson(
+        '/api/v1/users/me/academic-profile',
+      );
+      if (!mounted) return;
+      setState(() {
+        _profile = data;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _openEditSheet() async {
+    final profile = _profile;
+    if (profile == null || _saving) return;
+    final status = textOf(profile, 'status', '').toUpperCase();
+    if (status == 'VERIFIED') return;
+
+    List<Json> specializations = const [];
+    try {
+      final depId = profile['departmentId'];
+      final majId = profile['majorId'];
+      final query = Uri(
+        queryParameters: {
+          if (depId is int && depId > 0) 'departmentId': '$depId',
+          if (majId is int && majId > 0) 'majorId': '$majId',
+        },
+      ).query;
+      final raw = await widget.auth.request(
+        '/api/v1/departments/specializations${query.isEmpty ? '' : '?$query'}',
+      );
+      if (raw is List) {
+        specializations = recordsOf(raw)
+            .where((row) => row['isActive'] != false)
+            .toList();
+      }
+    } catch (_) {
+      // Allow editing classCode even if specialization catalog is empty.
+    }
+    if (!mounted) return;
+
+    final updated =
+        await showModalBottomSheet<({String classCode, int? specId})>(
+          context: context,
+          useSafeArea: true,
+          isScrollControlled: true,
+          builder: (_) => _AcademicProfileEditSheet(
+            initialClassCode: textOf(profile, 'classCode', ''),
+            initialSpecId: profile['specializationId'] is int
+                ? profile['specializationId'] as int
+                : null,
+            specializations: specializations,
+          ),
+        );
+    if (!mounted || updated == null) return;
+
+    setState(() {
+      _saving = true;
+      _error = null;
+      _notice = null;
+    });
+    try {
+      await widget.auth.request(
+        '/api/v1/users/me/academic-profile',
+        method: 'PUT',
+        body: {
+          'classCode': updated.classCode,
+          'specializationId': updated.specId,
+        },
+      );
+      await _load();
+      if (mounted) {
+        setState(() {
+          _notice = 'Đã cập nhật hồ sơ học vụ.';
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = errorText(error);
+        });
+        if (error is ApiException && error.statusCode == 409) {
+          await _load();
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading || _profile == null) return const SizedBox.shrink();
+    final profile = _profile!;
+    final status = textOf(profile, 'status', 'PENDING').toUpperCase();
+    final verified = status == 'VERIFIED';
+    final rejectedReason = textOf(profile, 'rejectionReason', '');
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Surface(
+        accentColor: verified
+            ? AppColors.success
+            : status == 'REJECTED'
+            ? AppColors.danger
+            : AppColors.attentionBorder,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Hồ sơ học vụ',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+                  ),
+                ),
+                StatusBadge(
+                  statusText(status),
+                  tone: StatusBadge.toneForStatus(status),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            _InfoRow('Mã sinh viên', textOf(profile, 'studentCode')),
+            _InfoRow('Khoa / Bộ môn', textOf(profile, 'departmentName')),
+            _InfoRow('Ngành', textOf(profile, 'majorName')),
+            _InfoRow('Lớp', textOf(profile, 'classCode', 'Chưa khai báo')),
+            _InfoRow(
+              'Chuyên ngành hẹp',
+              textOf(
+                profile,
+                'specializationName',
+                textOf(profile, 'specializationCode', 'Chưa chọn'),
+              ),
+            ),
+            if (textOf(profile, 'curriculumCode', '').isNotEmpty)
+              _InfoRow(
+                'Chương trình đào tạo',
+                textOf(profile, 'curriculumCode'),
+              ),
+            if (rejectedReason.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Surface(
+                color: AppColors.dangerSoft,
+                borderColor: AppColors.dangerBorder,
+                padding: const EdgeInsets.all(12),
+                child: Text(
+                  'Lý do từ chối: $rejectedReason',
+                  style: const TextStyle(
+                    color: AppColors.danger,
+                    fontSize: 13.5,
+                    height: 1.45,
+                  ),
+                ),
+              ),
+            ],
+            if (_notice != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                _notice!,
+                style: const TextStyle(
+                  color: AppColors.success,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                _error!,
+                style: const TextStyle(
+                  color: AppColors.danger,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            if (verified)
+              const Row(
+                children: [
+                  Icon(Icons.lock_outline, size: 16, color: AppColors.success),
+                  SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Hồ sơ học vụ đã được xác minh và khóa cố định.',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                  ),
+                ],
+              )
+            else
+              OutlinedButton.icon(
+                key: const Key('edit-academic-profile-btn'),
+                onPressed: _saving ? null : _openEditSheet,
+                icon: const Icon(Icons.edit_outlined, size: 18),
+                label: Text(
+                  _saving ? 'Đang lưu…' : 'Cập nhật lớp & chuyên ngành',
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _InfoRow extends StatelessWidget {
+  const _InfoRow(this.label, this.value);
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 6),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          flex: 2,
+          child: Text(
+            label,
+            style: const TextStyle(fontSize: 13.5, color: AppColors.textMuted),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          flex: 3,
+          child: Text(
+            value,
+            style: const TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+              color: AppColors.text,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _AcademicProfileEditSheet extends StatefulWidget {
+  const _AcademicProfileEditSheet({
+    required this.initialClassCode,
+    required this.initialSpecId,
+    required this.specializations,
+  });
+
+  final String initialClassCode;
+  final int? initialSpecId;
+  final List<Json> specializations;
+
+  @override
+  State<_AcademicProfileEditSheet> createState() =>
+      _AcademicProfileEditSheetState();
+}
+
+class _AcademicProfileEditSheetState extends State<_AcademicProfileEditSheet> {
+  final _formKey = GlobalKey<FormState>();
+  late final _classCtrl = TextEditingController(text: widget.initialClassCode);
+  int? _specId;
+
+  @override
+  void initState() {
+    super.initState();
+    final validIds = widget.specializations.map((r) => idOf(r)).toSet();
+    _specId = validIds.contains(widget.initialSpecId)
+        ? widget.initialSpecId
+        : null;
+  }
+
+  @override
+  void dispose() {
+    _classCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(20, 8, 20, 20 + inset),
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Cập nhật hồ sơ học vụ',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                key: const Key('academic-class-code-field'),
+                controller: _classCtrl,
+                maxLength: 32,
+                textCapitalization: TextCapitalization.characters,
+                decoration: const InputDecoration(
+                  labelText: 'Mã lớp sinh hoạt',
+                  hintText: 'Ví dụ: SE1801',
+                ),
+                validator: (value) {
+                  if (value == null || value.trim().isEmpty) {
+                    return 'Nhập mã lớp của bạn.';
+                  }
+                  return null;
+                },
+              ),
+              if (widget.specializations.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                DropdownButtonFormField<int?>(
+                  key: const Key('academic-specialization-dropdown'),
+                  initialValue: _specId,
+                  isExpanded: true,
+                  itemHeight: null,
+                  decoration: const InputDecoration(
+                    labelText: 'Chuyên ngành hẹp',
+                  ),
+                  items: [
+                    const DropdownMenuItem<int?>(
+                      value: null,
+                      child: Text('Chưa chọn'),
+                    ),
+                    for (final row in widget.specializations)
+                      DropdownMenuItem<int?>(
+                        value: idOf(row),
+                        child: Text(
+                          '${textOf(row, 'code')} · ${textOf(row, 'name')}',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (v) => setState(() => _specId = v),
+                ),
+              ],
+              const SizedBox(height: 18),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                alignment: WrapAlignment.end,
+                children: [
+                  OutlinedButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Hủy'),
+                  ),
+                  FilledButton(
+                    key: const Key('save-academic-profile-btn'),
+                    onPressed: () {
+                      if (_formKey.currentState!.validate()) {
+                        Navigator.pop(context, (
+                          classCode: _classCtrl.text.trim(),
+                          specId: _specId,
+                        ));
+                      }
+                    },
+                    child: const Text('Lưu thay đổi'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

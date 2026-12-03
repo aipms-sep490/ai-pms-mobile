@@ -1,4 +1,6 @@
 {
   "API_BASE_URL": "https://api-staging.khaidz.com",
-  "GOOGLE_AUTH_ORIGIN": "https://aipims.khaidz.com"
+  "GOOGLE_AUTH_ORIGIN": "https://aipims.khaidz.com",
+  "WEB_APP_URL": "https://aipims.khaidz.com",
+  "APP_VERSION": "1.2.0"
 }

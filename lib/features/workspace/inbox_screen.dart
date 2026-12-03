@@ -39,6 +39,7 @@ class _InboxScreenState extends State<InboxScreen> {
       widget.initialInvites && (widget.auth.user?.isStudent ?? false);
   bool _unread = false;
   bool _saving = false;
+  bool _offline = false;
   int _revision = 0;
   String? _message;
   bool _failed = false;
@@ -164,6 +165,14 @@ class _InboxScreenState extends State<InboxScreen> {
               title: 'Hộp thư',
               showHeading: widget.showHeading,
               revision: widget.revision + _revision,
+              cacheScope: 'inbox',
+              onOfflineChanged: (offline) {
+                if (mounted && _offline != offline) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) setState(() => _offline = offline);
+                  });
+                }
+              },
               path: showInvites
                   ? '/api/v1/teams/invitations'
                   : '/api/v1/notifications${_unread ? '?isRead=false' : ''}',
@@ -173,19 +182,19 @@ class _InboxScreenState extends State<InboxScreen> {
                   ? 'Bạn đã đọc hết thông báo.'
                   : 'Chưa có thông báo.',
               leading: [
-                if (_canViewInvites)
-                  HorizontalChoices(
-                    children: [
-                      ChoiceChip(
-                        label: const Text('Thông báo'),
-                        selected: !showInvites,
-                        onSelected: _saving
-                            ? null
-                            : (_) => setState(() {
-                                _invites = false;
-                                _message = null;
-                              }),
-                      ),
+                HorizontalChoices(
+                  children: [
+                    ChoiceChip(
+                      label: const Text('Thông báo'),
+                      selected: !showInvites,
+                      onSelected: _saving
+                          ? null
+                          : (_) => setState(() {
+                              _invites = false;
+                              _message = null;
+                            }),
+                    ),
+                    if (_canViewInvites)
                       ChoiceChip(
                         label: const Text('Lời mời nhóm'),
                         selected: showInvites,
@@ -196,8 +205,8 @@ class _InboxScreenState extends State<InboxScreen> {
                                 _message = null;
                               }),
                       ),
-                    ],
-                  ),
+                  ],
+                ),
                 if (!showInvites)
                   Wrap(
                     spacing: 8,
@@ -212,7 +221,7 @@ class _InboxScreenState extends State<InboxScreen> {
                             : (value) => setState(() => _unread = value),
                       ),
                       TextButton(
-                        onPressed: _saving
+                        onPressed: _saving || _offline
                             ? null
                             : () => _mutate('/api/v1/notifications/read-all'),
                         child: const Text('Đọc tất cả'),
@@ -353,7 +362,7 @@ class _InboxScreenState extends State<InboxScreen> {
                             runSpacing: 8,
                             children: [
                               FilledButton.icon(
-                                onPressed: _saving
+                                onPressed: _saving || _offline
                                     ? null
                                     : () => _mutate(
                                         '/api/v1/teams/invitations/${idOf(item)}/accept',
@@ -363,7 +372,7 @@ class _InboxScreenState extends State<InboxScreen> {
                                 label: const Text('Chấp nhận'),
                               ),
                               OutlinedButton(
-                                onPressed: _saving
+                                onPressed: _saving || _offline
                                     ? null
                                     : () => _mutate(
                                         '/api/v1/teams/invitations/${idOf(item)}/reject',
@@ -528,6 +537,9 @@ class _NotificationScreenState extends State<NotificationScreen> {
                       target,
                       widget.onChanged,
                       realtime: widget.realtime,
+                      projectId: DeepLinkRouter.parseEntityId(
+                        item['projectId'],
+                      ),
                     ),
                   )
                 else
@@ -551,10 +563,12 @@ Future<void> openEntity(
   EntityTarget target,
   VoidCallback onChanged, {
   RealtimeHubManager? realtime,
-}) => DeepLinkRouter.openTarget(
+  int? projectId,
+}) => DeepLinkRouter.openEntity(
   context,
-  auth: auth,
-  target: target,
-  onChanged: onChanged,
+  auth,
+  target,
+  onChanged,
   realtime: realtime,
+  projectId: projectId ?? target.projectId,
 );

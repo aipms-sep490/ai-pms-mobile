@@ -20,7 +20,7 @@ class ApiException implements Exception {
   final String message;
   final int statusCode;
   final String? errorCode;
-  final List<ApiProblemBlocker> blockingRequirements;
+  final List<String> blockingRequirements;
 
   bool get hasBlockers => blockingRequirements.isNotEmpty;
   bool get requiresReload =>
@@ -412,12 +412,12 @@ class ApiClient {
 }
 
 ApiException _errorFromResponse(int statusCode, Uint8List bodyBytes) {
-  final mapped = V4ErrorMapper.fromResponse(statusCode, bodyBytes);
+  final parsed = parseV4ApiError(statusCode, bodyBytes);
   return ApiException(
-    mapped.message,
+    parsed.message,
     statusCode: statusCode,
-    errorCode: mapped.errorCode,
-    blockingRequirements: mapped.blockingRequirements,
+    errorCode: parsed.errorCode,
+    blockingRequirements: parsed.blockingRequirements,
   );
 }
 

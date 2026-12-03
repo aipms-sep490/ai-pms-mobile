@@ -1,7 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../features/ai/ai_screen.dart';
 import '../../features/auth/auth_controller.dart';
+import '../../features/gates_final/final_lock_screen.dart';
+import '../../features/gates_final/gate_timeline_screen.dart';
+import '../../features/lecturer/lecturer_assignments_screen.dart';
+import '../../features/results/appeals_tracking_screen.dart';
+import '../../features/results/student_result_screen.dart';
 import '../../features/supervisor/supervisor_screens.dart';
 import '../../features/workspace/activity_screen.dart';
 import '../../features/workspace/inbox_screen.dart';
@@ -13,9 +17,19 @@ import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../realtime_hub_manager.dart';
 
-/// Unified, role-aware deep-link router for notifications, supervisor triage,
-/// student next-actions, calendar items, and AI evidence references.
-class DeepLinkRouter {
+/// Unified, role-aware V4 navigation router for Inbox notifications, Supervisor
+/// Triage Queue, Student Next Actions, Calendar items, AI evidence, and Push taps.
+abstract final class DeepLinkRouter {
+  static int? parseEntityId(Object? raw) {
+    if (raw is int && raw > 0) return raw;
+    if (raw is num && raw.toInt() > 0) return raw.toInt();
+    if (raw is String) {
+      final parsed = int.tryParse(raw.trim());
+      if (parsed != null && parsed > 0) return parsed;
+    }
+    return null;
+  }
+
   static IconData iconForKind(String rawKind) {
     final kind = rawKind.trim().toUpperCase();
     if (kind.contains('SUPERVISOR_REQUEST')) {
@@ -35,10 +49,14 @@ class DeepLinkRouter {
     if (kind.contains('EVALUATION') || kind.contains('DEFENSE')) {
       return Icons.gavel_outlined;
     }
-    if (kind.contains('LOCK') || kind.contains('DELIVERABLE')) {
+    if (kind.contains('LOCK') ||
+        kind.contains('FINAL') ||
+        kind.contains('DELIVERABLE')) {
       return Icons.lock_clock_outlined;
     }
-    if (kind.contains('RESULT') || kind.contains('APPEAL')) {
+    if (kind.contains('RESULT') ||
+        kind.contains('APPEAL') ||
+        kind.contains('CORRECTION')) {
       return Icons.workspace_premium_outlined;
     }
     if (kind.contains('AGREEMENT')) return Icons.handshake_outlined;
@@ -62,82 +80,20 @@ class DeepLinkRouter {
       'PROJECT_GATE' ||
       'GATE_REVIEW_ASSIGNMENT' => 'Thẩm định mốc Gate',
       'EVALUATION_ASSIGNMENT' => 'Phân công chấm điểm',
-      'FINAL_LOCK_APPROVAL' => 'Khóa hồ sơ nộp cuối',
+      'FINAL_LOCK_APPROVAL' ||
+      'FINAL_SUBMISSION' ||
+      'FINAL_LOCK' => 'Khóa hồ sơ nộp cuối',
       'DEFENSE_COMMITTEE' || 'DEFENSE_SESSION' => 'Hội đồng bảo vệ',
       'DELIVERABLE_VERSION' => 'Sản phẩm bàn giao',
       'WORKING_AGREEMENT' => 'Quy ước nhóm',
       'PEER_EVALUATION' => 'Đánh giá chéo',
       'PROJECT_RESULT' => 'Kết quả đồ án',
-      'RESULT_APPEAL' => 'Phúc khảo kết quả',
+      'RESULT_APPEAL' || 'CORRECTION_REQUEST' => 'Phúc khảo kết quả',
       'TEAM_INVITATION' => 'Lời mời nhóm',
       'TEAM' => 'Nhóm thực hiện',
       'PROJECT' => 'Đồ án',
       _ => 'Cần xử lý',
     };
-  }
-
-  static Future<void> openTriageItem(
-    BuildContext context, {
-    required AuthController auth,
-    required Json item,
-    required VoidCallback onChanged,
-    RealtimeHubManager? realtime,
-  }) async {
-    final kind = textOf(item, 'kind', '').trim().toUpperCase();
-    final id = _asPositiveInt(item['id']) ?? _asPositiveInt(item['entityId']);
-    final projectId = _asPositiveInt(item['projectId']);
-    final target = EntityTarget(
-      kind.isEmpty ? 'PROJECT' : kind,
-      id ?? projectId ?? 0,
-      projectId: projectId,
-      label: textOf(item, 'title', ''),
-    );
-    await openTarget(
-      context,
-      auth: auth,
-      target: target,
-      onChanged: onChanged,
-      realtime: realtime,
-    );
-  }
-
-  static Future<void> openNextAction(
-    BuildContext context, {
-    required AuthController auth,
-    required Json item,
-    required VoidCallback onChanged,
-    VoidCallback? onOpenProject,
-    RealtimeHubManager? realtime,
-  }) async {
-    final kind = textOf(item, 'kind', '').trim().toUpperCase();
-    final id = _asPositiveInt(item['id']) ?? _asPositiveInt(item['entityId']);
-    final projectId = _asPositiveInt(item['projectId']);
-    if (id != null && EntityTarget.supportedTypes.contains(kind)) {
-      await openTarget(
-        context,
-        auth: auth,
-        target: EntityTarget(
-          kind,
-          id,
-          projectId: projectId,
-          label: textOf(item, 'title', ''),
-        ),
-        onChanged: onChanged,
-        realtime: realtime,
-      );
-      return;
-    }
-    if (projectId != null) {
-      await openTarget(
-        context,
-        auth: auth,
-        target: EntityTarget('PROJECT', projectId),
-        onChanged: onChanged,
-        realtime: realtime,
-      );
-      return;
-    }
-    onOpenProject?.call();
   }
 
   static Future<void> openTarget(
@@ -146,10 +102,28 @@ class DeepLinkRouter {
     required EntityTarget target,
     required VoidCallback onChanged,
     RealtimeHubManager? realtime,
+  }) => openEntity(
+    context,
+    auth,
+    target,
+    onChanged,
+    realtime: realtime,
+    projectId: target.projectId,
+  );
+
+  static Future<void> openEntity(
+    BuildContext context,
+    AuthController auth,
+    EntityTarget target,
+    VoidCallback onChanged, {
+    RealtimeHubManager? realtime,
+    int? projectId,
   }) async {
     final type = target.type.trim().toUpperCase();
-    final isLecturerOnly =
-        (auth.user?.isLecturer ?? false) && !(auth.user?.isStudent ?? false);
+    final isLecturer = auth.user?.isLecturer ?? false;
+    final isStudent = auth.user?.isStudent ?? false;
+    final isLecturerOnly = isLecturer && !isStudent;
+    final resolvedProjectId = projectId ?? target.projectId;
 
     Widget? screen;
     switch (type) {
@@ -157,6 +131,14 @@ class DeepLinkRouter {
       case 'TASK_BLOCKED_48H':
         if (target.id > 0) {
           screen = TaskDetailScreen(
+            auth: auth,
+            id: target.id,
+            onChanged: onChanged,
+          );
+        }
+      case 'MILESTONE':
+        if (target.id > 0) {
+          screen = MilestoneScreen(
             auth: auth,
             id: target.id,
             onChanged: onChanged,
@@ -172,8 +154,8 @@ class DeepLinkRouter {
           );
         }
       case 'MEETING_ACTION_ITEM':
-        final pid = target.projectId;
-        if (pid != null && pid > 0) {
+        final pid = resolvedProjectId ?? (target.id > 0 ? target.id : 0);
+        if (pid > 0) {
           screen = ActionItemsScreen(
             auth: auth,
             projectId: pid,
@@ -190,47 +172,12 @@ class DeepLinkRouter {
             onChanged: onChanged,
           );
         }
-      case 'MILESTONE':
-        if (target.id > 0) {
-          screen = MilestoneScreen(
-            auth: auth,
-            id: target.id,
-            onChanged: onChanged,
-          );
-        }
-      case 'SUPERVISOR_REQUEST':
-        if (auth.user?.isLecturer ?? false) {
-          screen = SupervisorRequestsScreen(auth: auth, onChanged: onChanged);
-        }
-      case 'WORKING_AGREEMENT':
-        final pid = target.projectId ?? target.id;
-        if (pid > 0) {
-          screen = WorkingAgreementScreen(
-            auth: auth,
-            projectId: pid,
-            onChanged: onChanged,
-          );
-        }
-      case 'PEER_EVALUATION':
-        final pid = target.projectId ?? target.id;
-        if (pid > 0) {
-          screen = PeerEvaluationScreen(
-            auth: auth,
-            projectId: pid,
-            onChanged: onChanged,
-          );
-        }
-      case 'PROJECT_RESULT':
-      case 'RESULT_APPEAL':
-        final pid = target.projectId ?? target.id;
-        if (pid > 0) {
-          screen = PublishedResultScreen(auth: auth, projectId: pid);
-        }
       case 'PROJECT':
-        if (target.id > 0) {
+        final pid = target.id > 0 ? target.id : (resolvedProjectId ?? 0);
+        if (pid > 0) {
           screen = _projectScreen(
             auth: auth,
-            projectId: target.id,
+            projectId: pid,
             isLecturerOnly: isLecturerOnly,
             onChanged: onChanged,
             realtime: realtime,
@@ -241,73 +188,323 @@ class DeepLinkRouter {
           screen = TeamDetailScreen(auth: auth, id: target.id);
         }
       case 'TEAM_INVITATION':
-        screen = Scaffold(
-          appBar: AppBar(title: const Text('Lời mời nhóm')),
-          body: InboxScreen(
+        if (isStudent || !isLecturer) {
+          screen = Scaffold(
+            appBar: AppBar(title: const Text('Lời mời nhóm')),
+            body: InboxScreen(
+              auth: auth,
+              realtime: realtime,
+              initialInvites: true,
+              showHeading: false,
+              onChanged: onChanged,
+            ),
+          );
+        }
+      case 'SUPERVISOR_REQUEST':
+        if (isLecturer) {
+          screen = SupervisorRequestsScreen(auth: auth, onChanged: onChanged);
+        }
+      case 'WORKING_AGREEMENT':
+        final pid = resolvedProjectId ?? (target.id > 0 ? target.id : 0);
+        if (pid > 0) {
+          screen = WorkingAgreementScreen(
             auth: auth,
-            initialInvites: true,
-            showHeading: false,
+            projectId: pid,
             onChanged: onChanged,
-          ),
-        );
+          );
+        }
+      case 'PEER_EVALUATION':
+        final pid = resolvedProjectId ?? (target.id > 0 ? target.id : 0);
+        if (pid > 0) {
+          screen = PeerEvaluationScreen(
+            auth: auth,
+            projectId: pid,
+            onChanged: onChanged,
+          );
+        }
       case 'REVIEW_GATE':
       case 'PROJECT_GATE':
+        final pid = resolvedProjectId ?? (target.id > 0 ? target.id : 0);
+        if (pid > 0) {
+          screen = GateTimelineScreen(
+            auth: auth,
+            projectId: pid,
+            onChanged: onChanged,
+          );
+        }
+      case 'FINAL_LOCK_APPROVAL':
+      case 'FINAL_SUBMISSION':
+      case 'FINAL_LOCK':
+        final pid = resolvedProjectId ?? (target.id > 0 ? target.id : 0);
+        if (pid > 0) {
+          screen = FinalLockScreen(
+            auth: auth,
+            projectId: pid,
+            onChanged: onChanged,
+          );
+        }
+      case 'PROJECT_RESULT':
+        final pid = resolvedProjectId ?? (target.id > 0 ? target.id : 0);
+        if (pid > 0) {
+          screen = StudentResultScreen(
+            auth: auth,
+            projectId: pid,
+            onChanged: onChanged,
+          );
+        }
+      case 'RESULT_APPEAL':
+      case 'CORRECTION_REQUEST':
+        final pid = resolvedProjectId ?? (target.id > 0 ? target.id : 0);
+        if (pid > 0) {
+          screen = AppealsTrackingScreen(
+            auth: auth,
+            projectId: pid,
+            onChanged: onChanged,
+          );
+        }
       case 'GATE_REVIEW_ASSIGNMENT':
       case 'EVALUATION_ASSIGNMENT':
-      case 'FINAL_LOCK_APPROVAL':
       case 'DEFENSE_COMMITTEE':
+        if (isLecturer) {
+          screen = LecturerAssignmentsScreen(
+            auth: auth,
+            onChanged: onChanged,
+            initialTab: type == 'GATE_REVIEW_ASSIGNMENT' ? 'gate' : 'eval',
+          );
+        } else if (resolvedProjectId != null && resolvedProjectId > 0) {
+          return openEntity(
+            context,
+            auth,
+            EntityTarget('PROJECT', resolvedProjectId),
+            onChanged,
+            realtime: realtime,
+          );
+        }
       case 'DEFENSE_SESSION':
       case 'DELIVERABLE_VERSION':
         screen = _WebWorkflowGuidanceScreen(
           title: labelForKind(type),
           subtitle: target.label,
           kind: type,
-          projectId: target.projectId,
-          onOpenProject: target.projectId != null && target.projectId! > 0
+          projectId: resolvedProjectId,
+          onOpenProject: resolvedProjectId != null && resolvedProjectId > 0
               ? () => Navigator.pushReplacement(
                   context,
                   MaterialPageRoute<void>(
                     builder: (_) => isLecturerOnly
                         ? SupervisorProjectDetailScreen(
                             auth: auth,
-                            projectId: target.projectId!,
+                            projectId: resolvedProjectId,
                             onChanged: onChanged,
                             realtime: realtime,
                           )
                         : ProjectTrackingScreen(
                             auth: auth,
-                            projectId: target.projectId!,
+                            projectId: resolvedProjectId,
                           ),
                   ),
                 )
               : null,
         );
       default:
-        if (target.projectId != null && target.projectId! > 0) {
-          screen = _projectScreen(
-            auth: auth,
-            projectId: target.projectId!,
-            isLecturerOnly: isLecturerOnly,
-            onChanged: onChanged,
-            realtime: realtime,
-          );
-        }
+        screen = null;
     }
 
-    if (screen == null && target.projectId != null && target.projectId! > 0) {
-      screen = _projectScreen(
-        auth: auth,
-        projectId: target.projectId!,
-        isLecturerOnly: isLecturerOnly,
-        onChanged: onChanged,
-        realtime: realtime,
-      );
+    if (screen == null) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Nội dung này hiện xem đầy đủ trên AI-PMS web.'),
+          ),
+        );
+      }
+      return;
     }
-    if (screen == null || !context.mounted) return;
+
+    if (!context.mounted) return;
     await Navigator.push(
       context,
       MaterialPageRoute<void>(builder: (_) => screen!),
     );
+  }
+
+  /// Routes any of the 8 backend `/supervisors/me/triage-queue` kinds safely.
+  static Future<void> openTriageItem(
+    BuildContext context,
+    AuthController auth,
+    Json item,
+    VoidCallback onChanged, {
+    RealtimeHubManager? realtime,
+  }) async {
+    final kind = textOf(item, 'kind', '').toUpperCase();
+    final id =
+        parseEntityId(item['id']) ?? parseEntityId(item['entityId']) ?? 0;
+    final projectId = parseEntityId(item['projectId']);
+
+    if (kind == 'PROGRESS_REVIEW' || kind.contains('REPORT')) {
+      if (id > 0) {
+        await openEntity(
+          context,
+          auth,
+          EntityTarget('PROGRESS_REVIEW', id, projectId: projectId),
+          onChanged,
+          realtime: realtime,
+          projectId: projectId,
+        );
+        return;
+      }
+    }
+    if (kind == 'SUPERVISOR_REQUEST' || kind.contains('REQUEST')) {
+      await openEntity(
+        context,
+        auth,
+        EntityTarget('SUPERVISOR_REQUEST', id, projectId: projectId),
+        onChanged,
+        realtime: realtime,
+        projectId: projectId,
+      );
+      return;
+    }
+    if (kind == 'MEETING_SIGN_OFF' || kind.contains('MEETING')) {
+      if (id > 0) {
+        await openEntity(
+          context,
+          auth,
+          EntityTarget('MEETING_SIGN_OFF', id, projectId: projectId),
+          onChanged,
+          realtime: realtime,
+          projectId: projectId,
+        );
+        return;
+      }
+    }
+    if (kind == 'TASK_BLOCKED_48H' || kind.contains('TASK')) {
+      if (id > 0) {
+        await openEntity(
+          context,
+          auth,
+          EntityTarget('TASK_BLOCKED_48H', id, projectId: projectId),
+          onChanged,
+          realtime: realtime,
+          projectId: projectId,
+        );
+        return;
+      }
+    }
+    if (kind == 'FINAL_LOCK_APPROVAL' || kind.contains('FINAL_LOCK')) {
+      await openEntity(
+        context,
+        auth,
+        EntityTarget(
+          'FINAL_LOCK_APPROVAL',
+          projectId ?? id,
+          projectId: projectId,
+        ),
+        onChanged,
+        realtime: realtime,
+        projectId: projectId ?? id,
+      );
+      return;
+    }
+    if (kind == 'GATE_REVIEW_ASSIGNMENT' ||
+        kind == 'EVALUATION_ASSIGNMENT' ||
+        kind == 'DEFENSE_COMMITTEE') {
+      await openEntity(
+        context,
+        auth,
+        EntityTarget(kind, id, projectId: projectId),
+        onChanged,
+        realtime: realtime,
+        projectId: projectId,
+      );
+      return;
+    }
+    if (projectId != null && projectId > 0) {
+      await openEntity(
+        context,
+        auth,
+        EntityTarget('PROJECT', projectId),
+        onChanged,
+        realtime: realtime,
+      );
+      return;
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Mục này hiện xem đầy đủ trên AI-PMS web.'),
+        ),
+      );
+    }
+  }
+
+  /// Routes student `/students/me/next-actions` items cleanly across V4 flows.
+  static Future<void> openNextAction(
+    BuildContext context,
+    AuthController auth,
+    Json item,
+    VoidCallback onChanged, {
+    int? currentProjectId,
+    VoidCallback? onOpenProject,
+    RealtimeHubManager? realtime,
+  }) async {
+    final kind = textOf(item, 'kind', '').toUpperCase();
+    final id =
+        parseEntityId(item['id']) ?? parseEntityId(item['entityId']) ?? 0;
+    final projectId = parseEntityId(item['projectId']) ?? currentProjectId;
+
+    String? targetType;
+    if (kind.contains('TASK')) {
+      targetType = 'TASK';
+    } else if (kind.contains('ACTION_ITEM')) {
+      targetType = 'MEETING_ACTION_ITEM';
+    } else if (kind.contains('MEETING')) {
+      targetType = 'MEETING';
+    } else if (kind.contains('REPORT')) {
+      targetType = 'PROGRESS_REPORT';
+    } else if (kind.contains('MILESTONE')) {
+      targetType = 'MILESTONE';
+    } else if (kind.contains('INVIT')) {
+      targetType = 'TEAM_INVITATION';
+    } else if (kind.contains('AGREEMENT')) {
+      targetType = 'WORKING_AGREEMENT';
+    } else if (kind.contains('PEER')) {
+      targetType = 'PEER_EVALUATION';
+    } else if (kind.contains('GATE')) {
+      targetType = 'REVIEW_GATE';
+    } else if (kind.contains('FINAL') || kind.contains('LOCK')) {
+      targetType = 'FINAL_SUBMISSION';
+    } else if (kind.contains('APPEAL') || kind.contains('CORRECTION')) {
+      targetType = 'RESULT_APPEAL';
+    } else if (kind.contains('RESULT')) {
+      targetType = 'PROJECT_RESULT';
+    }
+
+    if (targetType != null && (id > 0 || (projectId ?? 0) > 0)) {
+      await openEntity(
+        context,
+        auth,
+        EntityTarget(
+          targetType,
+          id > 0 ? id : (projectId ?? 0),
+          projectId: projectId,
+          label: textOf(item, 'title', ''),
+        ),
+        onChanged,
+        realtime: realtime,
+        projectId: projectId,
+      );
+    } else if (projectId != null && projectId > 0) {
+      await openEntity(
+        context,
+        auth,
+        EntityTarget('PROJECT', projectId),
+        onChanged,
+        realtime: realtime,
+      );
+    } else if (onOpenProject != null) {
+      onOpenProject();
+    }
   }
 
   static Widget _projectScreen({
@@ -355,9 +552,7 @@ class _WebWorkflowGuidanceScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final description = switch (kind) {
-      'GATE_REVIEW_ASSIGNMENT' || 'REVIEW_GATE' || 'PROJECT_GATE' => 'Biểu mẫu chấm thẩm định mốc Gate (checklist & quyết định chính thức) được thực hiện đầy đủ trên AI-PMS web.',
-      'EVALUATION_ASSIGNMENT' || 'DEFENSE_COMMITTEE' || 'DEFENSE_SESSION' => 'Phiếu chấm rubric và biên bản hội đồng bảo vệ được tối ưu thao tác trên AI-PMS web.',
-      'FINAL_LOCK_APPROVAL' => 'Phê duyệt khóa hồ sơ bàn giao cuối (COLD package) yêu cầu xác nhận đầy đủ trên AI-PMS web.',
+      'DEFENSE_SESSION' => 'Phiếu chấm rubric và biên bản hội đồng bảo vệ được tối ưu thao tác trên AI-PMS web.',
       'DELIVERABLE_VERSION' => 'Quản lý phiên bản sản phẩm bàn giao và tệp đính kèm lớn được hỗ trợ đầy đủ trên AI-PMS web.',
       _ => 'Thao tác nghiệp vụ này được hỗ trợ đầy đủ trên AI-PMS web.',
     };
@@ -425,14 +620,4 @@ class _WebWorkflowGuidanceScreen extends StatelessWidget {
       ),
     );
   }
-}
-
-int? _asPositiveInt(Object? raw) {
-  if (raw is int && raw > 0) return raw;
-  if (raw is num && raw.toInt() > 0) return raw.toInt();
-  if (raw is String) {
-    final parsed = int.tryParse(raw.trim());
-    if (parsed != null && parsed > 0) return parsed;
-  }
-  return null;
 }

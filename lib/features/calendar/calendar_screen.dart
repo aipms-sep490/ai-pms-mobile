@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/network/offline_cache_store.dart';
 import '../../core/routing/deep_link_router.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/mobile_components.dart';
@@ -33,6 +34,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
   int _loadVersion = 0;
   String? _cursor;
   String? _nextCursor;
+  DateTime? _offlineSavedAt;
   final _items = <Json>[];
   StreamSubscription<SyncEvent>? _syncSub;
 
@@ -60,10 +62,12 @@ class _CalendarScreenState extends State<CalendarScreen> {
 
   Future<List<Json>> _load() async {
     final version = ++_loadVersion;
+    final userId = widget.auth.user?.id;
     final cursor = _cursor;
     _cursor = null;
     final windowDays = _windowDays;
     final sourceType = _sourceType;
+    final cacheKey = '$windowDays/$sourceType';
     final now = widget.auth.api.serverNowUtc();
     final from = now.subtract(const Duration(days: 1)).toIso8601String();
     final to = now.add(Duration(days: windowDays)).toIso8601String();
@@ -76,17 +80,36 @@ class _CalendarScreenState extends State<CalendarScreen> {
         'cursor': ?cursor,
       },
     ).query;
-    final data = await widget.auth.getJson('/api/v1/calendar?$query');
-    final incoming = recordsOf(data['items']);
-    if (!mounted || version != _loadVersion) {
-      return List<Json>.of(_items);
+    try {
+      final data = await widget.auth.getJson('/api/v1/calendar?$query');
+      final incoming = recordsOf(data['items']);
+      if (!mounted || version != _loadVersion) {
+        return List<Json>.of(_items);
+      }
+      if (cursor == null) _items.clear();
+      _items.addAll(incoming);
+      _nextCursor = data['hasMore'] == true
+          ? data['nextCursor'] as String?
+          : null;
+      _offlineSavedAt = null;
+      final snapshot = List<Json>.of(_items);
+      OfflineCacheStore.instance.save(userId, 'calendar', cacheKey, snapshot);
+      return snapshot;
+    } catch (error) {
+      if (OfflineCacheStore.isNetworkOfflineError(error)) {
+        final cached = OfflineCacheStore.instance.read(
+          userId,
+          'calendar',
+          cacheKey,
+        );
+        if (cached != null && cached.data is List) {
+          _offlineSavedAt = cached.savedAtUtc;
+          _nextCursor = null;
+          return recordsOf(cached.data);
+        }
+      }
+      rethrow;
     }
-    if (cursor == null) _items.clear();
-    _items.addAll(incoming);
-    _nextCursor = data['hasMore'] == true
-        ? data['nextCursor'] as String?
-        : null;
-    return List<Json>.of(_items);
   }
 
   void _reload() => setState(() {
@@ -161,6 +184,10 @@ class _CalendarScreenState extends State<CalendarScreen> {
         const SizedBox(height: 16),
       ],
       content: (context, items, refresh) => [
+        if (_offlineSavedAt != null) ...[
+          OfflineCacheBanner(savedAtUtc: _offlineSavedAt!, onRetry: refresh),
+          const SizedBox(height: 12),
+        ],
         if (items.isEmpty)
           const EmptyStateCard(
             icon: Icons.calendar_today_outlined,

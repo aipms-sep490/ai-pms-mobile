@@ -197,9 +197,9 @@ void main() {
                       title: Text(item['kind'] as String),
                       onTap: () => DeepLinkRouter.openTriageItem(
                         context,
-                        auth: auth,
-                        item: item,
-                        onChanged: () {},
+                        auth,
+                        item,
+                        () {},
                       ),
                     ),
                 ],
@@ -293,7 +293,12 @@ void main() {
       await tester.tap(find.text('Cập nhật'));
       await tester.pumpAndSettle();
       expect(sentStatusBody, isNull);
-      expect(find.text('Nhập lý do mở lại công việc.'), findsOneWidget);
+      expect(
+        find.text(
+          'Cần nhập lý do khi mở lại hoặc hủy công việc đã hoàn thành.',
+        ),
+        findsOneWidget,
+      );
 
       await tester.enterText(
         find.byType(TextFormField).last,

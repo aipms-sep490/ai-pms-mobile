@@ -4,6 +4,7 @@ import '../../core/api_client.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import 'auth_controller.dart';
+import 'forgot_password_screen.dart';
 
 class SignInScreen extends StatefulWidget {
   const SignInScreen({super.key, required this.auth});
@@ -283,6 +284,23 @@ class _SignInScreenState extends State<SignInScreen> {
                             validator: (value) => value == null || value.isEmpty
                                 ? 'Nhập mật khẩu tài khoản của bạn.'
                                 : null,
+                          ),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton(
+                              key: const Key('forgot-password-button'),
+                              onPressed: _anyBusy
+                                  ? null
+                                  : () => Navigator.push(
+                                      context,
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => ForgotPasswordScreen(
+                                          auth: widget.auth,
+                                        ),
+                                      ),
+                                    ),
+                              child: const Text('Quên mật khẩu?'),
+                            ),
                           ),
                           if (_error != null) ...[
                             const SizedBox(height: 16),

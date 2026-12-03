@@ -889,10 +889,12 @@ class _ActionItemsScreenState extends State<ActionItemsScreen> {
                   : status == 'CANCELLED'
                   ? Icons.lock_outline
                   : Icons.radio_button_unchecked,
-              badge: statusText(status),
+              badge: terminal
+                  ? '${statusText(status)} · Đã khóa'
+                  : statusText(status),
               badgeTone: StatusBadge.toneForStatus(status),
               subtitle:
-                  '${textOf(item, 'ownerName', 'Chưa phân công')}${item['dueAt'] != null ? ' · Hạn ${displayDate(item['dueAt'])}' : ''}${terminal ? ' · Đã khóa' : ' · Chạm để hoàn thành'}',
+                  '${textOf(item, 'ownerName', 'Chưa phân công')}${item['dueAt'] != null ? ' · Hạn ${displayDate(item['dueAt'])}' : ''}${terminal ? ' · Trạng thái cuối, không thể thay đổi' : ' · Chạm để hoàn thành'}',
               onTap: _saving || terminal ? null : () => _complete(item),
             );
           },
@@ -1088,8 +1090,9 @@ class ProjectTrackingScreen extends StatefulWidget {
 class _ProjectTrackingScreenState extends State<ProjectTrackingScreen> {
   String _tab = 'hub';
 
+  bool get _canViewHealthPulse => widget.auth.user?.isLecturer ?? false;
+
   Future<Json> _load() async {
-    final canViewHealthPulse = widget.auth.user?.isLecturer ?? false;
     final errors = <String, String>{};
     Future<Object?> safeGet(String key, String path) async {
       try {
@@ -1105,7 +1108,7 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen> {
     }
 
     final results = await Future.wait<Object?>([
-      canViewHealthPulse
+      _canViewHealthPulse
           ? safeGet(
               'pulse',
               '/api/v1/projects/${widget.projectId}/hub/health-pulse',
@@ -1163,7 +1166,13 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Theo dõi hồ sơ & sức khỏe')),
+    appBar: AppBar(
+      title: Text(
+        _canViewHealthPulse
+            ? 'Theo dõi hồ sơ & sức khỏe'
+            : 'Theo dõi hồ sơ & tài nguyên',
+      ),
+    ),
     body: RemotePage<Json>(
       title: 'Theo dõi đồ án',
       showHeading: false,
@@ -1171,8 +1180,10 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen> {
       leading: [
         HorizontalChoices(
           children: [
-            for (final entry in const {
-              'hub': 'Sức khỏe & ghim',
+            for (final entry in {
+              'hub': _canViewHealthPulse
+                  ? 'Sức khỏe & ghim'
+                  : 'Tài nguyên ghim',
               'deliverables': 'Sản phẩm & hồ sơ',
               'results': 'Lịch sử kết quả',
             }.entries)
