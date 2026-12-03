@@ -24,7 +24,7 @@ class V4MappedError {
 ///
 /// If a date-time string omits `Z` or a timezone offset (e.g. `2026-06-01T10:00:00`),
 /// it is treated as UTC to match ASP.NET Core UTC serialization.
-DateTime? parseUtcTimestamp(String? raw) {
+DateTime? parseApiUtcTimestamp(String? raw) {
   final text = raw?.trim();
   if (text == null || text.isEmpty) return null;
   final hasTime = text.contains('T') || text.contains(':');

@@ -86,6 +86,8 @@ class _SignInScreenState extends State<SignInScreen> {
             constraints: const BoxConstraints(maxWidth: 500),
             child: AutofillGroup(
               child: ListView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
                 padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
                 children: [
                   NavyHeroCard(
@@ -190,7 +192,10 @@ class _SignInScreenState extends State<SignInScreen> {
                             enabled: !_anyBusy,
                             keyboardType: TextInputType.emailAddress,
                             textInputAction: TextInputAction.next,
-                            autofillHints: const [AutofillHints.username],
+                            autofillHints: const [
+                              AutofillHints.username,
+                              AutofillHints.email,
+                            ],
                             autocorrect: false,
                             decoration: const InputDecoration(
                               hintText: 'ban@truong.edu.vn',
@@ -336,23 +341,31 @@ class _SignInScreenState extends State<SignInScreen> {
                                   ),
                                   const SizedBox(width: 10),
                                 ] else ...[
-                                  Container(
-                                    width: 22,
-                                    height: 22,
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      color: AppColors.infoBg,
-                                      borderRadius: BorderRadius.circular(6),
-                                      border: Border.all(
-                                        color: AppColors.infoBorder,
+                                  ExcludeSemantics(
+                                    child: Container(
+                                      constraints: const BoxConstraints(
+                                        minWidth: 22,
+                                        minHeight: 22,
                                       ),
-                                    ),
-                                    child: const Text(
-                                      'G',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w800,
-                                        fontSize: 13,
-                                        color: AppColors.info,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 5,
+                                        vertical: 1,
+                                      ),
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        color: AppColors.infoBg,
+                                        borderRadius: BorderRadius.circular(6),
+                                        border: Border.all(
+                                          color: AppColors.infoBorder,
+                                        ),
+                                      ),
+                                      child: const Text(
+                                        'G',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 13,
+                                          color: AppColors.info,
+                                        ),
                                       ),
                                     ),
                                   ),

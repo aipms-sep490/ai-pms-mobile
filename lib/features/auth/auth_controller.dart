@@ -42,7 +42,11 @@ class AuthUser {
       id: value['id'] as int,
       email: value['email'] as String,
       fullName: value['fullName'] as String,
-      roles: List<String>.unmodifiable((value['roles'] as List).cast<String>()),
+      roles: List<String>.unmodifiable(
+        (value['roles'] as List).cast<String>().map(
+          (role) => role.trim().toUpperCase(),
+        ),
+      ),
     );
   }
 }
@@ -60,26 +64,25 @@ class _Session {
   final DateTime expiresAt;
   final AuthUser user;
 
-  factory _Session.fromJson(Object? value) {
+  factory _Session.fromJson(Object? value, DateTime nowUtc) {
     if (value is! Map<String, dynamic>) throw _invalidSession;
     final accessToken = value['accessToken'];
     final refreshToken = value['refreshToken'];
     final expiry = value['expiresAtUtc'];
     final refreshExpiry = value['refreshTokenExpiresAtUtc'];
-    final expiresAt = expiry is String ? DateTime.tryParse(expiry) : null;
+    final expiresAt = expiry is String ? parseApiUtcTimestamp(expiry) : null;
     final refreshExpiresAt = refreshExpiry is String
-        ? DateTime.tryParse(refreshExpiry)
+        ? parseApiUtcTimestamp(refreshExpiry)
         : null;
-    final now = DateTime.now();
     if (accessToken is! String ||
         accessToken.isEmpty ||
         refreshToken is! String ||
         refreshToken.isEmpty ||
         value['tokenType'] != 'Bearer' ||
         expiresAt == null ||
-        !expiresAt.isAfter(now) ||
+        !expiresAt.isAfter(nowUtc) ||
         refreshExpiresAt == null ||
-        !refreshExpiresAt.isAfter(now)) {
+        !refreshExpiresAt.isAfter(nowUtc)) {
       throw _invalidSession;
     }
     return _Session(
@@ -173,11 +176,15 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> _clear() async {
-    _generation += 1;
+    final version = ++_generation;
     _session = null;
     _savedRefreshToken = null;
-    _publish(SessionStatus.anonymous);
-    await _persist(null, _generation);
+    _restoreFlight = null;
+    try {
+      await _persist(null, version);
+    } finally {
+      _publish(SessionStatus.anonymous);
+    }
   }
 
   Future<void> _revoke(String token) async {
@@ -244,7 +251,10 @@ class AuthController extends ChangeNotifier {
         method: 'POST',
         body: {'refreshToken': token},
       );
-      return await _adopt(_Session.fromJson(value), version);
+      return await _adopt(
+        _Session.fromJson(value, _api.serverNowUtc()),
+        version,
+      );
     } on ApiException catch (error) {
       if (version == _generation && [401, 403].contains(error.statusCode)) {
         await _clear();
@@ -263,14 +273,33 @@ class AuthController extends ChangeNotifier {
       );
     }
     if (!current.expiresAt.isAfter(
-      DateTime.now().add(const Duration(seconds: 20)),
+      _api.serverNowUtc().add(const Duration(seconds: 20)),
     )) {
       return _refresh();
     }
     return current.accessToken;
   }
 
-  Future<void> restore() => _restoreFlight ??= _restore();
+  /// Forces a single-flight token rotation when a downstream channel receives 401.
+  Future<String> forceRefreshAccessToken() async {
+    if (_session == null && _savedRefreshToken == null) {
+      throw const ApiException(
+        'Vui lòng đăng nhập để tiếp tục.',
+        statusCode: 401,
+      );
+    }
+    return _refresh();
+  }
+
+  Future<void> restore() {
+    if (_status == SessionStatus.authenticated) return Future<void>.value();
+    return _restoreFlight ??= _restore().whenComplete(() {
+      if (_status != SessionStatus.authenticated &&
+          _savedRefreshToken != null) {
+        _restoreFlight = null;
+      }
+    });
+  }
 
   Future<void> _restore() async {
     final version = _generation;
@@ -326,10 +355,11 @@ class AuthController extends ChangeNotifier {
         nonce: challenge.nonce,
       );
       if (version != _generation || _disposed) throw _changedSession;
-      if (!challenge.expiresAtUtc.isAfter(DateTime.now().toUtc())) {
+      if (!challenge.expiresAtUtc.isAfter(_api.serverNowUtc())) {
         throw const ApiException(
           'Phiên đăng nhập Google đã hết hạn. Vui lòng thử lại.',
           statusCode: 401,
+          errorCode: 'GOOGLE_CHALLENGE_EXPIRED',
         );
       }
       final loginResponse = await _api.request(
@@ -343,6 +373,7 @@ class AuthController extends ChangeNotifier {
       throw ApiException(
         googleAuthErrorMessage(error),
         statusCode: error is ApiException ? error.statusCode : 0,
+        errorCode: error is ApiException ? error.errorCode : null,
       );
     }
   }
@@ -351,24 +382,49 @@ class AuthController extends ChangeNotifier {
     if (currentPassword.isEmpty) {
       throw const ApiException('Nhập mật khẩu hiện tại để liên kết Google.');
     }
-    final token = await validAccessToken();
-    try {
-      final challengeResponse = await _api.requestRaw(
+    final version = _generation;
+    Future<ApiResponseData> requestChallenge(String bearer) {
+      return _api.requestRaw(
         '/api/v1/auth/google/challenge',
         method: 'POST',
-        headers: {'Authorization': 'Bearer $token', ..._googleOriginHeaders()},
+        headers: {'Authorization': 'Bearer $bearer', ..._googleOriginHeaders()},
         body: {'purpose': 'LINK'},
       );
+    }
+
+    try {
+      var token = await validAccessToken();
+      if (version != _generation || _disposed) throw _changedSession;
+      ApiResponseData challengeResponse;
+      try {
+        challengeResponse = await requestChallenge(token);
+      } on ApiException catch (error) {
+        if (error.statusCode != 401 || version != _generation) rethrow;
+        token = await _refresh();
+        if (version != _generation || _disposed) throw _changedSession;
+        challengeResponse = await requestChallenge(token);
+      }
+      if (version != _generation || _disposed) throw _changedSession;
       final challenge = GoogleChallengeData.fromResponse(challengeResponse);
       final idToken = await _googleProvider.obtainIdToken(
         clientId: challenge.clientId,
         nonce: challenge.nonce,
       );
+      if (version != _generation || _disposed) throw _changedSession;
+      if (!challenge.expiresAtUtc.isAfter(_api.serverNowUtc())) {
+        throw const ApiException(
+          'Phiên liên kết Google đã hết hạn. Vui lòng thử lại.',
+          statusCode: 401,
+          errorCode: 'GOOGLE_CHALLENGE_EXPIRED',
+        );
+      }
+      final linkToken = await validAccessToken();
+      if (version != _generation || _disposed) throw _changedSession;
       await _api.request(
         '/api/v1/auth/google/link',
         method: 'POST',
         headers: {
-          'Authorization': 'Bearer ${await validAccessToken()}',
+          'Authorization': 'Bearer $linkToken',
           ..._googleOriginHeaders(challenge.bindingCookie),
         },
         body: {
@@ -379,8 +435,9 @@ class AuthController extends ChangeNotifier {
       );
     } catch (error) {
       throw ApiException(
-        googleAuthErrorMessage(error),
+        googleAuthErrorMessage(error, isLinking: true),
         statusCode: error is ApiException ? error.statusCode : 0,
+        errorCode: error is ApiException ? error.errorCode : null,
       );
     }
   }
@@ -389,8 +446,10 @@ class AuthController extends ChangeNotifier {
     if (currentPassword.isEmpty) {
       throw const ApiException('Nhập mật khẩu hiện tại để hủy liên kết.');
     }
-    final token = await validAccessToken();
+    final version = _generation;
     try {
+      final token = await validAccessToken();
+      if (version != _generation || _disposed) throw _changedSession;
       await _api.request(
         '/api/v1/auth/google/unlink',
         method: 'POST',
@@ -399,22 +458,27 @@ class AuthController extends ChangeNotifier {
       );
     } catch (error) {
       throw ApiException(
-        googleAuthErrorMessage(error),
+        googleAuthErrorMessage(error, isUnlinking: true),
         statusCode: error is ApiException ? error.statusCode : 0,
+        errorCode: error is ApiException ? error.errorCode : null,
       );
     }
   }
 
   Future<void> _completeLogin(Object? value, int version) async {
+    var adoptAttempted = false;
     try {
-      final next = _Session.fromJson(value);
+      final next = _Session.fromJson(value, _api.serverNowUtc());
       final current = await _api.request(
         '/api/v1/auth/me',
         headers: {'Authorization': 'Bearer ${next.accessToken}'},
       );
+      adoptAttempted = true;
       await _adopt(next.withUser(AuthUser.fromJson(current)), version);
     } catch (_) {
-      if (value is Map<String, dynamic> && value['refreshToken'] is String) {
+      if (!adoptAttempted &&
+          value is Map<String, dynamic> &&
+          value['refreshToken'] is String) {
         unawaited(_revoke(value['refreshToken'] as String));
       }
       rethrow;
@@ -426,6 +490,9 @@ class AuthController extends ChangeNotifier {
     try {
       await _clear();
     } finally {
+      if (_googleProvider case final GoogleSessionCleaner cleaner) {
+        unawaited(cleaner.signOut());
+      }
       if (token != null) await _revoke(token);
     }
   }
@@ -445,17 +512,40 @@ class AuthController extends ChangeNotifier {
     Duration? requestTimeout,
   }) async* {
     final version = _generation;
-    final token = await validAccessToken();
-    if (version != _generation || _disposed) throw _changedSession;
-    await for (final line in _api.requestNdjsonStream(
-      path,
-      headers: {'Authorization': 'Bearer $token'},
-      fields: fields,
-      uploads: uploads,
-      requestTimeout: requestTimeout,
-    )) {
+    var token = await validAccessToken();
+    var retried = false;
+    while (true) {
       if (version != _generation || _disposed) throw _changedSession;
-      yield line;
+      var emittedAny = false;
+      try {
+        await for (final line in _api.requestNdjsonStream(
+          path,
+          headers: {'Authorization': 'Bearer $token'},
+          fields: fields,
+          uploads: uploads,
+          requestTimeout: requestTimeout,
+        )) {
+          if (version != _generation || _disposed) throw _changedSession;
+          emittedAny = true;
+          yield line;
+        }
+        return;
+      } on ApiException catch (error) {
+        if (emittedAny ||
+            retried ||
+            error.statusCode != 401 ||
+            version != _generation) {
+          if (retried && version == _generation && error.statusCode == 401) {
+            await _clear();
+          }
+          rethrow;
+        }
+        retried = true;
+        final updated = _session;
+        token = updated != null && updated.accessToken != token
+            ? updated.accessToken
+            : await _refresh();
+      }
     }
   }
 
@@ -477,7 +567,7 @@ class AuthController extends ChangeNotifier {
     }
     var token = current.accessToken;
     if (!current.expiresAt.isAfter(
-      DateTime.now().add(const Duration(seconds: 15)),
+      _api.serverNowUtc().add(const Duration(seconds: 15)),
     )) {
       token = await _refresh();
     }

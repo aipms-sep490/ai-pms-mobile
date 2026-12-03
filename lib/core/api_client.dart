@@ -7,7 +7,7 @@ import 'package:http/http.dart' as http;
 import 'network/v4_error_mapper.dart';
 
 export 'network/v4_error_mapper.dart'
-    show ApiProblemBlocker, V4ErrorMapper, V4MappedError, parseUtcTimestamp;
+    show ApiProblemBlocker, V4ErrorMapper, V4MappedError, parseApiUtcTimestamp;
 
 class ApiException implements Exception {
   const ApiException(
