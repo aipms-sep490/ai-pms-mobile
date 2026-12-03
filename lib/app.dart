@@ -360,6 +360,7 @@ class _WorkspaceState extends State<_Workspace> {
           child: _visited.contains(1)
               ? ProjectScreen(
                   auth: widget.auth,
+                  realtime: widget.realtime,
                   onChanged: _changed,
                   revision: _projectRev,
                   showHeading: false,

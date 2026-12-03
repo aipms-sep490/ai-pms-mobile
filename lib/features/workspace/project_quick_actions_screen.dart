@@ -114,10 +114,10 @@ class _WorkingAgreementScreenState extends State<WorkingAgreementScreen> {
         content: (context, agreement, refresh) {
           if (agreement == null) {
             return const [
-              Surface(
-                child: Text(
-                  'Nhóm chưa phát hành quy ước làm việc. Trưởng nhóm có thể tạo trên web.',
-                ),
+              EmptyStateCard(
+                icon: Icons.handshake_outlined,
+                tone: StatusTone.info,
+                title: 'Nhóm chưa phát hành quy ước làm việc. Trưởng nhóm có thể tạo trên web.',
               ),
             ];
           }
@@ -136,16 +136,7 @@ class _WorkingAgreementScreenState extends State<WorkingAgreementScreen> {
 
           return [
             if (_message != null) ...[
-              Semantics(
-                liveRegion: true,
-                child: Text(
-                  _message!,
-                  style: TextStyle(
-                    color: _failed ? AppColors.danger : AppColors.success,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
+              FeedbackBanner(_message!, failed: _failed),
               const SizedBox(height: 14),
             ],
             NavyHeroCard(
@@ -175,10 +166,18 @@ class _WorkingAgreementScreenState extends State<WorkingAgreementScreen> {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 10),
-                  Text(
-                    'Đã đồng thuận: ${acceptances.length}/$memberCount thành viên',
-                    style: const TextStyle(color: AppColors.onNavyMuted),
+                  const SizedBox(height: 12),
+                  ProgressBarRow(
+                    label:
+                        'Đã đồng thuận: ${acceptances.length}/$memberCount thành viên',
+                    valueLabel: memberCount > 0
+                        ? '${((acceptances.length / memberCount) * 100).round()}%'
+                        : '0%',
+                    progress: memberCount > 0
+                        ? acceptances.length / memberCount
+                        : 0.0,
+                    darkSurface: true,
+                    color: AppColors.teal,
                   ),
                 ],
               ),
@@ -540,35 +539,26 @@ class _PeerRoundFormScreenState extends State<_PeerRoundFormScreen> {
                         const SizedBox(height: 14),
                       ],
                       if (_notice != null) ...[
-                        Semantics(
-                          liveRegion: true,
-                          child: Text(
-                            _notice!,
-                            style: const TextStyle(
-                              color: AppColors.success,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
+                        FeedbackBanner(_notice!),
                         const SizedBox(height: 14),
                       ],
                       if (_loadFailed)
-                        const Surface(
-                          child: Text(
-                            'Chưa tải được bản đánh giá hiện tại từ máy chủ. Hãy bấm Thử lại để tránh ghi đè dữ liệu cũ.',
-                          ),
+                        const EmptyStateCard(
+                          icon: Icons.cloud_off_outlined,
+                          tone: StatusTone.warning,
+                          title: 'Chưa tải được bản đánh giá hiện tại từ máy chủ. Hãy bấm Thử lại để tránh ghi đè dữ liệu cũ.',
                         )
                       else if (_roster.isEmpty)
-                        const Surface(
-                          child: Text(
-                            'Chưa có thành viên nào cần đánh giá trong vòng này.',
-                          ),
+                        const EmptyStateCard(
+                          icon: Icons.groups_outlined,
+                          title: 'Chưa có thành viên nào cần đánh giá trong vòng này.',
                         )
                       else
                         for (final member in _roster) ...[
                           Builder(
                             builder: (context) {
                               final uid = idOf(member, 'userId');
+                              final fullName = textOf(member, 'fullName');
                               final score = _ratings[uid] ?? 80;
                               final lowScore = score < 50;
                               return Padding(
@@ -590,11 +580,23 @@ class _PeerRoundFormScreenState extends State<_PeerRoundFormScreen> {
                                           spacing: 8,
                                           runSpacing: 6,
                                           children: [
-                                            Text(
-                                              textOf(member, 'fullName'),
-                                              style: Theme.of(context)
-                                                  .textTheme
-                                                  .titleMedium,
+                                            Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                InitialsAvatar(
+                                                  name: fullName,
+                                                  size: 36,
+                                                ),
+                                                const SizedBox(width: 10),
+                                                Flexible(
+                                                  child: Text(
+                                                    fullName,
+                                                    style: Theme.of(context)
+                                                        .textTheme
+                                                        .titleMedium,
+                                                  ),
+                                                ),
+                                              ],
                                             ),
                                             StatusBadge(
                                               '$score%',
@@ -1241,10 +1243,16 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen> {
               ),
               const SizedBox(height: 18),
             ],
-            const SectionHeader('Tài nguyên đã ghim'),
+            const SectionHeader(
+              'Tài nguyên đã ghim',
+              icon: Icons.push_pin_outlined,
+            ),
             const SizedBox(height: 10),
             if (pins.isEmpty)
-              const Surface(child: Text('Nhóm chưa ghim tài nguyên nào.'))
+              const EmptyStateCard(
+                icon: Icons.push_pin_outlined,
+                title: 'Nhóm chưa ghim tài nguyên nào.',
+              )
             else
               for (final pin in pins)
                 Builder(
@@ -1324,9 +1332,19 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen> {
                         ],
                       ),
                     ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Đã nộp: $submittedReports/$visibleReports báo cáo · Đã khóa: $lockedReports',
+                    const SizedBox(height: 10),
+                    ProgressBarRow(
+                      label:
+                          'Đã nộp: $submittedReports/$visibleReports báo cáo · Đã khóa: $lockedReports',
+                      valueLabel: visibleReports > 0
+                          ? '${((submittedReports / visibleReports) * 100).round()}%'
+                          : '0%',
+                      progress: visibleReports > 0
+                          ? submittedReports / visibleReports
+                          : 0.0,
+                      color: cold['ready'] == true
+                          ? AppColors.success
+                          : AppColors.info,
                     ),
                     if (blockers.isNotEmpty) ...[
                       const SizedBox(height: 8),
@@ -1344,13 +1362,15 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen> {
               ),
               const SizedBox(height: 16),
             ],
-            const SectionHeader('Danh mục sản phẩm (chế độ đọc)'),
+            const SectionHeader(
+              'Danh mục sản phẩm (chế độ đọc)',
+              icon: Icons.inventory_2_outlined,
+            ),
             const SizedBox(height: 10),
             if (deliverables.isEmpty)
-              const Surface(
-                child: Text(
-                  'Chưa có sản phẩm nào. Tải lên gói hồ sơ dung lượng lớn được thực hiện trên web.',
-                ),
+              const EmptyStateCard(
+                icon: Icons.inventory_2_outlined,
+                title: 'Chưa có sản phẩm nào. Tải lên gói hồ sơ dung lượng lớn được thực hiện trên web.',
               )
             else
               for (final item in deliverables)
@@ -1378,11 +1398,15 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen> {
             Notice(tabError, retry: refresh),
             const SizedBox(height: 14),
           ],
-          const SectionHeader('Lịch sử phiên bản kết quả'),
+          const SectionHeader(
+            'Lịch sử phiên bản kết quả',
+            icon: Icons.history_edu_outlined,
+          ),
           const SizedBox(height: 10),
           if (versions.isEmpty)
-            const Surface(
-              child: Text('Chưa có lịch sử phiên bản kết quả công bố.'),
+            const EmptyStateCard(
+              icon: Icons.history_edu_outlined,
+              title: 'Chưa có lịch sử phiên bản kết quả công bố.',
             )
           else
             for (final v in versions)

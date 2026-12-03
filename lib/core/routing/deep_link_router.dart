@@ -11,7 +11,6 @@ import '../../features/workspace/tasks_screen.dart';
 import '../../features/workspace/workspace_models.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
-import '../../ui/remote_page.dart';
 import '../realtime_hub_manager.dart';
 
 /// Unified, role-aware deep-link router for notifications, supervisor triage,
@@ -404,12 +403,22 @@ class _WebWorkflowGuidanceScreen extends StatelessWidget {
                 label: const Text('Mở đồ án liên quan'),
               ),
             ],
-            const SizedBox(height: 12),
-            const Surface(
-              child: Text(
-                'Ứng dụng di động tập trung vào theo dõi nhanh, trao đổi, họp video, nhận xét báo cáo và kiểm soát công việc hàng ngày.',
-                style: TextStyle(color: AppColors.textMuted, height: 1.5),
-              ),
+            const SizedBox(height: 14),
+            const InfoMetaGrid(
+              items: [
+                InfoMetaItem(
+                  label: 'Thực hiện trên AI-PMS Web',
+                  value: 'Đăng nhập cùng tài khoản trên trình duyệt để hoàn tất biểu mẫu, ký duyệt hoặc chấm rubric.',
+                  icon: Icons.laptop_mac_outlined,
+                  tone: StatusTone.info,
+                ),
+                InfoMetaItem(
+                  label: 'Phạm vi ứng dụng di động',
+                  value: 'Theo dõi tiến độ, nhận xét báo cáo, quản lý công việc, chat nhóm, họp video và hỏi trợ lý AI.',
+                  icon: Icons.smartphone_outlined,
+                  tone: StatusTone.primary,
+                ),
+              ],
             ),
           ],
         ),
