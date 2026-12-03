@@ -36,31 +36,41 @@ String displayDate(Object? value) {
   return '${two(date.day)}/${two(date.month)}/${date.year} · ${two(date.hour)}:${two(date.minute)}';
 }
 
-String statusText(Object? value) => switch (value) {
-  'SUBMITTED' => 'Đã nộp',
-  'WEEKLY' => 'Báo cáo tuần',
-  'MONTHLY' => 'Báo cáo tháng',
-  'PENDING' || 'INVITED' => 'Đang chờ',
-  'ACCEPTED' => 'Đã chấp nhận',
-  'REJECTED' || 'DECLINED' => 'Đã từ chối',
-  'EXPIRED' => 'Đã hết hạn',
-  'TENTATIVE' => 'Chưa chắc chắn',
-  'SCHEDULED' => 'Đã lên lịch',
-  'REVIEWED' => 'Đã phản hồi',
-  'PUBLISHED' => 'Đã ban hành',
-  'OPEN' => 'Đang mở',
-  'CLOSED' => 'Đã đóng',
-  'DRAFT' => 'Bản nháp',
-  'READY' => 'Hợp lệ',
-  'HEALTHY' || 'GREEN' => 'Ổn định',
-  'WATCH' || 'YELLOW' => 'Cần theo dõi',
-  'AT_RISK' || 'RED' => 'Có rủi ro',
-  'LOW' => 'Thấp',
-  'MEDIUM' => 'Trung bình',
-  'HIGH' => 'Cao',
-  'CRITICAL' => 'Khẩn cấp',
-  _ => dashboardStatusLabel(value is String ? value : '—'),
-};
+String statusText(Object? value) {
+  final key = value is String ? value.trim().toUpperCase() : '';
+  return switch (key) {
+    'SUBMITTED' => 'Đã nộp',
+    'WEEKLY' => 'Báo cáo tuần',
+    'MONTHLY' => 'Báo cáo tháng',
+    'PENDING' || 'INVITED' => 'Đang chờ',
+    'ACCEPTED' => 'Đã chấp nhận',
+    'REJECTED' || 'DECLINED' => 'Đã từ chối',
+    'EXPIRED' => 'Đã hết hạn',
+    'TENTATIVE' => 'Chưa chắc chắn',
+    'SCHEDULED' => 'Đã lên lịch',
+    'REVIEWED' => 'Đã phản hồi',
+    'PUBLISHED' => 'Đã ban hành',
+    'OPEN' => 'Đang mở',
+    'CLOSED' => 'Đã đóng',
+    'LOCKED' => 'Đã khóa',
+    'DRAFT' => 'Bản nháp',
+    'READY' => 'Hợp lệ',
+    'OVERDUE' => 'Quá hạn',
+    'WARNING' => 'Cảnh báo',
+    'PASS' || 'PASSED' => 'Đạt',
+    'FAIL' || 'FAILED' => 'Không đạt',
+    'DEFENSE_ABSENT' => 'Vắng bảo vệ',
+    'HEALTHY' || 'GREEN' => 'Ổn định',
+    'WATCH' || 'YELLOW' => 'Cần theo dõi',
+    'AT_RISK' || 'RED' => 'Có rủi ro',
+    'LOW' => 'Thấp',
+    'MEDIUM' => 'Trung bình',
+    'HIGH' => 'Cao',
+    'CRITICAL' => 'Khẩn cấp',
+    '' => '—',
+    _ => dashboardStatusLabel(key),
+  };
+}
 
 // Mirrors the backend TaskStateMachine; the capability gate and mutation API
 // remain authoritative. Unknown states expose no mutation.
@@ -105,8 +115,8 @@ class PageData {
 
 class TaskAccess {
   TaskAccess(this.task, this.capability) {
-    recordsOf(task['assignees']);
-    recordsOf(task['dependencies']);
+    if (task['assignees'] != null) recordsOf(task['assignees']);
+    if (task['dependencies'] != null) recordsOf(task['dependencies']);
     recordsOf(capability['actions']);
     if (capability['resourceType'] != 'TASK' ||
         idOf(capability, 'resourceId') != idOf(task)) {
@@ -157,24 +167,49 @@ String errorText(Object error) => error is ApiException
     : 'Không thể đọc dữ liệu. Vui lòng thử lại.';
 
 class EntityTarget {
-  const EntityTarget(this.type, this.id);
+  const EntityTarget(this.type, this.id, {this.projectId, this.label});
   final String type;
   final int id;
+  final int? projectId;
+  final String? label;
+
+  static const supportedTypes = <String>{
+    'TASK',
+    'TASK_BLOCKED_48H',
+    'PROJECT',
+    'MILESTONE',
+    'MEETING',
+    'MEETING_SIGN_OFF',
+    'MEETING_ACTION_ITEM',
+    'PROGRESS_REPORT',
+    'PROGRESS_REVIEW',
+    'TEAM_INVITATION',
+    'TEAM',
+    'SUPERVISOR_REQUEST',
+    'WORKING_AGREEMENT',
+    'PEER_EVALUATION',
+    'PROJECT_RESULT',
+    'RESULT_APPEAL',
+    'REVIEW_GATE',
+    'PROJECT_GATE',
+    'GATE_REVIEW_ASSIGNMENT',
+    'EVALUATION_ASSIGNMENT',
+    'FINAL_LOCK_APPROVAL',
+    'DEFENSE_COMMITTEE',
+    'DEFENSE_SESSION',
+    'DELIVERABLE_VERSION',
+  };
 
   static EntityTarget? fromNotification(Json json) {
     final id = json['relatedEntityId'];
     final type = json['relatedEntityType'];
     if (id is! int || id <= 0 || type is! String) return null;
-    return const {
-          'TASK',
-          'PROJECT',
-          'MILESTONE',
-          'MEETING',
-          'PROGRESS_REPORT',
-          'TEAM_INVITATION',
-          'TEAM',
-        }.contains(type.toUpperCase())
-        ? EntityTarget(type.toUpperCase(), id)
+    final normalized = type.trim().toUpperCase();
+    if (!supportedTypes.contains(normalized)) return null;
+    final rawProjectId = json['projectId'];
+    final projectId = rawProjectId is int && rawProjectId > 0
+        ? rawProjectId
         : null;
+    return EntityTarget(normalized, id, projectId: projectId);
   }
 }

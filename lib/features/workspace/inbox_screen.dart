@@ -3,14 +3,12 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/realtime_hub_manager.dart';
+import '../../core/routing/deep_link_router.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/paged_records.dart';
 import '../../ui/remote_page.dart';
 import '../../ui/mobile_components.dart';
 import '../auth/auth_controller.dart';
-import 'activity_screen.dart';
-import 'project_screen.dart';
-import 'tasks_screen.dart';
 import 'workspace_models.dart';
 
 class InboxScreen extends StatefulWidget {
@@ -348,54 +346,12 @@ Future<void> openEntity(
   BuildContext context,
   AuthController auth,
   EntityTarget target,
-  VoidCallback onChanged,
-) async {
-  final Widget screen;
-  switch (target.type) {
-    case 'TASK':
-      screen = TaskDetailScreen(
-        auth: auth,
-        id: target.id,
-        onChanged: onChanged,
-      );
-    case 'MEETING':
-      screen = MeetingDetailScreen(
-        auth: auth,
-        id: target.id,
-        onChanged: onChanged,
-      );
-    case 'PROGRESS_REPORT':
-      screen = ReportDetailScreen(auth: auth, id: target.id);
-    case 'MILESTONE':
-      screen = MilestoneScreen(auth: auth, id: target.id, onChanged: onChanged);
-    case 'PROJECT':
-      screen = Scaffold(
-        appBar: AppBar(title: const Text('Đồ án')),
-        body: ProjectScreen(
-          auth: auth,
-          id: target.id,
-          onChanged: onChanged,
-          showHeading: false,
-        ),
-      );
-    case 'TEAM':
-      screen = TeamDetailScreen(auth: auth, id: target.id);
-    case 'TEAM_INVITATION':
-      screen = Scaffold(
-        appBar: AppBar(title: const Text('Lời mời nhóm')),
-        body: InboxScreen(
-          auth: auth,
-          initialInvites: true,
-          showHeading: false,
-          onChanged: onChanged,
-        ),
-      );
-    default:
-      return;
-  }
-  // Each destination loads its resource through the authorized API again.
-  await Navigator.push(
-    context,
-    MaterialPageRoute<void>(builder: (_) => screen),
-  );
-}
+  VoidCallback onChanged, {
+  RealtimeHubManager? realtime,
+}) => DeepLinkRouter.openTarget(
+  context,
+  auth: auth,
+  target: target,
+  onChanged: onChanged,
+  realtime: realtime,
+);
