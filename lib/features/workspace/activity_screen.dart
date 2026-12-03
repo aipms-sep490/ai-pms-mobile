@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/api_client.dart';
+import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/paged_records.dart';
 import '../../ui/remote_page.dart';
@@ -265,7 +267,14 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
 
   Future<void> _submitMeetingFeedback() async {
     final text = _feedbackCtrl.text.trim();
-    if (_saving || text.isEmpty) return;
+    if (_saving) return;
+    if (text.isEmpty) {
+      setState(() {
+        _failed = true;
+        _message = 'Nhập nội dung nhận xét trước khi gửi.';
+      });
+      return;
+    }
     setState(() {
       _saving = true;
       _message = null;
@@ -278,6 +287,11 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
       );
       _feedbackCtrl.clear();
       widget.onChanged();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.meetings,
+        SyncTopic.dashboard,
+        SyncTopic.project,
+      });
       if (mounted) {
         setState(() {
           _failed = false;
@@ -290,6 +304,9 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
         setState(() {
           _failed = true;
           _message = errorText(error);
+          if (error is ApiException && error.requiresReload) {
+            _revision++;
+          }
         });
       }
     } finally {
@@ -350,10 +367,11 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
             if (meeting['status'] == 'SCHEDULED' &&
                 externalUri(meeting['onlineUrl']) != null) ...[
               ExternalLinkButton(uri: externalUri(meeting['onlineUrl'])!),
-              const SizedBox(height: 20),
-            ] else if (meeting['videoChannel'] == 'IN_APP_VIDEO')
+              const SizedBox(height: 14),
+            ],
+            if (meeting['videoChannel'] == 'IN_APP_VIDEO')
               Padding(
-                padding: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.only(bottom: 14),
                 child: FilledButton.icon(
                   label: Text(
                     meeting['status'] == 'SCHEDULED'
@@ -361,15 +379,18 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                         : 'Xem phòng họp',
                   ),
                   icon: const Icon(Icons.video_call_outlined),
-                  onPressed: () => Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(
-                      builder: (_) => VideoMeetingScreen(
-                        auth: widget.auth,
-                        meetingId: widget.id,
+                  onPressed: () async {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => VideoMeetingScreen(
+                          auth: widget.auth,
+                          meetingId: widget.id,
+                        ),
                       ),
-                    ),
-                  ),
+                    );
+                    if (mounted) await refresh();
+                  },
                 ),
               ),
             HorizontalChoices(
@@ -407,17 +428,20 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                 ActionChip(
                   avatar: const Icon(Icons.checklist_outlined, size: 18),
                   label: const Text('Action Items'),
-                  onPressed: () => Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(
-                      builder: (_) => ActionItemsScreen(
-                        auth: widget.auth,
-                        projectId: projectId,
-                        meetingId: widget.id,
-                        onChanged: widget.onChanged,
+                  onPressed: () async {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => ActionItemsScreen(
+                          auth: widget.auth,
+                          projectId: projectId,
+                          meetingId: widget.id,
+                          onChanged: widget.onChanged,
+                        ),
                       ),
-                    ),
-                  ),
+                    );
+                    if (mounted) await refresh();
+                  },
                 ),
               ],
             ),
@@ -459,7 +483,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                 icon: Icons.person_outline,
               ),
             ...feedbackSections(recordsOf(meeting['feedbacks'])),
-            if (isLecturer) ...[
+            if (isLecturer && meeting['status'] != 'CANCELLED') ...[
               const SizedBox(height: 12),
               Surface(
                 child: Column(
@@ -511,6 +535,7 @@ class _MeetingAiInsightsScreen extends StatelessWidget {
         final raw = await auth.request(
           '/api/v1/meetings/$meetingId/video/ai/insights?limit=5',
         );
+        if (raw == null) return const <Json>[];
         return recordsOf(raw);
       },
       content: (context, insights, refresh) {
@@ -611,7 +636,14 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
 
   Future<void> _submitFeedback(Json report) async {
     final text = _feedbackCtrl.text.trim();
-    if (_saving || text.isEmpty) return;
+    if (_saving) return;
+    if (text.isEmpty) {
+      setState(() {
+        _failed = true;
+        _notice = 'Nhập nội dung nhận xét trước khi gửi.';
+      });
+      return;
+    }
     setState(() {
       _saving = true;
       _notice = null;
@@ -628,6 +660,11 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
       );
       _feedbackCtrl.clear();
       widget.onChanged?.call();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.reports,
+        SyncTopic.dashboard,
+        SyncTopic.project,
+      });
       if (mounted) {
         setState(() {
           _failed = false;
@@ -640,6 +677,9 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
         setState(() {
           _failed = true;
           _notice = errorText(error);
+          if (error is ApiException && error.requiresReload) {
+            _revision++;
+          }
         });
       }
     } finally {
@@ -648,133 +688,139 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Báo cáo tiến độ')),
-    body: RemotePage<Json>(
-      title: 'Báo cáo & phản hồi',
-      showHeading: false,
-      revision: _revision,
-      load: () async {
-        final report = await widget.auth.getJson(
-          '/api/v1/progress-reports/${widget.id}',
-        );
-        recordsOf(report['feedbacks']);
-        return report;
-      },
-      content: (context, report, refresh) {
-        final isDraft = report['status'] == 'DRAFT';
-        final isStudent = widget.auth.user?.isStudent ?? false;
-        final isLecturer = widget.auth.user?.isLecturer ?? false;
-        return [
-          if (_notice != null) ...[
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                _notice!,
-                style: TextStyle(
-                  color: _failed ? AppColors.danger : AppColors.success,
-                  fontWeight: FontWeight.w600,
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_saving,
+    child: Scaffold(
+      appBar: AppBar(
+        title: const Text('Báo cáo tiến độ'),
+        automaticallyImplyLeading: !_saving,
+      ),
+      body: RemotePage<Json>(
+        title: 'Báo cáo & phản hồi',
+        showHeading: false,
+        revision: _revision,
+        load: () async {
+          final report = await widget.auth.getJson(
+            '/api/v1/progress-reports/${widget.id}',
+          );
+          recordsOf(report['feedbacks']);
+          return report;
+        },
+        content: (context, report, refresh) {
+          final isDraft = report['status'] == 'DRAFT';
+          final isStudent = widget.auth.user?.isStudent ?? false;
+          final isLecturer = widget.auth.user?.isLecturer ?? false;
+          return [
+            if (_notice != null) ...[
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  _notice!,
+                  style: TextStyle(
+                    color: _failed ? AppColors.danger : AppColors.success,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(height: 14),
-          ],
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              if (isDraft && isStudent)
-                FilledButton.icon(
-                  onPressed: () async {
-                    final saved = await Navigator.push<Json>(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => ReportEditorScreen(
-                          auth: widget.auth,
-                          projectId: idOf(report, 'projectId'),
-                          existingReport: report,
+              const SizedBox(height: 14),
+            ],
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (isDraft && isStudent)
+                  FilledButton.icon(
+                    onPressed: () async {
+                      final saved = await Navigator.push<Json>(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => ReportEditorScreen(
+                            auth: widget.auth,
+                            projectId: idOf(report, 'projectId'),
+                            existingReport: report,
+                          ),
                         ),
-                      ),
-                    );
-                    if (saved != null && mounted) {
-                      widget.onChanged?.call();
-                      setState(() => _revision++);
-                    }
-                  },
-                  icon: const Icon(Icons.edit_outlined, size: 18),
-                  label: const Text('Sửa & nộp báo cáo'),
-                ),
-              TextButton.icon(
-                label: const Text('Tóm tắt báo cáo bằng AI'),
-                icon: const Icon(Icons.auto_awesome_outlined),
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => AiDocumentScreen(
-                      auth: widget.auth,
-                      title: 'Tóm tắt báo cáo',
-                      load: () => widget.auth.request(
-                        '/api/v1/projects/${idOf(report, 'projectId')}/reports/${widget.id}/summary',
-                        requestTimeout: const Duration(seconds: 90),
+                      );
+                      if (saved != null && mounted) {
+                        widget.onChanged?.call();
+                        setState(() => _revision++);
+                      }
+                    },
+                    icon: const Icon(Icons.edit_outlined, size: 18),
+                    label: const Text('Sửa & nộp báo cáo'),
+                  ),
+                TextButton.icon(
+                  label: const Text('Tóm tắt báo cáo bằng AI'),
+                  icon: const Icon(Icons.auto_awesome_outlined),
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => AiDocumentScreen(
+                        auth: widget.auth,
+                        title: 'Tóm tắt báo cáo',
+                        load: () => widget.auth.request(
+                          '/api/v1/projects/${idOf(report, 'projectId')}/reports/${widget.id}/summary',
+                          requestTimeout: const Duration(seconds: 90),
+                        ),
                       ),
                     ),
                   ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            ContentSection(
+              '${statusText(report['reportType'])} · ${statusText(report['status'])}',
+              '${displayDate(report['periodStart'])} – ${displayDate(report['periodEnd'])}\nNgười báo cáo: ${textOf(report, 'submittedByName')}',
+            ),
+            for (final entry in const {
+              'summary': 'Tóm tắt',
+              'completedWork': 'Đã hoàn thành',
+              'inProgressWork': 'Đang thực hiện',
+              'plannedWork': 'Kế hoạch',
+              'issuesAndRisks': 'Vấn đề và rủi ro',
+              'blockers': 'Vướng mắc',
+              'risks': 'Rủi ro',
+              'nextActions': 'Bước tiếp theo',
+            }.entries)
+              if (textOf(report, entry.key, '').isNotEmpty)
+                ContentSection(entry.value, report[entry.key] as String),
+            ...feedbackSections(recordsOf(report['feedbacks'])),
+            if (isLecturer && !isDraft) ...[
+              const SizedBox(height: 12),
+              Surface(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'Viết nhận xét giảng viên',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      key: const Key('report-feedback-input'),
+                      controller: _feedbackCtrl,
+                      enabled: !_saving,
+                      minLines: 2,
+                      maxLines: 5,
+                      maxLength: 2000,
+                      decoration: const InputDecoration(
+                        hintText: 'Nhập nhận xét ngắn cho báo cáo tiến độ…',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    FilledButton(
+                      key: const Key('report-feedback-submit'),
+                      onPressed: _saving ? null : () => _submitFeedback(report),
+                      child: Text(_saving ? 'Đang gửi…' : 'Gửi nhận xét'),
+                    ),
+                  ],
                 ),
               ),
             ],
-          ),
-          const SizedBox(height: 12),
-          ContentSection(
-            '${statusText(report['reportType'])} · ${statusText(report['status'])}',
-            '${displayDate(report['periodStart'])} – ${displayDate(report['periodEnd'])}\nNgười báo cáo: ${textOf(report, 'submittedByName')}',
-          ),
-          for (final entry in const {
-            'summary': 'Tóm tắt',
-            'completedWork': 'Đã hoàn thành',
-            'inProgressWork': 'Đang thực hiện',
-            'plannedWork': 'Kế hoạch',
-            'issuesAndRisks': 'Vấn đề và rủi ro',
-            'blockers': 'Vướng mắc',
-            'risks': 'Rủi ro',
-            'nextActions': 'Bước tiếp theo',
-          }.entries)
-            if (textOf(report, entry.key, '').isNotEmpty)
-              ContentSection(entry.value, report[entry.key] as String),
-          ...feedbackSections(recordsOf(report['feedbacks'])),
-          if (isLecturer) ...[
-            const SizedBox(height: 12),
-            Surface(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text(
-                    'Viết nhận xét giảng viên',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    key: const Key('report-feedback-input'),
-                    controller: _feedbackCtrl,
-                    enabled: !_saving,
-                    minLines: 2,
-                    maxLines: 5,
-                    maxLength: 2000,
-                    decoration: const InputDecoration(
-                      hintText: 'Nhập nhận xét ngắn cho báo cáo tiến độ…',
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  FilledButton(
-                    key: const Key('report-feedback-submit'),
-                    onPressed: _saving ? null : () => _submitFeedback(report),
-                    child: Text(_saving ? 'Đang gửi…' : 'Gửi nhận xét'),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ];
-      },
+          ];
+        },
+      ),
     ),
   );
 }

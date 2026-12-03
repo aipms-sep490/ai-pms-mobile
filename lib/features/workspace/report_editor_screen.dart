@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
@@ -43,9 +44,11 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
   int? _periodId;
   String? _concurrencyToken;
   int? _reportId;
+  Json? _savedDraft;
   bool _loading = true;
   bool _saving = false;
   bool _dirty = false;
+  bool _needsReload = false;
   bool _insufficientData = false;
   List<Json> _evidence = [];
   String? _error;
@@ -74,27 +77,58 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
   Future<void> _init() async {
     final existing = widget.existingReport;
     if (existing != null) {
-      _reportId = idOf(existing);
-      _reportType = textOf(existing, 'reportType', 'WEEKLY');
-      _periodStart = textOf(existing, 'periodStart', _periodStart);
-      _periodEnd = textOf(existing, 'periodEnd', _periodEnd);
-      _periodId = existing['progressReportPeriodId'] as int?;
-      _concurrencyToken = existing['concurrencyToken'] as String?;
-      _summary.text = textOf(existing, 'summary', '');
-      _completed.text = textOf(existing, 'completedWork', '');
-      _inProgress.text = textOf(existing, 'inProgressWork', '');
-      _planned.text = textOf(existing, 'plannedWork', '');
-      _blockers.text = textOf(existing, 'blockers', '');
-      _risks.text = textOf(
-        existing,
-        'risks',
-        textOf(existing, 'issuesAndRisks', ''),
-      );
-      _nextActions.text = textOf(existing, 'nextActions', '');
+      _hydrateExisting(existing);
       setState(() => _loading = false);
       return;
     }
     await _loadPrefill();
+  }
+
+  void _hydrateExisting(Json existing) {
+    _reportId = idOf(existing);
+    _reportType = textOf(existing, 'reportType', 'WEEKLY');
+    _periodStart = textOf(existing, 'periodStart', _periodStart);
+    _periodEnd = textOf(existing, 'periodEnd', _periodEnd);
+    _periodId = existing['progressReportPeriodId'] as int?;
+    _concurrencyToken = existing['concurrencyToken'] as String?;
+    _summary.text = textOf(existing, 'summary', '');
+    _completed.text = textOf(existing, 'completedWork', '');
+    _inProgress.text = textOf(existing, 'inProgressWork', '');
+    _planned.text = textOf(existing, 'plannedWork', '');
+    _blockers.text = textOf(existing, 'blockers', '');
+    _risks.text = textOf(
+      existing,
+      'risks',
+      textOf(existing, 'issuesAndRisks', ''),
+    );
+    _nextActions.text = textOf(existing, 'nextActions', '');
+  }
+
+  Future<void> _reloadExistingAfterConflict() async {
+    if (_reportId == null || _saving) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final fresh = await widget.auth.getJson(
+        '/api/v1/progress-reports/$_reportId',
+      );
+      if (!mounted) return;
+      setState(() {
+        _concurrencyToken = fresh['concurrencyToken'] as String?;
+        _needsReload = false;
+        _notice = 'Đã cập nhật phiên bản mới nhất của báo cáo. Kiểm tra nội dung trước khi lưu hoặc nộp.';
+        _loading = false;
+      });
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = errorText(error);
+          _loading = false;
+        });
+      }
+    }
   }
 
   Future<void> _loadPrefill() async {
@@ -120,8 +154,13 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
         _summary.text = textOf(suggested, 'summary', '');
         _completed.text = textOf(suggested, 'completedWork', '');
         _inProgress.text = textOf(suggested, 'inProgressWork', '');
+        _planned.text = textOf(suggested, 'plannedWork', '');
         _blockers.text = textOf(suggested, 'blockers', '');
-        _risks.text = textOf(suggested, 'risks', '');
+        _risks.text = textOf(
+          suggested,
+          'risks',
+          textOf(suggested, 'issuesAndRisks', ''),
+        );
         _nextActions.text = textOf(suggested, 'nextActions', '');
         _notice = _insufficientData
             ? 'Dữ liệu kỳ này còn ít. Hãy bổ sung tóm tắt trước khi lưu hoặc nộp.'
@@ -139,14 +178,29 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
     }
   }
 
+  void _selectReportType(String nextType) {
+    if (_reportType == nextType || _saving) return;
+    final now = DateTime.now();
+    setState(() {
+      _reportType = nextType;
+      _periodId = null;
+      _periodEnd = _isoDate(now);
+      _periodStart = _isoDate(
+        now.subtract(Duration(days: nextType == 'MONTHLY' ? 29 : 6)),
+      );
+      _dirty = true;
+    });
+  }
+
   Future<void> _save({required bool submit}) async {
-    if (_saving || _loading) return;
+    if (_saving || _loading || _needsReload) return;
     FocusScope.of(context).unfocus();
     if (!_form.currentState!.validate()) return;
     if (submit) {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (dialog) => AlertDialog(
+          scrollable: true,
           title: const Text('Nộp báo cáo tiến độ?'),
           content: const Text(
             'Sau khi nộp, báo cáo sẽ gửi cho giảng viên hướng dẫn và có thể bị khóa chỉnh sửa theo quy định kỳ báo cáo.',
@@ -170,6 +224,7 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
       _saving = true;
       _error = null;
     });
+    var draftSavedThisCall = false;
     try {
       String? trimOrNull(TextEditingController c) =>
           c.text.trim().isEmpty ? null : c.text.trim();
@@ -217,6 +272,13 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
       }
       _reportId = idOf(saved);
       _concurrencyToken = saved['concurrencyToken'] as String?;
+      _savedDraft = saved;
+      draftSavedThisCall = true;
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.reports,
+        SyncTopic.dashboard,
+        SyncTopic.project,
+      }, projectId: widget.projectId);
 
       Json finalResult = saved;
       if (submit) {
@@ -230,18 +292,30 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
             method: 'POST',
           ),
         );
+        _savedDraft = finalResult;
       }
       if (mounted) {
         _dirty = false;
         Navigator.pop(context, finalResult);
       }
     } on ApiException catch (error) {
-      if (mounted) setState(() => _error = error.message);
+      if (mounted) {
+        setState(() {
+          if (draftSavedThisCall) _dirty = false;
+          if (error.requiresReload) _needsReload = true;
+          _error = draftSavedThisCall
+              ? 'Bản nháp đã được lưu nhưng chưa nộp được: ${error.message}'
+              : error.message;
+        });
+      }
     } catch (_) {
       if (mounted) {
-        setState(
-          () => _error = 'Chưa thể lưu báo cáo tiến độ. Vui lòng thử lại.',
-        );
+        setState(() {
+          if (draftSavedThisCall) _dirty = false;
+          _error = draftSavedThisCall
+              ? 'Bản nháp đã được lưu nhưng chưa nộp được. Vui lòng thử lại.'
+              : 'Chưa thể lưu báo cáo tiến độ. Vui lòng thử lại.';
+        });
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -251,12 +325,13 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
   Future<void> _handlePop(bool didPop) async {
     if (didPop || _saving) return;
     if (!_dirty) {
-      Navigator.pop(context);
+      Navigator.pop(context, _savedDraft);
       return;
     }
     final discard = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
+        scrollable: true,
         title: const Text('Hủy thay đổi báo cáo?'),
         content: const Text('Nội dung bạn vừa chỉnh sửa chưa được lưu.'),
         actions: [
@@ -271,16 +346,17 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
         ],
       ),
     );
-    if (mounted && discard == true) Navigator.pop(context);
+    if (mounted && discard == true) Navigator.pop(context, _savedDraft);
   }
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !_dirty && !_saving,
+    canPop: !_dirty && !_saving && _savedDraft == null,
     onPopInvokedWithResult: (didPop, _) => _handlePop(didPop),
     child: Scaffold(
       appBar: AppBar(
         title: Text(_editing ? 'Chỉnh sửa báo cáo' : 'Soạn báo cáo gọn'),
+        automaticallyImplyLeading: !_saving,
         actions: [
           if (!_editing)
             IconButton(
@@ -300,6 +376,8 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                     key: _form,
                     onChanged: () => _dirty = true,
                     child: ListView(
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
                       padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
                       children: [
                         if (_notice != null) ...[
@@ -312,7 +390,12 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                           const SizedBox(height: 16),
                         ],
                         if (_error != null) ...[
-                          Notice(_error!),
+                          Notice(
+                            _error!,
+                            retry: _needsReload && !_saving
+                                ? _reloadExistingAfterConflict
+                                : null,
+                          ),
                           const SizedBox(height: 16),
                         ],
                         if (!_editing) ...[
@@ -327,10 +410,7 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                                   selected: _reportType == entry.key,
                                   onSelected: _saving
                                       ? null
-                                      : (_) => setState(() {
-                                          _reportType = entry.key;
-                                          _dirty = true;
-                                        }),
+                                      : (_) => _selectReportType(entry.key),
                                 ),
                             ],
                           ),
@@ -373,6 +453,16 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                         ),
                         const SizedBox(height: 14),
                         TextFormField(
+                          controller: _planned,
+                          enabled: !_saving,
+                          minLines: 2,
+                          maxLines: 4,
+                          decoration: const InputDecoration(
+                            labelText: 'Kế hoạch dự kiến',
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        TextFormField(
                           controller: _blockers,
                           enabled: !_saving,
                           minLines: 2,
@@ -383,12 +473,22 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                         ),
                         const SizedBox(height: 14),
                         TextFormField(
+                          controller: _risks,
+                          enabled: !_saving,
+                          minLines: 2,
+                          maxLines: 4,
+                          decoration: const InputDecoration(
+                            labelText: 'Rủi ro & vấn đề cần lưu ý',
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        TextFormField(
                           controller: _nextActions,
                           enabled: !_saving,
                           minLines: 2,
                           maxLines: 4,
                           decoration: const InputDecoration(
-                            labelText: 'Kế hoạch kỳ tiếp theo',
+                            labelText: 'Bước tiếp theo',
                           ),
                         ),
                         if (_evidence.isNotEmpty) ...[
@@ -425,37 +525,49 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
             color: AppColors.surface,
             border: Border(top: BorderSide(color: AppColors.border)),
           ),
-          child: Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  key: const Key('report-save-draft-btn'),
-                  onPressed: _saving || _loading
-                      ? null
-                      : () => _save(submit: false),
-                  child: const Text('Lưu nháp'),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: FilledButton.icon(
-                  key: const Key('report-submit-btn'),
-                  onPressed: _saving || _loading
-                      ? null
-                      : () => _save(submit: true),
-                  icon: _saving
-                      ? const SizedBox.square(
-                          dimension: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: AppColors.onNavy,
-                          ),
-                        )
-                      : const Icon(Icons.send_outlined, size: 18),
-                  label: Text(_saving ? 'Đang gửi…' : 'Nộp báo cáo'),
-                ),
-              ),
-            ],
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final compact =
+                  constraints.maxWidth < 340 ||
+                  MediaQuery.textScalerOf(context).scale(14) > 20;
+              final draftBtn = OutlinedButton(
+                key: const Key('report-save-draft-btn'),
+                onPressed: _saving || _loading || _needsReload
+                    ? null
+                    : () => _save(submit: false),
+                child: const Text('Lưu nháp'),
+              );
+              final submitBtn = FilledButton.icon(
+                key: const Key('report-submit-btn'),
+                onPressed: _saving || _loading || _needsReload
+                    ? null
+                    : () => _save(submit: true),
+                icon: _saving
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: AppColors.onNavy,
+                        ),
+                      )
+                    : const Icon(Icons.send_outlined, size: 18),
+                label: Text(_saving ? 'Đang gửi…' : 'Nộp báo cáo'),
+              );
+              if (compact) {
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [draftBtn, const SizedBox(height: 8), submitBtn],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: draftBtn),
+                  const SizedBox(width: 12),
+                  Expanded(child: submitBtn),
+                ],
+              );
+            },
           ),
         ),
       ),

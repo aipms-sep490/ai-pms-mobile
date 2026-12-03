@@ -10,9 +10,10 @@ import '../auth/auth_controller.dart';
 import '../workspace/workspace_models.dart';
 
 class VideoCredential {
-  VideoCredential(Json data) {
+  VideoCredential(Json data, {DateTime? nowUtc}) {
     final uri = Uri.tryParse(textOf(data, 'serverUrl', ''));
-    final expiry = DateTime.tryParse(textOf(data, 'expiresAt', ''));
+    final expiry = parseApiUtcTimestamp(textOf(data, 'expiresAt', ''));
+    final clock = nowUtc ?? DateTime.now().toUtc();
     if (data['provider'] != 'LIVEKIT' ||
         uri == null ||
         !['https', 'wss'].contains(uri.scheme) ||
@@ -21,7 +22,7 @@ class VideoCredential {
         uri.hasFragment ||
         textOf(data, 'accessToken', '').isEmpty ||
         expiry == null ||
-        !expiry.isAfter(DateTime.now().toUtc())) {
+        !expiry.isAfter(clock)) {
       throw const ApiException(
         'Thông tin phòng họp không hợp lệ hoặc đã hết hạn.',
       );
@@ -54,7 +55,9 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
   Json? _session;
   lk.Room? _room;
   lk.EventsListener<lk.RoomEvent>? _events;
+  final Set<lk.Room> _disposedRooms = <lk.Room>{};
   bool _busy = false;
+  bool _confirmingLeave = false;
   bool _publishAudio = false;
   bool _publishVideo = false;
   String? _error;
@@ -84,7 +87,7 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
       if (!mounted || version != _sessionVersion) return;
       setState(() {
         _session = session;
-        if (!quiet) _error = null;
+        _error = null;
       });
       if (session['session'] is Json &&
           (session['session'] as Json)['status'] == 'ENDED' &&
@@ -93,12 +96,17 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
       }
     } catch (error) {
       if (!mounted || version != _sessionVersion) return;
+      final accessLost =
+          error is ApiException && [401, 403, 404].contains(error.statusCode);
       setState(() {
         _error = errorText(error);
-        // Never keep actionable capabilities after access has been revoked.
-        _session = null;
+        // Never keep actionable capabilities after access has been revoked;
+        // preserve existing session metadata across brief transient glitches.
+        if (accessLost || !quiet) {
+          _session = null;
+        }
       });
-      if (error is ApiException && [401, 403, 404].contains(error.statusCode)) {
+      if (accessLost) {
         await _leave();
       }
     } finally {
@@ -127,6 +135,19 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
     }
   }
 
+  Future<void> _cleanupRoom(lk.Room room) async {
+    if (!_disposedRooms.add(room)) return;
+    room.removeListener(_roomChanged);
+    try {
+      await room.disconnect();
+    } catch (_) {
+      /* Dispose still releases local media. */
+    }
+    try {
+      await room.dispose();
+    } catch (_) {}
+  }
+
   Future<void> _join() async {
     if (_busy || _room != null || _capabilities['canJoin'] != true) return;
     _sessionVersion++;
@@ -138,6 +159,7 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
     try {
       final credential = VideoCredential(
         objectOf(await widget.auth.request('$_path/join', method: 'POST')),
+        nowUtc: widget.auth.api.serverNowUtc(),
       );
       if (!mounted) return;
       final room = lk.Room(
@@ -155,14 +177,29 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
       // Credentials stay in this request/SDK session; devices start muted.
       await room.connect(credential.serverUrl, credential.token);
       if (!mounted || _room != room) {
-        await room.disconnect();
-        await room.dispose();
+        await _cleanupRoom(room);
         return;
       }
       setState(() {});
+    } on ApiException catch (error) {
+      if (connecting != null && _room == connecting) {
+        await _leave();
+      } else if (connecting != null) {
+        await _cleanupRoom(connecting);
+      }
+      if (mounted) {
+        setState(() => _error = error.message);
+        if ([403, 404, 409].contains(error.statusCode)) {
+          unawaited(_refresh(quiet: true));
+        }
+      }
     } catch (_) {
       // SDK exceptions may include connection credentials; never display/log them.
-      if (_room == connecting) await _leave();
+      if (connecting != null && _room == connecting) {
+        await _leave();
+      } else if (connecting != null) {
+        await _cleanupRoom(connecting);
+      }
       if (mounted) {
         setState(
           () => _error =
@@ -183,17 +220,24 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
     _room = null;
     final events = _events;
     _events = null;
-    room?.removeListener(_roomChanged);
-    await events?.dispose();
+    try {
+      await events?.dispose();
+    } catch (_) {}
     if (room != null) {
-      try {
-        await room.disconnect();
-      } catch (_) {
-        /* Dispose still releases local media. */
-      }
-      await room.dispose();
+      await _cleanupRoom(room);
     }
     if (mounted) setState(() {});
+  }
+
+  Future<void> _leaveAndRefresh() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await _leave();
+      if (mounted) await _refresh();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _end() async {
@@ -201,6 +245,7 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
+        scrollable: true,
         title: const Text('Kết thúc phòng cho mọi người?'),
         content: const Text('Chọn Rời phòng nếu bạn chỉ muốn tự thoát.'),
         actions: [
@@ -258,6 +303,43 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
     }
   }
 
+  Future<void> _handlePop(bool didPop) async {
+    if (didPop || _busy || _confirmingLeave) return;
+    if (_room == null) {
+      if (mounted && Navigator.canPop(context)) Navigator.pop(context);
+      return;
+    }
+    _confirmingLeave = true;
+    try {
+      final leave = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          scrollable: true,
+          title: const Text('Rời phòng họp?'),
+          content: const Text(
+            'Kết nối âm thanh và hình ảnh hiện tại của bạn sẽ được ngắt.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('Ở lại'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('Rời phòng'),
+            ),
+          ],
+        ),
+      );
+      if (leave == true && mounted) {
+        await _leave();
+        if (mounted && Navigator.canPop(context)) Navigator.pop(context);
+      }
+    } finally {
+      _confirmingLeave = false;
+    }
+  }
+
   @override
   void dispose() {
     _sessionVersion++;
@@ -302,46 +384,47 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
     required IconData icon,
     required VoidCallback? onPressed,
     bool leave = false,
+    bool expanded = true,
   }) {
     final content = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         Icon(icon, size: 22),
         const SizedBox(height: 6),
-        Text(label, textAlign: TextAlign.center),
+        Text(
+          label,
+          textAlign: TextAlign.center,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
       ],
     );
     final style = ButtonStyle(
       padding: const WidgetStatePropertyAll(
-        EdgeInsets.symmetric(horizontal: 6, vertical: 12),
+        EdgeInsets.symmetric(horizontal: 6, vertical: 10),
       ),
-      minimumSize: const WidgetStatePropertyAll(Size(48, 76)),
+      minimumSize: const WidgetStatePropertyAll(Size(48, 70)),
       textStyle: const WidgetStatePropertyAll(
         TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
       ),
     );
-    return Expanded(
-      child: Tooltip(
-        message: tooltip,
-        child: leave
-            ? FilledButton(
-                style: style.copyWith(
-                  backgroundColor: WidgetStateProperty.resolveWith(
-                    (states) => states.contains(WidgetState.disabled)
-                        ? null
-                        : AppColors.danger,
-                  ),
+    final button = Tooltip(
+      message: tooltip,
+      child: leave
+          ? FilledButton(
+              style: style.copyWith(
+                backgroundColor: WidgetStateProperty.resolveWith(
+                  (states) => states.contains(WidgetState.disabled)
+                      ? null
+                      : AppColors.danger,
                 ),
-                onPressed: onPressed,
-                child: content,
-              )
-            : OutlinedButton(
-                style: style,
-                onPressed: onPressed,
-                child: content,
               ),
-      ),
+              onPressed: onPressed,
+              child: content,
+            )
+          : OutlinedButton(style: style, onPressed: onPressed, child: content),
     );
+    return expanded ? Expanded(child: button) : button;
   }
 
   @override
@@ -366,246 +449,275 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
         .toList();
     final microphoneOn = local?.isMicrophoneEnabled() == true;
     final cameraOn = local?.isCameraEnabled() == true;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Phòng họp'),
-        actions: [
-          IconButton(
-            tooltip: 'Cập nhật quyền tham gia',
-            onPressed: _busy ? null : _refresh,
-            icon: const Icon(Icons.refresh),
-          ),
-          if (room != null || _capabilities['canEnd'] == true)
-            PopupMenuButton<String>(
-              tooltip: 'Tùy chọn phòng họp',
-              enabled: !_busy,
-              onSelected: (value) async {
-                if (value == 'end') {
-                  await _end();
-                } else if (room != null) {
-                  try {
-                    await room.startAudio();
-                  } catch (_) {
-                    if (mounted) {
-                      setState(
-                        () => _error = 'Chưa phát được âm thanh. Kiểm tra thiết bị đầu ra.',
-                      );
+    return PopScope(
+      canPop: !_busy && room == null,
+      onPopInvokedWithResult: (didPop, _) => _handlePop(didPop),
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Phòng họp'),
+          automaticallyImplyLeading: !_busy,
+          actions: [
+            IconButton(
+              tooltip: 'Cập nhật quyền tham gia',
+              onPressed: _busy ? null : _refresh,
+              icon: const Icon(Icons.refresh),
+            ),
+            if (room != null || _capabilities['canEnd'] == true)
+              PopupMenuButton<String>(
+                tooltip: 'Tùy chọn phòng họp',
+                enabled: !_busy,
+                onSelected: (value) async {
+                  if (value == 'end') {
+                    await _end();
+                  } else if (room != null) {
+                    try {
+                      await room.startAudio();
+                    } catch (_) {
+                      if (mounted) {
+                        setState(
+                          () => _error = 'Chưa phát được âm thanh. Kiểm tra thiết bị đầu ra.',
+                        );
+                      }
                     }
                   }
-                }
-              },
-              itemBuilder: (_) => [
-                if (room != null)
-                  PopupMenuItem(
-                    value: 'audio',
-                    enabled: connected,
-                    child: const Text('Bật âm thanh'),
-                  ),
-                if (_capabilities['canEnd'] == true)
-                  const PopupMenuItem(
-                    value: 'end',
-                    child: Text('Kết thúc phòng cho mọi người'),
-                  ),
-              ],
-            ),
-        ],
-      ),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 680),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (_busy)
-                  const LinearProgressIndicator(
-                    semanticsLabel: 'Đang xử lý phòng họp',
-                  ),
-                Expanded(
-                  child: ListView(
-                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-                    children: [
-                      if (_error != null)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 16),
-                          child: Notice(
-                            _error!,
-                            retry: _busy ? null : _refresh,
-                          ),
-                        ),
-                      if (room == null)
-                        Surface(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Icon(
-                                Icons.video_call_outlined,
-                                color: AppColors.primary,
-                                size: 28,
-                              ),
-                              const SizedBox(height: 16),
-                              Text(
-                                _sessionLabel,
-                                style: Theme.of(context).textTheme.titleLarge,
-                              ),
-                              const SizedBox(height: 8),
-                              const Text(
-                                'Mic và camera mặc định tắt. Bạn có thể bật sau khi vào phòng.',
-                              ),
-                              if (_joinWindow != null) ...[
-                                const SizedBox(height: 20),
-                                const ContentSection(
-                                  'Thời gian tham gia',
-                                  null,
-                                ),
-                                Text(_joinWindow!),
-                                const SizedBox(height: 8),
-                                Text(
-                                  'Giờ theo múi giờ thiết bị.',
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
-                              ],
-                              if (reasons.isNotEmpty) ...[
-                                const SizedBox(height: 20),
-                                for (final reason in reasons)
-                                  Padding(
-                                    padding: const EdgeInsets.only(bottom: 8),
-                                    child: Text(videoDenial(reason)),
-                                  ),
-                              ] else if (_session != null &&
-                                  !canJoin &&
-                                  !canStart) ...[
-                                const SizedBox(height: 20),
-                                const Text(
-                                  'Hiện bạn chưa thể tham gia. Cập nhật quyền hoặc đợi người chủ trì mở phòng.',
-                                ),
-                              ],
-                            ],
-                          ),
-                        )
-                      else ...[
-                        Surface(
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Text(
-                                switch (room.connectionState) {
-                                  lk.ConnectionState.connected => 'Đã kết nối',
-                                  lk.ConnectionState.reconnecting =>
-                                    'Đang kết nối lại…',
-                                  lk.ConnectionState.connecting =>
-                                    'Đang kết nối…',
-                                  _ => 'Kết nối đã đóng',
-                                },
-                                style: Theme.of(context).textTheme.titleMedium,
-                              ),
-                              if (room.connectionState ==
-                                  lk.ConnectionState.reconnecting) ...[
-                                const SizedBox(height: 12),
-                                const LinearProgressIndicator(
-                                  semanticsLabel: 'Đang kết nối lại phòng họp',
-                                ),
-                              ],
-                              if (!connected &&
-                                  room.connectionState !=
-                                      lk.ConnectionState.connecting) ...[
-                                const SizedBox(height: 8),
-                                Text(
-                                  room.connectionState ==
-                                          lk.ConnectionState.reconnecting
-                                      ? 'Đang khôi phục kết nối. Chờ một chút để dùng mic và camera.'
-                                      : 'Rời phòng rồi tham gia lại để kết nối.',
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 20),
-                        ContentSection(
-                          'Người trong phòng (${participants.length})',
-                          null,
-                        ),
-                        if (participants.isEmpty)
-                          const Text('Đang tải người tham gia…'),
-                        for (final participant in participants)
+                },
+                itemBuilder: (_) => [
+                  if (room != null)
+                    PopupMenuItem(
+                      value: 'audio',
+                      enabled: connected,
+                      child: const Text('Bật âm thanh'),
+                    ),
+                  if (_capabilities['canEnd'] == true)
+                    const PopupMenuItem(
+                      value: 'end',
+                      child: Text('Kết thúc phòng cho mọi người'),
+                    ),
+                ],
+              ),
+          ],
+        ),
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 680),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_busy)
+                    const LinearProgressIndicator(
+                      semanticsLabel: 'Đang xử lý phòng họp',
+                    ),
+                  Expanded(
+                    child: ListView(
+                      padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+                      children: [
+                        if (_error != null)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 16),
-                            child: _ParticipantView(participant: participant),
+                            child: Notice(
+                              _error!,
+                              retry: _busy ? null : _refresh,
+                            ),
                           ),
+                        if (room == null)
+                          Surface(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Icon(
+                                  Icons.video_call_outlined,
+                                  color: AppColors.primary,
+                                  size: 28,
+                                ),
+                                const SizedBox(height: 16),
+                                Text(
+                                  _sessionLabel,
+                                  style: Theme.of(context).textTheme.titleLarge,
+                                ),
+                                const SizedBox(height: 8),
+                                const Text(
+                                  'Mic và camera mặc định tắt. Bạn có thể bật sau khi vào phòng.',
+                                ),
+                                if (_joinWindow != null) ...[
+                                  const SizedBox(height: 20),
+                                  const ContentSection(
+                                    'Thời gian tham gia',
+                                    null,
+                                  ),
+                                  Text(_joinWindow!),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    'Giờ theo múi giờ thiết bị.',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall,
+                                  ),
+                                ],
+                                if (reasons.isNotEmpty) ...[
+                                  const SizedBox(height: 20),
+                                  for (final reason in reasons)
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 8),
+                                      child: Text(videoDenial(reason)),
+                                    ),
+                                ] else if (_session != null &&
+                                    !canJoin &&
+                                    !canStart) ...[
+                                  const SizedBox(height: 20),
+                                  const Text(
+                                    'Hiện bạn chưa thể tham gia. Cập nhật quyền hoặc đợi người chủ trì mở phòng.',
+                                  ),
+                                ],
+                              ],
+                            ),
+                          )
+                        else ...[
+                          Surface(
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Text(
+                                  switch (room.connectionState) {
+                                    lk.ConnectionState.connected =>
+                                      'Đã kết nối',
+                                    lk.ConnectionState.reconnecting =>
+                                      'Đang kết nối lại…',
+                                    lk.ConnectionState.connecting =>
+                                      'Đang kết nối…',
+                                    _ => 'Kết nối đã đóng',
+                                  },
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleMedium,
+                                ),
+                                if (room.connectionState ==
+                                    lk.ConnectionState.reconnecting) ...[
+                                  const SizedBox(height: 12),
+                                  const LinearProgressIndicator(
+                                    semanticsLabel:
+                                        'Đang kết nối lại phòng họp',
+                                  ),
+                                ],
+                                if (!connected &&
+                                    room.connectionState !=
+                                        lk.ConnectionState.connecting) ...[
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    room.connectionState ==
+                                            lk.ConnectionState.reconnecting
+                                        ? 'Đang khôi phục kết nối. Chờ một chút để dùng mic và camera.'
+                                        : 'Rời phòng rồi tham gia lại để kết nối.',
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 20),
+                          ContentSection(
+                            'Người trong phòng (${participants.length})',
+                            null,
+                          ),
+                          if (participants.isEmpty)
+                            const Text('Đang tải người tham gia…'),
+                          for (final participant in participants)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 16),
+                              child: _ParticipantView(participant: participant),
+                            ),
+                        ],
                       ],
-                    ],
-                  ),
-                ),
-                if (room == null)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
-                    child: FilledButton.icon(
-                      onPressed: _busy
-                          ? null
-                          : canJoin
-                          ? _join
-                          : canStart
-                          ? _start
-                          : null,
-                      icon: Icon(
-                        canJoin ? Icons.video_call_outlined : Icons.play_arrow,
-                      ),
-                      label: Text(
-                        _busy
-                            ? 'Đang xử lý…'
-                            : canJoin
-                            ? 'Tham gia phòng'
-                            : canStart
-                            ? 'Mở phòng họp'
-                            : 'Chưa thể tham gia',
-                      ),
                     ),
-                  )
-                else
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-                    child: IntrinsicHeight(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          _dockControl(
+                  ),
+                  if (room == null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+                      child: FilledButton.icon(
+                        onPressed: _busy
+                            ? null
+                            : canJoin
+                            ? _join
+                            : canStart
+                            ? _start
+                            : null,
+                        icon: Icon(
+                          canJoin
+                              ? Icons.video_call_outlined
+                              : Icons.play_arrow,
+                        ),
+                        label: Text(
+                          _busy
+                              ? 'Đang xử lý…'
+                              : canJoin
+                              ? 'Tham gia phòng'
+                              : canStart
+                              ? 'Mở phòng họp'
+                              : 'Chưa thể tham gia',
+                        ),
+                      ),
+                    )
+                  else
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final stacked =
+                              constraints.maxWidth < 340 &&
+                              MediaQuery.textScalerOf(context).scale(13) > 20;
+                          final micBtn = _dockControl(
                             label: microphoneOn ? 'Mic bật' : 'Mic tắt',
                             tooltip: microphoneOn ? 'Tắt mic' : 'Bật mic',
                             icon: microphoneOn ? Icons.mic : Icons.mic_off,
+                            expanded: !stacked,
                             onPressed: _busy || !connected || !_publishAudio
                                 ? null
                                 : () => _toggleMedia(video: false),
-                          ),
-                          const SizedBox(width: 8),
-                          _dockControl(
+                          );
+                          final camBtn = _dockControl(
                             label: cameraOn ? 'Camera bật' : 'Camera tắt',
                             tooltip: cameraOn ? 'Tắt camera' : 'Bật camera',
                             icon: cameraOn
                                 ? Icons.videocam
                                 : Icons.videocam_off,
+                            expanded: !stacked,
                             onPressed: _busy || !connected || !_publishVideo
                                 ? null
                                 : () => _toggleMedia(video: true),
-                          ),
-                          const SizedBox(width: 8),
-                          _dockControl(
+                          );
+                          final leaveBtn = _dockControl(
                             label: 'Rời phòng',
                             tooltip: 'Rời phòng họp',
                             icon: Icons.call_end,
                             leave: true,
-                            onPressed: _busy
-                                ? null
-                                : () async {
-                                    await _leave();
-                                    await _refresh();
-                                  },
-                          ),
-                        ],
+                            expanded: !stacked,
+                            onPressed: _busy ? null : _leaveAndRefresh,
+                          );
+                          if (stacked) {
+                            return Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              alignment: WrapAlignment.center,
+                              children: [micBtn, camBtn, leaveBtn],
+                            );
+                          }
+                          return IntrinsicHeight(
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                micBtn,
+                                const SizedBox(width: 8),
+                                camBtn,
+                                const SizedBox(width: 8),
+                                leaveBtn,
+                              ],
+                            ),
+                          );
+                        },
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
