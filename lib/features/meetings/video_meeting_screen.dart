@@ -9,6 +9,7 @@ import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
 import '../workspace/workspace_models.dart';
+import 'meeting_ai_copilot_screen.dart';
 
 class VideoCredential {
   VideoCredential(Json data, {DateTime? nowUtc}) {
@@ -458,6 +459,15 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
           title: const Text('Phòng họp'),
           automaticallyImplyLeading: !_busy,
           actions: [
+            IconButton(
+              tooltip: 'AI Copilot cuộc họp',
+              onPressed: () => showMeetingAiCopilotSheet(
+                context,
+                auth: widget.auth,
+                meetingId: widget.meetingId,
+              ),
+              icon: const Icon(Icons.auto_awesome_outlined),
+            ),
             IconButton(
               tooltip: 'Cập nhật quyền tham gia',
               onPressed: _busy ? null : _refresh,
