@@ -16,6 +16,7 @@ import '../chat/composer_exit_guard.dart';
 import '../dashboard/dashboard_model.dart';
 import '../workspace/workspace_models.dart';
 import '../workspace/task_editor_screen.dart';
+import 'ai_suite_screens.dart';
 
 const _aiTimeout = Duration(seconds: 90);
 
@@ -326,19 +327,28 @@ class AiHomeScreen extends StatelessWidget {
                 ),
                 QuickActionItem(
                   label: 'Kiểm tra trước khi nộp',
-                  subtitle: 'Đối chiếu tiêu chí',
+                  subtitle: 'Preflight & điểm sẵn sàng',
                   icon: Icons.fact_check_outlined,
                   tone: StatusTone.info,
                   onTap: () => open(
-                    AiDocumentScreen(
-                      auth: auth,
-                      title: 'Kiểm tra trước khi nộp',
-                      projectId: id,
-                      load: () => auth.request(
-                        '/api/v1/projects/$id/ai/workflow-assistance?mode=SUBMISSION_CHECK',
-                        requestTimeout: _aiTimeout,
-                      ),
-                    ),
+                    SubmissionPreflightScreen(auth: auth, projectId: id),
+                  ),
+                ),
+                QuickActionItem(
+                  label: 'Luyện bảo vệ thử (AI)',
+                  subtitle: 'Hỏi đáp & chấm trả lời',
+                  icon: Icons.record_voice_over_outlined,
+                  tone: StatusTone.primary,
+                  onTap: () =>
+                      open(DefenseMockScreen(auth: auth, projectId: id)),
+                ),
+                QuickActionItem(
+                  label: 'Công bằng đóng góp',
+                  subtitle: 'Phân tích AI & Heatmap',
+                  icon: Icons.balance_outlined,
+                  tone: StatusTone.success,
+                  onTap: () => open(
+                    ContributionFairnessScreen(auth: auth, projectId: id),
                   ),
                 ),
               ],

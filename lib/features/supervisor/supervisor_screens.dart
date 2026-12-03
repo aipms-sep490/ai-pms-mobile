@@ -9,6 +9,7 @@ import '../../ui/mobile_components.dart';
 import '../../ui/paged_records.dart';
 import '../../ui/remote_page.dart';
 import '../ai/ai_screen.dart';
+import '../ai/ai_suite_screens.dart';
 import '../auth/auth_controller.dart';
 import '../calendar/calendar_screen.dart';
 import '../chat/chat_controller.dart';
@@ -878,6 +879,36 @@ class _SupervisorProjectDetailScreenState
                       );
                       if (mounted) await refresh();
                     },
+                  ),
+                  QuickActionItem(
+                    label: 'Đóng góp & Heatmap',
+                    subtitle: 'Cân bằng & cảnh báo',
+                    icon: Icons.balance_outlined,
+                    tone: StatusTone.info,
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => ContributionFairnessScreen(
+                          auth: widget.auth,
+                          projectId: widget.projectId,
+                        ),
+                      ),
+                    ),
+                  ),
+                  QuickActionItem(
+                    label: 'Preflight trước nộp',
+                    subtitle: 'Rà soát tiêu chí sẵn sàng',
+                    icon: Icons.fact_check_outlined,
+                    tone: StatusTone.warning,
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => SubmissionPreflightScreen(
+                          auth: widget.auth,
+                          projectId: widget.projectId,
+                        ),
+                      ),
+                    ),
                   ),
                   QuickActionItem(
                     label: 'Trợ lý AI',

@@ -5,6 +5,7 @@ import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
+import '../ai/ai_suite_screens.dart';
 import '../auth/auth_controller.dart';
 import '../dashboard/dashboard_model.dart';
 import 'workspace_models.dart';
@@ -85,6 +86,7 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
   DateTime? _due;
   bool _loading = true;
   bool _saving = false;
+  bool _breakingDown = false;
   bool _pickingDate = false;
   bool _initialized = false;
   bool _dirty = false;
@@ -506,6 +508,64 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
     }
   }
 
+  Future<void> _runAiBreakdown() async {
+    if (_breakingDown || _saving || _loading) return;
+    final title = _title.text.trim();
+    if (title.isEmpty) {
+      setState(() => _error = 'Nhập tên công việc trước khi dùng AI chia nhỏ.');
+      _revealError();
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _breakingDown = true;
+      _error = null;
+    });
+    try {
+      final result = await showTaskBreakdownAiSheet(
+        context,
+        auth: widget.auth,
+        projectId: widget.projectId,
+        taskId: widget.taskId,
+        title: title,
+        description: _description.text.trim(),
+        milestoneId: _milestone,
+      );
+      if (!mounted || result == null) return;
+      final criteria = result['criteria'] is List
+          ? recordsOf(result['criteria'])
+                .map((c) => textOf(c, 'title', ''))
+                .where((t) => t.isNotEmpty)
+                .toList()
+          : const <String>[];
+      final prio = textOf(result, 'suggestedPriority', '').toUpperCase();
+      setState(() {
+        if (const {'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'}.contains(prio)) {
+          _priority = prio;
+        }
+        if (_creating && criteria.isNotEmpty) {
+          final existing = _parsedCriteria();
+          final merged = <String>[
+            ...existing,
+            for (final line in criteria)
+              if (!existing.contains(line)) line,
+          ];
+          _initialCriteria.text = merged.join('\n');
+        } else if (!_creating &&
+            textOf(result, 'implementationSummary', '').isNotEmpty &&
+            _description.text.trim().isEmpty) {
+          _description.text = result['implementationSummary'] as String;
+        }
+        _dirty = true;
+        _notice = criteria.isNotEmpty && _creating
+            ? 'Đã thêm ${criteria.length} tiêu chí hoàn thành từ AI.'
+            : 'Đã áp dụng gợi ý chia nhỏ từ AI.';
+      });
+    } finally {
+      if (mounted) setState(() => _breakingDown = false);
+    }
+  }
+
   List<String> _parsedCriteria() => _initialCriteria.text
       .split('\n')
       .map((line) => line.trim())
@@ -752,6 +812,35 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                               (v?.length ?? 0) > 10000
                                               ? 'Mô tả tối đa 10000 ký tự.'
                                               : null,
+                                        ),
+                                        const SizedBox(height: 12),
+                                        Align(
+                                          alignment: Alignment.centerLeft,
+                                          child: OutlinedButton.icon(
+                                            key: const Key(
+                                              'task-ai-breakdown-btn',
+                                            ),
+                                            onPressed: _saving || _breakingDown
+                                                ? null
+                                                : _runAiBreakdown,
+                                            icon: _breakingDown
+                                                ? const SizedBox.square(
+                                                    dimension: 16,
+                                                    child:
+                                                        CircularProgressIndicator(
+                                                          strokeWidth: 2,
+                                                        ),
+                                                  )
+                                                : const Icon(
+                                                    Icons.auto_awesome_outlined,
+                                                    size: 18,
+                                                  ),
+                                            label: Text(
+                                              _breakingDown
+                                                  ? 'AI đang chia nhỏ…'
+                                                  : 'AI chia nhỏ tiêu chí',
+                                            ),
+                                          ),
                                         ),
                                       ]),
                                       _section(

@@ -47,6 +47,7 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
   Json? _savedDraft;
   bool _loading = true;
   bool _saving = false;
+  bool _draftingAi = false;
   bool _dirty = false;
   bool _needsReload = false;
   bool _insufficientData = false;
@@ -175,6 +176,56 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
           _loading = false;
         });
       }
+    }
+  }
+
+  Future<void> _generateAiDraft() async {
+    if (_saving || _loading || _draftingAi) return;
+    setState(() {
+      _draftingAi = true;
+      _error = null;
+    });
+    try {
+      final draft = objectOf(
+        await widget.auth.request(
+          '/api/v1/ai-suite/projects/${widget.projectId}/progress-reports/draft',
+          method: 'POST',
+          body: {
+            'reportType': _reportType,
+            'periodStart': _periodStart,
+            'periodEnd': _periodEnd,
+          },
+          requestTimeout: const Duration(seconds: 90),
+        ),
+      );
+      if (!mounted) return;
+      setState(() {
+        if (textOf(draft, 'summary', '').isNotEmpty) {
+          _summary.text = draft['summary'] as String;
+        }
+        if (textOf(draft, 'completedWork', '').isNotEmpty) {
+          _completed.text = draft['completedWork'] as String;
+        }
+        if (textOf(draft, 'inProgressWork', '').isNotEmpty) {
+          _inProgress.text = draft['inProgressWork'] as String;
+        }
+        if (textOf(draft, 'plannedWork', '').isNotEmpty) {
+          _planned.text = draft['plannedWork'] as String;
+        }
+        if (textOf(draft, 'issuesAndRisks', '').isNotEmpty) {
+          _risks.text = draft['issuesAndRisks'] as String;
+        }
+        if (draft['evidence'] is List &&
+            (draft['evidence'] as List).isNotEmpty) {
+          _evidence = recordsOf(draft['evidence']);
+        }
+        _dirty = true;
+        _notice = 'AI đã soạn nháp báo cáo từ dữ liệu task, mốc và cuộc họp trong kỳ. Kiểm tra lại trước khi lưu hoặc nộp.';
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = errorText(error));
+    } finally {
+      if (mounted) setState(() => _draftingAi = false);
     }
   }
 
@@ -424,14 +475,40 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                                     ChoiceChip(
                                       label: Text(entry.value),
                                       selected: _reportType == entry.key,
-                                      onSelected: _saving
+                                      onSelected: _saving || _draftingAi
                                           ? null
                                           : (_) => _selectReportType(entry.key),
                                     ),
                                 ],
                               ),
-                              const SizedBox(height: 14),
+                              const SizedBox(height: 12),
                             ],
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: OutlinedButton.icon(
+                                key: const Key('report-ai-draft-btn'),
+                                onPressed: _saving || _draftingAi
+                                    ? null
+                                    : _generateAiDraft,
+                                icon: _draftingAi
+                                    ? const SizedBox.square(
+                                        dimension: 16,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : const Icon(
+                                        Icons.auto_awesome_outlined,
+                                        size: 18,
+                                      ),
+                                label: Text(
+                                  _draftingAi
+                                      ? 'AI đang soạn nháp…'
+                                      : 'AI soạn nháp báo cáo',
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 14),
                             TextFormField(
                               key: const Key('report-summary-field'),
                               controller: _summary,

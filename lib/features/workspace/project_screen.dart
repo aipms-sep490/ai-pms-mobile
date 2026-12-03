@@ -5,6 +5,7 @@ import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../ai/ai_screen.dart';
+import '../ai/ai_suite_screens.dart';
 import '../auth/auth_controller.dart';
 import '../chat/chat_controller.dart';
 import '../chat/chat_screen.dart';
@@ -412,6 +413,36 @@ class _ProjectScreenState extends State<ProjectScreen> {
                   );
                   if (mounted) await refresh();
                 },
+              ),
+              QuickActionItem(
+                label: 'Luyện bảo vệ AI',
+                subtitle: 'Câu hỏi hội đồng & chấm',
+                icon: Icons.record_voice_over_outlined,
+                tone: StatusTone.primary,
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => DefenseMockScreen(
+                      auth: widget.auth,
+                      projectId: idOf(project),
+                    ),
+                  ),
+                ),
+              ),
+              QuickActionItem(
+                label: 'Đóng góp & Heatmap',
+                subtitle: 'Cân bằng thành viên',
+                icon: Icons.balance_outlined,
+                tone: StatusTone.info,
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => ContributionFairnessScreen(
+                      auth: widget.auth,
+                      projectId: idOf(project),
+                    ),
+                  ),
+                ),
               ),
             ],
           ),
