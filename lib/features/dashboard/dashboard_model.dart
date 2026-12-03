@@ -86,10 +86,11 @@ class DashboardProject {
     final supervisor = json['supervisor'];
     final analysisValue = json['analysis'];
     double? progress;
-    if (analysisValue != null) {
-      final analysis = _object(analysisValue);
-      if (analysis['dataStatus'] == 'SUFFICIENT') {
-        final summary = _object(analysis['progressSummary']);
+    if (analysisValue is Map<String, dynamic>) {
+      if (analysisValue['dataStatus'] == 'SUFFICIENT' &&
+          analysisValue['progressSummary'] is Map<String, dynamic>) {
+        final summary =
+            analysisValue['progressSummary'] as Map<String, dynamic>;
         final value = summary['progressPercentage'];
         if (value is num && value.isFinite) {
           progress = value.clamp(0, 100).toDouble();
@@ -135,12 +136,13 @@ class DashboardDeadline {
     if (json['isOverdue'] is! bool) {
       throw const FormatException('Invalid deadline status.');
     }
+    final rawDue = json[isMilestone ? 'dueDate' : 'dueAtUtc'];
     return DashboardDeadline(
       id: _count(json['id']),
       isMilestone: isMilestone,
       title: _string(json['title']),
       status: _string(json['status']),
-      due: _string(json[isMilestone ? 'dueDate' : 'dueAtUtc']),
+      due: rawDue is String ? rawDue : '',
       isOverdue: json['isOverdue'] as bool,
     );
   }

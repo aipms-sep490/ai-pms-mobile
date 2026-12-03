@@ -1,12 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/routing/deep_link_router.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
 import '../calendar/calendar_screen.dart';
-import '../workspace/inbox_screen.dart';
 import '../workspace/workspace_models.dart';
 import 'dashboard_model.dart';
 
@@ -35,6 +35,7 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen> {
   StudentDashboard? _data;
   List<Json> _nextActions = const [];
+  String? _nextActionsError;
   String? _error;
   bool _loading = true;
   int _loadVersion = 0;
@@ -75,12 +76,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _error = null;
       });
     }
+    String? nextActionsError;
     try {
       final results = await Future.wait<Object?>([
         widget.auth.getJson('/api/v1/dashboards/student'),
-        widget.auth
-            .request('/api/v1/students/me/next-actions')
-            .catchError((_) => null),
+        widget.auth.request('/api/v1/students/me/next-actions').catchError((
+          Object e,
+        ) {
+          if (e is ApiException && e.statusCode == 404) return null;
+          nextActionsError = errorText(e);
+          return null;
+        }),
       ]);
       final dashboard = StudentDashboard.fromJson(results[0] as Json);
       final actionsJson = results[1] is Json ? results[1] as Json : null;
@@ -95,6 +101,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       setState(() {
         _data = dashboard;
         _nextActions = actions;
+        _nextActionsError = nextActionsError;
         _error = null;
         _loading = false;
       });
@@ -113,36 +120,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
             [401, 403, 404].contains(error.statusCode)) {
           _data = null;
           _nextActions = const [];
+          _nextActionsError = null;
         }
       });
     }
   }
 
   Future<void> _openNextAction(Json item) async {
-    final kind = textOf(item, 'kind', '').toUpperCase();
-    final id = item['id'];
-    final targetType = kind.contains('TASK')
-        ? 'TASK'
-        : kind.contains('MEETING')
-        ? 'MEETING'
-        : kind.contains('REPORT')
-        ? 'PROGRESS_REPORT'
-        : kind.contains('MILESTONE')
-        ? 'MILESTONE'
-        : kind.contains('INVIT')
-        ? 'TEAM_INVITATION'
-        : null;
-    if (targetType != null && id is int && id > 0) {
-      await openEntity(
-        context,
-        widget.auth,
-        EntityTarget(targetType, id),
-        widget.onChanged ?? () {},
-      );
-      if (mounted) await _load(refresh: true);
-    } else if (widget.onOpenProject != null) {
-      widget.onOpenProject!();
-    }
+    await DeepLinkRouter.openNextAction(
+      context,
+      auth: widget.auth,
+      item: item,
+      onChanged: widget.onChanged ?? () {},
+      onOpenProject: widget.onOpenProject,
+    );
+    if (mounted) await _load(refresh: true);
   }
 
   @override
@@ -201,15 +193,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
               const SizedBox(width: 4),
               IconButton(
                 tooltip: 'Lịch tổng hợp',
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => CalendarScreen(
-                      auth: widget.auth,
-                      onChanged: widget.onChanged ?? () {},
+                onPressed: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => CalendarScreen(
+                        auth: widget.auth,
+                        onChanged: widget.onChanged ?? () {},
+                      ),
                     ),
-                  ),
-                ),
+                  );
+                  if (mounted) await _load(refresh: true);
+                },
                 icon: const Icon(Icons.calendar_month_outlined),
               ),
               IconButton(
@@ -240,34 +235,42 @@ class _DashboardScreenState extends State<DashboardScreen> {
             _project(dashboard),
             const SizedBox(height: 16),
             _metrics(dashboard),
-            if (_nextActions.isNotEmpty) ...[
+            if (_nextActions.isNotEmpty || _nextActionsError != null) ...[
               const SizedBox(height: 22),
               SectionHeader(
                 'Việc cần xử lý ngay',
-                trailing: StatusBadge(
-                  '${_nextActions.length} mục',
-                  tone: StatusTone.primary,
-                ),
+                trailing: _nextActionsError == null
+                    ? StatusBadge(
+                        '${_nextActions.length} mục',
+                        tone: StatusTone.primary,
+                      )
+                    : null,
               ),
               const SizedBox(height: 10),
-              for (final item in _nextActions.take(5))
-                RecordTile(
-                  title: textOf(item, 'title'),
-                  icon: Icons.bolt_outlined,
-                  urgent: const {
-                    'HIGH',
-                    'CRITICAL',
-                    'URGENT',
-                  }.contains(textOf(item, 'severity', '').toUpperCase()),
-                  badge: statusText(item['status']),
-                  badgeTone: StatusBadge.toneForStatus(
-                    item['status'] as String?,
+              if (_nextActionsError != null)
+                Notice(
+                  _nextActionsError!,
+                  retry: _loading ? null : () => _load(refresh: true),
+                )
+              else
+                for (final item in _nextActions.take(5))
+                  RecordTile(
+                    title: textOf(item, 'title'),
+                    icon: DeepLinkRouter.iconForKind(textOf(item, 'kind', '')),
+                    urgent: const {
+                      'HIGH',
+                      'CRITICAL',
+                      'URGENT',
+                    }.contains(textOf(item, 'severity', '').toUpperCase()),
+                    badge: statusText(item['status']),
+                    badgeTone: StatusBadge.toneForStatus(
+                      item['status'] as String?,
+                    ),
+                    subtitle: item['dueAt'] != null
+                        ? '${DeepLinkRouter.labelForKind(textOf(item, 'kind', ''))} · Hạn ${displayDate(item['dueAt'])}'
+                        : DeepLinkRouter.labelForKind(textOf(item, 'kind', '')),
+                    onTap: () => _openNextAction(item),
                   ),
-                  subtitle: item['dueAt'] != null
-                      ? 'Hạn · ${displayDate(item['dueAt'])}'
-                      : textOf(item, 'kind', 'Hành động tiếp theo'),
-                  onTap: () => _openNextAction(item),
-                ),
             ],
             const SizedBox(height: 22),
             SectionHeader(

@@ -1,10 +1,13 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/routing/deep_link_router.dart';
+import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
-import '../workspace/inbox_screen.dart';
 import '../workspace/workspace_models.dart';
 
 class CalendarScreen extends StatefulWidget {
@@ -27,54 +30,87 @@ class _CalendarScreenState extends State<CalendarScreen> {
   String _sourceType = '';
   int _windowDays = 14;
   int _revision = 0;
+  int _loadVersion = 0;
   String? _cursor;
   String? _nextCursor;
   final _items = <Json>[];
+  StreamSubscription<SyncEvent>? _syncSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncSub = WorkspaceSyncBus.instance
+        .onTopics(const {
+          SyncTopic.tasks,
+          SyncTopic.milestones,
+          SyncTopic.meetings,
+          SyncTopic.reports,
+          SyncTopic.calendar,
+        })
+        .listen((_) {
+          if (mounted) _reload();
+        });
+  }
+
+  @override
+  void dispose() {
+    _syncSub?.cancel();
+    super.dispose();
+  }
 
   Future<List<Json>> _load() async {
-    final now = DateTime.now().toUtc();
+    final version = ++_loadVersion;
+    final cursor = _cursor;
+    _cursor = null;
+    final windowDays = _windowDays;
+    final sourceType = _sourceType;
+    final now = widget.auth.api.serverNowUtc();
     final from = now.subtract(const Duration(days: 1)).toIso8601String();
-    final to = now.add(Duration(days: _windowDays)).toIso8601String();
+    final to = now.add(Duration(days: windowDays)).toIso8601String();
     final query = Uri(
       queryParameters: {
         'from': from,
         'to': to,
         'pageSize': '50',
-        if (_sourceType.isNotEmpty) 'sourceType': _sourceType,
-        'cursor': ?_cursor,
+        if (sourceType.isNotEmpty) 'sourceType': sourceType,
+        'cursor': ?cursor,
       },
     ).query;
     final data = await widget.auth.getJson('/api/v1/calendar?$query');
     final incoming = recordsOf(data['items']);
-    if (_cursor == null) _items.clear();
+    if (!mounted || version != _loadVersion) {
+      return List<Json>.of(_items);
+    }
+    if (cursor == null) _items.clear();
     _items.addAll(incoming);
     _nextCursor = data['hasMore'] == true
         ? data['nextCursor'] as String?
         : null;
-    _cursor = null;
     return List<Json>.of(_items);
   }
 
   void _reload() => setState(() {
     _cursor = null;
+    _nextCursor = null;
     _revision++;
   });
 
-  IconData _iconFor(String type) => switch (type.toUpperCase()) {
-    'MEETING' => Icons.videocam_outlined,
-    'MILESTONE' => Icons.flag_outlined,
-    'TASK' => Icons.check_box_outlined,
-    'PROGRESS_REPORT' => Icons.fact_check_outlined,
-    _ => Icons.event_outlined,
-  };
-
-  String _labelFor(String type) => switch (type.toUpperCase()) {
-    'MEETING' => 'Cuộc họp',
-    'MILESTONE' => 'Mốc tiến độ',
-    'TASK' => 'Công việc',
-    'PROGRESS_REPORT' => 'Báo cáo',
-    _ => type,
-  };
+  EntityTarget? _targetFor(Json item) {
+    final type = textOf(item, 'sourceType', '').trim().toUpperCase();
+    final id = item['sourceId'];
+    final projectId = item['projectId'] is int && (item['projectId'] as int) > 0
+        ? item['projectId'] as int
+        : null;
+    if (id is int && id > 0 && EntityTarget.supportedTypes.contains(type)) {
+      return EntityTarget(
+        type,
+        id,
+        projectId: projectId,
+        label: textOf(item, 'title', ''),
+      );
+    }
+    return null;
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -82,6 +118,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
     body: RemotePage<List<Json>>(
       title: 'Lịch tổng hợp',
       showHeading: widget.showHeading,
+      scopeKey: '$_windowDays/$_sourceType',
       revision: _revision,
       load: _load,
       leading: [
@@ -142,33 +179,30 @@ class _CalendarScreenState extends State<CalendarScreen> {
             ),
           ),
         for (final item in items)
-          RecordTile(
-            title: textOf(item, 'title'),
-            icon: _iconFor(textOf(item, 'sourceType', '')),
-            badge:
-                '${_labelFor(textOf(item, 'sourceType', ''))} · ${statusText(item['status'])}',
-            badgeTone: StatusBadge.toneForStatus(item['status'] as String?),
-            subtitle:
-                '${textOf(item, 'projectCode')} · ${displayDate(item['startAt'] ?? item['dueAt'])}',
-            onTap: () {
-              final type = textOf(item, 'sourceType', '').toUpperCase();
-              final id = item['sourceId'];
-              if (id is int &&
-                  id > 0 &&
-                  const {
-                    'TASK',
-                    'MEETING',
-                    'MILESTONE',
-                    'PROGRESS_REPORT',
-                    'PROJECT',
-                  }.contains(type)) {
-                openEntity(
-                  context,
-                  widget.auth,
-                  EntityTarget(type, id),
-                  widget.onChanged,
-                );
-              }
+          Builder(
+            builder: (context) {
+              final type = textOf(item, 'sourceType', '');
+              final target = _targetFor(item);
+              return RecordTile(
+                title: textOf(item, 'title'),
+                icon: DeepLinkRouter.iconForKind(type),
+                badge:
+                    '${DeepLinkRouter.labelForKind(type)} · ${statusText(item['status'])}',
+                badgeTone: StatusBadge.toneForStatus(item['status'] as String?),
+                subtitle:
+                    '${textOf(item, 'projectCode')} · ${displayDate(item['startAt'] ?? item['dueAt'])}',
+                onTap: target == null
+                    ? null
+                    : () async {
+                        await DeepLinkRouter.openTarget(
+                          context,
+                          auth: widget.auth,
+                          target: target,
+                          onChanged: widget.onChanged,
+                        );
+                        if (mounted) await refresh();
+                      },
+              );
             },
           ),
         if (_nextCursor != null)
