@@ -18,8 +18,11 @@ class SignalRHubClient {
     required this.api,
     required this.hubPath,
     required this.tokenProvider,
+    this.forceRefreshToken,
     WebSocketFactory? socketFactory,
     this.heartbeatInterval = const Duration(seconds: 20),
+    this.handshakeTimeout = const Duration(seconds: 10),
+    this.serverActivityTimeout = const Duration(seconds: 45),
     this.reconnectDelays = const [
       Duration(seconds: 2),
       Duration(seconds: 5),
@@ -30,12 +33,16 @@ class SignalRHubClient {
   }) : _socketFactory = socketFactory ?? connectWebSocket;
 
   static const String recordSeparator = '\u001e';
+  static const int maxBufferBytes = 512 * 1024;
 
   final ApiClient api;
   final String hubPath;
   final Future<String> Function() tokenProvider;
+  final Future<String> Function()? forceRefreshToken;
   final WebSocketFactory _socketFactory;
   final Duration heartbeatInterval;
+  final Duration handshakeTimeout;
+  final Duration serverActivityTimeout;
   final List<Duration> reconnectDelays;
 
   final _handlers = <String, List<HubEventHandler>>{};
@@ -45,7 +52,9 @@ class SignalRHubClient {
   WebSocketChannel? _channel;
   StreamSubscription<Object?>? _subscription;
   Timer? _heartbeat;
+  Timer? _handshakeTimer;
   Timer? _reconnectTimer;
+  DateTime _lastServerActivity = DateTime.now();
   String _buffer = '';
   bool _handshakeDone = false;
   bool _stopped = true;
@@ -78,7 +87,9 @@ class SignalRHubClient {
     for (final listener in List<ValueChanged<HubConnectionStatus>>.of(
       _statusListeners,
     )) {
-      listener(next);
+      try {
+        listener(next);
+      } catch (_) {}
     }
   }
 
@@ -126,30 +137,53 @@ class SignalRHubClient {
     );
 
     try {
-      final token = await tokenProvider();
+      var token = await tokenProvider();
       if (_stopped || version != _generation) return;
 
       String? connectionToken;
-      try {
-        final negotiated = await api.request(
-          '$hubPath/negotiate?negotiateVersion=1',
-          method: 'POST',
-          headers: {'Authorization': 'Bearer $token'},
-          allowHub: true,
-        );
-        if (negotiated is Map<String, dynamic>) {
-          final rawToken =
-              negotiated['connectionToken'] ?? negotiated['connectionId'];
-          if (rawToken is String && rawToken.isNotEmpty) {
-            connectionToken = rawToken;
+      var refreshedForNegotiate = false;
+      while (true) {
+        try {
+          final negotiated = await api.request(
+            '$hubPath/negotiate?negotiateVersion=1',
+            method: 'POST',
+            headers: {'Authorization': 'Bearer $token'},
+            allowHub: true,
+          );
+          if (negotiated is Map<String, dynamic>) {
+            final rawToken =
+                negotiated['connectionToken'] ?? negotiated['connectionId'];
+            if (rawToken is String && rawToken.isNotEmpty) {
+              connectionToken = rawToken;
+            }
           }
+          break;
+        } on ApiException catch (error) {
+          if (error.statusCode == 401 &&
+              !refreshedForNegotiate &&
+              forceRefreshToken != null) {
+            refreshedForNegotiate = true;
+            try {
+              token = await forceRefreshToken!();
+              if (_stopped || version != _generation) return;
+              continue;
+            } catch (_) {
+              _setStatus(HubConnectionStatus.disconnected);
+              return;
+            }
+          }
+          if (error.statusCode == 401 || error.statusCode == 403) {
+            _setStatus(HubConnectionStatus.disconnected);
+            return;
+          }
+          if (error.statusCode == 0 || error.statusCode >= 500) {
+            // Network/server outage: back off instead of opening a doomed WS.
+            _scheduleReconnect(version);
+            return;
+          }
+          // Fall through to direct WebSocket connect only if negotiate endpoint is unsupported.
+          break;
         }
-      } on ApiException catch (error) {
-        if (error.statusCode == 401 || error.statusCode == 403) {
-          _setStatus(HubConnectionStatus.disconnected);
-          return;
-        }
-        // Fall through to direct WebSocket connect if negotiate is unavailable.
       }
       if (_stopped || version != _generation) return;
 
@@ -175,6 +209,15 @@ class SignalRHubClient {
       _channel = channel;
       _buffer = '';
       _handshakeDone = false;
+      _lastServerActivity = DateTime.now();
+
+      // Attach error handler to channel.ready so failed upgrades never escape
+      // as unhandled async WebSocketChannelException crashes.
+      unawaited(
+        channel.ready.catchError((Object _) {
+          _handleDisconnect(version);
+        }),
+      );
 
       _subscription = channel.stream.listen(
         (raw) => _handleData(raw, version),
@@ -182,6 +225,13 @@ class SignalRHubClient {
         onDone: () => _handleDisconnect(version),
         cancelOnError: true,
       );
+
+      _handshakeTimer?.cancel();
+      _handshakeTimer = Timer(handshakeTimeout, () {
+        if (!_handshakeDone && !_stopped && version == _generation) {
+          _handleDisconnect(version);
+        }
+      });
 
       channel.sink.add(
         '${jsonEncode({'protocol': 'json', 'version': 1})}$recordSeparator',
@@ -195,12 +245,18 @@ class SignalRHubClient {
 
   void _handleData(Object? raw, int version) {
     if (_stopped || version != _generation) return;
+    _lastServerActivity = DateTime.now();
     final chunk = raw is String
         ? raw
         : raw is List<int>
         ? utf8.decode(raw, allowMalformed: true)
         : '';
     if (chunk.isEmpty) return;
+    if (_buffer.length + chunk.length > maxBufferBytes) {
+      _buffer = '';
+      _handleDisconnect(version);
+      return;
+    }
     _buffer += chunk;
 
     while (true) {
@@ -210,6 +266,7 @@ class SignalRHubClient {
       _buffer = _buffer.substring(sep + 1);
       if (frame.trim().isEmpty) continue;
       _processFrame(frame, version);
+      if (_stopped || version != _generation) return;
     }
   }
 
@@ -223,6 +280,8 @@ class SignalRHubClient {
     if (decoded is! Map<String, dynamic>) return;
 
     if (!_handshakeDone) {
+      _handshakeTimer?.cancel();
+      _handshakeTimer = null;
       if (decoded['error'] is String &&
           (decoded['error'] as String).isNotEmpty) {
         _handleDisconnect(version);
@@ -230,6 +289,7 @@ class SignalRHubClient {
       }
       _handshakeDone = true;
       _reconnectAttempt = 0;
+      _lastServerActivity = DateTime.now();
       _setStatus(HubConnectionStatus.connected);
       _startHeartbeat(version);
       return;
@@ -246,7 +306,11 @@ class SignalRHubClient {
         final listeners = _handlers[target.toLowerCase()];
         if (listeners != null) {
           for (final handler in List<HubEventHandler>.of(listeners)) {
-            handler(args);
+            try {
+              handler(args);
+            } catch (_) {
+              // Isolate faulty event listeners so the socket stays healthy.
+            }
           }
         }
       }
@@ -257,7 +321,17 @@ class SignalRHubClient {
       } catch (_) {}
     } else if (type == 7) {
       // Close frame from server
-      _handleDisconnect(version);
+      final allowReconnect = decoded['allowReconnect'] != false;
+      if (!allowReconnect) {
+        _stopped = true;
+        _generation++;
+        _reconnectTimer?.cancel();
+        _reconnectTimer = null;
+        unawaited(_teardownChannel());
+        _setStatus(HubConnectionStatus.disconnected);
+      } else {
+        _handleDisconnect(version);
+      }
     }
   }
 
@@ -265,6 +339,11 @@ class SignalRHubClient {
     _heartbeat?.cancel();
     _heartbeat = Timer.periodic(heartbeatInterval, (_) {
       if (_stopped || version != _generation || !isConnected) return;
+      if (DateTime.now().difference(_lastServerActivity) >
+          serverActivityTimeout) {
+        _handleDisconnect(version);
+        return;
+      }
       try {
         _channel?.sink.add('{"type":6}$recordSeparator');
         unawaited(invoke('Ping'));
@@ -274,8 +353,9 @@ class SignalRHubClient {
 
   void _handleDisconnect(int version) {
     if (_stopped || version != _generation) return;
+    final nextVersion = ++_generation;
     unawaited(_teardownChannel());
-    _scheduleReconnect(version);
+    _scheduleReconnect(nextVersion);
   }
 
   void _scheduleReconnect(int version) {
@@ -297,6 +377,8 @@ class SignalRHubClient {
   Future<void> _teardownChannel() async {
     _heartbeat?.cancel();
     _heartbeat = null;
+    _handshakeTimer?.cancel();
+    _handshakeTimer = null;
     _handshakeDone = false;
     final sub = _subscription;
     _subscription = null;

@@ -60,11 +60,14 @@ class RealtimeHubManager extends ChangeNotifier {
   SignalRHubClient? _notificationHub;
   int? _connectedUserId;
   bool _paused = false;
+  bool _disposed = false;
+  int _hubEpoch = 0;
+  Future<void> _hubOp = Future<void>.value();
   HubConnectionStatus _chatStatus = HubConnectionStatus.disconnected;
   HubConnectionStatus _notificationStatus = HubConnectionStatus.disconnected;
   int _unreadNotificationBump = 0;
   LiveNotificationEvent? _latestNotification;
-  String? _watchedConversationId;
+  final Map<String, int> _watchedConversations = <String, int>{};
 
   final _chatEvents = StreamController<ChatHubEvent>.broadcast();
   final _notificationEvents =
@@ -82,63 +85,104 @@ class RealtimeHubManager extends ChangeNotifier {
   Stream<LiveNotificationEvent> get notificationEvents =>
       _notificationEvents.stream;
 
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  void _enqueueHubOp(Future<void> Function() action) {
+    _hubOp = _hubOp.catchError((Object _) {}).then((_) => action());
+  }
+
   void clearUnreadBump() {
     if (_unreadNotificationBump == 0 && _latestNotification == null) return;
     _unreadNotificationBump = 0;
     _latestNotification = null;
-    notifyListeners();
+    _notify();
   }
 
   void setAppPaused(bool paused) {
-    if (_paused == paused) return;
+    if (_paused == paused || _disposed) return;
     _paused = paused;
     if (paused) {
-      unawaited(_stopHubs());
+      final epoch = ++_hubEpoch;
+      _enqueueHubOp(() => _stopHubs(epoch));
     } else {
       _syncSession(forceRestart: true);
     }
   }
 
   Future<void> watchConversation(String conversationId) async {
-    _watchedConversationId = conversationId;
-    await _chatHub?.invoke('WatchConversation', [conversationId]);
+    if (conversationId.isEmpty || _disposed) return;
+    final count = (_watchedConversations[conversationId] ?? 0) + 1;
+    _watchedConversations[conversationId] = count;
+    if (count == 1) {
+      await _chatHub?.invoke('WatchConversation', [conversationId]);
+    }
   }
 
   Future<void> unwatchConversation(String conversationId) async {
-    if (_watchedConversationId == conversationId) {
-      _watchedConversationId = null;
+    if (conversationId.isEmpty) return;
+    final current = _watchedConversations[conversationId] ?? 0;
+    if (current <= 1) {
+      _watchedConversations.remove(conversationId);
+      await _chatHub?.invoke('UnwatchConversation', [conversationId]);
+    } else {
+      _watchedConversations[conversationId] = current - 1;
     }
-    await _chatHub?.invoke('UnwatchConversation', [conversationId]);
+  }
+
+  Future<void> dropConversationWatch(String conversationId) async {
+    if (conversationId.isEmpty) return;
+    final existed = _watchedConversations.remove(conversationId) != null;
+    if (existed) {
+      await _chatHub?.invoke('UnwatchConversation', [conversationId]);
+    }
   }
 
   Future<void> setTyping(String conversationId, bool isTyping) async {
+    if (_disposed) return;
     await _chatHub?.invoke('SetTyping', [conversationId, isTyping]);
   }
 
   void _onAuthChanged() => _syncSession();
 
   void _syncSession({bool forceRestart = false}) {
-    if (!enabled) return;
+    if (!enabled || _disposed) return;
     final user = auth.user;
     final isAuthed = auth.status == SessionStatus.authenticated && user != null;
-    if (!isAuthed || _paused) {
+    if (!isAuthed) {
       _connectedUserId = null;
-      _watchedConversationId = null;
+      _watchedConversations.clear();
       _unreadNotificationBump = 0;
       _latestNotification = null;
-      unawaited(_stopHubs());
+      final epoch = ++_hubEpoch;
+      _enqueueHubOp(() => _stopHubs(epoch));
+      _notify();
       return;
     }
-    if (!forceRestart && _connectedUserId == user.id && _chatHub != null) {
+    if (_paused) {
+      // Keep unread badges and watched conversations across background pauses.
+      final epoch = ++_hubEpoch;
+      _enqueueHubOp(() => _stopHubs(epoch));
+      return;
+    }
+    if (!forceRestart &&
+        _connectedUserId == user.id &&
+        _notificationHub != null) {
       return;
     }
     _connectedUserId = user.id;
-    unawaited(_startHubs());
+    final epoch = ++_hubEpoch;
+    _enqueueHubOp(() => _startHubs(epoch));
   }
 
-  Future<void> _startHubs() async {
-    await _stopHubs();
-    if (!enabled || _paused || auth.status != SessionStatus.authenticated) {
+  Future<void> _startHubs(int epoch) async {
+    await _stopHubs(epoch);
+    if (_disposed ||
+        epoch != _hubEpoch ||
+        !enabled ||
+        _paused ||
+        auth.status != SessionStatus.authenticated) {
       return;
     }
 
@@ -151,15 +195,19 @@ class RealtimeHubManager extends ChangeNotifier {
         api: auth.api,
         hubPath: '/hubs/chat',
         tokenProvider: auth.validAccessToken,
+        forceRefreshToken: auth.forceRefreshAccessToken,
         socketFactory: socketFactory,
       );
       chat.addStatusListener((next) {
+        if (_disposed || epoch != _hubEpoch) return;
         _chatStatus = next;
         if (next == HubConnectionStatus.connected &&
-            _watchedConversationId != null) {
-          unawaited(chat.invoke('WatchConversation', [_watchedConversationId]));
+            _watchedConversations.isNotEmpty) {
+          for (final id in List<String>.of(_watchedConversations.keys)) {
+            unawaited(chat.invoke('WatchConversation', [id]));
+          }
         }
-        notifyListeners();
+        _notify();
       });
       for (final name in const [
         'MessagesChanged',
@@ -168,14 +216,19 @@ class RealtimeHubManager extends ChangeNotifier {
         'AccessRevoked',
       ]) {
         chat.on(name, (args) {
+          if (_disposed || epoch != _hubEpoch || _chatEvents.isClosed) return;
           final map = args.isNotEmpty && args.first is Map<String, dynamic>
               ? args.first as Map<String, dynamic>
               : const <String, dynamic>{};
           final id = map['conversationId']?.toString();
+          if (name == 'AccessRevoked' && id != null && id.isNotEmpty) {
+            _watchedConversations.remove(id);
+          }
           _chatEvents.add(ChatHubEvent(type: name, conversationId: id));
         });
       }
       chat.on('TypingChanged', (args) {
+        if (_disposed || epoch != _hubEpoch || _chatEvents.isClosed) return;
         final map = args.isNotEmpty && args.first is Map<String, dynamic>
             ? args.first as Map<String, dynamic>
             : const <String, dynamic>{};
@@ -189,6 +242,7 @@ class RealtimeHubManager extends ChangeNotifier {
         );
       });
       chat.on('PresenceChanged', (args) {
+        if (_disposed || epoch != _hubEpoch || _chatEvents.isClosed) return;
         final map = args.isNotEmpty && args.first is Map<String, dynamic>
             ? args.first as Map<String, dynamic>
             : const <String, dynamic>{};
@@ -212,41 +266,40 @@ class RealtimeHubManager extends ChangeNotifier {
       api: auth.api,
       hubPath: '/hubs/notifications',
       tokenProvider: auth.validAccessToken,
+      forceRefreshToken: auth.forceRefreshAccessToken,
       socketFactory: socketFactory,
     );
     notifications.addStatusListener((next) {
+      if (_disposed || epoch != _hubEpoch) return;
       _notificationStatus = next;
-      notifyListeners();
+      _notify();
     });
     notifications.on('NotificationReceived', (args) {
+      if (_disposed || epoch != _hubEpoch || _notificationEvents.isClosed) {
+        return;
+      }
       final map = args.isNotEmpty && args.first is Map<String, dynamic>
           ? args.first as Map<String, dynamic>
           : const <String, dynamic>{};
-      final id = map['notificationId'] is int
-          ? map['notificationId'] as int
-          : int.tryParse('${map['notificationId']}') ?? 0;
+      final id = _asInt(map['notificationId']) ?? 0;
       final event = LiveNotificationEvent(
         notificationId: id,
-        title: map['title'] is String
-            ? map['title'] as String
-            : 'Thông báo mới',
-        content: map['content'] is String ? map['content'] as String : '',
-        notificationType: map['notificationType'] as String?,
-        relatedEntityType: map['relatedEntityType'] as String?,
-        relatedEntityId: map['relatedEntityId'] is int
-            ? map['relatedEntityId'] as int
-            : null,
+        title: _asNonEmptyString(map['title']) ?? 'Thông báo mới',
+        content: _asString(map['content']) ?? '',
+        notificationType: _asNonEmptyString(map['notificationType']),
+        relatedEntityType: _asNonEmptyString(map['relatedEntityType']),
+        relatedEntityId: _asInt(map['relatedEntityId']),
       );
       _unreadNotificationBump++;
       _latestNotification = event;
       _notificationEvents.add(event);
-      notifyListeners();
+      _notify();
     });
     _notificationHub = notifications;
     unawaited(notifications.start());
   }
 
-  Future<void> _stopHubs() async {
+  Future<void> _stopHubs(int epoch) async {
     final chat = _chatHub;
     final notifications = _notificationHub;
     _chatHub = null;
@@ -255,14 +308,33 @@ class RealtimeHubManager extends ChangeNotifier {
     _notificationStatus = HubConnectionStatus.disconnected;
     await chat?.stop();
     await notifications?.stop();
+    if (!_disposed && epoch == _hubEpoch) {
+      _notify();
+    }
   }
 
   @override
   void dispose() {
+    _disposed = true;
+    final epoch = ++_hubEpoch;
     auth.removeListener(_onAuthChanged);
-    unawaited(_stopHubs());
+    _enqueueHubOp(() => _stopHubs(epoch));
     unawaited(_chatEvents.close());
     unawaited(_notificationEvents.close());
     super.dispose();
   }
+}
+
+String? _asString(Object? value) => value is String ? value : null;
+
+String? _asNonEmptyString(Object? value) {
+  if (value is String && value.trim().isNotEmpty) return value.trim();
+  return null;
+}
+
+int? _asInt(Object? value) {
+  if (value is int) return value;
+  if (value is num) return value.toInt();
+  if (value is String) return int.tryParse(value.trim());
+  return null;
 }
