@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
 import '../workspace/workspace_models.dart';
@@ -48,14 +49,25 @@ class _ChatMembersScreenState extends State<ChatMembersScreen> {
         return List.of(_rows);
       },
       content: (context, rows, refresh) => [
-        if (rows.isEmpty) const Text('Chưa có thành viên để hiển thị.'),
+        if (rows.isEmpty)
+          const EmptyStateCard(
+            icon: Icons.groups_outlined,
+            title: 'Chưa có thành viên để hiển thị.',
+          ),
         for (final row in rows)
           RecordTile(
             title: textOf(row, 'fullName'),
             subtitle: row['lastReadSequence'] == null
                 ? 'Chưa có trạng thái đọc'
                 : 'Đã đọc đến tin số ${row['lastReadSequence']}',
-            icon: Icons.person_outline,
+            leadingWidget: InitialsAvatar(
+              name: textOf(row, 'fullName'),
+              size: 40,
+            ),
+            badge: row['lastReadSequence'] == null ? 'Chưa đọc' : 'Đã xem',
+            badgeTone: row['lastReadSequence'] == null
+                ? StatusTone.neutral
+                : StatusTone.success,
           ),
         if (_next != null)
           OutlinedButton(

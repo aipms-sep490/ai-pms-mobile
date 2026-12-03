@@ -333,21 +333,24 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
         const SizedBox(height: 12),
       ],
       content: (context, rows, refresh) => [
-        if (rows.isEmpty) ...[
-          const ContentSection(
-            'Bắt đầu trao đổi',
-            'Nhắn với thành viên hoặc mở cuộc trò chuyện nhóm để theo dõi đồ án cùng nhau.',
+        if (rows.isEmpty)
+          EmptyStateCard(
+            icon: Icons.chat_bubble_outline,
+            tone: StatusTone.primary,
+            title: 'Bắt đầu trao đổi',
+            subtitle: 'Nhắn với thành viên hoặc mở cuộc trò chuyện nhóm để theo dõi đồ án cùng nhau.',
+            action: FilledButton.icon(
+              onPressed: _busy ? null : _newConversation,
+              icon: const Icon(Icons.add_comment_outlined),
+              label: const Text('Cuộc trò chuyện mới'),
+            ),
           ),
-          FilledButton.icon(
-            onPressed: _busy ? null : _newConversation,
-            icon: const Icon(Icons.add_comment_outlined),
-            label: const Text('Cuộc trò chuyện mới'),
-          ),
-        ],
         if (rows.isNotEmpty && !rows.any(_matches))
-          const ContentSection(
-            'Không có cuộc trò chuyện phù hợp',
-            'Thử tên khác, đổi bộ lọc hoặc tải thêm cuộc trò chuyện.',
+          const EmptyStateCard(
+            icon: Icons.search_off_outlined,
+            tone: StatusTone.info,
+            title: 'Không có cuộc trò chuyện phù hợp',
+            subtitle: 'Thử tên khác, đổi bộ lọc hoặc tải thêm cuộc trò chuyện.',
           ),
         for (final row in rows.where(_matches))
           _ConversationRow(
@@ -392,85 +395,111 @@ class _ConversationRow extends StatelessWidget {
         ? conversation['unreadCount'] as num
         : 0;
     final last = conversation['lastMessage'];
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 14),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: AppColors.surfaceMuted,
-                  borderRadius: BorderRadius.circular(14),
+    final title = textOf(conversation, 'title');
+    final type = textOf(conversation, 'type', '').toUpperCase();
+    final isGroup =
+        type == 'GROUP' ||
+        type == 'PROJECT' ||
+        type == 'TEAM' ||
+        conversation['projectId'] != null ||
+        conversation['teamId'] != null;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: unread > 0 ? AppColors.warmTint : AppColors.surface,
+        elevation: unread > 0 ? 1.5 : 1,
+        shadowColor: AppColors.cardShadow,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(
+            color: unread > 0
+                ? AppColors.attentionBorder.withAlpha(135)
+                : AppColors.border,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                InitialsAvatar(
+                  name: title,
+                  size: 46,
+                  isGroup: isGroup,
+                  highlighted: unread > 0,
                 ),
-                child: const Icon(
-                  Icons.chat_bubble_outline,
-                  size: 21,
-                  color: AppColors.textMuted,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(
+                              fontWeight: unread > 0
+                                  ? FontWeight.w700
+                                  : FontWeight.w600,
+                              color: AppColors.navy,
+                            ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        last is Json
+                            ? textOf(last, 'body', 'Tệp đính kèm')
+                            : 'Chưa có tin nhắn',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: unread > 0
+                              ? AppColors.text
+                              : AppColors.textSoft,
+                          fontWeight: unread > 0
+                              ? FontWeight.w500
+                              : FontWeight.w400,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        displayDate(conversation['updatedAt']),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      textOf(conversation, 'title'),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: unread > 0
-                            ? FontWeight.w700
-                            : FontWeight.w500,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      last is Json
-                          ? textOf(last, 'body', 'Tệp đính kèm')
-                          : 'Chưa có tin nhắn',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      displayDate(conversation['updatedAt']),
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
-                ),
-              ),
-              if (unread > 0)
-                Padding(
-                  padding: const EdgeInsets.only(left: 8),
-                  child: Semantics(
-                    label: '$unread tin chưa đọc',
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.primarySoft,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Text(
-                        '$unread',
-                        style: const TextStyle(
+                if (unread > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 8, top: 2),
+                    child: Semantics(
+                      label: '$unread tin chưa đọc',
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
                           color: AppColors.primary,
-                          fontWeight: FontWeight.w700,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '$unread',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppColors.onNavy,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -556,12 +585,18 @@ class _ChatContactsScreenState extends State<ChatContactsScreen> {
       ],
       content: (context, rows, refresh) => [
         if (rows.isEmpty)
-          const Text('Không tìm thấy người nhận trong phạm vi của bạn.'),
+          const EmptyStateCard(
+            icon: Icons.person_search_outlined,
+            title: 'Không tìm thấy người nhận trong phạm vi của bạn.',
+          ),
         for (final person in rows)
           RecordTile(
             title: textOf(person, 'fullName'),
             subtitle: 'Nhắn tin trực tiếp',
-            icon: Icons.person_outline,
+            leadingWidget: InitialsAvatar(
+              name: textOf(person, 'fullName'),
+              size: 40,
+            ),
             onTap: () => Navigator.pop(context, person),
           ),
         if (_nextCursor != null)
@@ -1085,7 +1120,22 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                       ),
                     Material(
                       color: own ? AppColors.primarySoft : AppColors.surface,
-                      borderRadius: BorderRadius.circular(18),
+                      elevation: own ? 0 : 1,
+                      shadowColor: AppColors.cardShadow,
+                      surfaceTintColor: Colors.transparent,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.only(
+                          topLeft: const Radius.circular(18),
+                          topRight: const Radius.circular(18),
+                          bottomLeft: Radius.circular(own ? 18 : 6),
+                          bottomRight: Radius.circular(own ? 6 : 18),
+                        ),
+                        side: BorderSide(
+                          color: own
+                              ? AppColors.attentionBorder.withAlpha(90)
+                              : AppColors.border,
+                        ),
+                      ),
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
                         onLongPress:
@@ -1105,13 +1155,35 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               if (message['reply'] is Json) ...[
-                                Text(
-                                  '↳ ${textOf(message['reply'] as Json, 'body', 'Tin nhắn không còn khả dụng')}',
-                                  maxLines: 3,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.bodyMedium,
+                                Container(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    10,
+                                    6,
+                                    10,
+                                    6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: own
+                                        ? Colors.white.withAlpha(155)
+                                        : AppColors.surfaceMuted,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: const Border(
+                                      left: BorderSide(
+                                        color: AppColors.primary,
+                                        width: 3,
+                                      ),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    '↳ ${textOf(message['reply'] as Json, 'body', 'Tin nhắn không còn khả dụng')}',
+                                    maxLines: 3,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodyMedium,
+                                  ),
                                 ),
-                                const SizedBox(height: 6),
+                                const SizedBox(height: 8),
                               ],
                               if (recalled ||
                                   textOf(message, 'body', '').isNotEmpty)
@@ -1124,6 +1196,9 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                                         fontStyle: recalled
                                             ? FontStyle.italic
                                             : FontStyle.normal,
+                                        color: recalled
+                                            ? AppColors.textMuted
+                                            : AppColors.text,
                                       ),
                                 ),
                               if (!recalled)
@@ -1145,11 +1220,27 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                                     ),
                                   ),
                               if (!recalled && reactions.isNotEmpty) ...[
-                                const SizedBox(height: 4),
-                                Text(
-                                  reactions
-                                      .map((r) => '${r['emoji']} ${r['count']}')
-                                      .join('  '),
+                                const SizedBox(height: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: own
+                                        ? Colors.white.withAlpha(180)
+                                        : AppColors.surfaceMuted,
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(color: AppColors.border),
+                                  ),
+                                  child: Text(
+                                    reactions
+                                        .map(
+                                          (r) => '${r['emoji']} ${r['count']}',
+                                        )
+                                        .join('  '),
+                                    style: const TextStyle(fontSize: 12.5),
+                                  ),
                                 ),
                               ],
                             ],
@@ -1348,117 +1439,144 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                     ),
                   ),
                 ),
-                ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: viewport.maxHeight * .55,
+                DecoratedBox(
+                  decoration: const BoxDecoration(
+                    color: AppColors.surface,
+                    border: Border(top: BorderSide(color: AppColors.border)),
                   ),
-                  child: SingleChildScrollView(
-                    reverse: true,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (_reply != null)
-                          ListTile(
-                            title: Text(
-                              'Trả lời ${textOf(_reply!, 'senderName')}',
-                            ),
-                            subtitle: Text(
-                              textOf(_reply!, 'body', 'Tệp đính kèm'),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            trailing: IconButton(
-                              tooltip: 'Bỏ trả lời',
-                              onPressed: _sending
-                                  ? null
-                                  : () => setState(() => _reply = null),
-                              icon: const Icon(Icons.close),
-                            ),
-                          ),
-                        if (_attachments.isNotEmpty)
-                          HorizontalChoices(
-                            children: [
-                              for (final attachment in _attachments)
-                                InputChip(
-                                  label: ConstrainedBox(
-                                    constraints: const BoxConstraints(
-                                      maxWidth: 220,
-                                    ),
-                                    child: Text(
-                                      textOf(attachment, 'fileName'),
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: viewport.maxHeight * .55,
+                    ),
+                    child: SingleChildScrollView(
+                      reverse: true,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (_reply != null)
+                            Material(
+                              color: AppColors.warmTint,
+                              shape: const Border(
+                                left: BorderSide(
+                                  color: AppColors.primary,
+                                  width: 3,
+                                ),
+                                bottom: BorderSide(color: AppColors.border),
+                              ),
+                              child: ListTile(
+                                title: Text(
+                                  'Trả lời ${textOf(_reply!, 'senderName')}',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.navy,
                                   ),
-                                  onDeleted: _sending
+                                ),
+                                subtitle: Text(
+                                  textOf(_reply!, 'body', 'Tệp đính kèm'),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                trailing: IconButton(
+                                  tooltip: 'Bỏ trả lời',
+                                  onPressed: _sending
                                       ? null
-                                      : () => setState(
-                                          () => _attachments.remove(attachment),
-                                        ),
+                                      : () => setState(() => _reply = null),
+                                  icon: const Icon(Icons.close),
                                 ),
-                            ],
-                          ),
-                        if (_chat.conversation != null &&
-                            _chat.conversation?['canSend'] != true)
-                          const Padding(
-                            padding: EdgeInsets.symmetric(horizontal: 16),
-                            child: Text(
-                              'Bạn chỉ có thể đọc trong cuộc trò chuyện này.',
-                            ),
-                          ),
-                        Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              IconButton(
-                                tooltip: 'Đính kèm tệp',
-                                onPressed:
-                                    _busy ||
-                                        _sending ||
-                                        _chat.conversation?['canSend'] != true
-                                    ? null
-                                    : _upload,
-                                icon: const Icon(Icons.attach_file),
                               ),
-                              Expanded(
-                                child: TextField(
-                                  controller: _text,
-                                  enabled:
-                                      !_sending &&
-                                      _chat.conversation?['canSend'] == true,
-                                  minLines: 1,
-                                  maxLines: 4,
-                                  maxLength: 4000,
-                                  decoration: InputDecoration(
-                                    hintText:
-                                        _chat.conversation?['canSend'] == true
-                                        ? 'Tin nhắn'
-                                        : 'Cuộc trò chuyện chỉ đọc',
-                                    counterText: '',
+                            ),
+                          if (_attachments.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                              child: HorizontalChoices(
+                                children: [
+                                  for (final attachment in _attachments)
+                                    InputChip(
+                                      label: ConstrainedBox(
+                                        constraints: const BoxConstraints(
+                                          maxWidth: 220,
+                                        ),
+                                        child: Text(
+                                          textOf(attachment, 'fileName'),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                      onDeleted: _sending
+                                          ? null
+                                          : () => setState(
+                                              () => _attachments.remove(
+                                                attachment,
+                                              ),
+                                            ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          if (_chat.conversation != null &&
+                              _chat.conversation?['canSend'] != true)
+                            const Padding(
+                              padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
+                              child: Text(
+                                'Bạn chỉ có thể đọc trong cuộc trò chuyện này.',
+                                style: TextStyle(color: AppColors.textMuted),
+                              ),
+                            ),
+                          Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                IconButton(
+                                  tooltip: 'Đính kèm tệp',
+                                  onPressed:
+                                      _busy ||
+                                          _sending ||
+                                          _chat.conversation?['canSend'] != true
+                                      ? null
+                                      : _upload,
+                                  icon: const Icon(Icons.attach_file),
+                                ),
+                                Expanded(
+                                  child: TextField(
+                                    controller: _text,
+                                    enabled:
+                                        !_sending &&
+                                        _chat.conversation?['canSend'] == true,
+                                    minLines: 1,
+                                    maxLines: 4,
+                                    maxLength: 4000,
+                                    decoration: InputDecoration(
+                                      hintText:
+                                          _chat.conversation?['canSend'] == true
+                                          ? 'Tin nhắn'
+                                          : 'Cuộc trò chuyện chỉ đọc',
+                                      counterText: '',
+                                    ),
                                   ),
                                 ),
-                              ),
-                              IconButton.filled(
-                                tooltip: 'Gửi tin nhắn',
-                                onPressed:
-                                    _sending ||
-                                        _busy ||
-                                        _chat.conversation?['canSend'] != true
-                                    ? null
-                                    : _send,
-                                icon: _sending
-                                    ? const SizedBox.square(
-                                        dimension: 20,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                        ),
-                                      )
-                                    : const Icon(Icons.arrow_upward),
-                              ),
-                            ],
+                                const SizedBox(width: 6),
+                                IconButton.filled(
+                                  tooltip: 'Gửi tin nhắn',
+                                  onPressed:
+                                      _sending ||
+                                          _busy ||
+                                          _chat.conversation?['canSend'] != true
+                                      ? null
+                                      : _send,
+                                  icon: _sending
+                                      ? const SizedBox.square(
+                                          dimension: 20,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(Icons.arrow_upward),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
