@@ -31,6 +31,7 @@ void main() {
       'APPEAL_WINDOW_CLOSED': (409, 'phúc khảo'),
       'MEETING_NOTES_LOCKED': (409, 'Biên bản cuộc họp'),
       'PRIMARY_SUPERVISOR_REQUIRED': (403, 'hướng dẫn chính'),
+      'LOW_RATING_COMMENT_REQUIRED': (422, '30 ký tự'),
     };
 
     for (final entry in expected.entries) {

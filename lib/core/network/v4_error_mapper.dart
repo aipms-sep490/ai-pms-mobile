@@ -62,7 +62,9 @@ String? mapV4ErrorCode(String? code) => switch (code) {
   'INVALID_INITIAL_STATUS' =>
     'Trạng thái khởi tạo chỉ cho phép Cần làm hoặc Đang làm.',
   'REPORT_LOCKED' => 'Báo cáo tiến độ đã bị khóa và không thể chỉnh sửa.',
-  'PEER_EVAL_REASON_TOO_SHORT' || 'PEER_EVALUATION_COMMENT_REQUIRED' =>
+  'PEER_EVAL_REASON_TOO_SHORT' ||
+  'PEER_EVALUATION_COMMENT_REQUIRED' ||
+  'LOW_RATING_COMMENT_REQUIRED' =>
     'Mức đánh giá dưới 50% cần ghi lý do rõ ràng (tối thiểu 30 ký tự).',
   'RESTORE_WINDOW_EXPIRED' => 'Đã quá thời gian hoàn tác xóa công việc.',
 
