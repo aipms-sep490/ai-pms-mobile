@@ -8,7 +8,13 @@ abstract interface class RefreshTokenStore {
 
 class SecureRefreshTokenStore implements RefreshTokenStore {
   SecureRefreshTokenStore({FlutterSecureStorage? storage})
-    : _storage = storage ?? const FlutterSecureStorage();
+    : _storage =
+          storage ??
+          const FlutterSecureStorage(
+            iOptions: IOSOptions(
+              accessibility: KeychainAccessibility.unlocked_this_device,
+            ),
+          );
 
   static const _key = 'aipms.mobile.refresh-token';
   final FlutterSecureStorage _storage;
