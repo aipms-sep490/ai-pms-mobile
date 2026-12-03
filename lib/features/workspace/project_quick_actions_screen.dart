@@ -3,10 +3,13 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/api_client.dart';
+import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/paged_records.dart';
 import '../../ui/remote_page.dart';
+import '../ai/ai_screen.dart';
 import '../auth/auth_controller.dart';
 import 'workspace_models.dart';
 
@@ -49,6 +52,10 @@ class _WorkingAgreementScreenState extends State<WorkingAgreementScreen> {
         },
       );
       widget.onChanged();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.project,
+        SyncTopic.dashboard,
+      }, projectId: widget.projectId);
       if (mounted) {
         setState(() {
           _failed = false;
@@ -61,6 +68,9 @@ class _WorkingAgreementScreenState extends State<WorkingAgreementScreen> {
         setState(() {
           _failed = true;
           _message = errorText(error);
+          if (error is ApiException && error.requiresReload) {
+            _revision++;
+          }
         });
       }
     } finally {
@@ -84,119 +94,135 @@ class _WorkingAgreementScreenState extends State<WorkingAgreementScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Quy ước làm việc')),
-    body: RemotePage<Json?>(
-      title: 'Quy ước làm việc',
-      showHeading: false,
-      revision: _revision,
-      load: () async {
-        final result = await widget.auth.request(
-          '/api/v1/projects/${widget.projectId}/working-agreement',
-        );
-        return result == null ? null : objectOf(result);
-      },
-      content: (context, agreement, refresh) {
-        if (agreement == null) {
-          return const [
-            Surface(
-              child: Text(
-                'Nhóm chưa phát hành quy ước làm việc. Trưởng nhóm có thể tạo trên web.',
-              ),
-            ),
-          ];
-        }
-        final acceptedByMe = agreement['acceptedByMe'] == true;
-        final acceptances = agreement['acceptances'] is List
-            ? recordsOf(agreement['acceptances'])
-            : const <Json>[];
-        final memberCount = (agreement['memberCount'] as num?)?.toInt() ?? 0;
-        final sections = _parseSections(agreement);
-        final status = textOf(agreement, 'status');
-
-        return [
-          if (_message != null) ...[
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                _message!,
-                style: TextStyle(
-                  color: _failed ? AppColors.danger : AppColors.success,
-                  fontWeight: FontWeight.w600,
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_saving,
+    child: Scaffold(
+      appBar: AppBar(
+        title: const Text('Quy ước làm việc'),
+        automaticallyImplyLeading: !_saving,
+      ),
+      body: RemotePage<Json?>(
+        title: 'Quy ước làm việc',
+        showHeading: false,
+        revision: _revision,
+        load: () async {
+          final result = await widget.auth.request(
+            '/api/v1/projects/${widget.projectId}/working-agreement',
+          );
+          return result == null ? null : objectOf(result);
+        },
+        content: (context, agreement, refresh) {
+          if (agreement == null) {
+            return const [
+              Surface(
+                child: Text(
+                  'Nhóm chưa phát hành quy ước làm việc. Trưởng nhóm có thể tạo trên web.',
                 ),
               ),
+            ];
+          }
+          final acceptedByMe = agreement['acceptedByMe'] == true;
+          final acceptances = agreement['acceptances'] is List
+              ? recordsOf(agreement['acceptances'])
+              : const <Json>[];
+          final memberCount = (agreement['memberCount'] as num?)?.toInt() ?? 0;
+          final sections = _parseSections(agreement);
+          final status = textOf(agreement, 'status');
+          final canAccept =
+              !acceptedByMe &&
+              status == 'PUBLISHED' &&
+              agreement['canAccept'] != false &&
+              (widget.auth.user?.isStudent ?? false);
+
+          return [
+            if (_message != null) ...[
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  _message!,
+                  style: TextStyle(
+                    color: _failed ? AppColors.danger : AppColors.success,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+            ],
+            NavyHeroCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: double.infinity,
+                    child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        Text(
+                          'Phiên bản v${agreement['version'] ?? 1}',
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.onNavy,
+                          ),
+                        ),
+                        StatusBadge(
+                          statusText(status),
+                          tone: StatusBadge.toneForStatus(status),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    'Đã đồng thuận: ${acceptances.length}/$memberCount thành viên',
+                    style: const TextStyle(color: AppColors.onNavyMuted),
+                  ),
+                ],
+              ),
             ),
-            const SizedBox(height: 14),
-          ],
-          NavyHeroCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Phiên bản v${agreement['version'] ?? 1}',
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
+            const SizedBox(height: 16),
+            if (canAccept) ...[
+              FilledButton.icon(
+                key: const Key('accept-agreement-button'),
+                onPressed: _saving ? null : () => _accept(agreement),
+                icon: _saving
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
                           color: AppColors.onNavy,
                         ),
-                      ),
-                    ),
-                    StatusBadge(
-                      statusText(status),
-                      tone: StatusBadge.toneForStatus(status),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  'Đã đồng thuận: ${acceptances.length}/$memberCount thành viên',
-                  style: const TextStyle(color: AppColors.onNavyMuted),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-          if (!acceptedByMe && status == 'PUBLISHED') ...[
-            FilledButton.icon(
-              key: const Key('accept-agreement-button'),
-              onPressed: _saving ? null : () => _accept(agreement),
-              icon: _saving
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: AppColors.onNavy,
-                      ),
-                    )
-                  : const Icon(Icons.verified_outlined),
-              label: Text(
-                _saving ? 'Đang xác nhận…' : 'Đồng ý quy ước làm việc',
-              ),
-            ),
-            const SizedBox(height: 18),
-          ] else if (acceptedByMe) ...[
-            const AttentionBanner(
-              title: 'Bạn đã xác nhận đồng thuận',
-              message: 'Phiên bản hiện hành đã ghi nhận sự đồng ý của bạn.',
-              icon: Icons.check_circle_outline,
-            ),
-            const SizedBox(height: 18),
-          ],
-          for (final section in sections)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Surface(
-                child: ContentSection(
-                  textOf(section, 'title', 'Điều khoản'),
-                  textOf(section, 'body', ''),
+                      )
+                    : const Icon(Icons.verified_outlined),
+                label: Text(
+                  _saving ? 'Đang xác nhận…' : 'Đồng ý quy ước làm việc',
                 ),
               ),
-            ),
-        ];
-      },
+              const SizedBox(height: 18),
+            ] else if (acceptedByMe) ...[
+              const AttentionBanner(
+                title: 'Bạn đã xác nhận đồng thuận',
+                message: 'Phiên bản hiện hành đã ghi nhận sự đồng ý của bạn.',
+                icon: Icons.check_circle_outline,
+              ),
+              const SizedBox(height: 18),
+            ],
+            for (final section in sections)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Surface(
+                  child: ContentSection(
+                    textOf(section, 'title', 'Điều khoản'),
+                    textOf(section, 'body', ''),
+                  ),
+                ),
+              ),
+          ];
+        },
+      ),
     ),
   );
 }
@@ -283,13 +309,18 @@ class _PeerRoundFormScreenState extends State<_PeerRoundFormScreen> {
   String? _concurrencyToken;
   String _submissionStatus = 'DRAFT';
   bool _loading = true;
+  bool _loadFailed = false;
   bool _saving = false;
+  bool _dirty = false;
   String? _error;
   String? _notice;
 
   int get _roundId => idOf(widget.round);
   bool get _readOnly =>
-      widget.round['canSubmit'] != true || _submissionStatus == 'SUBMITTED';
+      widget.round['canSubmit'] != true ||
+      _submissionStatus == 'SUBMITTED' ||
+      _loadFailed ||
+      _roster.isEmpty;
 
   List<Json> get _roster => widget.round['roster'] is List
       ? recordsOf(widget.round['roster'])
@@ -317,6 +348,7 @@ class _PeerRoundFormScreenState extends State<_PeerRoundFormScreen> {
   Future<void> _loadMine() async {
     setState(() {
       _loading = true;
+      _loadFailed = false;
       _error = null;
     });
     try {
@@ -341,12 +373,15 @@ class _PeerRoundFormScreenState extends State<_PeerRoundFormScreen> {
             );
           }
         }
+        _dirty = false;
+        _loadFailed = false;
         _loading = false;
       });
     } catch (error) {
       if (mounted) {
         setState(() {
           _error = errorText(error);
+          _loadFailed = true;
           _loading = false;
         });
       }
@@ -377,6 +412,7 @@ class _PeerRoundFormScreenState extends State<_PeerRoundFormScreen> {
       _error = null;
       _notice = null;
     });
+    var draftSaved = false;
     try {
       final saved = objectOf(
         await widget.auth.request(
@@ -399,6 +435,7 @@ class _PeerRoundFormScreenState extends State<_PeerRoundFormScreen> {
           },
         ),
       );
+      draftSaved = true;
       _concurrencyToken = saved['concurrencyToken'] as String?;
       if (submit) {
         final submitted = objectOf(
@@ -411,158 +448,259 @@ class _PeerRoundFormScreenState extends State<_PeerRoundFormScreen> {
         _submissionStatus = textOf(submitted, 'status', 'SUBMITTED');
       }
       widget.onChanged();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.project,
+        SyncTopic.dashboard,
+      }, projectId: widget.projectId);
       if (mounted) {
         setState(() {
+          _dirty = false;
           _notice = submit
               ? 'Đã nộp đánh giá chéo thành công.'
               : 'Đã lưu bản nháp đánh giá chéo.';
         });
       }
     } catch (error) {
-      if (mounted) setState(() => _error = errorText(error));
+      if (draftSaved) {
+        widget.onChanged();
+        WorkspaceSyncBus.instance.emit(const {
+          SyncTopic.project,
+          SyncTopic.dashboard,
+        }, projectId: widget.projectId);
+      }
+      if (mounted) {
+        setState(() {
+          if (draftSaved) _dirty = false;
+          _error = draftSaved
+              ? 'Bản nháp đã lưu nhưng chưa nộp được: ${errorText(error)}'
+              : errorText(error);
+        });
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
   }
 
+  Future<void> _confirmDiscard(bool didPop) async {
+    if (didPop || _saving) return;
+    final discard = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Bỏ thay đổi chưa lưu?'),
+        content: const Text('Điểm đánh giá và nhận xét chưa lưu sẽ bị bỏ.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Tiếp tục'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Bỏ thay đổi'),
+          ),
+        ],
+      ),
+    );
+    if (discard == true && mounted) {
+      setState(() => _dirty = false);
+      Navigator.pop(context);
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(textOf(widget.round, 'title'))),
-    body: _loading
-        ? const Center(child: CircularProgressIndicator())
-        : SafeArea(
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 680),
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
-                  children: [
-                    AttentionBanner(
-                      title: 'Quy tắc đánh giá chéo',
-                      message: 'Mức đóng góp từ 0% đến 100%. Nếu đánh giá dưới 50%, bắt buộc nhập giải trình rõ ràng tối thiểu 30 ký tự.',
-                      icon: Icons.rule_outlined,
-                    ),
-                    const SizedBox(height: 14),
-                    if (_error != null) ...[
-                      Notice(_error!),
-                      const SizedBox(height: 14),
-                    ],
-                    if (_notice != null) ...[
-                      Text(
-                        _notice!,
-                        style: const TextStyle(
-                          color: AppColors.success,
-                          fontWeight: FontWeight.w600,
-                        ),
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_saving && !_dirty,
+    onPopInvokedWithResult: (didPop, _) => _confirmDiscard(didPop),
+    child: Scaffold(
+      appBar: AppBar(
+        title: Text(textOf(widget.round, 'title')),
+        automaticallyImplyLeading: !_saving,
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : SafeArea(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 680),
+                  child: ListView(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+                    children: [
+                      const AttentionBanner(
+                        title: 'Quy tắc đánh giá chéo',
+                        message: 'Mức đóng góp từ 0% đến 100%. Nếu đánh giá dưới 50%, bắt buộc nhập giải trình rõ ràng tối thiểu 30 ký tự.',
+                        icon: Icons.rule_outlined,
                       ),
                       const SizedBox(height: 14),
-                    ],
-                    for (final member in _roster) ...[
-                      Builder(
-                        builder: (context) {
-                          final uid = idOf(member, 'userId');
-                          final score = _ratings[uid] ?? 80;
-                          final lowScore = score < 50;
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 12),
-                            child: Surface(
-                              accentColor: lowScore
-                                  ? AppColors.danger
-                                  : AppColors.teal,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
+                      if (_error != null) ...[
+                        Notice(
+                          _error!,
+                          retry: _loadFailed && !_loading ? _loadMine : null,
+                        ),
+                        const SizedBox(height: 14),
+                      ],
+                      if (_notice != null) ...[
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            _notice!,
+                            style: const TextStyle(
+                              color: AppColors.success,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                      ],
+                      if (_loadFailed)
+                        const Surface(
+                          child: Text(
+                            'Chưa tải được bản đánh giá hiện tại từ máy chủ. Hãy bấm Thử lại để tránh ghi đè dữ liệu cũ.',
+                          ),
+                        )
+                      else if (_roster.isEmpty)
+                        const Surface(
+                          child: Text(
+                            'Chưa có thành viên nào cần đánh giá trong vòng này.',
+                          ),
+                        )
+                      else
+                        for (final member in _roster) ...[
+                          Builder(
+                            builder: (context) {
+                              final uid = idOf(member, 'userId');
+                              final score = _ratings[uid] ?? 80;
+                              final lowScore = score < 50;
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 12),
+                                child: Surface(
+                                  accentColor: lowScore
+                                      ? AppColors.danger
+                                      : AppColors.teal,
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      Expanded(
-                                        child: Text(
-                                          textOf(member, 'fullName'),
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .titleMedium,
+                                      SizedBox(
+                                        width: double.infinity,
+                                        child: Wrap(
+                                          alignment: WrapAlignment.spaceBetween,
+                                          crossAxisAlignment:
+                                              WrapCrossAlignment.center,
+                                          spacing: 8,
+                                          runSpacing: 6,
+                                          children: [
+                                            Text(
+                                              textOf(member, 'fullName'),
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .titleMedium,
+                                            ),
+                                            StatusBadge(
+                                              '$score%',
+                                              tone: lowScore
+                                                  ? StatusTone.danger
+                                                  : StatusTone.success,
+                                            ),
+                                          ],
                                         ),
                                       ),
-                                      StatusBadge(
-                                        '$score%',
-                                        tone: lowScore
-                                            ? StatusTone.danger
-                                            : StatusTone.success,
+                                      Slider(
+                                        value: score.toDouble(),
+                                        min: 0,
+                                        max: 100,
+                                        divisions: 20,
+                                        label: '$score%',
+                                        activeColor: lowScore
+                                            ? AppColors.danger
+                                            : AppColors.primary,
+                                        onChanged: _readOnly || _saving
+                                            ? null
+                                            : (v) => setState(() {
+                                                _ratings[uid] = v.round();
+                                                _dirty = true;
+                                              }),
+                                      ),
+                                      TextField(
+                                        controller: _comments[uid],
+                                        enabled: !_readOnly && !_saving,
+                                        minLines: 2,
+                                        maxLines: 4,
+                                        maxLength: 500,
+                                        onChanged: (_) {
+                                          if (!_dirty) {
+                                            setState(() => _dirty = true);
+                                          }
+                                        },
+                                        decoration: InputDecoration(
+                                          labelText: lowScore
+                                              ? 'Giải trình bắt buộc (≥ 30 ký tự)'
+                                              : 'Nhận xét (không bắt buộc)',
+                                        ),
                                       ),
                                     ],
                                   ),
-                                  Slider(
-                                    value: score.toDouble(),
-                                    min: 0,
-                                    max: 100,
-                                    divisions: 20,
-                                    label: '$score%',
-                                    activeColor: lowScore
-                                        ? AppColors.danger
-                                        : AppColors.primary,
-                                    onChanged: _readOnly || _saving
-                                        ? null
-                                        : (v) => setState(
-                                            () => _ratings[uid] = v.round(),
-                                          ),
-                                  ),
-                                  TextField(
-                                    controller: _comments[uid],
-                                    enabled: !_readOnly && !_saving,
-                                    minLines: 2,
-                                    maxLines: 4,
-                                    maxLength: 500,
-                                    decoration: InputDecoration(
-                                      labelText: lowScore
-                                          ? 'Giải trình bắt buộc (≥ 30 ký tự)'
-                                          : 'Nhận xét (không bắt buộc)',
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
-                      ),
+                                ),
+                              );
+                            },
+                          ),
+                        ],
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),
-          ),
-    bottomNavigationBar: _readOnly
-        ? null
-        : SafeArea(
-            top: false,
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-              decoration: const BoxDecoration(
-                color: AppColors.surface,
-                border: Border(top: BorderSide(color: AppColors.border)),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
+      bottomNavigationBar: _readOnly || _loading
+          ? null
+          : SafeArea(
+              top: false,
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                decoration: const BoxDecoration(
+                  color: AppColors.surface,
+                  border: Border(top: BorderSide(color: AppColors.border)),
+                ),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final compact =
+                        constraints.maxWidth < 340 ||
+                        MediaQuery.textScalerOf(context).scale(14) > 20;
+                    final saveDraftBtn = OutlinedButton(
                       onPressed: _saving ? null : () => _save(submit: false),
                       child: const Text('Lưu nháp'),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: FilledButton(
+                    );
+                    final submitBtn = FilledButton(
                       key: const Key('peer-eval-submit-btn'),
                       onPressed: _saving ? null : () => _save(submit: true),
                       child: Text(_saving ? 'Đang gửi…' : 'Nộp đánh giá'),
-                    ),
-                  ),
-                ],
+                    );
+                    if (compact) {
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          saveDraftBtn,
+                          const SizedBox(height: 8),
+                          submitBtn,
+                        ],
+                      );
+                    }
+                    return Row(
+                      children: [
+                        Expanded(child: saveDraftBtn),
+                        const SizedBox(width: 12),
+                        Expanded(child: submitBtn),
+                      ],
+                    );
+                  },
+                ),
               ),
             ),
-          ),
+    ),
   );
 }
 
-/// Project Action Items list with quick create and status toggle.
+/// Project Action Items list with valid V4 source selection and terminal-state protection.
 class ActionItemsScreen extends StatefulWidget {
   const ActionItemsScreen({
     super.key,
@@ -570,12 +708,14 @@ class ActionItemsScreen extends StatefulWidget {
     required this.projectId,
     required this.onChanged,
     this.meetingId,
+    this.progressReportId,
   });
 
   final AuthController auth;
   final int projectId;
   final VoidCallback onChanged;
   final int? meetingId;
+  final int? progressReportId;
 
   @override
   State<ActionItemsScreen> createState() => _ActionItemsScreenState();
@@ -584,40 +724,18 @@ class ActionItemsScreen extends StatefulWidget {
 class _ActionItemsScreenState extends State<ActionItemsScreen> {
   int _revision = 0;
   bool _saving = false;
+  bool _openingCreate = false;
 
-  Future<void> _toggle(Json item) async {
+  Future<void> _complete(Json item) async {
     if (_saving) return;
-    final current = textOf(item, 'status', 'OPEN');
-    final next = current == 'DONE' ? 'OPEN' : 'DONE';
-    setState(() => _saving = true);
-    try {
-      await widget.auth.request(
-        '/api/v1/projects/${widget.projectId}/action-items/${idOf(item)}/status',
-        method: 'POST',
-        body: {'status': next, 'concurrencyToken': item['concurrencyToken']},
-      );
-      widget.onChanged();
-      if (mounted) setState(() => _revision++);
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(errorText(error))));
-      }
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  Future<void> _create() async {
-    final titleCtrl = TextEditingController();
-    final ok = await showDialog<bool>(
+    final current = textOf(item, 'status', 'OPEN').toUpperCase();
+    if (current == 'DONE' || current == 'CANCELLED') return;
+    final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
-        title: const Text('Thêm việc cần làm sau họp'),
-        content: TextField(
-          controller: titleCtrl,
-          maxLength: 200,
-          decoration: const InputDecoration(labelText: 'Nội dung việc cần làm'),
+        title: const Text('Đánh dấu hoàn thành?'),
+        content: const Text(
+          'Mục hành động đã hoàn thành sẽ được khóa theo quy định hệ thống và không thể mở lại.',
         ),
         actions: [
           TextButton(
@@ -626,26 +744,101 @@ class _ActionItemsScreenState extends State<ActionItemsScreen> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialog, true),
-            child: const Text('Tạo'),
+            child: const Text('Hoàn thành'),
           ),
         ],
       ),
     );
-    final title = titleCtrl.text.trim();
-    titleCtrl.dispose();
-    if (!mounted || ok != true || title.isEmpty) return;
+    if (!mounted || confirmed != true) return;
     setState(() => _saving = true);
     try {
       await widget.auth.request(
-        '/api/v1/projects/${widget.projectId}/action-items',
+        '/api/v1/projects/${widget.projectId}/action-items/${idOf(item)}/status',
         method: 'POST',
-        body: {
-          'sourceType': widget.meetingId != null ? 'MEETING' : 'PROJECT',
-          'meetingId': widget.meetingId,
-          'title': title,
-        },
+        body: {'status': 'DONE', 'concurrencyToken': item['concurrencyToken']},
       );
       widget.onChanged();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.project,
+        SyncTopic.meetings,
+        SyncTopic.dashboard,
+      }, projectId: widget.projectId);
+      if (mounted) setState(() => _revision++);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(errorText(error))));
+        if (error is ApiException && error.requiresReload) {
+          setState(() => _revision++);
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _create() async {
+    if (_saving || _openingCreate) return;
+    _openingCreate = true;
+    List<Json> meetings = const [];
+    List<Json> reports = const [];
+    try {
+      if (widget.meetingId == null && widget.progressReportId == null) {
+        final sources = await Future.wait<Object?>([
+          widget.auth
+              .request(
+                '/api/v1/projects/${widget.projectId}/meetings?page=1&pageSize=20',
+              )
+              .catchError((_) => null),
+          widget.auth
+              .request(
+                '/api/v1/projects/${widget.projectId}/progress-reports?page=1&pageSize=20',
+              )
+              .catchError((_) => null),
+        ]);
+        if (!mounted) return;
+        if (sources[0] is Json && (sources[0] as Json)['items'] is List) {
+          meetings = recordsOf((sources[0] as Json)['items'])
+              .where((m) => m['status'] != 'CANCELLED')
+              .toList();
+        }
+        if (sources[1] is Json && (sources[1] as Json)['items'] is List) {
+          reports = recordsOf((sources[1] as Json)['items']);
+        }
+        if (meetings.isEmpty && reports.isEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Cần có ít nhất một cuộc họp hoặc báo cáo tiến độ để gắn mục hành động.',
+              ),
+            ),
+          );
+          return;
+        }
+      }
+
+      final payload = await showDialog<Json>(
+        context: context,
+        builder: (_) => _CreateActionItemDialog(
+          fixedMeetingId: widget.meetingId,
+          fixedReportId: widget.progressReportId,
+          meetings: meetings,
+          reports: reports,
+        ),
+      );
+      if (!mounted || payload == null) return;
+      setState(() => _saving = true);
+      await widget.auth.request(
+        '/api/v1/projects/${widget.projectId}/action-items',
+        method: 'POST',
+        body: payload,
+      );
+      widget.onChanged();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.project,
+        SyncTopic.meetings,
+        SyncTopic.dashboard,
+      }, projectId: widget.projectId);
       if (mounted) setState(() => _revision++);
     } catch (error) {
       if (mounted) {
@@ -653,53 +846,229 @@ class _ActionItemsScreenState extends State<ActionItemsScreen> {
             .showSnackBar(SnackBar(content: Text(errorText(error))));
       }
     } finally {
+      _openingCreate = false;
       if (mounted) setState(() => _saving = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final query = widget.meetingId == null
-        ? ''
-        : '?meetingId=${widget.meetingId}';
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Việc cần làm (Action Items)'),
-        actions: [
-          IconButton(
-            tooltip: 'Thêm việc cần làm',
-            onPressed: _saving ? null : _create,
-            icon: const Icon(Icons.add_task_outlined),
-          ),
-        ],
-      ),
-      body: PagedRecords(
-        auth: widget.auth,
-        title: 'Action Items',
-        showHeading: false,
-        revision: _revision,
-        path: '/api/v1/projects/${widget.projectId}/action-items$query',
-        emptyText: 'Chưa có action item nào.',
-        item: (context, item, refresh) {
-          final done = item['status'] == 'DONE';
-          return RecordTile(
-            title: textOf(item, 'title'),
-            icon: done
-                ? Icons.check_circle_outline
-                : Icons.radio_button_unchecked,
-            badge: statusText(item['status']),
-            badgeTone: StatusBadge.toneForStatus(item['status'] as String?),
-            subtitle:
-                '${textOf(item, 'ownerName', 'Chưa phân công')}${item['dueAt'] != null ? ' · Hạn ${displayDate(item['dueAt'])}' : ''}',
-            onTap: _saving ? null : () => _toggle(item),
-          );
-        },
+    final query = widget.meetingId != null
+        ? '?meetingId=${widget.meetingId}'
+        : '';
+    return PopScope(
+      canPop: !_saving,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Việc cần làm (Action Items)'),
+          automaticallyImplyLeading: !_saving,
+          actions: [
+            IconButton(
+              tooltip: 'Thêm việc cần làm',
+              onPressed: _saving ? null : _create,
+              icon: const Icon(Icons.add_task_outlined),
+            ),
+          ],
+        ),
+        body: PagedRecords(
+          auth: widget.auth,
+          title: 'Action Items',
+          showHeading: false,
+          revision: _revision,
+          path: '/api/v1/projects/${widget.projectId}/action-items$query',
+          emptyText: 'Chưa có action item nào.',
+          item: (context, item, refresh) {
+            final status = textOf(item, 'status', 'OPEN').toUpperCase();
+            final terminal = status == 'DONE' || status == 'CANCELLED';
+            return RecordTile(
+              title: textOf(item, 'title'),
+              icon: status == 'DONE'
+                  ? Icons.check_circle_outline
+                  : status == 'CANCELLED'
+                  ? Icons.lock_outline
+                  : Icons.radio_button_unchecked,
+              badge: statusText(status),
+              badgeTone: StatusBadge.toneForStatus(status),
+              subtitle:
+                  '${textOf(item, 'ownerName', 'Chưa phân công')}${item['dueAt'] != null ? ' · Hạn ${displayDate(item['dueAt'])}' : ''}${terminal ? ' · Đã khóa' : ' · Chạm để hoàn thành'}',
+              onTap: _saving || terminal ? null : () => _complete(item),
+            );
+          },
+        ),
       ),
     );
   }
 }
 
-/// Read-only hub tracking: Health Pulse, Pinned Resources, Deliverables/Submissions, Result History.
+class _CreateActionItemDialog extends StatefulWidget {
+  const _CreateActionItemDialog({
+    this.fixedMeetingId,
+    this.fixedReportId,
+    required this.meetings,
+    required this.reports,
+  });
+
+  final int? fixedMeetingId;
+  final int? fixedReportId;
+  final List<Json> meetings;
+  final List<Json> reports;
+
+  @override
+  State<_CreateActionItemDialog> createState() =>
+      _CreateActionItemDialogState();
+}
+
+class _CreateActionItemDialogState extends State<_CreateActionItemDialog> {
+  final _titleCtrl = TextEditingController();
+  late String _sourceType;
+  int? _meetingId;
+  int? _reportId;
+  String? _error;
+
+  bool get _hasFixedSource =>
+      widget.fixedMeetingId != null || widget.fixedReportId != null;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.fixedMeetingId != null) {
+      _sourceType = 'MEETING';
+      _meetingId = widget.fixedMeetingId;
+    } else if (widget.fixedReportId != null) {
+      _sourceType = 'PROGRESS_REPORT';
+      _reportId = widget.fixedReportId;
+    } else if (widget.meetings.isNotEmpty) {
+      _sourceType = 'MEETING';
+      _meetingId = idOf(widget.meetings.first);
+    } else {
+      _sourceType = 'PROGRESS_REPORT';
+      _reportId = widget.reports.isNotEmpty ? idOf(widget.reports.first) : null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _titleCtrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final title = _titleCtrl.text.trim();
+    if (title.isEmpty) {
+      setState(() => _error = 'Nhập nội dung việc cần làm.');
+      return;
+    }
+    if (_sourceType == 'MEETING' && _meetingId == null) {
+      setState(() => _error = 'Chọn cuộc họp liên quan.');
+      return;
+    }
+    if (_sourceType == 'PROGRESS_REPORT' && _reportId == null) {
+      setState(() => _error = 'Chọn báo cáo tiến độ liên quan.');
+      return;
+    }
+    Navigator.pop<Json>(context, {
+      'sourceType': _sourceType,
+      if (_sourceType == 'MEETING') 'meetingId': _meetingId,
+      if (_sourceType == 'PROGRESS_REPORT') 'progressReportId': _reportId,
+      'title': title,
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: const Text('Thêm việc cần làm'),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (!_hasFixedSource) ...[
+          if (widget.meetings.isNotEmpty && widget.reports.isNotEmpty) ...[
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                ChoiceChip(
+                  label: const Text('Từ cuộc họp'),
+                  selected: _sourceType == 'MEETING',
+                  onSelected: (_) => setState(() {
+                    _sourceType = 'MEETING';
+                    _meetingId ??= idOf(widget.meetings.first);
+                    _error = null;
+                  }),
+                ),
+                ChoiceChip(
+                  label: const Text('Từ báo cáo'),
+                  selected: _sourceType == 'PROGRESS_REPORT',
+                  onSelected: (_) => setState(() {
+                    _sourceType = 'PROGRESS_REPORT';
+                    _reportId ??= idOf(widget.reports.first);
+                    _error = null;
+                  }),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (_sourceType == 'MEETING' && widget.meetings.isNotEmpty)
+            DropdownButtonFormField<int>(
+              initialValue: _meetingId,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Cuộc họp nguồn'),
+              items: [
+                for (final m in widget.meetings)
+                  DropdownMenuItem(
+                    value: idOf(m),
+                    child: Text(
+                      textOf(m, 'title', 'Cuộc họp #${idOf(m)}'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+              onChanged: (v) => setState(() => _meetingId = v),
+            ),
+          if (_sourceType == 'PROGRESS_REPORT' && widget.reports.isNotEmpty)
+            DropdownButtonFormField<int>(
+              initialValue: _reportId,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Báo cáo nguồn'),
+              items: [
+                for (final r in widget.reports)
+                  DropdownMenuItem(
+                    value: idOf(r),
+                    child: Text(
+                      '${statusText(r['reportType'])} · ${displayDate(r['periodStart'])}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+              onChanged: (v) => setState(() => _reportId = v),
+            ),
+          const SizedBox(height: 12),
+        ],
+        TextField(
+          controller: _titleCtrl,
+          maxLength: 200,
+          decoration: InputDecoration(
+            labelText: 'Nội dung việc cần làm',
+            errorText: _error,
+          ),
+        ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Hủy'),
+      ),
+      FilledButton(onPressed: _submit, child: const Text('Tạo')),
+    ],
+  );
+}
+
+/// Read-only hub tracking: Health Pulse (lecturer), Pinned Resources, Deliverables/COLD, Result History.
 class ProjectTrackingScreen extends StatefulWidget {
   const ProjectTrackingScreen({
     super.key,
@@ -718,22 +1087,41 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen> {
   String _tab = 'hub';
 
   Future<Json> _load() async {
+    final canViewHealthPulse = widget.auth.user?.isLecturer ?? false;
+    final errors = <String, String>{};
+    Future<Object?> safeGet(String key, String path) async {
+      try {
+        return await widget.auth.request(path);
+      } catch (error) {
+        if (error is ApiException &&
+            (error.statusCode == 404 || error.statusCode == 403)) {
+          return null;
+        }
+        errors[key] = errorText(error);
+        return null;
+      }
+    }
+
     final results = await Future.wait<Object?>([
-      widget.auth
-          .request('/api/v1/projects/${widget.projectId}/hub/health-pulse')
-          .catchError((_) => null),
-      widget.auth
-          .request('/api/v1/projects/${widget.projectId}/hub/pinned-resources')
-          .catchError((_) => null),
-      widget.auth
-          .request('/api/v1/projects/${widget.projectId}/deliverables')
-          .catchError((_) => null),
-      widget.auth
-          .request('/api/v1/projects/${widget.projectId}/cold/progress')
-          .catchError((_) => null),
-      widget.auth
-          .request('/api/v1/projects/${widget.projectId}/result/history')
-          .catchError((_) => null),
+      canViewHealthPulse
+          ? safeGet(
+              'pulse',
+              '/api/v1/projects/${widget.projectId}/hub/health-pulse',
+            )
+          : Future<Object?>.value(null),
+      safeGet(
+        'pins',
+        '/api/v1/projects/${widget.projectId}/hub/pinned-resources',
+      ),
+      safeGet(
+        'deliverables',
+        '/api/v1/projects/${widget.projectId}/deliverables',
+      ),
+      safeGet('cold', '/api/v1/projects/${widget.projectId}/cold/progress'),
+      safeGet(
+        'resultHistory',
+        '/api/v1/projects/${widget.projectId}/result/history',
+      ),
     ]);
     return {
       'pulse': results[0],
@@ -741,13 +1129,34 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen> {
       'deliverables': results[2],
       'cold': results[3],
       'resultHistory': results[4],
+      'errors': errors,
     };
   }
 
   Future<void> _openUrl(String raw) async {
     final uri = externalUri(raw);
     if (uri == null) return;
-    await launchUrl(uri, mode: LaunchMode.externalApplication);
+    try {
+      final launched = await launchUrl(
+        uri,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!launched && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Không thể mở liên kết này trên thiết bị.'),
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Không thể mở liên kết này trên thiết bị.'),
+          ),
+        );
+      }
+    }
   }
 
   @override
@@ -775,21 +1184,34 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen> {
         const SizedBox(height: 16),
       ],
       content: (context, data, refresh) {
+        final errors = data['errors'] is Map<String, String>
+            ? data['errors'] as Map<String, String>
+            : const <String, String>{};
         if (_tab == 'hub') {
           final pulse = data['pulse'] is Json ? data['pulse'] as Json : null;
           final pins = data['pins'] is List
               ? recordsOf(data['pins'])
               : const <Json>[];
+          final tabError = errors['pulse'] ?? errors['pins'];
           return [
+            if (tabError != null) ...[
+              Notice(tabError, retry: refresh),
+              const SizedBox(height: 14),
+            ],
             if (pulse != null) ...[
               NavyHeroCard(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        const Expanded(
-                          child: Text(
+                    SizedBox(
+                      width: double.infinity,
+                      child: Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          const Text(
                             'Sức khỏe đồ án',
                             style: TextStyle(
                               fontSize: 17,
@@ -797,14 +1219,14 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen> {
                               color: AppColors.onNavy,
                             ),
                           ),
-                        ),
-                        StatusBadge(
-                          statusText(pulse['status']),
-                          tone: StatusBadge.toneForStatus(
-                            pulse['status'] as String?,
+                          StatusBadge(
+                            statusText(pulse['status']),
+                            tone: StatusBadge.toneForStatus(
+                              pulse['status'] as String?,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 10),
                     Text(
@@ -825,12 +1247,18 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen> {
               const Surface(child: Text('Nhóm chưa ghim tài nguyên nào.'))
             else
               for (final pin in pins)
-                RecordTile(
-                  title: textOf(pin, 'title'),
-                  icon: Icons.push_pin_outlined,
-                  badge: textOf(pin, 'resourceType', 'LINK'),
-                  subtitle: textOf(pin, 'url'),
-                  onTap: () => _openUrl(textOf(pin, 'url', '')),
+                Builder(
+                  builder: (context) {
+                    final rawUrl = textOf(pin, 'url', '');
+                    final validUrl = externalUri(rawUrl) != null;
+                    return RecordTile(
+                      title: textOf(pin, 'title'),
+                      icon: Icons.push_pin_outlined,
+                      badge: textOf(pin, 'resourceType', 'LINK'),
+                      subtitle: rawUrl.isEmpty ? 'Chưa có liên kết' : rawUrl,
+                      onTap: validUrl ? () => _openUrl(rawUrl) : null,
+                    );
+                  },
                 ),
           ];
         }
@@ -842,21 +1270,75 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen> {
               ? recordsOf(rawDeliverables['items'])
               : const <Json>[];
           final cold = data['cold'] is Json ? data['cold'] as Json : null;
+          final tabError = errors['deliverables'] ?? errors['cold'];
+          final submittedReports =
+              (cold?['submittedReports'] as num?)?.toInt() ??
+              (cold?['submittedRequiredCount'] as num?)?.toInt() ??
+              (cold?['completedCount'] as num?)?.toInt() ??
+              0;
+          final visibleReports =
+              (cold?['visibleReports'] as num?)?.toInt() ??
+              (cold?['totalRequiredCount'] as num?)?.toInt() ??
+              (cold?['totalCount'] as num?)?.toInt() ??
+              0;
+          final lockedReports = (cold?['lockedReports'] as num?)?.toInt() ?? 0;
+          final packageStatus = cold == null
+              ? null
+              : textOf(cold, 'packageStatus', '');
+          final blockers = cold != null && cold['blockers'] is List
+              ? (cold['blockers'] as List)
+                    .map((e) => '$e'.trim())
+                    .where((e) => e.isNotEmpty)
+                    .toList()
+              : const <String>[];
           return [
+            if (tabError != null) ...[
+              Notice(tabError, retry: refresh),
+              const SizedBox(height: 14),
+            ],
             if (cold != null) ...[
               Surface(
-                accentColor: AppColors.info,
+                accentColor: cold['ready'] == true
+                    ? AppColors.success
+                    : AppColors.info,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Tiến độ hồ sơ kiểm tra (Cold)',
-                      style: TextStyle(fontWeight: FontWeight.w700),
+                    SizedBox(
+                      width: double.infinity,
+                      child: Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          const Text(
+                            'Tiến độ hồ sơ kiểm tra (COLD)',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          if (packageStatus != null && packageStatus.isNotEmpty)
+                            StatusBadge(
+                              statusText(packageStatus),
+                              tone: StatusBadge.toneForStatus(packageStatus),
+                            ),
+                        ],
+                      ),
                     ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 8),
                     Text(
-                      'Hoàn tất: ${cold['submittedRequiredCount'] ?? cold['completedCount'] ?? 0}/${cold['totalRequiredCount'] ?? cold['totalCount'] ?? 0}',
+                      'Đã nộp: $submittedReports/$visibleReports báo cáo · Đã khóa: $lockedReports',
                     ),
+                    if (blockers.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      for (final b in blockers)
+                        Text(
+                          '• $b',
+                          style: const TextStyle(
+                            color: AppColors.danger,
+                            fontSize: 13,
+                          ),
+                        ),
+                    ],
                   ],
                 ),
               ),
@@ -890,7 +1372,12 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen> {
             : rawHistory is Json && rawHistory['items'] is List
             ? recordsOf(rawHistory['items'])
             : const <Json>[];
+        final tabError = errors['resultHistory'];
         return [
+          if (tabError != null) ...[
+            Notice(tabError, retry: refresh),
+            const SizedBox(height: 14),
+          ],
           const SectionHeader('Lịch sử phiên bản kết quả'),
           const SizedBox(height: 10),
           if (versions.isEmpty)
@@ -899,13 +1386,37 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen> {
             )
           else
             for (final v in versions)
-              RecordTile(
-                title: 'Phiên bản v${v['version'] ?? v['versionNumber'] ?? 1}',
-                icon: Icons.history_edu_outlined,
-                badge: statusText(v['status']),
-                badgeTone: StatusBadge.toneForStatus(v['status'] as String?),
-                subtitle:
+              Builder(
+                builder: (context) {
+                  final rawOutcome =
+                      v['outcome'] as String? ?? v['status'] as String?;
+                  final score = v['totalScore'] is num
+                      ? (v['totalScore'] as num).toStringAsFixed(2)
+                      : null;
+                  final publisher = textOf(v, 'publishedByName', '');
+                  final parts = <String>[
+                    if (score != null) 'Tổng điểm: $score',
                     'Cập nhật: ${displayDate(v['publishedAt'] ?? v['createdAt'])}',
+                    if (publisher.isNotEmpty) 'Công bố bởi: $publisher',
+                  ];
+                  return RecordTile(
+                    title:
+                        'Phiên bản v${v['version'] ?? v['versionNumber'] ?? 1}',
+                    icon: Icons.history_edu_outlined,
+                    badge: rawOutcome == null ? null : statusText(rawOutcome),
+                    badgeTone: StatusBadge.toneForStatus(rawOutcome),
+                    subtitle: parts.join('\n'),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => PublishedResultScreen(
+                          auth: widget.auth,
+                          projectId: widget.projectId,
+                        ),
+                      ),
+                    ),
+                  );
+                },
               ),
         ];
       },
