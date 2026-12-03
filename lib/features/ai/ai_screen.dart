@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/routing/deep_link_router.dart';
+import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
@@ -12,7 +14,6 @@ import '../../ui/paged_records.dart';
 import '../auth/auth_controller.dart';
 import '../chat/composer_exit_guard.dart';
 import '../dashboard/dashboard_model.dart';
-import '../workspace/inbox_screen.dart';
 import '../workspace/workspace_models.dart';
 import '../workspace/task_editor_screen.dart';
 
@@ -144,9 +145,16 @@ EntityTarget? aiEvidenceTarget(Json source) {
     'MILESTONE' => 'MS-',
     'MEETING' => 'MTG-',
     'PROGRESS_REPORT' => 'PR-',
+    'ACTION_ITEM' || 'MEETING_ACTION_ITEM' => 'AI-',
+    'WORKING_AGREEMENT' => 'WA-',
+    'PROJECT_RESULT' || 'RESULT' => 'RES-',
     _ => null,
   };
   if (prefix == null) return null;
+  final rawValue = source['sourceId'];
+  if (rawValue is int) {
+    return rawValue > 0 ? EntityTarget(type, rawValue) : null;
+  }
   var raw = textOf(source, 'sourceId', '');
   if (raw.startsWith(prefix)) raw = raw.substring(prefix.length);
   if (!RegExp(r'^[1-9][0-9]*$').hasMatch(raw)) return null;
@@ -232,6 +240,7 @@ class AiHomeScreen extends StatelessWidget {
                 AiDocumentScreen(
                   auth: auth,
                   title: 'Tiến độ & rủi ro',
+                  projectId: id,
                   load: () => auth.request('/api/v1/projects/$id/ai/digest'),
                 ),
               ),
@@ -249,6 +258,7 @@ class AiHomeScreen extends StatelessWidget {
                   AiDocumentScreen(
                     auth: auth,
                     title: entry.value,
+                    projectId: id,
                     load: () => auth.request(
                       '/api/v1/projects/$id/ai/workflow-assistance?mode=${entry.key}',
                       requestTimeout: _aiTimeout,
@@ -272,6 +282,8 @@ class AiHomeScreen extends StatelessWidget {
                 AiDocumentScreen(
                   auth: auth,
                   title: 'Phân tích tiến độ',
+                  projectId: id,
+                  isMutation: true,
                   load: () => auth.request(
                     '/api/v1/projects/$id/ai/progress-analysis',
                     method: 'POST',
@@ -316,24 +328,84 @@ class _AiShortcut extends StatelessWidget {
   );
 }
 
-class AiDocumentScreen extends StatelessWidget {
+class AiDocumentScreen extends StatefulWidget {
   const AiDocumentScreen({
     super.key,
     required this.auth,
     required this.title,
     required this.load,
+    this.projectId,
+    this.isMutation = false,
   });
   final AuthController auth;
   final String title;
   final Future<Object?> Function() load;
+  final int? projectId;
+  final bool isMutation;
+
+  @override
+  State<AiDocumentScreen> createState() => _AiDocumentScreenState();
+}
+
+class _AiDocumentScreenState extends State<AiDocumentScreen> {
+  Json? _cached;
+  int _revision = 0;
+
+  Future<Json> _loadDocument() async {
+    if (widget.isMutation && _cached != null) return _cached!;
+    final result = objectOf(await widget.load());
+    if (widget.isMutation) _cached = result;
+    return result;
+  }
+
+  Future<void> _confirmRegenerate() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        scrollable: true,
+        title: const Text('Tạo phân tích AI mới?'),
+        content: const Text(
+          'Thao tác này sẽ chạy lại phân tích AI theo dữ liệu mới nhất và lưu thêm một bản ghi vào lịch sử AI.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Tạo mới'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    setState(() {
+      _cached = null;
+      _revision++;
+    });
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(title)),
+    appBar: AppBar(
+      title: Text(widget.title),
+      actions: [
+        if (widget.isMutation)
+          IconButton(
+            tooltip: 'Tạo phân tích mới',
+            onPressed: _confirmRegenerate,
+            icon: const Icon(Icons.refresh),
+          ),
+      ],
+    ),
     body: RemotePage<Json>(
-      title: title,
+      title: widget.title,
       showHeading: false,
-      load: () async => objectOf(await load()),
-      content: (context, data, refresh) => aiContent(context, auth, data),
+      revision: _revision,
+      load: _loadDocument,
+      content: (context, data, refresh) =>
+          aiContent(context, widget.auth, data, projectId: widget.projectId),
     ),
   );
 }
@@ -347,6 +419,12 @@ List<Widget> aiContent(
 }) {
   final draftProjectId =
       projectId ?? (data['projectId'] is int ? data['projectId'] as int : null);
+  Json mergeEnvelope(Json inner) => {
+    if (data['runId'] != null && inner['runId'] == null) 'runId': data['runId'],
+    if (draftProjectId != null && inner['projectId'] == null)
+      'projectId': draftProjectId,
+    ...inner,
+  };
   if (data['errorCode'] == 'AI_HISTORY_SCOPE_CHANGED') {
     return const [
       Notice(
@@ -358,7 +436,7 @@ List<Widget> aiContent(
     return aiContent(
       context,
       auth,
-      data['answer'] as Json,
+      mergeEnvelope(data['answer'] as Json),
       projectId: draftProjectId,
       includeFooter: includeFooter,
     );
@@ -367,7 +445,7 @@ List<Widget> aiContent(
     return aiContent(
       context,
       auth,
-      data['reportSummary'] as Json,
+      mergeEnvelope(data['reportSummary'] as Json),
       projectId: draftProjectId,
       includeFooter: includeFooter,
     );
@@ -376,7 +454,7 @@ List<Widget> aiContent(
     return aiContent(
       context,
       auth,
-      data['progressAnalysis'] as Json,
+      mergeEnvelope(data['progressAnalysis'] as Json),
       projectId: draftProjectId,
       includeFooter: includeFooter,
     );
@@ -429,12 +507,27 @@ List<Widget> aiContent(
   }
   if (data['progressSummary'] is Json && data['dataStatus'] == 'SUFFICIENT') {
     final progress = data['progressSummary'] as Json;
-    widgets.add(
-      _AiReadingSection(
-        'Tiến độ công việc',
-        '${progress['progressPercentage']}% · ${progress['doneTasks']}/${progress['totalTasks']} việc hoàn tất\n${progress['overdueTasks']} quá hạn · ${progress['blockedTasks']} bị chặn',
-      ),
-    );
+    final pct = progress['progressPercentage'];
+    final done = progress['doneTasks'];
+    final total = progress['totalTasks'];
+    final overdue = progress['overdueTasks'];
+    final blocked = progress['blockedTasks'];
+    if (pct != null || total != null) {
+      final line1 = [
+        if (pct != null) '$pct%',
+        if (done != null && total != null) '$done/$total việc hoàn tất',
+      ].join(' · ');
+      final line2 = [
+        if (overdue != null) '$overdue quá hạn',
+        if (blocked != null) '$blocked bị chặn',
+      ].join(' · ');
+      widgets.add(
+        _AiReadingSection(
+          'Tiến độ công việc',
+          [if (line1.isNotEmpty) line1, if (line2.isNotEmpty) line2].join('\n'),
+        ),
+      );
+    }
   }
   for (final key in ['signals', 'factors', 'items']) {
     for (final item in recordsOf(data[key] ?? [])) {
@@ -497,7 +590,12 @@ List<Widget> aiContent(
       TextButton.icon(
         icon: const Icon(Icons.copy),
         label: const Text('Sao chép gợi ý'),
-        onPressed: () => Clipboard.setData(ClipboardData(text: text)),
+        onPressed: () {
+          Clipboard.setData(ClipboardData(text: text));
+          ScaffoldMessenger.maybeOf(
+            context,
+          )?.showSnackBar(const SnackBar(content: Text('Đã sao chép gợi ý.')));
+        },
       ),
     );
     if (draft['kind'] == 'TASK' &&
@@ -507,16 +605,26 @@ List<Widget> aiContent(
         OutlinedButton.icon(
           icon: const Icon(Icons.add_task),
           label: const Text('Kiểm tra & tạo công việc'),
-          onPressed: () => Navigator.push(
-            context,
-            MaterialPageRoute<Json>(
-              builder: (_) => TaskEditorScreen(
-                auth: auth,
-                projectId: draftProjectId,
-                initialDraft: draft,
+          onPressed: () async {
+            final created = await Navigator.push<Json>(
+              context,
+              MaterialPageRoute<Json>(
+                builder: (_) => TaskEditorScreen(
+                  auth: auth,
+                  projectId: draftProjectId,
+                  initialDraft: draft,
+                ),
               ),
-            ),
-          ),
+            );
+            if (created != null) {
+              WorkspaceSyncBus.instance.emit(const {
+                SyncTopic.tasks,
+                SyncTopic.milestones,
+                SyncTopic.dashboard,
+                SyncTopic.project,
+              }, projectId: draftProjectId);
+            }
+          },
         ),
       );
     }
@@ -534,7 +642,12 @@ List<Widget> aiContent(
         icon: Icons.source_outlined,
         onTap: target == null
             ? null
-            : () => openEntity(context, auth, target, () {}),
+            : () => DeepLinkRouter.openTarget(
+                context,
+                auth: auth,
+                target: target,
+                onChanged: () {},
+              ),
       ),
     );
   }
@@ -543,11 +656,19 @@ List<Widget> aiContent(
     final citation = citations[index];
     final runId = data['runId'];
     final citationIndex = index;
+    final meta = [
+      textOf(citation, 'version', ''),
+      textOf(citation, 'section', ''),
+    ].where((part) => part.isNotEmpty).join(' · ');
+    final excerpt = textOf(citation, 'excerpt', '');
+    final subtitle = [
+      if (meta.isNotEmpty) meta,
+      if (excerpt.isNotEmpty) excerpt,
+    ].join('\n');
     widgets.add(
       RecordTile(
         title: textOf(citation, 'title'),
-        subtitle:
-            '${textOf(citation, 'version', '')} · ${textOf(citation, 'section', '')}\n${textOf(citation, 'excerpt', '')}',
+        subtitle: subtitle,
         icon: Icons.menu_book_outlined,
         onTap: runId is int && runId > 0
             ? () => Navigator.push(
@@ -556,6 +677,7 @@ List<Widget> aiContent(
                   builder: (_) => AiDocumentScreen(
                     auth: auth,
                     title: 'Nguồn học vụ',
+                    projectId: draftProjectId,
                     load: () => auth.request(
                       '/api/v1/academic/assistant/runs/$runId/citations/$citationIndex',
                     ),
@@ -596,38 +718,63 @@ class AssistantHistoryScreen extends StatefulWidget {
   State<AssistantHistoryScreen> createState() => _AssistantHistoryScreenState();
 }
 
+class _RenameConversationDialog extends StatefulWidget {
+  const _RenameConversationDialog({required this.initialTitle});
+  final String initialTitle;
+
+  @override
+  State<_RenameConversationDialog> createState() =>
+      _RenameConversationDialogState();
+}
+
+class _RenameConversationDialogState extends State<_RenameConversationDialog> {
+  late final TextEditingController _ctrl = TextEditingController(
+    text: widget.initialTitle,
+  );
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: const Text('Đổi tên hội thoại'),
+    content: TextField(
+      controller: _ctrl,
+      maxLength: 160,
+      decoration: const InputDecoration(labelText: 'Tên mới'),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Hủy'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, _ctrl.text.trim()),
+        child: const Text('Lưu'),
+      ),
+    ],
+  );
+}
+
 class _AssistantHistoryScreenState extends State<AssistantHistoryScreen> {
   int? _before;
   int? _nextBefore;
   bool _hasMore = false;
   int _revision = 0;
+  int _loadVersion = 0;
   bool _mutating = false;
   final _rows = <Json>[];
 
   Future<void> _rename(Json row) async {
-    final ctrl = TextEditingController(text: textOf(row, 'title', ''));
     final updated = await showDialog<String>(
       context: context,
-      builder: (dialog) => AlertDialog(
-        title: const Text('Đổi tên hội thoại'),
-        content: TextField(
-          controller: ctrl,
-          maxLength: 160,
-          decoration: const InputDecoration(labelText: 'Tên mới'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialog),
-            child: const Text('Hủy'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialog, ctrl.text.trim()),
-            child: const Text('Lưu'),
-          ),
-        ],
-      ),
+      builder: (_) =>
+          _RenameConversationDialog(initialTitle: textOf(row, 'title', '')),
     );
-    ctrl.dispose();
     if (!mounted || updated == null || updated.isEmpty) return;
     setState(() => _mutating = true);
     try {
@@ -680,6 +827,7 @@ class _AssistantHistoryScreenState extends State<AssistantHistoryScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
+        scrollable: true,
         title: const Text('Xóa hội thoại AI?'),
         content: const Text('Hội thoại này sẽ bị xóa khỏi danh sách lịch sử.'),
         actions: [
@@ -726,18 +874,22 @@ class _AssistantHistoryScreenState extends State<AssistantHistoryScreen> {
       showHeading: false,
       revision: _revision,
       load: () async {
+        final version = ++_loadVersion;
+        final beforeCursor = _before;
+        _before = null;
         final query = Uri(
           queryParameters: {
             if (widget.projectId != null) 'projectId': '${widget.projectId}',
-            if (_before != null) 'beforeId': '$_before',
+            if (beforeCursor != null) 'beforeId': '$beforeCursor',
           },
         ).query;
-        final rows = recordsOf(
-          await widget.auth.request(
-            '/api/v1/academic/assistant/conversations?$query',
-          ),
-        );
-        if (_before == null) _rows.clear();
+        final path = query.isEmpty
+            ? '/api/v1/academic/assistant/conversations'
+            : '/api/v1/academic/assistant/conversations?$query';
+        final raw = await widget.auth.request(path);
+        final rows = recordsOf(raw);
+        if (version != _loadVersion) return List.of(_rows);
+        if (beforeCursor == null) _rows.clear();
         final merged = {
           for (final row in _rows) idOf(row): row,
           for (final row in rows) idOf(row): row,
@@ -745,9 +897,11 @@ class _AssistantHistoryScreenState extends State<AssistantHistoryScreen> {
         _rows
           ..clear()
           ..addAll(merged.values);
-        _hasMore = rows.length == 20;
+        final explicitHasMore = raw is Map ? raw['hasMore'] : null;
+        _hasMore = explicitHasMore is bool
+            ? explicitHasMore
+            : rows.length >= 20;
         _nextBefore = rows.isEmpty ? null : idOf(rows.last);
-        _before = null;
         return List.of(_rows);
       },
       content: (context, rows, refresh) => [
@@ -868,6 +1022,7 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
   String? _streamPreview;
   String? _streamingQuery;
   final _feedbackSent = <int, int>{};
+  final _sendingFeedback = <int>{};
   String _mode = 'CHAT';
   @override
   void initState() {
@@ -912,11 +1067,27 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
       final conversation = objectOf(data['conversation']);
       final rows = recordsOf(data['turns']);
       setState(() {
-        _revision = conversation['revision'] as int;
-        _scope = textOf(conversation, 'scope', 'ACADEMIC');
+        if (conversation['revision'] is int) {
+          _revision = conversation['revision'] as int;
+        }
+        _scope = textOf(conversation, 'scope', _scope);
         _more = data['hasMore'] == true;
-        if (!older) _turns.clear();
-        _turns.insertAll(0, rows);
+        if (!older) {
+          _turns
+            ..clear()
+            ..addAll(rows);
+        } else {
+          final merged = <int, Json>{};
+          for (final row in rows) {
+            merged[idOf(row)] = row;
+          }
+          for (final row in _turns) {
+            merged.putIfAbsent(idOf(row), () => row);
+          }
+          _turns
+            ..clear()
+            ..addAll(merged.values);
+        }
         _error = null;
         _unsyncedResponse = null;
         _unsyncedQuery = null;
@@ -929,6 +1100,7 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
           if (error is ApiException &&
               [401, 403, 404].contains(error.statusCode)) {
             _turns.clear();
+            _more = false;
             _unsyncedResponse = null;
             _unsyncedQuery = null;
           }
@@ -950,29 +1122,31 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
       _revealLatest();
       return;
     }
+    final effectiveProjectId = _scope == 'ACADEMIC' ? null : widget.projectId;
     setState(() {
       _busy = true;
       _error = null;
       _streamPreview = null;
       _streamingQuery = query;
     });
+    _revealLatest();
     try {
       if (_id == null) {
         final c = objectOf(
           await widget.auth.request(
             '/api/v1/academic/assistant/conversations',
             method: 'POST',
-            body: {'projectId': widget.projectId, 'scope': _scope},
+            body: {'projectId': effectiveProjectId, 'scope': _scope},
           ),
         );
         _id = idOf(c);
-        _revision = c['revision'] as int;
+        _revision = c['revision'] is int ? c['revision'] as int : 0;
         if (!mounted) return;
       }
       final body = <String, dynamic>{
         'query': query,
         'scope': _scope,
-        'projectId': widget.projectId,
+        'projectId': effectiveProjectId,
         'conversationId': _id,
         'expectedRevision': _revision,
         'pageContext': 'Mobile',
@@ -985,6 +1159,7 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
       };
       Json? response;
       var fallback = false;
+      var streamSawEvent = false;
       try {
         await for (final line in widget.auth.requestNdjsonStream(
           '/api/v1/academic/assistant/stream',
@@ -993,11 +1168,19 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
           requestTimeout: _aiTimeout,
         )) {
           if (!mounted) return;
-          final event = jsonDecode(line);
-          if (event is! Map<String, dynamic>) continue;
+          Object? decoded;
+          try {
+            decoded = jsonDecode(line);
+          } on FormatException {
+            continue;
+          }
+          if (decoded is! Map<String, dynamic>) continue;
+          final event = decoded;
+          streamSawEvent = true;
           final type = event['type'];
           if (type == 'preview' && event['text'] is String) {
-            setState(() => _streamPreview = event['text'] as String);
+            final preview = event['text'] as String;
+            setState(() => _streamPreview = preview);
             _revealLatest();
           } else if (type == 'completed' && event['response'] is Json) {
             response = objectOf(event['response']);
@@ -1012,7 +1195,7 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
           rethrow;
         }
       }
-      if (fallback || response == null) {
+      if (fallback || (response == null && !streamSawEvent)) {
         response = objectOf(
           await widget.auth.request(
             _file == null
@@ -1024,8 +1207,24 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
             requestTimeout: _aiTimeout,
           ),
         );
+      } else if (response == null && streamSawEvent) {
+        if (!mounted) return;
+        setState(() {
+          _streamPreview = null;
+          _streamingQuery = null;
+        });
+        await _load();
+        if (mounted && _error == null) {
+          setState(
+            () => _error = 'Luồng phản hồi bị gián đoạn trước khi hoàn tất. Hội thoại đã được đồng bộ lại.',
+          );
+        }
+        return;
       }
       if (!mounted) return;
+      final nextRev =
+          response?['revision'] ?? response?['conversationRevision'];
+      if (nextRev is int) _revision = nextRev;
       _query.clear();
       setState(() {
         _file = null;
@@ -1051,6 +1250,8 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
   }
 
   Future<void> _sendFeedback(int runId, int rating) async {
+    if (_sendingFeedback.contains(runId)) return;
+    setState(() => _sendingFeedback.add(runId));
     try {
       await widget.auth.request(
         '/api/v1/academic/assistant/runs/$runId/feedback',
@@ -1065,14 +1266,19 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(errorText(error))));
       }
+    } finally {
+      if (mounted) setState(() => _sendingFeedback.remove(runId));
     }
   }
 
   Widget _turnExtras(Json response) {
     final runId = response['runId'];
-    final existingRating = response['feedbackRating'] is int
-        ? response['feedbackRating'] as int
-        : (runId is int ? _feedbackSent[runId] : null);
+    final existingRating =
+        (runId is int ? _feedbackSent[runId] : null) ??
+        (response['feedbackRating'] is int
+            ? response['feedbackRating'] as int
+            : null);
+    final feedbackBusy = runId is int && _sendingFeedback.contains(runId);
     final followUps = response['followUpSuggestions'] is List
         ? (response['followUpSuggestions'] as List)
               .whereType<String>()
@@ -1096,7 +1302,9 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
               ),
               IconButton(
                 tooltip: 'Hữu ích',
-                onPressed: _busy ? null : () => _sendFeedback(runId, 1),
+                onPressed: _busy || feedbackBusy
+                    ? null
+                    : () => _sendFeedback(runId, 1),
                 icon: Icon(
                   existingRating == 1
                       ? Icons.thumb_up
@@ -1109,7 +1317,9 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
               ),
               IconButton(
                 tooltip: 'Chưa hữu ích',
-                onPressed: _busy ? null : () => _sendFeedback(runId, -1),
+                onPressed: _busy || feedbackBusy
+                    ? null
+                    : () => _sendFeedback(runId, -1),
                 icon: Icon(
                   existingRating == -1
                       ? Icons.thumb_down
@@ -1155,7 +1365,10 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
     try {
       final file = await FilePicker.pickFile();
       if (file == null) return;
-      final extension = file.name.split('.').last.toLowerCase();
+      final dot = file.name.lastIndexOf('.');
+      final extension = dot > 0 && dot < file.name.length - 1
+          ? file.name.substring(dot + 1).toLowerCase()
+          : '';
       const mime = {
         'pdf': 'application/pdf',
         'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -1324,6 +1537,8 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
                       ),
                     if (_turns.isEmpty &&
                         !_loading &&
+                        !_busy &&
+                        _streamingQuery == null &&
                         _unsyncedResponse == null)
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1359,10 +1574,13 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
                       _turnExtras(objectOf(turn['response'])),
                       const Divider(height: 32),
                     ],
-                    if (_streamPreview != null && _streamingQuery != null) ...[
+                    if (_streamingQuery != null) ...[
                       _AiQuestion(_streamingQuery!),
                       const SizedBox(height: 16),
-                      _AiReadingSection('Đang trả lời…', _streamPreview!),
+                      _AiReadingSection(
+                        'Đang trả lời…',
+                        _streamPreview ?? 'Đang tổng hợp dữ liệu…',
+                      ),
                     ],
                     if (_unsyncedResponse != null) ...[
                       _AiQuestion(_unsyncedQuery!),
@@ -1403,7 +1621,8 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
                               label: ConstrainedBox(
                                 constraints: BoxConstraints(
                                   maxWidth:
-                                      MediaQuery.sizeOf(context).width - 120,
+                                      (MediaQuery.sizeOf(context).width - 120)
+                                          .clamp(120.0, 480.0),
                                 ),
                                 child: Text(
                                   _file!.name,
@@ -1498,6 +1717,7 @@ class AiRunsScreen extends StatelessWidget {
             builder: (_) => AiDocumentScreen(
               auth: auth,
               title: 'Kết quả AI',
+              projectId: projectId,
               load: () => auth.request(
                 '/api/v1/projects/$projectId/ai/runs/${idOf(row)}',
               ),
@@ -1517,6 +1737,28 @@ class PublishedResultScreen extends StatelessWidget {
   });
   final AuthController auth;
   final int projectId;
+
+  static bool _isUnpublishedError(ApiException error) =>
+      error.statusCode == 404 ||
+      (error.statusCode == 403 &&
+          (error.errorCode == 'RESULT_NOT_PUBLISHED' ||
+              error.errorCode == 'STUDENT_RESULT_NOT_PUBLISHED'));
+
+  static String _formatScore(Object? value) {
+    if (value is num) return value.toStringAsFixed(2);
+    if (value is String && value.trim().isNotEmpty) return value.trim();
+    return 'Chưa có';
+  }
+
+  static String _outcomeLabel(String raw) => switch (raw.toUpperCase()) {
+    'PASS' => 'Đạt',
+    'FAIL' => 'Chưa đạt',
+    'DEFENSE_ABSENT' => 'Vắng bảo vệ (Chưa đạt)',
+    'INCOMPLETE' => 'Chưa đủ điều kiện',
+    '' => 'Chưa xác định',
+    _ => raw,
+  };
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Kết quả đồ án')),
@@ -1525,29 +1767,183 @@ class PublishedResultScreen extends StatelessWidget {
       showHeading: false,
       load: () async {
         await auth.getJson('/api/v1/projects/$projectId');
+        final user = auth.user;
+        if (user != null && user.isStudent && user.id > 0) {
+          try {
+            return await auth.getJson(
+              '/api/v1/projects/$projectId/students/${user.id}/result',
+            );
+          } on ApiException catch (error) {
+            if (!_isUnpublishedError(error)) rethrow;
+          }
+        }
         try {
           return await auth.getJson('/api/v1/projects/$projectId/result');
-        } on ApiException catch (e) {
-          if (e.statusCode == 404) return {'published': false};
+        } on ApiException catch (error) {
+          if (_isUnpublishedError(error)) return {'published': false};
           rethrow;
         }
       },
-      content: (context, data, refresh) => data['published'] == false
-          ? const [Surface(child: Text('Đồ án chưa có kết quả được công bố.'))]
-          : [
-              ContentSection(
-                'Kết quả',
-                data['outcome'] == 'PASS'
-                    ? 'Đạt'
-                    : data['outcome'] == 'FAIL'
-                    ? 'Chưa đạt'
-                    : textOf(data, 'outcome'),
+      content: (context, data, refresh) {
+        final unpublished =
+            data['published'] == false ||
+            data['isPublished'] == false ||
+            (data['publishedAt'] == null &&
+                data['outcome'] == null &&
+                data['totalScore'] == null);
+        if (unpublished) {
+          return const [
+            Surface(
+              child: Text(
+                'Đồ án chưa có kết quả được công bố chính thức. Khi Hội đồng và Bộ môn hoàn tất phê duyệt, điểm và chi tiết thành phần sẽ hiển thị tại đây.',
               ),
-              ContentSection('Điểm tổng kết', '${data['totalScore']}'),
-              ContentSection('Ngưỡng đạt', '${data['passThreshold']}'),
-              ContentSection('Công bố', displayDate(data['publishedAt'])),
-              ContentSection('Phiên bản', '${data['version'] ?? 1}'),
-            ],
+            ),
+          ];
+        }
+        final rawOutcome = textOf(data, 'outcome', '');
+        final outcomeDetail = textOf(data, 'outcomeDetail', '');
+        final version = data['version'] is int ? data['version'] as int : 1;
+        final supersedes = data['supersedesVersion'];
+        final breakdown = data['breakdown'] is Map
+            ? objectOf(data['breakdown'])
+            : null;
+        final components = breakdown != null
+            ? recordsOf(breakdown['components'] ?? const [])
+            : const <Json>[];
+        final warnings = data['warnings'] is List
+            ? (data['warnings'] as List)
+                  .whereType<String>()
+                  .where((w) => w.trim().isNotEmpty)
+                  .toList()
+            : const <String>[];
+        return [
+          if (breakdown?['isDemo'] == true)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 12),
+              child: Notice(
+                'Kết quả này sử dụng biểu điểm thử nghiệm (DEMO), không phải kết quả chính thức.',
+              ),
+            ),
+          ContentSection(
+            'Kết quả',
+            outcomeDetail.isEmpty
+                ? _outcomeLabel(rawOutcome)
+                : '${_outcomeLabel(rawOutcome)}\n$outcomeDetail',
+          ),
+          ContentSection('Điểm tổng kết', _formatScore(data['totalScore'])),
+          if (data['passThreshold'] != null)
+            ContentSection('Ngưỡng đạt', _formatScore(data['passThreshold'])),
+          if (data['publishedAt'] != null)
+            ContentSection('Công bố', displayDate(data['publishedAt'])),
+          ContentSection(
+            'Phiên bản',
+            supersedes is int
+                ? 'Phiên bản $version (thay thế bản $supersedes)'
+                : 'Phiên bản $version',
+          ),
+          if (breakdown != null &&
+              (breakdown['schemeName'] is String ||
+                  breakdown['commonScore'] != null ||
+                  breakdown['majorAggregate'] != null))
+            Padding(
+              padding: const EdgeInsets.only(top: 8, bottom: 12),
+              child: Surface(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      textOf(breakdown, 'schemeName', 'Chi tiết biểu điểm'),
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    if (breakdown['commonScore'] != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'Điểm thành phần chung: ${_formatScore(breakdown['commonScore'])}',
+                      ),
+                    ],
+                    if (breakdown['majorAggregate'] != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        'Điểm tổng hợp chuyên ngành: ${_formatScore(breakdown['majorAggregate'])}',
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          if (components.isNotEmpty) ...[
+            const ContentSection('Chi tiết điểm thành phần', null),
+            for (final comp in components)
+              Builder(
+                builder: (context) {
+                  final score = comp['score'];
+                  final belowFloor = score is num && score < 4.0;
+                  final weight = comp['weightPercent'];
+                  final stage = textOf(comp, 'stage', '');
+                  final finalized = comp['finalizedEvaluators'];
+                  final required = comp['requiredEvaluators'];
+                  final meta = [
+                    if (weight is num) 'Trọng số ${weight.toStringAsFixed(0)}%',
+                    if (stage.isNotEmpty) stage,
+                    if (finalized is int && required is int)
+                      'Giám khảo $finalized/$required',
+                  ].join(' · ');
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Surface(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                textOf(comp, 'name', 'Thành phần đánh giá'),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              StatusBadge(
+                                _formatScore(score),
+                                tone: belowFloor
+                                    ? StatusTone.danger
+                                    : StatusTone.success,
+                              ),
+                            ],
+                          ),
+                          if (meta.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              meta,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                          if (belowFloor) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              'Cảnh báo POL-01: điểm thành phần dưới mức điểm liệt (< 4.00).',
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(
+                                    color: AppColors.danger,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+          ],
+          if (warnings.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Notice(warnings.map((w) => '• $w').join('\n')),
+          ],
+        ];
+      },
     ),
   );
 }
