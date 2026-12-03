@@ -4,12 +4,29 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import 'network/v4_error_mapper.dart';
+
+export 'network/v4_error_mapper.dart'
+    show ApiProblemBlocker, V4ErrorMapper, V4MappedError, parseUtcTimestamp;
+
 class ApiException implements Exception {
-  const ApiException(this.message, {this.statusCode = 0, this.errorCode});
+  const ApiException(
+    this.message, {
+    this.statusCode = 0,
+    this.errorCode,
+    this.blockingRequirements = const [],
+  });
 
   final String message;
   final int statusCode;
   final String? errorCode;
+  final List<ApiProblemBlocker> blockingRequirements;
+
+  bool get hasBlockers => blockingRequirements.isNotEmpty;
+  bool get requiresReload =>
+      statusCode == 409 ||
+      errorCode == 'STALE_CONCURRENCY_TOKEN' ||
+      errorCode == 'CONCURRENCY_CONFLICT';
 
   @override
   String toString() => message;
@@ -51,8 +68,20 @@ class ApiClient {
   final String _origin;
   final http.Client _client;
   final Duration timeout;
+  Duration _serverClockOffset = Duration.zero;
 
   String get origin => _origin;
+  Duration get serverClockOffset => _serverClockOffset;
+
+  DateTime serverNowUtc() => DateTime.now().toUtc().add(_serverClockOffset);
+
+  void _recordServerDate(Map<String, String> headers) {
+    final rawDate = headers['date'] ?? headers['Date'];
+    final serverUtc = parseHttpDateUtc(rawDate);
+    if (serverUtc != null) {
+      _serverClockOffset = serverUtc.difference(DateTime.now().toUtc());
+    }
+  }
 
   Uri validatedOrigin() {
     final base = Uri.tryParse(_origin);
@@ -115,16 +144,28 @@ class ApiClient {
     if (allUploads.isNotEmpty || accept == 'application/x-ndjson') {
       final multipart = http.MultipartRequest(method, uri);
       for (final file in allUploads) {
+        final http.MediaType mediaType;
+        try {
+          mediaType = http.MediaType.parse(file.contentType);
+        } on FormatException {
+          throw const ApiException('Định dạng tệp tải lên không hợp lệ.');
+        }
         multipart.files.add(
           http.MultipartFile.fromBytes(
             file.field,
             file.bytes,
             filename: file.name,
-            contentType: http.MediaType.parse(file.contentType),
+            contentType: mediaType,
           ),
         );
       }
-      if (body is Map<String, String>) multipart.fields.addAll(body);
+      if (body is Map) {
+        for (final entry in body.entries) {
+          if (entry.value != null) {
+            multipart.fields['${entry.key}'] = '${entry.value}';
+          }
+        }
+      }
       request = multipart;
     } else {
       final jsonRequest = http.Request(method, uri);
@@ -174,18 +215,19 @@ class ApiClient {
     bool allowHub = false,
   }) async {
     final uri = _requestUri(path, allowHub: allowHub);
-    final req = _buildRequest(
-      uri,
-      method: method,
-      headers: headers,
-      body: body,
-      upload: upload,
-    );
     try {
+      final req = _buildRequest(
+        uri,
+        method: method,
+        headers: headers,
+        body: body,
+        upload: upload,
+      );
       final response = await (() async {
         final stream = await _client.send(req);
         return http.Response.fromStream(stream);
       })().timeout(requestTimeout ?? timeout);
+      _recordServerDate(response.headers);
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw _errorFromResponse(response.statusCode, response.bodyBytes);
       }
@@ -231,21 +273,25 @@ class ApiClient {
     Map<String, String>? fields,
     List<ApiUpload> uploads = const [],
     Duration? requestTimeout,
+    Duration? idleTimeout,
   }) async* {
     final uri = _requestUri(path);
-    final req = _buildRequest(
-      uri,
-      method: method,
-      headers: headers,
-      body: fields,
-      uploads: uploads,
-      accept: 'application/x-ndjson',
-    );
+    final http.BaseRequest req;
     final http.StreamedResponse response;
     try {
+      req = _buildRequest(
+        uri,
+        method: method,
+        headers: headers,
+        body: fields,
+        uploads: uploads,
+        accept: 'application/x-ndjson',
+      );
       response = await _client
           .send(req)
           .timeout(requestTimeout ?? const Duration(seconds: 90));
+    } on ApiException {
+      rethrow;
     } on TimeoutException {
       throw const ApiException('Kết nối quá thời gian chờ. Vui lòng thử lại.');
     } catch (_) {
@@ -253,15 +299,25 @@ class ApiClient {
         'Không kết nối được máy chủ. Kiểm tra mạng và thử lại.',
       );
     }
+    _recordServerDate(response.headers);
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      final bytes = await response.stream.toBytes();
+      Uint8List bytes;
+      try {
+        bytes = await response.stream.toBytes().timeout(
+          const Duration(seconds: 15),
+        );
+      } catch (_) {
+        bytes = Uint8List(0);
+      }
       throw _errorFromResponse(response.statusCode, bytes);
     }
+    final chunkTimeout = idleTimeout ?? const Duration(seconds: 30);
     try {
       await for (final line
           in response.stream
-              .transform(utf8.decoder)
-              .transform(const LineSplitter())) {
+              .transform(const Utf8Decoder(allowMalformed: true))
+              .transform(const LineSplitter())
+              .timeout(chunkTimeout)) {
         final trimmed = line.trim();
         if (trimmed.isNotEmpty) yield trimmed;
       }
@@ -280,44 +336,12 @@ class ApiClient {
 }
 
 ApiException _errorFromResponse(int statusCode, Uint8List bodyBytes) {
-  // Server ProblemDetails may contain private provider/database details.
-  // Only map explicit, safe workflow error codes.
-  String? code;
-  String? safeMessage;
-  if (statusCode == 409 || statusCode == 422 || statusCode == 400) {
-    try {
-      final problem = jsonDecode(utf8.decode(bodyBytes));
-      if (problem is Map<String, dynamic>) {
-        final rawCode = problem['code'] ?? problem['errorCode'];
-        if (rawCode is String && rawCode.trim().isNotEmpty) {
-          code = rawCode.trim().toUpperCase();
-        }
-        safeMessage = switch (code) {
-          'TASK_DEPENDENCY_BLOCKED' => 'Công việc còn phụ thuộc chưa hoàn tất. Kiểm tra các việc phụ thuộc trước khi tiếp tục.',
-          'TASK_DEPENDENCY_IMPACT_PENDING' => 'Cần rà soát ảnh hưởng phụ thuộc của công việc trước khi chuyển trạng thái.',
-          'PROJECT_NOT_ACTIVE' =>
-            'Đồ án hiện không cho phép thực hiện thao tác này.',
-          'BLOCKER_REASON_TOO_SHORT' => 'Lý do bị chặn cần tối thiểu 15 ký tự để nhóm và giảng viên nắm rõ vướng mắc.',
-          'EVIDENCE_REQUIRED' => 'Công việc gắn mốc kiểm tra cần có ít nhất một minh chứng hợp lệ (READY) trước khi chuyển sang Hoàn thành.',
-          'INVALID_INITIAL_STATUS' =>
-            'Trạng thái khởi tạo chỉ cho phép Cần làm hoặc Đang làm.',
-          'REPORT_LOCKED' =>
-            'Báo cáo tiến độ đã bị khóa và không thể chỉnh sửa.',
-          'PEER_EVAL_REASON_TOO_SHORT' || 'PEER_EVALUATION_COMMENT_REQUIRED' =>
-            'Mức đánh giá dưới 50% cần ghi lý do rõ ràng (tối thiểu 30 ký tự).',
-          'RESTORE_WINDOW_EXPIRED' =>
-            'Đã quá thời gian hoàn tác xóa công việc.',
-          _ => null,
-        };
-      }
-    } on FormatException {
-      // Use the safe status message for non-JSON errors.
-    }
-  }
+  final mapped = V4ErrorMapper.fromResponse(statusCode, bodyBytes);
   return ApiException(
-    safeMessage ?? _statusMessage(statusCode),
+    mapped.message,
     statusCode: statusCode,
-    errorCode: code,
+    errorCode: mapped.errorCode,
+    blockingRequirements: mapped.blockingRequirements,
   );
 }
 
@@ -335,15 +359,3 @@ bool _hasUnsafeSegments(String path) {
     return true;
   }
 }
-
-String _statusMessage(int status) => switch (status) {
-  400 => 'Thông tin chưa hợp lệ. Vui lòng kiểm tra và thử lại.',
-  401 => 'Thông tin đăng nhập không hợp lệ hoặc phiên đăng nhập đã hết hạn.',
-  403 => 'Tài khoản không được phép thực hiện thao tác này.',
-  404 => 'Không tìm thấy dữ liệu được yêu cầu.',
-  409 => 'Dữ liệu đã thay đổi. Vui lòng tải lại trước khi tiếp tục.',
-  422 => 'Thao tác chưa đáp ứng điều kiện của hệ thống.',
-  429 => 'Có quá nhiều yêu cầu. Vui lòng thử lại sau ít phút.',
-  413 => 'Tệp vượt quá dung lượng cho phép.',
-  _ => 'Hệ thống chưa thể xử lý yêu cầu. Vui lòng thử lại.',
-};
