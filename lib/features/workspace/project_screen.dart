@@ -12,7 +12,7 @@ import 'tasks_screen.dart';
 import 'workspace_models.dart';
 
 typedef _ProjectData = ({
-  StudentDashboard overview,
+  StudentDashboard? overview,
   Json? project,
   Json? team,
   List<Json> milestones,
@@ -35,29 +35,44 @@ class ProjectScreen extends StatelessWidget {
   final bool showHeading;
 
   Future<_ProjectData> _load() async {
-    final overview = StudentDashboard.fromJson(
-      await auth.getJson('/api/v1/dashboards/student'),
-    );
-    final projectId = id ?? overview.project?.id;
+    StudentDashboard? overview;
+    if (id == null || (auth.user?.isStudent ?? false)) {
+      try {
+        overview = StudentDashboard.fromJson(
+          await auth.getJson('/api/v1/dashboards/student'),
+        );
+      } catch (_) {
+        if (id == null) rethrow;
+      }
+    }
+    final projectId = id ?? overview?.project?.id;
     final project = projectId == null
         ? null
         : await auth.getJson('/api/v1/projects/$projectId');
     if (project != null) idOf(project);
-    final teamId = project == null ? overview.teamId : idOf(project, 'teamId');
-    final data = await Future.wait([
+    final rawTeamId = project == null ? overview?.teamId : project['teamId'];
+    final teamId = rawTeamId is int && rawTeamId > 0 ? rawTeamId : null;
+    final data = await Future.wait<Object?>([
       teamId == null
           ? Future<Object?>.value(null)
-          : auth.request('/api/v1/teams/$teamId'),
+          : auth.request('/api/v1/teams/$teamId').catchError((_) => null),
       projectId == null
           ? Future<Object?>.value(<dynamic>[])
           : auth.request('/api/v1/milestones/project/$projectId'),
       projectId == null
           ? Future<Object?>.value(<dynamic>[])
-          : auth.request('/api/v1/milestones/project/$projectId/progress'),
+          : auth
+                .request('/api/v1/milestones/project/$projectId/progress')
+                .catchError((_) => <dynamic>[]),
     ]);
     final milestones = recordsOf(data[1]);
-    if (data[0] != null) {
-      recordsOf(objectOf(data[0])['members']);
+    Json? team;
+    if (data[0] is Json) {
+      final candidate = data[0] as Json;
+      if (candidate['members'] is List) {
+        recordsOf(candidate['members']);
+      }
+      team = candidate;
     }
     for (final milestone in milestones) {
       idOf(milestone);
@@ -67,12 +82,13 @@ class ProjectScreen extends StatelessWidget {
         (b['sortOrder'] as num?) ?? 0,
       ),
     );
+    final progress = data[2] is List ? recordsOf(data[2]) : const <Json>[];
     return (
       overview: overview,
       project: project,
-      team: data[0] == null ? null : objectOf(data[0]),
+      team: team,
       milestones: milestones,
-      progress: recordsOf(data[2]),
+      progress: progress,
     );
   }
 
@@ -86,8 +102,8 @@ class ProjectScreen extends StatelessWidget {
       final project = data.project;
       final team = data.team;
       final current =
-          project != null && data.overview.project?.id == idOf(project)
-          ? data.overview.project
+          project != null && data.overview?.project?.id == idOf(project)
+          ? data.overview?.project
           : null;
       void open(Widget screen, String title) async {
         await Navigator.push(
@@ -192,13 +208,16 @@ class ProjectScreen extends StatelessWidget {
               ActionChip(
                 avatar: const Icon(Icons.auto_awesome_outlined, size: 18),
                 label: const Text('Trợ lý AI'),
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) =>
-                        AiHomeScreen(auth: auth, projectId: idOf(project)),
-                  ),
-                ),
+                onPressed: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          AiHomeScreen(auth: auth, projectId: idOf(project)),
+                    ),
+                  );
+                  await refresh();
+                },
               ),
               ActionChip(
                 avatar: const Icon(Icons.event_outlined, size: 18),
@@ -280,15 +299,18 @@ class ProjectScreen extends StatelessWidget {
               ActionChip(
                 avatar: const Icon(Icons.monitor_heart_outlined, size: 18),
                 label: const Text('Hồ sơ & sức khỏe'),
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => ProjectTrackingScreen(
-                      auth: auth,
-                      projectId: idOf(project),
+                onPressed: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => ProjectTrackingScreen(
+                        auth: auth,
+                        projectId: idOf(project),
+                      ),
                     ),
-                  ),
-                ),
+                  );
+                  await refresh();
+                },
               ),
             ],
           ),
@@ -328,17 +350,20 @@ class ProjectScreen extends StatelessWidget {
                 milestone['status'] as String?,
               ),
               subtitle:
-                  '${statusText(milestone['status'])}\nHạn: ${displayDate(milestone['dueDate'])}${_progressText(data.progress, idOf(milestone))}',
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(
-                  builder: (_) => MilestoneScreen(
-                    auth: auth,
-                    id: idOf(milestone),
-                    onChanged: onChanged,
+                  'Hạn: ${displayDate(milestone['dueDate'])}${_progressText(data.progress, idOf(milestone))}',
+              onTap: () async {
+                await Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => MilestoneScreen(
+                      auth: auth,
+                      id: idOf(milestone),
+                      onChanged: onChanged,
+                    ),
                   ),
-                ),
-              ),
+                );
+                await refresh();
+              },
             ),
         ],
         const SizedBox(height: 24),
@@ -355,7 +380,10 @@ class ProjectScreen extends StatelessWidget {
             textOf(team, 'name'),
             '${textOf(team, 'code')} · ${statusText(team['status'])}',
           ),
-          for (final member in recordsOf(team['members']))
+          for (final member
+              in team['members'] is List
+                  ? recordsOf(team['members'])
+                  : const <Json>[])
             RecordTile(
               title: textOf(member, 'fullName'),
               badge: member['isLeader'] == true ? 'Trưởng nhóm' : 'Thành viên',
@@ -444,20 +472,29 @@ class MilestoneScreen extends StatelessWidget {
         FilledButton.icon(
           icon: const Icon(Icons.check_box_outlined),
           label: const Text('Xem công việc trong mốc'),
-          onPressed: () => Navigator.push(
-            context,
-            MaterialPageRoute<void>(
-              builder: (_) => Scaffold(
-                appBar: AppBar(title: const Text('Công việc trong mốc')),
-                body: TasksScreen(
-                  auth: auth,
-                  showHeading: false,
-                  milestoneId: id,
-                  onChanged: onChanged,
+          onPressed: () async {
+            final milestoneProjectId =
+                milestone['projectId'] is int &&
+                    (milestone['projectId'] as int) > 0
+                ? milestone['projectId'] as int
+                : null;
+            await Navigator.push(
+              context,
+              MaterialPageRoute<void>(
+                builder: (_) => Scaffold(
+                  appBar: AppBar(title: const Text('Công việc trong mốc')),
+                  body: TasksScreen(
+                    auth: auth,
+                    showHeading: false,
+                    projectId: milestoneProjectId,
+                    milestoneId: id,
+                    onChanged: onChanged,
+                  ),
                 ),
               ),
-            ),
-          ),
+            );
+            await refresh();
+          },
         ),
       ],
     ),

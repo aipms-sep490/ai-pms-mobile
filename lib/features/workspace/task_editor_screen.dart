@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
 import '../dashboard/dashboard_model.dart';
@@ -82,10 +83,12 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
   DateTime? _due;
   bool _loading = true;
   bool _saving = false;
+  bool _pickingDate = false;
   bool _initialized = false;
   bool _dirty = false;
   bool _needsReload = false;
   bool _uncertainCreate = false;
+  int _loadVersion = 0;
   String? _error;
   String? _notice;
   bool get _creating => widget.taskId == null;
@@ -130,6 +133,7 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
 
   Future<void> _load() async {
     if (_saving) return;
+    final loadVersion = ++_loadVersion;
     setState(() => _loading = true);
     try {
       final first = await Future.wait([
@@ -187,7 +191,7 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
       final majors = _creating
           ? taskCreationMajors(project, objectOf(rest[2]))
           : <Json>[];
-      if (!mounted) return;
+      if (!mounted || loadVersion != _loadVersion) return;
       setState(() {
         _project = project;
         _capability = capability;
@@ -203,9 +207,17 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
         } else {
           _notice = 'Đã tải dữ liệu mới. Bản đang soạn được giữ lại; kiểm tra thông tin trước khi lưu.';
         }
+        if (!widget.assignmentOnly &&
+            _milestone != null &&
+            !_milestones.any((row) => row['id'] == _milestone)) {
+          _milestone = null;
+          _notice = 'Mốc đồ án đã chọn không còn tồn tại. Vui lòng chọn lại mốc trước khi lưu.';
+        }
         if (_creating || widget.assignmentOnly) {
           final memberIds = _members.map((row) => idOf(row, 'userId')).toSet();
-          if (!_assignees.every(memberIds.contains)) _notice = 'Một số người không còn trong nhóm và đã được bỏ khỏi lựa chọn. Kiểm tra phân công trước khi lưu.';
+          if (!_assignees.every(memberIds.contains)) {
+            _notice = 'Một số người không còn trong nhóm và đã được bỏ khỏi lựa chọn. Kiểm tra phân công trước khi lưu.';
+          }
           _assignees.retainWhere(memberIds.contains);
         }
         if (_creating) {
@@ -219,7 +231,7 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
         }
       });
     } catch (error) {
-      if (mounted) {
+      if (mounted && loadVersion == _loadVersion) {
         setState(() {
           _error = errorText(error);
           _needsReload = true;
@@ -230,7 +242,9 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
         });
       }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && loadVersion == _loadVersion) {
+        setState(() => _loading = false);
+      }
     }
   }
 
@@ -247,16 +261,26 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
   }
 
   void _hydrate() {
+    const validPriorities = {'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'};
     if (!_creating) {
       final task = _task!;
       _title.text = textOf(task, 'title', '');
       _description.text = textOf(task, 'description', '');
-      _priority = task['priority'] as String?;
-      _milestone = idOf(task, 'milestoneId');
+      final rawPriority = task['priority'] is String
+          ? (task['priority'] as String).trim().toUpperCase()
+          : null;
+      _priority = validPriorities.contains(rawPriority) ? rawPriority : null;
+      final rawMilestone = task['milestoneId'];
+      _milestone = rawMilestone is int && rawMilestone > 0
+          ? rawMilestone
+          : (widget.assignmentOnly ? null : idOf(task, 'milestoneId'));
       _start = parseUtcTimestamp(textOf(task, 'startAt', ''));
       _due = parseUtcTimestamp(textOf(task, 'dueAt', ''));
       _assignees.addAll(
-        recordsOf(task['assignees']).map((row) => idOf(row, 'userId')),
+        (task['assignees'] is List
+                ? recordsOf(task['assignees'])
+                : const <Json>[])
+            .map((row) => idOf(row, 'userId')),
       );
       return;
     }
@@ -296,34 +320,40 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
   }
 
   Future<void> _pickDate(bool start) async {
-    final existing = (start ? _start : _due)?.toLocal() ?? DateTime.now();
-    final date = await showDatePicker(
-      context: context,
-      initialDate: existing,
-      firstDate: DateTime(1970),
-      lastDate: DateTime(2100),
-    );
-    if (date == null || !mounted) return;
-    final time = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay.fromDateTime(existing),
-    );
-    if (time == null || !mounted) return;
-    setState(() {
-      final value = DateTime(
-        date.year,
-        date.month,
-        date.day,
-        time.hour,
-        time.minute,
+    if (_pickingDate || _saving) return;
+    _pickingDate = true;
+    try {
+      final existing = (start ? _start : _due)?.toLocal() ?? DateTime.now();
+      final date = await showDatePicker(
+        context: context,
+        initialDate: existing,
+        firstDate: DateTime(1970),
+        lastDate: DateTime(2100),
       );
-      if (start) {
-        _start = value;
-      } else {
-        _due = value;
-      }
-      _dirty = true;
-    });
+      if (date == null || !mounted) return;
+      final time = await showTimePicker(
+        context: context,
+        initialTime: TimeOfDay.fromDateTime(existing),
+      );
+      if (time == null || !mounted) return;
+      setState(() {
+        final value = DateTime(
+          date.year,
+          date.month,
+          date.day,
+          time.hour,
+          time.minute,
+        );
+        if (start) {
+          _start = value;
+        } else {
+          _due = value;
+        }
+        _dirty = true;
+      });
+    } finally {
+      _pickingDate = false;
+    }
   }
 
   Future<void> _save() async {
@@ -435,6 +465,11 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
         );
       }
       if (mounted) {
+        WorkspaceSyncBus.instance.emit(const {
+          SyncTopic.tasks,
+          SyncTopic.dashboard,
+          SyncTopic.project,
+        }, projectId: widget.projectId);
         setState(() {
           _dirty = false;
           _saving = false;
