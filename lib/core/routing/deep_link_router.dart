@@ -50,7 +50,9 @@ class DeepLinkRouter {
   static String labelForKind(String rawKind) {
     final kind = rawKind.trim().toUpperCase();
     return switch (kind) {
-      'PROGRESS_REVIEW' || 'PROGRESS_REPORT' => 'Báo cáo tiến độ',
+      'PROGRESS_REVIEW' ||
+      'PROGRESS_REPORT_REVIEW' ||
+      'PROGRESS_REPORT' => 'Báo cáo tiến độ',
       'SUPERVISOR_REQUEST' => 'Yêu cầu hướng dẫn',
       'MEETING_SIGN_OFF' || 'MEETING' => 'Cuộc họp',
       'MEETING_ACTION_ITEM' => 'Action Item',
@@ -181,6 +183,7 @@ class DeepLinkRouter {
         }
       case 'PROGRESS_REPORT':
       case 'PROGRESS_REVIEW':
+      case 'PROGRESS_REPORT_REVIEW':
         if (target.id > 0) {
           screen = ReportDetailScreen(
             auth: auth,
@@ -270,6 +273,7 @@ class DeepLinkRouter {
                             auth: auth,
                             projectId: target.projectId!,
                             onChanged: onChanged,
+                            realtime: realtime,
                           )
                         : ProjectTrackingScreen(
                             auth: auth,
@@ -319,6 +323,7 @@ class DeepLinkRouter {
         auth: auth,
         projectId: projectId,
         onChanged: onChanged,
+        realtime: realtime,
       );
     }
     return Scaffold(

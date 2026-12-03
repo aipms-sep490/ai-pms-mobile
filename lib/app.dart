@@ -343,6 +343,7 @@ class _WorkspaceState extends State<_Workspace> {
             auth: widget.auth,
             onChanged: _changed,
             onOpenProjects: () => _select(1),
+            realtime: widget.realtime,
             revision: _dashboardRev,
             showHeading: false,
           ),
@@ -352,6 +353,7 @@ class _WorkspaceState extends State<_Workspace> {
               ? SupervisorProjectsScreen(
                   auth: widget.auth,
                   onChanged: _changed,
+                  realtime: widget.realtime,
                   revision: _projectRev,
                   showHeading: false,
                 )

@@ -1,5 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/api_client.dart';
+import '../../core/realtime_hub_manager.dart';
+import '../../core/routing/deep_link_router.dart';
+import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/paged_records.dart';
@@ -7,27 +11,30 @@ import '../../ui/remote_page.dart';
 import '../ai/ai_screen.dart';
 import '../auth/auth_controller.dart';
 import '../calendar/calendar_screen.dart';
+import '../chat/chat_controller.dart';
 import '../chat/chat_screen.dart';
 import '../dashboard/dashboard_model.dart';
 import '../workspace/activity_screen.dart';
 import '../workspace/inbox_screen.dart';
-import '../workspace/tasks_screen.dart';
+import '../workspace/project_quick_actions_screen.dart';
 import '../workspace/workspace_models.dart';
 
 typedef _SupervisorHomeData = ({
   Json dashboard,
   List<Json> triageItems,
   int triageTotal,
+  String? triageError,
 });
 
 /// Lecturer / Supervisor companion overview using `/dashboards/supervisor`
 /// and `/supervisors/me/triage-queue`. Strictly avoids web-only grading/admin forms.
-class SupervisorDashboardScreen extends StatelessWidget {
+class SupervisorDashboardScreen extends StatefulWidget {
   const SupervisorDashboardScreen({
     super.key,
     required this.auth,
     required this.onChanged,
     required this.onOpenProjects,
+    this.realtime,
     this.revision = 0,
     this.showHeading = false,
   });
@@ -35,15 +42,28 @@ class SupervisorDashboardScreen extends StatelessWidget {
   final AuthController auth;
   final VoidCallback onChanged;
   final VoidCallback onOpenProjects;
+  final RealtimeHubManager? realtime;
   final int revision;
   final bool showHeading;
 
+  @override
+  State<SupervisorDashboardScreen> createState() =>
+      _SupervisorDashboardScreenState();
+}
+
+class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
+  bool _showAllTriage = false;
+
   Future<_SupervisorHomeData> _load() async {
+    String? triageError;
     final results = await Future.wait<Object?>([
-      auth.getJson('/api/v1/dashboards/supervisor?page=1&pageSize=10'),
-      auth
-          .request('/api/v1/supervisors/me/triage-queue')
-          .catchError((_) => null),
+      widget.auth.getJson('/api/v1/dashboards/supervisor?page=1&pageSize=10'),
+      widget.auth.request('/api/v1/supervisors/me/triage-queue').catchError((
+        Object error,
+      ) {
+        triageError = errorText(error);
+        return null;
+      }),
     ]);
     final dashboard = objectOf(results[0]);
     final triage = results[1] is Json ? results[1] as Json : null;
@@ -53,14 +73,19 @@ class SupervisorDashboardScreen extends StatelessWidget {
     final total = triage != null && triage['totalCount'] is int
         ? triage['totalCount'] as int
         : items.length;
-    return (dashboard: dashboard, triageItems: items, triageTotal: total);
+    return (
+      dashboard: dashboard,
+      triageItems: items,
+      triageTotal: total,
+      triageError: triageError,
+    );
   }
 
   @override
   Widget build(BuildContext context) => RemotePage<_SupervisorHomeData>(
     title: 'Tổng quan giảng viên',
-    showHeading: showHeading,
-    revision: revision,
+    showHeading: widget.showHeading,
+    revision: widget.revision,
     load: _load,
     content: (context, data, refresh) {
       final dashboard = data.dashboard;
@@ -77,6 +102,9 @@ class SupervisorDashboardScreen extends StatelessWidget {
           ? PageData.fromJson(dashboard['projects'])
           : const PageData([], 1, 0, 0);
       final asOf = parseUtcTimestamp(textOf(dashboard, 'asOfUtc', ''));
+      final visibleTriage = _showAllTriage
+          ? data.triageItems
+          : data.triageItems.take(8).toList();
 
       return [
         NavyHeroCard(
@@ -109,7 +137,7 @@ class SupervisorDashboardScreen extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               Text(
-                'Xin chào, ${auth.user?.fullName ?? ''}',
+                'Xin chào, ${widget.auth.user?.fullName ?? ''}',
                 style: const TextStyle(
                   fontSize: 20,
                   fontWeight: FontWeight.w700,
@@ -153,8 +181,8 @@ class SupervisorDashboardScreen extends StatelessWidget {
                   context,
                   MaterialPageRoute<void>(
                     builder: (_) => SupervisorRequestsScreen(
-                      auth: auth,
-                      onChanged: onChanged,
+                      auth: widget.auth,
+                      onChanged: widget.onChanged,
                     ),
                   ),
                 );
@@ -164,43 +192,52 @@ class SupervisorDashboardScreen extends StatelessWidget {
             ActionChip(
               avatar: const Icon(Icons.calendar_month_outlined, size: 18),
               label: const Text('Lịch tổng hợp'),
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(
-                  builder: (_) =>
-                      CalendarScreen(auth: auth, onChanged: onChanged),
-                ),
-              ),
+              onPressed: () async {
+                await Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => CalendarScreen(
+                      auth: widget.auth,
+                      onChanged: widget.onChanged,
+                    ),
+                  ),
+                );
+                await refresh();
+              },
             ),
             ActionChip(
               avatar: const Icon(Icons.folder_outlined, size: 18),
               label: const Text('Tất cả đồ án'),
-              onPressed: onOpenProjects,
+              onPressed: widget.onOpenProjects,
             ),
           ],
         ),
         const SizedBox(height: 20),
         SectionHeader(
           'Hàng đợi cần xử lý',
-          trailing: StatusBadge(
-            '${data.triageTotal} mục',
-            tone: data.triageTotal > 0
-                ? StatusTone.warning
-                : StatusTone.neutral,
-          ),
+          trailing: data.triageError == null
+              ? StatusBadge(
+                  '${data.triageTotal} mục',
+                  tone: data.triageTotal > 0
+                      ? StatusTone.warning
+                      : StatusTone.neutral,
+                )
+              : null,
         ),
         const SizedBox(height: 10),
-        if (data.triageItems.isEmpty)
+        if (data.triageError != null)
+          Notice(data.triageError!, retry: refresh)
+        else if (data.triageItems.isEmpty)
           const Surface(
             child: Text(
               'Hiện chưa có mục khẩn cấp cần giảng viên phản hồi ngay.',
             ),
           )
-        else
-          for (final item in data.triageItems.take(8))
+        else ...[
+          for (final item in visibleTriage)
             RecordTile(
               title: textOf(item, 'title'),
-              icon: _triageIcon(textOf(item, 'kind', '')),
+              icon: DeepLinkRouter.iconForKind(textOf(item, 'kind', '')),
               urgent: const {
                 'HIGH',
                 'CRITICAL',
@@ -209,14 +246,37 @@ class SupervisorDashboardScreen extends StatelessWidget {
               badge: statusText(item['status']),
               badgeTone: StatusBadge.toneForStatus(item['status'] as String?),
               subtitle:
-                  '${_triageKind(textOf(item, 'kind', ''))}${item['dueAt'] != null ? ' · Hạn ${displayDate(item['dueAt'])}' : ''}',
-              onTap: () => _openTriageItem(context, item, refresh),
+                  '${DeepLinkRouter.labelForKind(textOf(item, 'kind', ''))}${item['dueAt'] != null ? ' · Hạn ${displayDate(item['dueAt'])}' : ''}',
+              onTap: () async {
+                await DeepLinkRouter.openTriageItem(
+                  context,
+                  auth: widget.auth,
+                  item: item,
+                  onChanged: widget.onChanged,
+                  realtime: widget.realtime,
+                );
+                if (mounted) await refresh();
+              },
             ),
+          if (data.triageItems.length > 8)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () =>
+                    setState(() => _showAllTriage = !_showAllTriage),
+                child: Text(
+                  _showAllTriage
+                      ? 'Thu gọn hàng đợi'
+                      : 'Xem tất cả (${data.triageItems.length} mục)',
+                ),
+              ),
+            ),
+        ],
         const SizedBox(height: 20),
         SectionHeader(
           'Đồ án đang hướng dẫn',
           trailing: TextButton(
-            onPressed: onOpenProjects,
+            onPressed: widget.onOpenProjects,
             child: const Text('Xem tất cả'),
           ),
         ),
@@ -234,13 +294,14 @@ class SupervisorDashboardScreen extends StatelessWidget {
                   context,
                   MaterialPageRoute<void>(
                     builder: (_) => SupervisorProjectDetailScreen(
-                      auth: auth,
+                      auth: widget.auth,
                       projectId: idOf(project),
-                      onChanged: onChanged,
+                      onChanged: widget.onChanged,
+                      realtime: widget.realtime,
                     ),
                   ),
                 );
-                await refresh();
+                if (mounted) await refresh();
               },
             ),
         if (asOf != null) ...[
@@ -254,75 +315,6 @@ class SupervisorDashboardScreen extends StatelessWidget {
       ];
     },
   );
-
-  Future<void> _openTriageItem(
-    BuildContext context,
-    Json item,
-    Future<void> Function() refresh,
-  ) async {
-    final kind = textOf(item, 'kind', '').toUpperCase();
-    final id = item['id'];
-    final projectId = item['projectId'];
-    if (kind.contains('REQUEST')) {
-      await Navigator.push(
-        context,
-        MaterialPageRoute<void>(
-          builder: (_) =>
-              SupervisorRequestsScreen(auth: auth, onChanged: onChanged),
-        ),
-      );
-      await refresh();
-      return;
-    }
-    if (id is int && id > 0) {
-      if (kind.contains('REPORT')) {
-        await Navigator.push(
-          context,
-          MaterialPageRoute<void>(
-            builder: (_) =>
-                ReportDetailScreen(auth: auth, id: id, onChanged: onChanged),
-          ),
-        );
-        await refresh();
-        return;
-      }
-      if (kind.contains('MEETING')) {
-        await Navigator.push(
-          context,
-          MaterialPageRoute<void>(
-            builder: (_) =>
-                MeetingDetailScreen(auth: auth, id: id, onChanged: onChanged),
-          ),
-        );
-        await refresh();
-        return;
-      }
-      if (kind.contains('TASK')) {
-        await Navigator.push(
-          context,
-          MaterialPageRoute<void>(
-            builder: (_) =>
-                TaskDetailScreen(auth: auth, id: id, onChanged: onChanged),
-          ),
-        );
-        await refresh();
-        return;
-      }
-    }
-    if (projectId is int && projectId > 0) {
-      await Navigator.push(
-        context,
-        MaterialPageRoute<void>(
-          builder: (_) => SupervisorProjectDetailScreen(
-            auth: auth,
-            projectId: projectId,
-            onChanged: onChanged,
-          ),
-        ),
-      );
-      await refresh();
-    }
-  }
 }
 
 class _HeroStat extends StatelessWidget {
@@ -403,10 +395,15 @@ class _SupervisorProjectCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
+                SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      Text(
                         textOf(project, 'code'),
                         style: const TextStyle(
                           fontSize: 12.5,
@@ -414,14 +411,14 @@ class _SupervisorProjectCard extends StatelessWidget {
                           color: AppColors.textMuted,
                         ),
                       ),
-                    ),
-                    StatusBadge(
-                      statusText(project['status']),
-                      tone: StatusBadge.toneForStatus(
-                        project['status'] as String?,
+                      StatusBadge(
+                        statusText(project['status']),
+                        tone: StatusBadge.toneForStatus(
+                          project['status'] as String?,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 6),
                 Text(
@@ -445,48 +442,38 @@ class _SupervisorProjectCard extends StatelessWidget {
                   ),
                 ],
                 const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: progress != null
-                          ? Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Tiến độ ${progress.round()}%',
-                                  style: const TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: AppColors.textSoft,
-                                  ),
-                                ),
-                                const SizedBox(height: 5),
-                                LinearProgressIndicator(
-                                  value: (progress / 100).clamp(0.0, 1.0),
-                                  minHeight: 6,
-                                  color: AppColors.primary,
-                                  backgroundColor: AppColors.surfaceMuted,
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                              ],
-                            )
-                          : const Text(
-                              'Chưa có số liệu tiến độ',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: AppColors.textMuted,
-                              ),
-                            ),
+                if (progress != null) ...[
+                  Text(
+                    'Tiến độ ${progress.round()}%',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textSoft,
                     ),
-                    if (pendingReviews > 0) ...[
-                      const SizedBox(width: 10),
-                      StatusBadge(
-                        '$pendingReviews báo cáo',
-                        tone: StatusTone.warning,
-                      ),
-                    ],
-                  ],
-                ),
+                  ),
+                  const SizedBox(height: 5),
+                  LinearProgressIndicator(
+                    value: (progress / 100).clamp(0.0, 1.0),
+                    minHeight: 6,
+                    color: AppColors.primary,
+                    backgroundColor: AppColors.surfaceMuted,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ] else
+                  const Text(
+                    'Chưa có số liệu tiến độ',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+                if (pendingReviews > 0) ...[
+                  const SizedBox(height: 8),
+                  StatusBadge(
+                    '$pendingReviews báo cáo chờ nhận xét',
+                    tone: StatusTone.warning,
+                  ),
+                ],
               ],
             ),
           ),
@@ -502,12 +489,14 @@ class SupervisorProjectsScreen extends StatefulWidget {
     super.key,
     required this.auth,
     required this.onChanged,
+    this.realtime,
     this.revision = 0,
     this.showHeading = false,
   });
 
   final AuthController auth;
   final VoidCallback onChanged;
+  final RealtimeHubManager? realtime;
   final int revision;
   final bool showHeading;
 
@@ -517,10 +506,17 @@ class SupervisorProjectsScreen extends StatefulWidget {
 }
 
 class _SupervisorProjectsScreenState extends State<SupervisorProjectsScreen> {
+  final _searchCtrl = TextEditingController();
   String _status = '';
   String _search = '';
   int _page = 1;
   int _revision = 0;
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
 
   Future<PageData> _load() async {
     final query = Uri(
@@ -534,6 +530,9 @@ class _SupervisorProjectsScreenState extends State<SupervisorProjectsScreen> {
     final data = await widget.auth.getJson(
       '/api/v1/dashboards/supervisor?$query',
     );
+    if (data['projects'] is! Json) {
+      return const PageData([], 1, 0, 0);
+    }
     return PageData.fromJson(data['projects']);
   }
 
@@ -541,13 +540,28 @@ class _SupervisorProjectsScreenState extends State<SupervisorProjectsScreen> {
   Widget build(BuildContext context) => RemotePage<PageData>(
     title: 'Đồ án hướng dẫn',
     showHeading: widget.showHeading,
+    scopeKey: '$_status/$_search/$_page',
     revision: widget.revision + _revision,
     load: _load,
     leading: [
       TextField(
-        decoration: const InputDecoration(
+        controller: _searchCtrl,
+        textInputAction: TextInputAction.search,
+        decoration: InputDecoration(
           hintText: 'Tìm theo mã hoặc tên đồ án',
-          prefixIcon: Icon(Icons.search),
+          prefixIcon: const Icon(Icons.search),
+          suffixIcon: _search.isEmpty
+              ? null
+              : IconButton(
+                  tooltip: 'Xóa tìm kiếm',
+                  icon: const Icon(Icons.clear),
+                  onPressed: () => setState(() {
+                    _searchCtrl.clear();
+                    _search = '';
+                    _page = 1;
+                    _revision++;
+                  }),
+                ),
         ),
         onSubmitted: (value) => setState(() {
           _search = value.trim();
@@ -591,10 +605,11 @@ class _SupervisorProjectsScreenState extends State<SupervisorProjectsScreen> {
                   auth: widget.auth,
                   projectId: idOf(project),
                   onChanged: widget.onChanged,
+                  realtime: widget.realtime,
                 ),
               ),
             );
-            await refresh();
+            if (mounted) await refresh();
           },
         ),
       if (page.totalPages > 1)
@@ -610,191 +625,276 @@ class _SupervisorProjectsScreenState extends State<SupervisorProjectsScreen> {
 }
 
 /// Supervisor view of a single project: overview, milestones, reports/meetings with quick feedback, chat & AI.
-class SupervisorProjectDetailScreen extends StatelessWidget {
+class SupervisorProjectDetailScreen extends StatefulWidget {
   const SupervisorProjectDetailScreen({
     super.key,
     required this.auth,
     required this.projectId,
     required this.onChanged,
+    this.realtime,
   });
 
   final AuthController auth;
   final int projectId;
   final VoidCallback onChanged;
+  final RealtimeHubManager? realtime;
+
+  @override
+  State<SupervisorProjectDetailScreen> createState() =>
+      _SupervisorProjectDetailScreenState();
+}
+
+class _SupervisorProjectDetailScreenState
+    extends State<SupervisorProjectDetailScreen> {
+  bool _openingChat = false;
 
   Future<({Json project, List<Json> milestones, List<Json> progress})>
   _load() async {
     final results = await Future.wait<Object?>([
-      auth.getJson('/api/v1/projects/$projectId'),
-      auth.request('/api/v1/milestones/project/$projectId'),
-      auth.request('/api/v1/milestones/project/$projectId/progress'),
+      widget.auth.getJson('/api/v1/projects/${widget.projectId}'),
+      widget.auth.request('/api/v1/milestones/project/${widget.projectId}'),
+      widget.auth
+          .request('/api/v1/milestones/project/${widget.projectId}/progress')
+          .catchError((_) => <dynamic>[]),
     ]);
+    final milestones = recordsOf(results[1]);
+    milestones.sort(
+      (a, b) => ((a['sortOrder'] as num?) ?? 0).compareTo(
+        (b['sortOrder'] as num?) ?? 0,
+      ),
+    );
     return (
       project: objectOf(results[0]),
-      milestones: recordsOf(results[1]),
-      progress: recordsOf(results[2]),
+      milestones: milestones,
+      progress: results[2] is List ? recordsOf(results[2]) : const <Json>[],
     );
+  }
+
+  String _milestoneProgress(List<Json> progress, int milestoneId) {
+    for (final row in progress) {
+      if (row['milestoneId'] == milestoneId &&
+          row['progressPercentage'] is num) {
+        return '\nTiến độ ${(row['progressPercentage'] as num).round()}% · ${row['doneTasks'] ?? 0}/${row['totalTasks'] ?? 0} việc';
+      }
+    }
+    return '';
+  }
+
+  Future<void> _openGroupChat(Future<void> Function() refresh) async {
+    if (_openingChat) return;
+    setState(() => _openingChat = true);
+    try {
+      final conv = objectOf(
+        await widget.auth.request(
+          '/api/v1/chat/projects/${widget.projectId}/conversation',
+          method: 'POST',
+        ),
+      );
+      final convId = chatId(conv);
+      if (!mounted) return;
+      await Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) => ChatThreadScreen(
+            auth: widget.auth,
+            id: convId,
+            realtime: widget.realtime,
+          ),
+        ),
+      );
+      if (mounted) await refresh();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(errorText(error))));
+      }
+    } finally {
+      if (mounted) setState(() => _openingChat = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Chi tiết đồ án')),
-    body:
-        RemotePage<
-          ({Json project, List<Json> milestones, List<Json> progress})
-        >(
-          title: 'Chi tiết đồ án',
-          showHeading: false,
-          load: _load,
-          content: (context, data, refresh) {
-            final project = data.project;
-            void openSub(Widget screen, String title) async {
-              await Navigator.push(
-                context,
-                MaterialPageRoute<void>(
-                  builder: (_) => Scaffold(
-                    appBar: AppBar(title: Text(title)),
-                    body: screen,
-                  ),
-                ),
-              );
-              await refresh();
-            }
+    body: RemotePage<({Json project, List<Json> milestones, List<Json> progress})>(
+      title: 'Chi tiết đồ án',
+      showHeading: false,
+      load: _load,
+      content: (context, data, refresh) {
+        final project = data.project;
+        Future<void> openSub(Widget screen, String title) async {
+          await Navigator.push(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) => Scaffold(
+                appBar: AppBar(title: Text(title)),
+                body: screen,
+              ),
+            ),
+          );
+          if (mounted) await refresh();
+        }
 
-            return [
-              NavyHeroCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            textOf(project, 'code'),
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.amber,
-                            ),
-                          ),
+        return [
+          NavyHeroCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      Text(
+                        textOf(project, 'code'),
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.amber,
                         ),
-                        StatusBadge(
-                          statusText(project['status']),
-                          tone: StatusBadge.toneForStatus(
-                            project['status'] as String?,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      textOf(project, 'title'),
-                      style: const TextStyle(
-                        fontSize: 19,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.onNavy,
                       ),
-                    ),
-                  ],
+                      StatusBadge(
+                        statusText(project['status']),
+                        tone: StatusBadge.toneForStatus(
+                          project['status'] as String?,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  textOf(project, 'title'),
+                  style: const TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.onNavy,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          HorizontalChoices(
+            children: [
+              ActionChip(
+                avatar: const Icon(Icons.fact_check_outlined, size: 18),
+                label: const Text('Báo cáo & nhận xét'),
+                onPressed: () => openSub(
+                  ActivityScreen(
+                    auth: widget.auth,
+                    projectId: widget.projectId,
+                    meetings: false,
+                    onChanged: widget.onChanged,
+                  ),
+                  'Báo cáo & nhận xét',
                 ),
               ),
-              const SizedBox(height: 16),
-              HorizontalChoices(
-                children: [
-                  ActionChip(
-                    avatar: const Icon(Icons.fact_check_outlined, size: 18),
-                    label: const Text('Báo cáo & nhận xét'),
-                    onPressed: () => openSub(
-                      ActivityScreen(
-                        auth: auth,
-                        projectId: projectId,
-                        meetings: false,
-                        onChanged: onChanged,
-                      ),
-                      'Báo cáo & nhận xét',
-                    ),
+              ActionChip(
+                avatar: const Icon(Icons.event_outlined, size: 18),
+                label: const Text('Lịch họp'),
+                onPressed: () => openSub(
+                  ActivityScreen(
+                    auth: widget.auth,
+                    projectId: widget.projectId,
+                    meetings: true,
+                    onChanged: widget.onChanged,
                   ),
-                  ActionChip(
-                    avatar: const Icon(Icons.event_outlined, size: 18),
-                    label: const Text('Lịch họp'),
-                    onPressed: () => openSub(
-                      ActivityScreen(
-                        auth: auth,
-                        projectId: projectId,
-                        meetings: true,
-                        onChanged: onChanged,
-                      ),
-                      'Lịch họp',
-                    ),
-                  ),
-                  ActionChip(
-                    avatar: const Icon(Icons.chat_bubble_outline, size: 18),
-                    label: const Text('Chat nhóm'),
-                    onPressed: () async {
-                      try {
-                        final conv = objectOf(
-                          await auth.request(
-                            '/api/v1/chat/projects/$projectId/conversation',
-                            method: 'POST',
-                          ),
-                        );
-                        if (!context.mounted) return;
-                        await Navigator.push(
-                          context,
-                          MaterialPageRoute<void>(
-                            builder: (_) => ChatThreadScreen(
-                              auth: auth,
-                              id: '${conv['id']}',
-                            ),
-                          ),
-                        );
-                      } catch (error) {
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text(errorText(error))),
-                          );
-                        }
-                      }
-                    },
-                  ),
-                  ActionChip(
-                    avatar: const Icon(Icons.auto_awesome_outlined, size: 18),
-                    label: const Text('Trợ lý AI'),
-                    onPressed: () => Navigator.push(
-                      context,
-                      MaterialPageRoute<void>(
-                        builder: (_) =>
-                            AiHomeScreen(auth: auth, projectId: projectId),
-                      ),
-                    ),
-                  ),
-                ],
+                  'Lịch họp',
+                ),
               ),
-              const SizedBox(height: 20),
-              const SectionHeader('Mốc tiến độ'),
-              const SizedBox(height: 10),
-              if (data.milestones.isEmpty)
-                const Surface(child: Text('Đồ án chưa có mốc tiến độ.'))
-              else
-                for (final milestone in data.milestones)
-                  RecordTile(
-                    title: textOf(milestone, 'title'),
-                    icon: Icons.flag_outlined,
-                    badge: statusText(milestone['status']),
-                    badgeTone: StatusBadge.toneForStatus(
-                      milestone['status'] as String?,
+              ActionChip(
+                avatar: const Icon(Icons.chat_bubble_outline, size: 18),
+                label: Text(_openingChat ? 'Đang mở chat…' : 'Chat nhóm'),
+                onPressed: _openingChat ? null : () => _openGroupChat(refresh),
+              ),
+              ActionChip(
+                avatar: const Icon(Icons.checklist_outlined, size: 18),
+                label: const Text('Action Items'),
+                onPressed: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => ActionItemsScreen(
+                        auth: widget.auth,
+                        projectId: widget.projectId,
+                        onChanged: widget.onChanged,
+                      ),
                     ),
-                    subtitle: 'Hạn: ${displayDate(milestone['dueDate'])}',
-                    onTap: () => openEntity(
-                      context,
-                      auth,
-                      EntityTarget('MILESTONE', idOf(milestone)),
-                      onChanged,
+                  );
+                  if (mounted) await refresh();
+                },
+              ),
+              ActionChip(
+                avatar: const Icon(Icons.monitor_heart_outlined, size: 18),
+                label: const Text('Hồ sơ & sức khỏe'),
+                onPressed: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => ProjectTrackingScreen(
+                        auth: widget.auth,
+                        projectId: widget.projectId,
+                      ),
                     ),
-                  ),
-            ];
-          },
-        ),
+                  );
+                  if (mounted) await refresh();
+                },
+              ),
+              ActionChip(
+                avatar: const Icon(Icons.auto_awesome_outlined, size: 18),
+                label: const Text('Trợ lý AI'),
+                onPressed: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => AiHomeScreen(
+                        auth: widget.auth,
+                        projectId: widget.projectId,
+                      ),
+                    ),
+                  );
+                  if (mounted) await refresh();
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          SectionHeader(
+            'Mốc tiến độ',
+            trailing: StatusBadge('${data.milestones.length} mốc'),
+          ),
+          const SizedBox(height: 10),
+          if (data.milestones.isEmpty)
+            const Surface(child: Text('Đồ án chưa có mốc tiến độ.'))
+          else
+            for (final milestone in data.milestones)
+              RecordTile(
+                title: textOf(milestone, 'title'),
+                icon: Icons.flag_outlined,
+                badge: statusText(milestone['status']),
+                badgeTone: StatusBadge.toneForStatus(
+                  milestone['status'] as String?,
+                ),
+                subtitle:
+                    'Hạn: ${displayDate(milestone['dueDate'])}${_milestoneProgress(data.progress, idOf(milestone))}',
+                onTap: () async {
+                  await openEntity(
+                    context,
+                    widget.auth,
+                    EntityTarget('MILESTONE', idOf(milestone)),
+                    widget.onChanged,
+                    realtime: widget.realtime,
+                  );
+                  if (mounted) await refresh();
+                },
+              ),
+        ];
+      },
+    ),
   );
 }
 
@@ -818,46 +918,23 @@ class _SupervisorRequestsScreenState extends State<SupervisorRequestsScreen> {
   String _status = 'PENDING';
   int _revision = 0;
   bool _saving = false;
+  bool _openingDialog = false;
   String? _notice;
   bool _failed = false;
 
   Future<void> _respond(int requestId, {required bool accept}) async {
-    if (_saving) return;
-    final note = TextEditingController();
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        title: Text(
-          accept ? 'Chấp nhận hướng dẫn nhóm?' : 'Từ chối yêu cầu hướng dẫn?',
-        ),
-        content: SingleChildScrollView(
-          child: TextField(
-            controller: note,
-            minLines: 2,
-            maxLines: 4,
-            maxLength: 500,
-            decoration: InputDecoration(
-              labelText: accept
-                  ? 'Lời nhắn cho nhóm (không bắt buộc)'
-                  : 'Lý do từ chối (khuyến nghị)',
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialog, false),
-            child: const Text('Hủy'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialog, true),
-            child: Text(accept ? 'Chấp nhận' : 'Từ chối'),
-          ),
-        ],
-      ),
-    );
-    final message = note.text.trim();
-    note.dispose();
-    if (!mounted || confirmed != true) return;
+    if (_saving || _openingDialog) return;
+    _openingDialog = true;
+    final String? message;
+    try {
+      message = await showDialog<String>(
+        context: context,
+        builder: (_) => _RespondRequestDialog(accept: accept),
+      );
+    } finally {
+      _openingDialog = false;
+    }
+    if (!mounted || message == null) return;
     setState(() {
       _saving = true;
       _notice = null;
@@ -869,6 +946,11 @@ class _SupervisorRequestsScreenState extends State<SupervisorRequestsScreen> {
         body: {'message': message.isEmpty ? null : message},
       );
       widget.onChanged();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.dashboard,
+        SyncTopic.project,
+        SyncTopic.inbox,
+      });
       if (mounted) {
         setState(() {
           _failed = false;
@@ -883,7 +965,9 @@ class _SupervisorRequestsScreenState extends State<SupervisorRequestsScreen> {
         setState(() {
           _failed = true;
           _notice = errorText(error);
-          _revision++;
+          if (error is ApiException && error.requiresReload) {
+            _revision++;
+          }
         });
       }
     } finally {
@@ -892,137 +976,180 @@ class _SupervisorRequestsScreenState extends State<SupervisorRequestsScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Yêu cầu hướng dẫn')),
-    body: PagedRecords(
-      auth: widget.auth,
-      title: 'Yêu cầu hướng dẫn',
-      showHeading: false,
-      revision: _revision,
-      path:
-          '/api/v1/supervisors/requests${_status.isEmpty ? '' : '?status=$_status'}',
-      emptyText: 'Không có yêu cầu hướng dẫn nào.',
-      leading: [
-        HorizontalChoices(
-          children: [
-            for (final entry in const {
-              'PENDING': 'Đang chờ',
-              'ACCEPTED': 'Đã nhận',
-              'REJECTED': 'Đã từ chối',
-              '': 'Tất cả',
-            }.entries)
-              ChoiceChip(
-                label: Text(entry.value),
-                selected: _status == entry.key,
-                onSelected: _saving
-                    ? null
-                    : (_) => setState(() {
-                        _status = entry.key;
-                        _notice = null;
-                      }),
-              ),
-          ],
-        ),
-        if (_notice != null) ...[
-          const SizedBox(height: 12),
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              _notice!,
-              style: TextStyle(
-                color: _failed ? AppColors.danger : AppColors.success,
-                fontWeight: FontWeight.w600,
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_saving,
+    child: Scaffold(
+      appBar: AppBar(
+        title: const Text('Yêu cầu hướng dẫn'),
+        automaticallyImplyLeading: !_saving,
+      ),
+      body: PagedRecords(
+        auth: widget.auth,
+        title: 'Yêu cầu hướng dẫn',
+        showHeading: false,
+        revision: _revision,
+        path:
+            '/api/v1/supervisors/requests${_status.isEmpty ? '' : '?status=$_status'}',
+        emptyText: 'Không có yêu cầu hướng dẫn nào.',
+        leading: [
+          HorizontalChoices(
+            children: [
+              for (final entry in const {
+                'PENDING': 'Đang chờ',
+                'ACCEPTED': 'Đã nhận',
+                'REJECTED': 'Đã từ chối',
+                '': 'Tất cả',
+              }.entries)
+                ChoiceChip(
+                  label: Text(entry.value),
+                  selected: _status == entry.key,
+                  onSelected: _saving
+                      ? null
+                      : (_) => setState(() {
+                          _status = entry.key;
+                          _notice = null;
+                        }),
+                ),
+            ],
+          ),
+          if (_notice != null) ...[
+            const SizedBox(height: 12),
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                _notice!,
+                style: TextStyle(
+                  color: _failed ? AppColors.danger : AppColors.success,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
-          ),
+          ],
+          const SizedBox(height: 16),
         ],
-        const SizedBox(height: 16),
-      ],
-      item: (context, row, refresh) {
-        final pending = row['status'] == 'PENDING';
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: Surface(
-            accentColor: pending ? AppColors.attentionBorder : null,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        textOf(
-                          row,
-                          'projectTitle',
-                          'Đồ án #${row['projectId']}',
+        item: (context, row, refresh) {
+          final pending = row['status'] == 'PENDING';
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Surface(
+              accentColor: pending ? AppColors.attentionBorder : null,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(
+                    width: double.infinity,
+                    child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        Text(
+                          textOf(
+                            row,
+                            'projectTitle',
+                            'Đồ án #${row['projectId']}',
+                          ),
+                          style: Theme.of(context).textTheme.titleMedium,
                         ),
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
+                        StatusBadge(
+                          statusText(row['status']),
+                          tone: StatusBadge.toneForStatus(
+                            row['status'] as String?,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 8),
-                    StatusBadge(
-                      statusText(row['status']),
-                      tone: StatusBadge.toneForStatus(row['status'] as String?),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Gửi lúc: ${displayDate(row['requestedAt'])}${row['expiresAt'] != null ? '\nHết hạn: ${displayDate(row['expiresAt'])}' : ''}',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: AppColors.textMuted,
+                      height: 1.45,
+                    ),
+                  ),
+                  if (textOf(row, 'requestMessage', '').isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    SelectableBody(row['requestMessage'] as String),
+                  ],
+                  if (pending) ...[
+                    const SizedBox(height: 14),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 8,
+                      children: [
+                        FilledButton(
+                          onPressed: _saving
+                              ? null
+                              : () => _respond(idOf(row), accept: true),
+                          child: const Text('Chấp nhận'),
+                        ),
+                        OutlinedButton(
+                          onPressed: _saving
+                              ? null
+                              : () => _respond(idOf(row), accept: false),
+                          child: const Text('Từ chối'),
+                        ),
+                      ],
                     ),
                   ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Gửi lúc: ${displayDate(row['requestedAt'])}${row['expiresAt'] != null ? '\nHết hạn: ${displayDate(row['expiresAt'])}' : ''}',
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: AppColors.textMuted,
-                    height: 1.45,
-                  ),
-                ),
-                if (textOf(row, 'requestMessage', '').isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  SelectableBody(row['requestMessage'] as String),
                 ],
-                if (pending) ...[
-                  const SizedBox(height: 14),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 8,
-                    children: [
-                      FilledButton(
-                        onPressed: _saving
-                            ? null
-                            : () => _respond(idOf(row), accept: true),
-                        child: const Text('Chấp nhận'),
-                      ),
-                      OutlinedButton(
-                        onPressed: _saving
-                            ? null
-                            : () => _respond(idOf(row), accept: false),
-                        child: const Text('Từ chối'),
-                      ),
-                    ],
-                  ),
-                ],
-              ],
+              ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     ),
   );
 }
 
-IconData _triageIcon(String kind) {
-  final upper = kind.toUpperCase();
-  if (upper.contains('REPORT')) return Icons.fact_check_outlined;
-  if (upper.contains('MEETING')) return Icons.event_outlined;
-  if (upper.contains('REQUEST')) return Icons.assignment_ind_outlined;
-  if (upper.contains('TASK')) return Icons.check_box_outlined;
-  return Icons.priority_high_outlined;
+class _RespondRequestDialog extends StatefulWidget {
+  const _RespondRequestDialog({required this.accept});
+  final bool accept;
+
+  @override
+  State<_RespondRequestDialog> createState() => _RespondRequestDialogState();
 }
 
-String _triageKind(String kind) {
-  final upper = kind.toUpperCase();
-  if (upper.contains('REPORT')) return 'Báo cáo chờ nhận xét';
-  if (upper.contains('MEETING')) return 'Cuộc họp';
-  if (upper.contains('REQUEST')) return 'Yêu cầu hướng dẫn';
-  if (upper.contains('TASK')) return 'Công việc cần lưu ý';
-  return 'Mục cần xử lý';
+class _RespondRequestDialogState extends State<_RespondRequestDialog> {
+  final _note = TextEditingController();
+
+  @override
+  void dispose() {
+    _note.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: Text(
+      widget.accept
+          ? 'Chấp nhận hướng dẫn nhóm?'
+          : 'Từ chối yêu cầu hướng dẫn?',
+    ),
+    content: TextField(
+      controller: _note,
+      minLines: 2,
+      maxLines: 4,
+      maxLength: 500,
+      decoration: InputDecoration(
+        labelText: widget.accept
+            ? 'Lời nhắn cho nhóm (không bắt buộc)'
+            : 'Lý do từ chối (khuyến nghị)',
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Hủy'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, _note.text.trim()),
+        child: Text(widget.accept ? 'Chấp nhận' : 'Từ chối'),
+      ),
+    ],
+  );
 }
