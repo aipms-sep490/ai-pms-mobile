@@ -101,15 +101,18 @@ class _SignInScreenState extends State<SignInScreen> {
                         Row(
                           children: [
                             Container(
-                              width: 40,
-                              height: 40,
+                              width: 42,
+                              height: 42,
+                              padding: const EdgeInsets.all(6),
                               decoration: BoxDecoration(
-                                color: AppColors.primary,
+                                color: AppColors.surface,
                                 borderRadius: BorderRadius.circular(11),
                               ),
-                              child: const Icon(
-                                Icons.layers_outlined,
-                                color: AppColors.onNavy,
+                              child: Image.asset(
+                                'assets/branding/app_logo.png',
+                                fit: BoxFit.contain,
+                                filterQuality: FilterQuality.medium,
+                                semanticLabel: 'Logo AI-PMS',
                               ),
                             ),
                             const SizedBox(width: 12),

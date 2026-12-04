@@ -3,6 +3,7 @@
     <!-- Android 12+ Dark Mode Splash Screen Theme -->
     <style name="LaunchTheme" parent="@android:style/Theme.Black.NoTitleBar">
         <item name="android:windowSplashScreenBackground">@color/splash_background_night</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@android:color/white</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
         <item name="android:windowBackground">@drawable/launch_background</item>
     </style>

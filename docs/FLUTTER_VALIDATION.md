@@ -213,6 +213,12 @@ Nhánh `feat/mobile-v4-complete-overhaul`, bổ sung đầy đủ ma trận kị
 - **Chẩn đoán rõ lỗi Google Sign-In trên APK Release (`lib/features/auth/google_auth.dart`):** Phân tách rõ lỗi cấu hình chứng chỉ `clientConfigurationError`/`providerConfigurationError` và thiếu dịch vụ Google Play `uiUnavailable`.
 - **Kiểm chứng:** `dart format --output=none --set-exit-if-changed lib test integration_test` (**104 files, 0 diff**), `flutter analyze` (**0 issues**), `flutter test` (**140/140 PASSED**), `flutter build web --release` (**Đạt + Wasm dry run**), và phát hành **Signed APK `v1.2.1` (Build 13)** qua GitHub Actions (`release-android.yml`).
 
+## Cập nhật nhận diện logo tối giản theo bộ màu FPT (`v1.2.2+14`) — 04/12/2026
+
+- **Thay mới đồng bộ bộ biểu tượng ứng dụng (Mẫu 1 — FPT Tri-Ribbon "A"):** Cập nhật toàn bộ 15 file Android Adaptive Icon / Legacy Launcher / Splash (`mipmap-*`, `drawable-*/ic_launcher_foreground.png`, `drawable-*/launch_logo.png`), 15 kích thước iOS `AppIcon.appiconset` (RGB không kênh alpha), 5 biểu tượng Web/PWA + `web/manifest.json` (`#FFFFFF`), và nền trắng chuẩn cho Android 12+ Dark Mode Splash (`values-night-v31/styles.xml`, `values/colors.xml`).
+- **Đồng bộ logo màn hình Đăng nhập:** Bổ sung `assets/branding/app_logo.png` (512×512 RGBA trong suốt) vào `pubspec.yaml` và thay biểu tượng cũ trên thẻ Hero của `SignInScreen` (`lib/features/auth/sign_in_screen.dart`).
+- **Kiểm chứng:** `dart format --output=none --set-exit-if-changed lib test integration_test` (**104 files, 0 diff**), `flutter analyze` (**0 issues**), `flutter test` (**140/140 PASSED**), `flutter build apk --release --dart-define-from-file=config/staging.json` (**99.4 MB, 0 lỗi AAPT2/R8**), `flutter build web --release --dart-define-from-file=config/staging.json` (**Đạt + Wasm dry run**).
+
 
 
 

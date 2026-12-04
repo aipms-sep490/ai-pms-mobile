@@ -3,7 +3,7 @@
   "short_name": "AI-PMS",
   "start_url": ".",
   "display": "standalone",
-  "background_color": "#F6F8FB",
+  "background_color": "#FFFFFF",
   "theme_color": "#C2410C",
   "description": "Theo dõi tiến độ đồ án và công việc cùng AI-PMS.",
   "orientation": "portrait-primary",
