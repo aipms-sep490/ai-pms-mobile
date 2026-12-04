@@ -2,7 +2,9 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
+import '../../ui/keyboard_safe_sheet.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
@@ -15,10 +17,12 @@ class PinnedResourcesScreen extends StatefulWidget {
     super.key,
     required this.auth,
     required this.projectId,
+    this.readOnly = false,
   });
 
   final AuthController auth;
   final int projectId;
+  final bool readOnly;
 
   @override
   State<PinnedResourcesScreen> createState() => _PinnedResourcesScreenState();
@@ -47,6 +51,9 @@ class _PinnedResourcesScreenState extends State<PinnedResourcesScreen> {
         method: 'POST',
         body: payload,
       );
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.project,
+      }, projectId: widget.projectId);
       if (mounted) {
         setState(() {
           _failed = false;
@@ -97,6 +104,9 @@ class _PinnedResourcesScreenState extends State<PinnedResourcesScreen> {
         '/api/v1/projects/${widget.projectId}/hub/pinned-resources/${idOf(item)}',
         method: 'DELETE',
       );
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.project,
+      }, projectId: widget.projectId);
       if (mounted) {
         setState(() {
           _failed = false;
@@ -148,93 +158,103 @@ class _PinnedResourcesScreenState extends State<PinnedResourcesScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('Tài nguyên ghim'),
-      actions: [
-        IconButton(
-          key: const Key('pinned-resource-add-btn'),
-          tooltip: 'Ghim tài nguyên mới',
-          onPressed: _saving ? null : _addResource,
-          icon: const Icon(Icons.add_link),
-        ),
-      ],
-    ),
-    body: RemotePage<List<Json>>(
-      title: 'Tài nguyên ghim',
-      showHeading: false,
-      revision: _revision,
-      load: () async {
-        final raw = await widget.auth.request(
-          '/api/v1/projects/${widget.projectId}/hub/pinned-resources',
-        );
-        return raw is List ? recordsOf(raw) : const <Json>[];
-      },
-      content: (context, items, refresh) => [
-        if (_notice != null) ...[
-          FeedbackBanner(_notice!, failed: _failed),
-          const SizedBox(height: 14),
-        ],
-        if (items.isEmpty)
-          EmptyStateCard(
-            icon: Icons.push_pin_outlined,
-            tone: StatusTone.primary,
-            title: 'Chưa có tài nguyên nào được ghim.',
-            subtitle: 'Ghim liên kết GitHub, Figma, Google Drive hoặc tài liệu SRS để nhóm và GVHD truy cập nhanh.',
-            action: FilledButton.icon(
+  Widget build(BuildContext context) {
+    final canMutate =
+        !widget.readOnly && !OfflineReadOnlyScope.isOfflineOf(context);
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Tài nguyên ghim'),
+        actions: [
+          if (canMutate)
+            IconButton(
+              key: const Key('pinned-resource-add-btn'),
+              tooltip: 'Ghim tài nguyên mới',
               onPressed: _saving ? null : _addResource,
-              icon: const Icon(Icons.add_link, size: 18),
-              label: const Text('Ghim tài nguyên đầu tiên'),
+              icon: const Icon(Icons.add_link),
             ),
-          )
-        else
-          for (final item in items)
-            Builder(
-              builder: (context) {
-                final type = textOf(
-                  item,
-                  'resourceType',
-                  'OTHER',
-                ).toUpperCase();
-                final url = textOf(item, 'url', '');
-                return RecordTile(
-                  title: textOf(item, 'title'),
-                  subtitle: url,
-                  icon: _resourceIcon(type),
-                  badge: _resourceTypeLabel(type),
-                  badgeTone: _resourceTone(type),
-                  onTap: () => _openUrl(url),
-                  footer: Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    children: [
-                      TextButton.icon(
-                        onPressed: () {
-                          Clipboard.setData(ClipboardData(text: url));
-                          setState(() {
-                            _failed = false;
-                            _notice = 'Đã sao chép liên kết.';
-                          });
-                        },
-                        icon: const Icon(Icons.copy, size: 16),
-                        label: const Text('Sao chép'),
-                      ),
-                      TextButton.icon(
-                        style: TextButton.styleFrom(
-                          foregroundColor: AppColors.danger,
+        ],
+      ),
+      body: RemotePage<List<Json>>(
+        title: 'Tài nguyên ghim',
+        showHeading: false,
+        revision: _revision,
+        load: () async {
+          final raw = await widget.auth.request(
+            '/api/v1/projects/${widget.projectId}/hub/pinned-resources',
+          );
+          return raw is List ? recordsOf(raw) : const <Json>[];
+        },
+        content: (context, items, refresh) => [
+          if (_notice != null) ...[
+            FeedbackBanner(_notice!, failed: _failed),
+            const SizedBox(height: 14),
+          ],
+          if (items.isEmpty)
+            EmptyStateCard(
+              icon: Icons.push_pin_outlined,
+              tone: StatusTone.primary,
+              title: 'Chưa có tài nguyên nào được ghim.',
+              subtitle: 'Ghim liên kết GitHub, Figma, Google Drive hoặc tài liệu SRS để nhóm và GVHD truy cập nhanh.',
+              action: canMutate
+                  ? FilledButton.icon(
+                      onPressed: _saving ? null : _addResource,
+                      icon: const Icon(Icons.add_link, size: 18),
+                      label: const Text('Ghim tài nguyên đầu tiên'),
+                    )
+                  : null,
+            )
+          else
+            for (final item in items)
+              Builder(
+                builder: (context) {
+                  final type = textOf(
+                    item,
+                    'resourceType',
+                    'OTHER',
+                  ).toUpperCase();
+                  final url = textOf(item, 'url', '');
+                  return RecordTile(
+                    title: textOf(item, 'title'),
+                    subtitle: url,
+                    icon: _resourceIcon(type),
+                    badge: _resourceTypeLabel(type),
+                    badgeTone: _resourceTone(type),
+                    onTap: () => _openUrl(url),
+                    footer: Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        TextButton.icon(
+                          onPressed: () {
+                            Clipboard.setData(ClipboardData(text: url));
+                            setState(() {
+                              _failed = false;
+                              _notice = 'Đã sao chép liên kết.';
+                            });
+                          },
+                          icon: const Icon(Icons.copy, size: 16),
+                          label: const Text('Sao chép'),
                         ),
-                        onPressed: _saving ? null : () => _deleteResource(item),
-                        icon: const Icon(Icons.delete_outline, size: 16),
-                        label: const Text('Bỏ ghim'),
-                      ),
-                    ],
-                  ),
-                );
-              },
-            ),
-      ],
-    ),
-  );
+                        if (canMutate)
+                          TextButton.icon(
+                            style: TextButton.styleFrom(
+                              foregroundColor: AppColors.danger,
+                            ),
+                            onPressed: _saving
+                                ? null
+                                : () => _deleteResource(item),
+                            icon: const Icon(Icons.delete_outline, size: 16),
+                            label: const Text('Bỏ ghim'),
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+        ],
+      ),
+    );
+  }
 }
 
 class _AddPinnedResourceDialog extends StatefulWidget {
@@ -293,6 +313,7 @@ class _AddPinnedResourceDialogState extends State<_AddPinnedResourceDialog> {
           TextFormField(
             key: const Key('pinned-title-input'),
             controller: _titleCtrl,
+            maxLength: 200,
             decoration: const InputDecoration(
               labelText: 'Tiêu đề',
               hintText: 'Ví dụ: GitHub Backend Repo',
@@ -304,6 +325,7 @@ class _AddPinnedResourceDialogState extends State<_AddPinnedResourceDialog> {
           TextFormField(
             key: const Key('pinned-url-input'),
             controller: _urlCtrl,
+            maxLength: 1000,
             keyboardType: TextInputType.url,
             decoration: const InputDecoration(
               labelText: 'Liên kết (https://…)',

@@ -11,6 +11,8 @@ enum SyncTopic {
   chat,
   calendar,
   profile,
+  gates,
+  results,
 }
 
 class SyncEvent {
@@ -21,8 +23,8 @@ class SyncEvent {
 }
 
 /// Lightweight cross-module invalidation bus so mutations inside pushed routes
-/// (Chat-to-Task, AI draft tasks, Action Items, Reports, Tasks, etc.) refresh
-/// only the relevant mounted tabs without resetting scroll or triggering global storms.
+/// (Chat-to-Task, AI draft tasks, Action Items, Reports, Tasks, Gates, etc.) refresh
+/// all relevant mounted tabs and pushed screens without resetting scroll.
 class WorkspaceSyncBus {
   WorkspaceSyncBus._();
 

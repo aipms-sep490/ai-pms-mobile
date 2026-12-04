@@ -315,6 +315,11 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
         body: {'concurrencyToken': token},
       );
       widget.onChanged();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.meetings,
+        SyncTopic.dashboard,
+        SyncTopic.project,
+      }, projectId: idOf(meeting, 'projectId'));
       if (mounted) {
         setState(() {
           _failed = false;
@@ -335,6 +340,149 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
     }
   }
 
+  Future<void> _recordDecision(Json meeting, Json collaboration) async {
+    if (_saving) return;
+    final ctrl = TextEditingController();
+    String? validationError;
+    final content = await showDialog<String>(
+      context: context,
+      builder: (dialog) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          scrollable: true,
+          title: const Text('Ghi nhận quyết định họp'),
+          content: TextField(
+            controller: ctrl,
+            minLines: 2,
+            maxLines: 5,
+            maxLength: 4000,
+            decoration: InputDecoration(
+              labelText: 'Nội dung quyết định (append-only)',
+              hintText:
+                  'Ví dụ: Chốt đổi kiến trúc cache sang Redis cho Sprint 3',
+              errorText: validationError,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: const Text('Hủy'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final text = ctrl.text.trim();
+                if (text.isEmpty) {
+                  update(() => validationError = 'Nhập nội dung quyết định.');
+                  return;
+                }
+                Navigator.pop(dialog, text);
+              },
+              child: const Text('Lưu quyết định'),
+            ),
+          ],
+        ),
+      ),
+    );
+    ctrl.dispose();
+    if (!mounted || content == null) return;
+    setState(() {
+      _saving = true;
+      _message = null;
+    });
+    try {
+      final token = textOf(
+        meeting,
+        'concurrencyToken',
+        textOf(collaboration, 'concurrencyToken', ''),
+      );
+      await widget.auth.request(
+        '/api/v1/meetings/${widget.id}/decisions',
+        method: 'POST',
+        body: {'content': content, 'concurrencyToken': token},
+      );
+      widget.onChanged();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.meetings,
+        SyncTopic.project,
+      }, projectId: idOf(meeting, 'projectId'));
+      if (mounted) {
+        setState(() {
+          _failed = false;
+          _message = 'Đã ghi nhận quyết định vào nhật ký cuộc họp.';
+          _revision++;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _message = errorText(error);
+          if (error is ApiException && error.requiresReload) {
+            _revision++;
+          }
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _showNotesHistory() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheet) => SizedBox(
+        height: MediaQuery.sizeOf(sheet).height * 0.72,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 12, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Lịch sử phiên bản biên bản',
+                      style: Theme.of(sheet).textTheme.titleLarge,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Đóng',
+                    onPressed: () => Navigator.pop(sheet),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: PagedRecords(
+                auth: widget.auth,
+                title: 'Lịch sử biên bản',
+                showHeading: false,
+                path: '/api/v1/meetings/${widget.id}/notes/history',
+                emptyText: 'Chưa có phiên bản biên bản nào được lưu.',
+                item: (context, ver, _) => RecordTile(
+                  title:
+                      'Phiên bản v${ver['versionNumber'] ?? ver['version'] ?? 1}',
+                  icon: Icons.history_outlined,
+                  badge: ver['lockedAt'] != null ? 'Đã khóa' : null,
+                  badgeTone: StatusTone.success,
+                  subtitle: [
+                    if (textOf(ver, 'editedByName', '').isNotEmpty)
+                      'Người sửa: ${ver['editedByName']}',
+                    displayDate(ver['createdAt'] ?? ver['editedAt']),
+                    if (textOf(ver, 'minutes', '').isNotEmpty)
+                      textOf(ver, 'minutes'),
+                  ].join('\n'),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _respond(Json mine, String status) async {
     if (_saving) return;
     setState(() {
@@ -351,6 +499,11 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
         },
       );
       widget.onChanged();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.meetings,
+        SyncTopic.calendar,
+        SyncTopic.dashboard,
+      });
       if (mounted) {
         setState(() {
           _failed = false;
@@ -374,7 +527,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
     }
   }
 
-  Future<void> _submitMeetingFeedback() async {
+  Future<void> _submitMeetingFeedback(Json meeting) async {
     final text = _feedbackCtrl.text.trim();
     if (_saving) return;
     if (text.isEmpty) {
@@ -389,8 +542,12 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
       _message = null;
     });
     try {
+      final token = meeting['concurrencyToken'] as String?;
+      final query = token == null || token.isEmpty
+          ? ''
+          : '?${Uri(queryParameters: {'concurrencyToken': token}).query}';
       await widget.auth.request(
-        '/api/v1/meetings/${widget.id}/feedback',
+        '/api/v1/meetings/${widget.id}/feedback$query',
         method: 'POST',
         body: {'feedbackText': text},
       );
@@ -400,7 +557,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
         SyncTopic.meetings,
         SyncTopic.dashboard,
         SyncTopic.project,
-      });
+      }, projectId: idOf(meeting, 'projectId'));
       if (mounted) {
         setState(() {
           _failed = false;
@@ -603,13 +760,23 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
               if (textOf(meeting, entry.key, '').isNotEmpty)
                 (entry.value, meeting[entry.key] as String),
           ];
-          final notesLocked = meeting['notesLockedAt'] != null;
+          final notesLockedAt =
+              collaboration['notesLockedAt'] ?? meeting['notesLockedAt'];
+          final notesLocked = notesLockedAt != null;
+          final notesVersion =
+              (collaboration['notesVersion'] as num?)?.toInt() ?? 0;
+          final projectActive = project['status'] == 'ACTIVE';
           final canLockNotes =
               isLecturer &&
               !notesLocked &&
               meeting['status'] == 'COMPLETED' &&
-              (meeting['canLockNotes'] == true ||
-                  collaboration['canLockNotes'] == true);
+              (collaboration['canLockNotes'] == true ||
+                  meeting['canLockNotes'] == true);
+          final canRecordDecision =
+              projectActive &&
+              !notesLocked &&
+              meeting['status'] == 'COMPLETED' &&
+              ((widget.auth.user?.isStudent ?? false) || isLecturer);
 
           return [
             if (_message != null) ...[
@@ -688,6 +855,10 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                               builder: (_) => VideoMeetingScreen(
                                 auth: widget.auth,
                                 meetingId: widget.id,
+                                projectId: idOf(meeting, 'projectId'),
+                                meetingTitle: textOf(meeting, 'title'),
+                                concurrencyToken:
+                                    meeting['concurrencyToken'] as String?,
                               ),
                             ),
                           );
@@ -706,19 +877,17 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
             InfoMetaGrid(
               items: [
                 InfoMetaItem(
-                  label: 'Thời gian (giờ thiết bị)',
-                  value:
-                      '${displayDate(meeting['startAt'])}\nĐến ${displayDate(meeting['endAt'])}',
-                  icon: Icons.event_outlined,
+                  label: 'Kết thúc (giờ thiết bị)',
+                  value: displayDate(meeting['endAt']),
+                  icon: Icons.event_available_outlined,
                   tone: StatusTone.primary,
                 ),
-                if (location.isNotEmpty)
-                  InfoMetaItem(
-                    label: 'Địa điểm',
-                    value: location,
-                    icon: Icons.place_outlined,
-                    tone: StatusTone.info,
-                  ),
+                InfoMetaItem(
+                  label: 'Phiên bản biên bản',
+                  value: notesVersion > 0 ? 'v$notesVersion' : 'Chưa lưu',
+                  icon: Icons.history_outlined,
+                  tone: StatusTone.info,
+                ),
               ],
             ),
             const SizedBox(height: 14),
@@ -735,6 +904,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                       builder: (_) => AiDocumentScreen(
                         auth: widget.auth,
                         title: 'Chuẩn bị họp',
+                        projectId: projectId,
                         load: () => widget.auth.request(
                           '/api/v1/projects/$projectId/ai/workflow-assistance?mode=MEETING_BRIEF&meetingId=${widget.id}',
                           requestTimeout: const Duration(seconds: 90),
@@ -760,7 +930,9 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                           concurrencyToken:
                               meeting['concurrencyToken'] as String?,
                           onApplyMinutesToNotes:
-                              meeting['status'] != 'CANCELLED' && !notesLocked
+                              projectActive &&
+                                  meeting['status'] != 'CANCELLED' &&
+                                  !notesLocked
                               ? (minutes) => _saveNotes(
                                   meeting,
                                   minutesOverride: minutes,
@@ -805,13 +977,23 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                     if (mounted) await refresh();
                   },
                 ),
-                if (meeting['status'] != 'CANCELLED' && !notesLocked)
+                if (projectActive &&
+                    meeting['status'] != 'CANCELLED' &&
+                    !notesLocked)
                   QuickActionItem(
                     label: 'Ghi biên bản',
                     subtitle: 'Ghi chú, quyết định, vướng mắc',
                     icon: Icons.edit_note_outlined,
                     tone: StatusTone.warning,
                     onTap: _saving ? null : () => _saveNotes(meeting),
+                  ),
+                if (notesVersion > 0)
+                  QuickActionItem(
+                    label: 'Lịch sử biên bản',
+                    subtitle: 'Xem $notesVersion phiên bản đã lưu',
+                    icon: Icons.history_outlined,
+                    tone: StatusTone.neutral,
+                    onTap: _showNotesHistory,
                   ),
               ],
             ),
@@ -856,7 +1038,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'Biên bản đã được xác nhận & khóa lúc ${displayDate(meeting['notesLockedAt'])}.',
+                        'Biên bản đã được xác nhận & khóa lúc ${displayDate(notesLockedAt)}.',
                         style: const TextStyle(
                           color: AppColors.success,
                           fontWeight: FontWeight.w600,
@@ -879,31 +1061,53 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                 ),
               ),
             ],
-            if (decisionItems.isNotEmpty) ...[
+            if (decisionItems.isNotEmpty || canRecordDecision) ...[
               const SizedBox(height: 18),
               SectionHeader(
                 'Nhật ký Quyết định (Append-only)',
                 icon: Icons.gavel_outlined,
-                trailing: StatusBadge('${decisionItems.length} mục'),
+                trailing: Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    StatusBadge('${decisionItems.length} mục'),
+                    if (canRecordDecision)
+                      TextButton.icon(
+                        onPressed: _saving
+                            ? null
+                            : () => _recordDecision(meeting, collaboration),
+                        icon: const Icon(Icons.add, size: 18),
+                        label: const Text('Ghi quyết định'),
+                      ),
+                  ],
+                ),
               ),
               const SizedBox(height: 10),
-              for (final d in decisionItems)
-                RecordTile(
-                  title: textOf(d, 'content', textOf(d, 'summary')),
+              if (decisionItems.isEmpty)
+                const EmptyStateCard(
                   icon: Icons.gavel_outlined,
-                  badge:
-                      d['supersededByDecisionId'] != null ||
-                          textOf(d, 'status', '').toUpperCase() == 'SUPERSEDED'
-                      ? 'Đã thay thế'
-                      : 'Hiệu lực',
-                  badgeTone:
-                      d['supersededByDecisionId'] != null ||
-                          textOf(d, 'status', '').toUpperCase() == 'SUPERSEDED'
-                      ? StatusTone.neutral
-                      : StatusTone.success,
-                  subtitle:
-                      '${textOf(d, 'createdByFullName', 'Thành viên')} · ${displayDate(d['createdAt'])}',
-                ),
+                  title: 'Chưa có quyết định nào được ghi nhận.',
+                )
+              else
+                for (final d in decisionItems)
+                  RecordTile(
+                    title: textOf(d, 'content', textOf(d, 'summary')),
+                    icon: Icons.gavel_outlined,
+                    badge:
+                        d['supersededByDecisionId'] != null ||
+                            textOf(d, 'status', '').toUpperCase() ==
+                                'SUPERSEDED'
+                        ? 'Đã thay thế'
+                        : 'Hiệu lực',
+                    badgeTone:
+                        d['supersededByDecisionId'] != null ||
+                            textOf(d, 'status', '').toUpperCase() ==
+                                'SUPERSEDED'
+                        ? StatusTone.neutral
+                        : StatusTone.success,
+                    subtitle:
+                        '${textOf(d, 'decidedByName', textOf(d, 'createdByFullName', 'Thành viên'))} · ${displayDate(d['decidedAt'] ?? d['createdAt'])}',
+                  ),
             ],
             if (mine != null) ...[
               const SizedBox(height: 14),
@@ -990,7 +1194,9 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
               for (final person in participants)
                 RecordTile(
                   title: textOf(person, 'fullName'),
-                  subtitle: statusText(person['rsvpStatus']),
+                  subtitle: textOf(person, 'role', '').isNotEmpty
+                      ? statusText(person['role'])
+                      : textOf(person, 'email', 'Thành viên cuộc họp'),
                   leadingWidget: InitialsAvatar(
                     name: textOf(person, 'fullName'),
                     size: 40,
@@ -1020,7 +1226,9 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                   ),
                   const SizedBox(height: 10),
                   FilledButton.icon(
-                    onPressed: _saving ? null : _submitMeetingFeedback,
+                    onPressed: _saving
+                        ? null
+                        : () => _submitMeetingFeedback(meeting),
                     icon: const Icon(Icons.send_outlined, size: 18),
                     label: Text(_saving ? 'Đang gửi…' : 'Gửi nhận xét'),
                   ),
@@ -1138,6 +1346,12 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
           final isDraft = report['status'] == 'DRAFT';
           final isStudent = widget.auth.user?.isStudent ?? false;
           final isLecturer = widget.auth.user?.isLecturer ?? false;
+          final issuesText = textOf(report, 'issuesAndRisks', '');
+          final risksText = textOf(report, 'risks', '');
+          final duplicateRisk =
+              issuesText.isNotEmpty &&
+              risksText.isNotEmpty &&
+              issuesText.trim() == risksText.trim();
           final bodyEntries = <(String, String)>[
             for (final entry in const {
               'summary': 'Tóm tắt',
@@ -1149,7 +1363,8 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
               'risks': 'Rủi ro',
               'nextActions': 'Bước tiếp theo',
             }.entries)
-              if (textOf(report, entry.key, '').isNotEmpty)
+              if (textOf(report, entry.key, '').isNotEmpty &&
+                  !(entry.key == 'risks' && duplicateRisk))
                 (entry.value, report[entry.key] as String),
           ];
           return [

@@ -4,13 +4,16 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/api_client.dart';
+import '../../core/sync/sync_bus_mixin.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/paged_records.dart';
 import '../../ui/remote_page.dart';
-import '../ai/ai_screen.dart';
+import '../../ui/safe_document_preview_sheet.dart';
 import '../auth/auth_controller.dart';
+import '../campus_map/campus_map_screen.dart';
+import '../results/student_result_screen.dart';
 import 'workspace_models.dart';
 
 /// 1-tap team Working Agreement view and member consent screen.
@@ -127,12 +130,34 @@ class _WorkingAgreementScreenState extends State<WorkingAgreementScreen> {
               : const <Json>[];
           final memberCount = (agreement['memberCount'] as num?)?.toInt() ?? 0;
           final sections = _parseSections(agreement);
-          final status = textOf(agreement, 'status');
-          final canAccept =
-              !acceptedByMe &&
-              status == 'PUBLISHED' &&
-              agreement['canAccept'] != false &&
-              (widget.auth.user?.isStudent ?? false);
+          final status = textOf(agreement, 'status').toUpperCase();
+          final actions = agreement['actions'] is List
+              ? recordsOf(agreement['actions'])
+              : const <Json>[];
+          Json? acceptAction;
+          for (final action in actions) {
+            if (textOf(action, 'code', '').toLowerCase() ==
+                'accept_working_agreement') {
+              acceptAction = action;
+              break;
+            }
+          }
+          final readiness = agreement['readiness'] is Map
+              ? objectOf(agreement['readiness'])
+              : null;
+          final readinessReasons =
+              readiness != null && readiness['reasons'] is List
+              ? (readiness['reasons'] as List)
+                    .map((r) => '$r'.trim())
+                    .where((r) => r.isNotEmpty)
+                    .toList()
+              : const <String>[];
+          final canAccept = acceptAction != null
+              ? acceptAction['allowed'] == true && !acceptedByMe
+              : !acceptedByMe &&
+                    (status == 'ACTIVE' || status == 'PUBLISHED') &&
+                    agreement['canAccept'] != false &&
+                    (widget.auth.user?.isStudent ?? false);
 
           return [
             if (_message != null) ...[
@@ -206,6 +231,13 @@ class _WorkingAgreementScreenState extends State<WorkingAgreementScreen> {
                 title: 'Bạn đã xác nhận đồng thuận',
                 message: 'Phiên bản hiện hành đã ghi nhận sự đồng ý của bạn.',
                 icon: Icons.check_circle_outline,
+              ),
+              const SizedBox(height: 18),
+            ] else if (readinessReasons.isNotEmpty) ...[
+              AttentionBanner(
+                title: 'Trạng thái quy ước nhóm',
+                message: readinessReasons.map(statusText).join(' · '),
+                icon: Icons.info_outline,
               ),
               const SizedBox(height: 18),
             ],
@@ -321,16 +353,41 @@ class _PeerRoundFormScreenState extends State<_PeerRoundFormScreen> {
       _loadFailed ||
       _roster.isEmpty;
 
-  List<Json> get _roster => widget.round['roster'] is List
-      ? recordsOf(widget.round['roster'])
-      : const [];
+  /// BE forbids self-evaluation (`SELF_EVALUATION_FORBIDDEN`): exclude current actor.
+  List<Json> get _roster {
+    final all = widget.round['roster'] is List
+        ? recordsOf(widget.round['roster'])
+        : const <Json>[];
+    final selfId = widget.auth.user?.id;
+    if (selfId == null || selfId <= 0) return all;
+    return all.where((m) => idOf(m, 'userId') != selfId).toList();
+  }
+
+  static int _normalizePeerRating(Object? raw) {
+    if (raw is num) {
+      final value = raw.round();
+      if (value >= 1 && value <= 5) return value;
+      // Gracefully map any legacy 0..100 values onto the canonical BE 1..5 scale.
+      if (value > 5) return (value / 20).round().clamp(1, 5);
+    }
+    return 4;
+  }
+
+  static String _ratingLabel(int rating) => switch (rating) {
+    1 => '1/5 · Rất thấp',
+    2 => '2/5 · Chưa đạt',
+    3 => '3/5 · Đạt yêu cầu',
+    4 => '4/5 · Tốt',
+    5 => '5/5 · Xuất sắc',
+    _ => '$rating/5',
+  };
 
   @override
   void initState() {
     super.initState();
     for (final member in _roster) {
       final uid = idOf(member, 'userId');
-      _ratings[uid] = 80;
+      _ratings[uid] = 4;
       _comments[uid] = TextEditingController();
     }
     _loadMine();
@@ -364,7 +421,7 @@ class _PeerRoundFormScreenState extends State<_PeerRoundFormScreen> {
         if (submission != null && submission['items'] is List) {
           for (final row in recordsOf(submission['items'])) {
             final uid = idOf(row, 'targetUserId');
-            _ratings[uid] = (row['rating'] as num?)?.round() ?? 80;
+            _ratings[uid] = _normalizePeerRating(row['rating']);
             _comments.putIfAbsent(uid, TextEditingController.new).text = textOf(
               row,
               'comment',
@@ -387,13 +444,13 @@ class _PeerRoundFormScreenState extends State<_PeerRoundFormScreen> {
     }
   }
 
-  String? _validateUnder50() {
+  String? _validateLowRatings() {
     for (final member in _roster) {
       final uid = idOf(member, 'userId');
-      final score = _ratings[uid] ?? 80;
+      final score = _ratings[uid] ?? 4;
       final note = _comments[uid]?.text.trim() ?? '';
-      if (score < 50 && note.length < 30) {
-        return 'Đánh giá dưới 50% cho ${textOf(member, 'fullName')} cần giải trình tối thiểu 30 ký tự (hiện có ${note.length}/30).';
+      if (score <= 2 && note.length < 30) {
+        return 'Đánh giá mức $score/5 (≤ 2/5) cho ${textOf(member, 'fullName')} cần giải trình khách quan tối thiểu 30 ký tự (hiện có ${note.length}/30).';
       }
     }
     return null;
@@ -401,7 +458,7 @@ class _PeerRoundFormScreenState extends State<_PeerRoundFormScreen> {
 
   Future<void> _save({required bool submit}) async {
     if (_saving || _readOnly) return;
-    final validation = _validateUnder50();
+    final validation = _validateLowRatings();
     if (validation != null) {
       setState(() => _error = validation);
       return;
@@ -423,7 +480,7 @@ class _PeerRoundFormScreenState extends State<_PeerRoundFormScreen> {
               for (final member in _roster)
                 {
                   'targetUserId': idOf(member, 'userId'),
-                  'rating': _ratings[idOf(member, 'userId')] ?? 80,
+                  'rating': (_ratings[idOf(member, 'userId')] ?? 4).clamp(1, 5),
                   'comment':
                       (_comments[idOf(member, 'userId')]?.text.trim().isEmpty ??
                           true)
@@ -526,8 +583,8 @@ class _PeerRoundFormScreenState extends State<_PeerRoundFormScreen> {
                     padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
                     children: [
                       const AttentionBanner(
-                        title: 'Quy tắc đánh giá chéo',
-                        message: 'Mức đóng góp từ 0% đến 100%. Nếu đánh giá dưới 50%, bắt buộc nhập giải trình rõ ràng tối thiểu 30 ký tự.',
+                        title: 'Quy tắc đánh giá chéo (Thang 1 – 5 sao)',
+                        message: 'Đánh giá đồng đội từ 1 đến 5 sao (không tự chấm bản thân). Nếu chấm từ 2/5 trở xuống, bắt buộc nhập giải trình khách quan tối thiểu 30 ký tự.',
                         icon: Icons.rule_outlined,
                       ),
                       const SizedBox(height: 14),
@@ -559,8 +616,8 @@ class _PeerRoundFormScreenState extends State<_PeerRoundFormScreen> {
                             builder: (context) {
                               final uid = idOf(member, 'userId');
                               final fullName = textOf(member, 'fullName');
-                              final score = _ratings[uid] ?? 80;
-                              final lowScore = score < 50;
+                              final score = (_ratings[uid] ?? 4).clamp(1, 5);
+                              final lowScore = score <= 2;
                               return Padding(
                                 padding: const EdgeInsets.only(bottom: 12),
                                 child: Surface(
@@ -599,7 +656,7 @@ class _PeerRoundFormScreenState extends State<_PeerRoundFormScreen> {
                                               ],
                                             ),
                                             StatusBadge(
-                                              '$score%',
+                                              _ratingLabel(score),
                                               tone: lowScore
                                                   ? StatusTone.danger
                                                   : StatusTone.success,
@@ -607,28 +664,34 @@ class _PeerRoundFormScreenState extends State<_PeerRoundFormScreen> {
                                           ],
                                         ),
                                       ),
-                                      Slider(
-                                        value: score.toDouble(),
-                                        min: 0,
-                                        max: 100,
-                                        divisions: 20,
-                                        label: '$score%',
-                                        activeColor: lowScore
-                                            ? AppColors.danger
-                                            : AppColors.primary,
-                                        onChanged: _readOnly || _saving
-                                            ? null
-                                            : (v) => setState(() {
-                                                _ratings[uid] = v.round();
-                                                _dirty = true;
-                                              }),
+                                      const SizedBox(height: 12),
+                                      Wrap(
+                                        spacing: 8,
+                                        runSpacing: 8,
+                                        children: [
+                                          for (var star = 1; star <= 5; star++)
+                                            ChoiceChip(
+                                              key: Key(
+                                                'peer-rating-$uid-$star',
+                                              ),
+                                              label: Text('$star ★'),
+                                              selected: score == star,
+                                              onSelected: _readOnly || _saving
+                                                  ? null
+                                                  : (_) => setState(() {
+                                                      _ratings[uid] = star;
+                                                      _dirty = true;
+                                                    }),
+                                            ),
+                                        ],
                                       ),
+                                      const SizedBox(height: 10),
                                       TextField(
                                         controller: _comments[uid],
                                         enabled: !_readOnly && !_saving,
                                         minLines: 2,
                                         maxLines: 4,
-                                        maxLength: 500,
+                                        maxLength: 2000,
                                         onChanged: (_) {
                                           if (!_dirty) {
                                             setState(() => _dirty = true);
@@ -723,41 +786,148 @@ class ActionItemsScreen extends StatefulWidget {
   State<ActionItemsScreen> createState() => _ActionItemsScreenState();
 }
 
-class _ActionItemsScreenState extends State<ActionItemsScreen> {
+class _ActionItemsScreenState extends State<ActionItemsScreen>
+    with SyncBusMixin<ActionItemsScreen> {
   int _revision = 0;
   bool _saving = false;
   bool _openingCreate = false;
 
-  Future<void> _complete(Json item) async {
+  @override
+  Set<SyncTopic> get syncTopics => const {
+    SyncTopic.tasks,
+    SyncTopic.meetings,
+    SyncTopic.reports,
+    SyncTopic.project,
+  };
+
+  @override
+  int? get syncProjectId => widget.projectId;
+
+  @override
+  void onSyncBusEvent(SyncEvent event) {
+    if (mounted && !_saving) setState(() => _revision++);
+  }
+
+  /// Exact BE transition matrix from `UpdateProjectActionItemStatusCommandHandler`.
+  static List<String> _allowedNextStatuses(String raw) =>
+      switch (raw.toUpperCase()) {
+        'TODO' || 'OPEN' => const ['IN_PROGRESS', 'BLOCKED', 'CANCELLED'],
+        'IN_PROGRESS' => const ['DONE', 'BLOCKED', 'TODO', 'CANCELLED'],
+        'BLOCKED' => const ['IN_PROGRESS', 'TODO', 'CANCELLED'],
+        'DONE' => const ['IN_PROGRESS'],
+        'CANCELLED' => const ['TODO'],
+        _ => const ['IN_PROGRESS', 'BLOCKED', 'CANCELLED'],
+      };
+
+  static String _transitionSubtitle(String from, String to) {
+    if (from == 'DONE' && to == 'IN_PROGRESS') {
+      return 'Mở lại việc đã hoàn thành (Trưởng nhóm / GVHD / Bộ môn)';
+    }
+    if (from == 'CANCELLED' && to == 'TODO') {
+      return 'Khôi phục việc đã hủy (Trưởng nhóm / GVHD / Bộ môn)';
+    }
+    return switch (to) {
+      'IN_PROGRESS' => 'Chuyển sang đang thực hiện',
+      'DONE' => 'Xác nhận đã hoàn thành',
+      'BLOCKED' => 'Đánh dấu đang gặp vướng mắc',
+      'TODO' => 'Đưa về danh sách cần thực hiện',
+      'CANCELLED' => 'Hủy mục hành động này',
+      _ => statusText(to),
+    };
+  }
+
+  Future<void> _changeStatus(Json item) async {
     if (_saving) return;
-    final current = textOf(item, 'status', 'OPEN').toUpperCase();
-    if (current == 'DONE' || current == 'CANCELLED') return;
-    final confirmed = await showDialog<bool>(
+    final current = textOf(item, 'status', 'TODO').toUpperCase();
+    final options = _allowedNextStatuses(current);
+    final nextStatus = await showModalBottomSheet<String>(
       context: context,
-      builder: (dialog) => AlertDialog(
-        title: const Text('Đánh dấu hoàn thành?'),
-        content: const Text(
-          'Mục hành động đã hoàn thành sẽ được khóa theo quy định hệ thống và không thể mở lại.',
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheet) => SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Cập nhật trạng thái',
+                style: Theme.of(sheet).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                textOf(item, 'title'),
+                style: Theme.of(sheet).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 12),
+              for (final target in options)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    target == 'DONE'
+                        ? Icons.check_circle_outline
+                        : target == 'CANCELLED'
+                        ? Icons.cancel_outlined
+                        : target == 'BLOCKED'
+                        ? Icons.block_outlined
+                        : target == 'IN_PROGRESS'
+                        ? Icons.play_circle_outline
+                        : Icons.radio_button_unchecked,
+                    color: statusTonePalette(StatusBadge.toneForStatus(target))
+                        .$1,
+                  ),
+                  title: Text(statusText(target)),
+                  subtitle: Text(_transitionSubtitle(current, target)),
+                  onTap: () => Navigator.pop(sheet, target),
+                ),
+            ],
+          ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialog, false),
-            child: const Text('Hủy'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialog, true),
-            child: const Text('Hoàn thành'),
-          ),
-        ],
       ),
     );
-    if (!mounted || confirmed != true) return;
+    if (!mounted || nextStatus == null) return;
+
+    if (nextStatus == 'DONE' || nextStatus == 'CANCELLED') {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          scrollable: true,
+          title: Text(
+            nextStatus == 'DONE'
+                ? 'Đánh dấu hoàn thành?'
+                : 'Hủy mục hành động?',
+          ),
+          content: Text(
+            nextStatus == 'DONE'
+                ? 'Mục hành động sẽ chuyển sang Đã hoàn thành. Chỉ Trưởng nhóm hoặc GVHD mới có thể mở lại.'
+                : 'Mục hành động sẽ chuyển sang Đã hủy. Chỉ Trưởng nhóm hoặc GVHD mới có thể khôi phục.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('Hủy'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: Text(nextStatus == 'DONE' ? 'Hoàn thành' : 'Xác nhận hủy'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+    }
+
     setState(() => _saving = true);
     try {
       await widget.auth.request(
         '/api/v1/projects/${widget.projectId}/action-items/${idOf(item)}/status',
         method: 'POST',
-        body: {'status': 'DONE', 'concurrencyToken': item['concurrencyToken']},
+        body: {
+          'status': nextStatus,
+          'concurrencyToken': item['concurrencyToken'],
+        },
       );
       widget.onChanged();
       WorkspaceSyncBus.instance.emit(const {
@@ -855,9 +1025,14 @@ class _ActionItemsScreenState extends State<ActionItemsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final query = widget.meetingId != null
-        ? '?meetingId=${widget.meetingId}'
-        : '';
+    final queryMap = <String, String>{
+      if (widget.meetingId != null) 'meetingId': '${widget.meetingId}',
+      if (widget.progressReportId != null)
+        'progressReportId': '${widget.progressReportId}',
+    };
+    final query = queryMap.isEmpty
+        ? ''
+        : '?${Uri(queryParameters: queryMap).query}';
     return PopScope(
       canPop: !_saving,
       child: Scaffold(
@@ -880,22 +1055,24 @@ class _ActionItemsScreenState extends State<ActionItemsScreen> {
           path: '/api/v1/projects/${widget.projectId}/action-items$query',
           emptyText: 'Chưa có action item nào.',
           item: (context, item, refresh) {
-            final status = textOf(item, 'status', 'OPEN').toUpperCase();
+            final status = textOf(item, 'status', 'TODO').toUpperCase();
             final terminal = status == 'DONE' || status == 'CANCELLED';
             return RecordTile(
               title: textOf(item, 'title'),
               icon: status == 'DONE'
                   ? Icons.check_circle_outline
                   : status == 'CANCELLED'
-                  ? Icons.lock_outline
+                  ? Icons.cancel_outlined
+                  : status == 'BLOCKED'
+                  ? Icons.block_outlined
+                  : status == 'IN_PROGRESS'
+                  ? Icons.play_circle_outline
                   : Icons.radio_button_unchecked,
-              badge: terminal
-                  ? '${statusText(status)} · Đã khóa'
-                  : statusText(status),
+              badge: statusText(status),
               badgeTone: StatusBadge.toneForStatus(status),
               subtitle:
-                  '${textOf(item, 'ownerName', 'Chưa phân công')}${item['dueAt'] != null ? ' · Hạn ${displayDate(item['dueAt'])}' : ''}${terminal ? ' · Trạng thái cuối, không thể thay đổi' : ' · Chạm để hoàn thành'}',
-              onTap: _saving || terminal ? null : () => _complete(item),
+                  '${textOf(item, 'ownerName', 'Chưa phân công')}${item['dueAt'] != null ? ' · Hạn ${displayDate(item['dueAt'])}' : ''}${terminal ? ' · Chạm để mở lại nếu có quyền' : ' · Chạm để đổi trạng thái'}',
+              onTap: _saving ? null : () => _changeStatus(item),
             );
           },
         ),
@@ -1087,19 +1264,41 @@ class ProjectTrackingScreen extends StatefulWidget {
   State<ProjectTrackingScreen> createState() => _ProjectTrackingScreenState();
 }
 
-class _ProjectTrackingScreenState extends State<ProjectTrackingScreen> {
+class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
+    with SyncBusMixin<ProjectTrackingScreen> {
   String _tab = 'hub';
+  int _revision = 0;
+
+  @override
+  Set<SyncTopic> get syncTopics => const {
+    SyncTopic.project,
+    SyncTopic.gates,
+    SyncTopic.results,
+  };
+
+  @override
+  int? get syncProjectId => widget.projectId;
+
+  @override
+  void onSyncBusEvent(SyncEvent event) {
+    if (mounted) setState(() => _revision++);
+  }
 
   bool get _canViewHealthPulse => widget.auth.user?.isLecturer ?? false;
 
   Future<Json> _load() async {
     final errors = <String, String>{};
-    Future<Object?> safeGet(String key, String path) async {
+    Future<Object?> safeGet(
+      String key,
+      String path, {
+      bool silent = false,
+    }) async {
       try {
         return await widget.auth.request(path);
       } catch (error) {
-        if (error is ApiException &&
-            (error.statusCode == 404 || error.statusCode == 403)) {
+        if (silent ||
+            (error is ApiException &&
+                (error.statusCode == 404 || error.statusCode == 403))) {
           return null;
         }
         errors[key] = errorText(error);
@@ -1127,13 +1326,64 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen> {
         'resultHistory',
         '/api/v1/projects/${widget.projectId}/result/history',
       ),
+      safeGet(
+        'projectFiles',
+        '/api/v1/projects/${widget.projectId}/files?page=1&pageSize=20',
+        silent: true,
+      ),
+      safeGet(
+        'defenseSessions',
+        '/api/v1/projects/${widget.projectId}/defense-sessions',
+        silent: true,
+      ),
+      safeGet(
+        'projectDetail',
+        '/api/v1/projects/${widget.projectId}',
+        silent: true,
+      ),
     ]);
+
+    List<Json> deptDocs = const <Json>[];
+    final projectDetail = results[7] is Json ? results[7] as Json : null;
+    int? majorId;
+    if (projectDetail != null) {
+      if (projectDetail['majors'] is List) {
+        final majors = recordsOf(projectDetail['majors']);
+        if (majors.isNotEmpty) {
+          final firstId = majors.first['majorId'] ?? majors.first['id'];
+          if (firstId is int && firstId > 0) majorId = firstId;
+        }
+      }
+      if (majorId == null && projectDetail['majorId'] is int) {
+        final id = projectDetail['majorId'] as int;
+        if (id > 0) majorId = id;
+      }
+    }
+    if (majorId != null) {
+      final rawDocs = await safeGet(
+        'departmentDocuments',
+        '/api/v1/academic/department-documents?majorId=$majorId',
+        silent: true,
+      );
+      if (rawDocs is List) {
+        deptDocs = recordsOf(rawDocs)
+            .where(
+              (d) =>
+                  textOf(d, 'status', 'PUBLISHED').toUpperCase() == 'PUBLISHED',
+            )
+            .toList();
+      }
+    }
+
     return {
       'pulse': results[0],
       'pins': results[1],
       'deliverables': results[2],
       'cold': results[3],
       'resultHistory': results[4],
+      'projectFiles': results[5],
+      'defenseSessions': results[6],
+      'departmentDocuments': deptDocs,
       'errors': errors,
     };
   }
@@ -1176,6 +1426,7 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen> {
     body: RemotePage<Json>(
       title: 'Theo dõi đồ án',
       showHeading: false,
+      revision: _revision,
       load: _load,
       leading: [
         HorizontalChoices(
@@ -1395,6 +1646,106 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen> {
                   subtitle:
                       'Hạn: ${displayDate(item['dueAt'] ?? item['dueDate'])}',
                 ),
+            ...() {
+              final rawFiles = data['projectFiles'];
+              final files = rawFiles is Json && rawFiles['items'] is List
+                  ? recordsOf(rawFiles['items'])
+                  : rawFiles is List
+                  ? recordsOf(rawFiles)
+                  : const <Json>[];
+              final deptDocs = data['departmentDocuments'] is List
+                  ? recordsOf(data['departmentDocuments'])
+                  : const <Json>[];
+              return <Widget>[
+                if (files.isNotEmpty) ...[
+                  const SizedBox(height: 18),
+                  SectionHeader(
+                    'Tệp hồ sơ & minh chứng (Xem trước an toàn)',
+                    icon: Icons.description_outlined,
+                    trailing: StatusBadge('${files.length} tệp'),
+                  ),
+                  const SizedBox(height: 10),
+                  for (final file in files)
+                    Builder(
+                      builder: (context) {
+                        final fId = idOf(file);
+                        final fName = textOf(
+                          file,
+                          'fileName',
+                          textOf(file, 'name', 'Tệp #$fId'),
+                        );
+                        final scanStatus = file['scanStatus'] as String?;
+                        return RecordTile(
+                          title: fName,
+                          icon: Icons.visibility_outlined,
+                          subtitle: [
+                            if (textOf(file, 'contentType', '').isNotEmpty)
+                              textOf(file, 'contentType'),
+                            if (file['uploadedAt'] != null ||
+                                file['createdAt'] != null)
+                              'Tải lên: ${displayDate(file['uploadedAt'] ?? file['createdAt'])}',
+                          ].join(' · '),
+                          footer: scanStatus != null && scanStatus.isNotEmpty
+                              ? ScanStatusBadge(scanStatus)
+                              : null,
+                          onTap: () => showSafeDocumentPreviewSheet(
+                            context,
+                            auth: widget.auth,
+                            fileName: fName,
+                            contentType: file['contentType'] as String?,
+                            scanStatus: scanStatus,
+                            safePreviewPath: '/api/v1/files/$fId/safe-preview',
+                            binaryDownloadPath: '/api/v1/files/$fId/download',
+                          ),
+                        );
+                      },
+                    ),
+                ],
+                if (deptDocs.isNotEmpty) ...[
+                  const SizedBox(height: 18),
+                  SectionHeader(
+                    'Tài liệu mẫu & biểu mẫu Bộ môn',
+                    icon: Icons.menu_book_outlined,
+                    trailing: StatusBadge('${deptDocs.length}'),
+                  ),
+                  const SizedBox(height: 10),
+                  for (final doc in deptDocs)
+                    Builder(
+                      builder: (context) {
+                        final docId = idOf(doc);
+                        final docTitle = textOf(
+                          doc,
+                          'title',
+                          textOf(doc, 'fileName', 'Tài liệu #$docId'),
+                        );
+                        final fName = textOf(doc, 'fileName', docTitle);
+                        return RecordTile(
+                          title: docTitle,
+                          icon: Icons.article_outlined,
+                          badge: 'v${doc['version'] ?? 1}',
+                          badgeTone: StatusTone.primary,
+                          subtitle: [
+                            if (textOf(doc, 'code', '').isNotEmpty)
+                              textOf(doc, 'code'),
+                            fName,
+                          ].join(' · '),
+                          onTap: () => showSafeDocumentPreviewSheet(
+                            context,
+                            auth: widget.auth,
+                            fileName: fName,
+                            contentType: doc['contentType'] as String?,
+                            scanStatus: 'READY',
+                            safePreviewPath:
+                                '/api/v1/academic/department-documents/$docId/safe-preview',
+                            binaryDownloadPath:
+                                '/api/v1/academic/department-documents/$docId/download',
+                          ),
+                        );
+                      },
+                    ),
+                ],
+              ];
+            }(),
           ];
         }
         final rawHistory = data['resultHistory'];
@@ -1403,11 +1754,59 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen> {
             : rawHistory is Json && rawHistory['items'] is List
             ? recordsOf(rawHistory['items'])
             : const <Json>[];
+        final rawDefense = data['defenseSessions'];
+        final defenseSessions = rawDefense is List
+            ? recordsOf(rawDefense)
+            : rawDefense is Json && rawDefense['items'] is List
+            ? recordsOf(rawDefense['items'])
+            : const <Json>[];
         final tabError = errors['resultHistory'];
         return [
           if (tabError != null) ...[
             Notice(tabError, retry: refresh),
             const SizedBox(height: 14),
+          ],
+          if (defenseSessions.isNotEmpty) ...[
+            const SectionHeader(
+              'Lịch hội đồng bảo vệ (POL-06)',
+              icon: Icons.meeting_room_outlined,
+            ),
+            const SizedBox(height: 10),
+            for (final session in defenseSessions)
+              Builder(
+                builder: (context) {
+                  final room = textOf(session, 'room', '');
+                  return RecordTile(
+                    title: textOf(
+                      session,
+                      'committeeName',
+                      'Phòng ${room.isNotEmpty ? room : 'Chưa xếp phòng'}',
+                    ),
+                    icon: Icons.event_seat_outlined,
+                    badge: statusText(session['status']),
+                    badgeTone: StatusBadge.toneForStatus(
+                      session['status'] as String?,
+                    ),
+                    subtitle: [
+                      if (room.isNotEmpty) 'Phòng: $room · Chạm để xem chỉ đường FPT',
+                      'Thời gian: ${displayDate(session['startAt'])}',
+                    ].join('\n'),
+                    onTap: room.isEmpty
+                        ? null
+                        : () => Navigator.push<void>(
+                            context,
+                            MaterialPageRoute<void>(
+                              builder: (_) => CampusMapScreen(
+                                auth: widget.auth,
+                                initialRoomCode: room,
+                                autoNavigate: true,
+                              ),
+                            ),
+                          ),
+                  );
+                },
+              ),
+            const SizedBox(height: 16),
           ],
           const SectionHeader(
             'Lịch sử phiên bản kết quả',
@@ -1444,7 +1843,7 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen> {
                     onTap: () => Navigator.push(
                       context,
                       MaterialPageRoute<void>(
-                        builder: (_) => PublishedResultScreen(
+                        builder: (_) => StudentResultScreen(
                           auth: widget.auth,
                           projectId: widget.projectId,
                         ),

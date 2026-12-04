@@ -77,10 +77,10 @@ class NoOpPushTokenProvider implements PushTokenProvider {
 }
 
 /// Manages push token lifecycle with strict security guarantees:
-/// - Registers `(deviceId, platform, token, appVersion)` on login/restore.
-/// - Revokes `DELETE /api/v1/users/me/device-tokens/{deviceId}` BEFORE `AuthController.signOut()`
-///   clears the access token so shared devices never leak notifications across accounts.
-/// - Routes tap payloads exclusively through [DeepLinkRouter] while authenticated.
+/// - Single-flight registration preventing duplicate concurrent POSTs.
+/// - Awaits any in-flight registration before revoking `DELETE /api/v1/users/me/device-tokens/{deviceId}`
+///   so shared devices never leave orphaned tokens on fast sign-out.
+/// - Buffers cold-start notification taps until authentication completes.
 class PushNotificationService {
   PushNotificationService({
     required this.auth,
@@ -90,6 +90,11 @@ class PushNotificationService {
     auth.addListener(_onAuthChanged);
     auth.addBeforeSignOutHook(revokeBeforeSignOut);
     _tokenRefreshSub = provider.tokenRefreshes.listen(_onTokenRefreshed);
+    _coldTapSub = provider.notificationTaps.listen((payload) {
+      if (!_disposed && auth.status != SessionStatus.authenticated) {
+        _pendingTapPayload = payload;
+      }
+    });
   }
 
   final AuthController auth;
@@ -97,13 +102,23 @@ class PushNotificationService {
   final String _appVersion;
 
   StreamSubscription<String>? _tokenRefreshSub;
+  StreamSubscription<PushNotificationPayload>? _coldTapSub;
+  Future<void>? _registrationFlight;
+  String? _inFlightDeviceId;
   String? _registeredDeviceId;
   String? _registeredPlatform;
   String? _registeredToken;
   int? _registeredUserId;
+  PushNotificationPayload? _pendingTapPayload;
   bool _disposed = false;
 
   String? get registeredDeviceId => _registeredDeviceId;
+
+  PushNotificationPayload? consumePendingTap() {
+    final next = _pendingTapPayload;
+    _pendingTapPayload = null;
+    return next;
+  }
 
   void _onAuthChanged() {
     if (_disposed) return;
@@ -117,6 +132,7 @@ class PushNotificationService {
       _registeredDeviceId = null;
       _registeredPlatform = null;
       _registeredToken = null;
+      _inFlightDeviceId = null;
     }
   }
 
@@ -140,8 +156,19 @@ class PushNotificationService {
     );
   }
 
-  Future<void> syncRegistration() async {
-    if (_disposed || auth.status != SessionStatus.authenticated) return;
+  Future<void> syncRegistration() {
+    if (_disposed || auth.status != SessionStatus.authenticated) {
+      return Future<void>.value();
+    }
+    if (_registeredUserId == auth.user?.id && _registeredDeviceId != null) {
+      return Future<void>.value();
+    }
+    return _registrationFlight ??= _runSyncRegistration().whenComplete(() {
+      _registrationFlight = null;
+    });
+  }
+
+  Future<void> _runSyncRegistration() async {
     try {
       final identity = await provider.obtainToken();
       if (_disposed ||
@@ -158,27 +185,41 @@ class PushNotificationService {
   Future<void> _postRegistration(PushDeviceIdentity identity) async {
     final userId = auth.user?.id;
     if (userId == null) return;
-    await auth.request(
-      '/api/v1/users/me/device-tokens',
-      method: 'POST',
-      body: {
-        'deviceId': identity.deviceId,
-        'platform': identity.platform.toUpperCase(),
-        'token': identity.token,
-        'appVersion': _appVersion,
-      },
-    );
-    if (_disposed || auth.user?.id != userId) return;
-    _registeredUserId = userId;
-    _registeredDeviceId = identity.deviceId;
-    _registeredPlatform = identity.platform.toUpperCase();
-    _registeredToken = identity.token;
+    _inFlightDeviceId = identity.deviceId;
+    try {
+      await auth.request(
+        '/api/v1/users/me/device-tokens',
+        method: 'POST',
+        body: {
+          'deviceId': identity.deviceId,
+          'platform': identity.platform.toUpperCase(),
+          'token': identity.token,
+          'appVersion': _appVersion,
+        },
+      );
+      if (_disposed || auth.user?.id != userId) return;
+      _registeredUserId = userId;
+      _registeredDeviceId = identity.deviceId;
+      _registeredPlatform = identity.platform.toUpperCase();
+      _registeredToken = identity.token;
+    } finally {
+      if (_inFlightDeviceId == identity.deviceId) {
+        _inFlightDeviceId = null;
+      }
+    }
   }
 
   /// Revokes this device's push token BEFORE access credentials are cleared on sign-out.
   Future<void> revokeBeforeSignOut() async {
-    final deviceId = _registeredDeviceId;
+    final inFlight = _registrationFlight;
+    if (inFlight != null) {
+      try {
+        await inFlight.timeout(const Duration(seconds: 2));
+      } catch (_) {}
+    }
+    final deviceId = _registeredDeviceId ?? _inFlightDeviceId;
     _registeredDeviceId = null;
+    _inFlightDeviceId = null;
     _registeredPlatform = null;
     _registeredToken = null;
     _registeredUserId = null;
@@ -200,7 +241,11 @@ class PushNotificationService {
     VoidCallback onChanged, {
     RealtimeHubManager? realtime,
   }) async {
-    if (_disposed || auth.status != SessionStatus.authenticated) return;
+    if (_disposed) return;
+    if (auth.status != SessionStatus.authenticated) {
+      _pendingTapPayload = payload;
+      return;
+    }
     await DeepLinkRouter.openEntity(
       context,
       auth,
@@ -216,5 +261,6 @@ class PushNotificationService {
     auth.removeListener(_onAuthChanged);
     auth.removeBeforeSignOutHook(revokeBeforeSignOut);
     _tokenRefreshSub?.cancel();
+    _coldTapSub?.cancel();
   }
 }

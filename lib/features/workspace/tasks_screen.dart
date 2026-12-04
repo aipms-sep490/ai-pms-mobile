@@ -4,6 +4,7 @@ import '../../core/api_client.dart';
 import '../../core/network/offline_cache_store.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
+import '../../ui/keyboard_safe_sheet.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
@@ -601,81 +602,73 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
-      builder: (sheet) => SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'Tùy chọn công việc',
-                style: Theme.of(context).textTheme.titleLarge,
+      builder: (sheet) => KeyboardSafeSheet(
+        title: 'Tùy chọn công việc',
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (access.allows('update_task'))
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.edit_outlined),
+                title: const Text('Sửa nội dung'),
+                subtitle: const Text('Tên, mô tả và thời gian'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.pop(sheet, 'content'),
               ),
-              const SizedBox(height: 12),
-              if (access.allows('update_task'))
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.edit_outlined),
-                  title: const Text('Sửa nội dung'),
-                  subtitle: const Text('Tên, mô tả và thời gian'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.pop(sheet, 'content'),
+            if (access.allows('update_task'))
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.category_outlined),
+                title: const Text('Phân loại 5 trục & bàn giao'),
+                subtitle: const Text(
+                  'Danh mục, trạng thái chuyên môn, cờ bàn giao',
                 ),
-              if (access.allows('update_task'))
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.category_outlined),
-                  title: const Text('Phân loại 5 trục & bàn giao'),
-                  subtitle: const Text(
-                    'Danh mục, trạng thái chuyên môn, cờ bàn giao',
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.pop(sheet, 'taxonomy'),
-                ),
-              if (access.allows('update_task'))
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.view_kanban_outlined),
-                  title: const Text('Sprint & Story Points'),
-                  subtitle: const Text('Gắn Sprint và điểm ước lượng'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.pop(sheet, 'board'),
-                ),
-              if (access.allows('assign_task'))
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.people_outline),
-                  title: const Text('Phân công'),
-                  subtitle: const Text('Chọn người phụ trách công việc'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.pop(sheet, 'assignment'),
-                ),
-              if (access.allows('delete_task'))
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(
-                    Icons.delete_outline,
-                    color: AppColors.danger,
-                  ),
-                  title: const Text(
-                    'Xóa công việc',
-                    style: TextStyle(color: AppColors.danger),
-                  ),
-                  subtitle: const Text('Có thể hoàn tác trong 5 giây'),
-                  trailing: const Icon(
-                    Icons.chevron_right,
-                    color: AppColors.danger,
-                  ),
-                  onTap: () => Navigator.pop(sheet, 'delete'),
-                ),
-              TextButton(
-                onPressed: () => Navigator.pop(sheet),
-                child: const Text('Đóng'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.pop(sheet, 'taxonomy'),
               ),
-            ],
-          ),
+            if (access.allows('update_task'))
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.view_kanban_outlined),
+                title: const Text('Sprint & Story Points'),
+                subtitle: const Text('Gắn Sprint và điểm ước lượng'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.pop(sheet, 'board'),
+              ),
+            if (access.allows('assign_task'))
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.people_outline),
+                title: const Text('Phân công'),
+                subtitle: const Text('Chọn người phụ trách công việc'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.pop(sheet, 'assignment'),
+              ),
+            if (access.allows('delete_task'))
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(
+                  Icons.delete_outline,
+                  color: AppColors.danger,
+                ),
+                title: const Text(
+                  'Xóa công việc',
+                  style: TextStyle(color: AppColors.danger),
+                ),
+                subtitle: const Text('Có thể hoàn tác trong 5 giây'),
+                trailing: const Icon(
+                  Icons.chevron_right,
+                  color: AppColors.danger,
+                ),
+                onTap: () => Navigator.pop(sheet, 'delete'),
+              ),
+            TextButton(
+              onPressed: () => Navigator.pop(sheet),
+              child: const Text('Đóng'),
+            ),
+          ],
         ),
       ),
     );
@@ -754,13 +747,15 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   }
 
   Future<void> _selfAssign(TaskAccess access) async {
-    final userId = widget.auth.user?.id;
+    final user = widget.auth.user;
     if (_saving ||
         _editing ||
-        userId == null ||
+        user == null ||
+        !user.isStudent ||
         !access.allows('assign_task')) {
       return;
     }
+    final userId = user.id;
     setState(() {
       _saving = true;
       _message = null;
@@ -789,6 +784,11 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         body: ids,
       );
       widget.onChanged();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.tasks,
+        SyncTopic.dashboard,
+        SyncTopic.project,
+      }, projectId: idOf(access.capability, 'projectId'));
       if (mounted) {
         setState(() {
           _failed = false;
@@ -858,38 +858,32 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     setState(() => _editing = true);
     try {
       final currentStatus = textOf(access.task, 'status');
+      final transitions = taskTransitions(
+        currentStatus,
+        isCoreGateTask: access.task['isCoreGateTask'] == true,
+      );
       final target = await showModalBottomSheet<String>(
         context: context,
         useSafeArea: true,
         isScrollControlled: true,
-        builder: (sheet) => SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    'Chuyển trạng thái',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 12),
-                  for (final status in taskTransitions(currentStatus))
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(statusText(status)),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => Navigator.pop(sheet, status),
-                    ),
-                  TextButton(
-                    onPressed: () => Navigator.pop(sheet),
-                    child: const Text('Đóng'),
-                  ),
-                ],
+        builder: (sheet) => KeyboardSafeSheet(
+          title: 'Chuyển trạng thái',
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final status in transitions)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(statusText(status)),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.pop(sheet, status),
+                ),
+              TextButton(
+                onPressed: () => Navigator.pop(sheet),
+                child: const Text('Đóng'),
               ),
-            ),
+            ],
           ),
         ),
       );
@@ -1074,9 +1068,15 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                   ),
                   const SizedBox(height: 14),
                   if (access.canChange &&
-                      taskTransitions(textOf(task, 'status')).isNotEmpty)
+                      taskTransitions(
+                        textOf(task, 'status'),
+                        isCoreGateTask: task['isCoreGateTask'] == true,
+                      ).isNotEmpty)
                     FilledButton.icon(
-                      onPressed: _saving || _editing
+                      onPressed:
+                          _saving ||
+                              _editing ||
+                              OfflineReadOnlyScope.isOfflineOf(context)
                           ? null
                           : () => _change(access),
                       icon: const Icon(Icons.sync),
@@ -1100,7 +1100,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                       runSpacing: 8,
                       children: [
                         if (access.allows('assign_task') &&
-                            widget.auth.user != null &&
+                            widget.auth.user?.isStudent == true &&
                             ![
                               'IN_REVIEW',
                               'DONE',
@@ -1111,7 +1111,10 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                             ))
                           OutlinedButton.icon(
                             key: const Key('task-self-assign-btn'),
-                            onPressed: _saving || _editing
+                            onPressed:
+                                _saving ||
+                                    _editing ||
+                                    OfflineReadOnlyScope.isOfflineOf(context)
                                 ? null
                                 : () => _selfAssign(access),
                             icon: const Icon(
@@ -1121,7 +1124,10 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                             label: const Text('Tự nhận việc'),
                           ),
                         TextButton.icon(
-                          onPressed: _saving || _editing
+                          onPressed:
+                              _saving ||
+                                  _editing ||
+                                  OfflineReadOnlyScope.isOfflineOf(context)
                               ? null
                               : () => _showActions(access),
                           icon: const Icon(Icons.more_horiz),
@@ -1302,18 +1308,34 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                           final item = history[history.length - 1 - i];
                           final isLast = i == history.length - 1;
                           final reason = textOf(item, 'reason', '');
-                          return IntrinsicHeight(
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                SizedBox(
-                                  width: 22,
-                                  child: Column(
+                          return DecoratedBox(
+                            decoration: BoxDecoration(
+                              border: Border(
+                                left: BorderSide(
+                                  color: i == 0
+                                      ? AppColors.primary
+                                      : AppColors.border,
+                                  width: 2,
+                                ),
+                              ),
+                            ),
+                            child: Padding(
+                              padding: EdgeInsets.fromLTRB(
+                                12,
+                                2,
+                                0,
+                                isLast ? 2 : 14,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.center,
                                     children: [
                                       Container(
-                                        width: 10,
-                                        height: 10,
-                                        margin: const EdgeInsets.only(top: 5),
+                                        width: 8,
+                                        height: 8,
                                         decoration: BoxDecoration(
                                           color: i == 0
                                               ? AppColors.primary
@@ -1321,59 +1343,38 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                           shape: BoxShape.circle,
                                         ),
                                       ),
-                                      if (!isLast)
-                                        Expanded(
-                                          child: Container(
-                                            width: 2,
-                                            margin: const EdgeInsets.symmetric(
-                                              vertical: 4,
-                                            ),
-                                            color: AppColors.border,
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Padding(
-                                    padding: EdgeInsets.only(
-                                      bottom: isLast ? 0 : 14,
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
                                           '${statusText(item['oldStatus'])} → ${statusText(item['newStatus'])}',
                                           style: const TextStyle(
                                             fontWeight: FontWeight.w700,
                                             color: AppColors.navy,
                                           ),
                                         ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          '${textOf(item, 'changedByFullName')} · ${displayDate(item['changedAt'])}',
-                                          style: const TextStyle(
-                                            fontSize: 12.5,
-                                            color: AppColors.textMuted,
-                                          ),
-                                        ),
-                                        if (reason.isNotEmpty) ...[
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            reason,
-                                            style: const TextStyle(
-                                              fontSize: 13.5,
-                                              color: AppColors.textSoft,
-                                            ),
-                                          ),
-                                        ],
-                                      ],
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '${textOf(item, 'changedByFullName')} · ${displayDate(item['changedAt'])}',
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      color: AppColors.textMuted,
                                     ),
                                   ),
-                                ),
-                              ],
+                                  if (reason.isNotEmpty) ...[
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      reason,
+                                      style: const TextStyle(
+                                        fontSize: 13.5,
+                                        color: AppColors.textSoft,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
                             ),
                           );
                         },
@@ -1390,7 +1391,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                   auth: widget.auth,
                   task: task,
                   projectId: idOf(access.capability, 'projectId'),
-                  canEdit: access.allows('update_task'),
+                  canEdit:
+                      !OfflineReadOnlyScope.isOfflineOf(context) &&
+                      access.allows('update_task'),
                   onChanged: () {
                     widget.onChanged();
                     WorkspaceSyncBus.instance.emit(const {

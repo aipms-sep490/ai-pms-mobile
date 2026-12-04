@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
+import '../../ui/keyboard_safe_sheet.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
@@ -12,6 +14,7 @@ Future<bool> showAnchoredCommentsSheet(
   required AuthController auth,
   required int projectId,
   required String gateCode,
+  bool readOnly = false,
 }) async {
   final changed = await showModalBottomSheet<bool>(
     context: context,
@@ -21,6 +24,7 @@ Future<bool> showAnchoredCommentsSheet(
       auth: auth,
       projectId: projectId,
       gateCode: gateCode,
+      readOnly: readOnly,
     ),
   );
   return changed == true;
@@ -31,11 +35,13 @@ class _AnchoredCommentsSheet extends StatefulWidget {
     required this.auth,
     required this.projectId,
     required this.gateCode,
+    this.readOnly = false,
   });
 
   final AuthController auth;
   final int projectId;
   final String gateCode;
+  final bool readOnly;
 
   @override
   State<_AnchoredCommentsSheet> createState() => _AnchoredCommentsSheetState();
@@ -116,6 +122,10 @@ class _AnchoredCommentsSheetState extends State<_AnchoredCommentsSheet> {
       _anchorCtrl.clear();
       _contentCtrl.clear();
       _mutated = true;
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.gates,
+        SyncTopic.project,
+      }, projectId: widget.projectId);
       await _load();
     } catch (error) {
       if (mounted) setState(() => _error = errorText(error));
@@ -137,6 +147,10 @@ class _AnchoredCommentsSheetState extends State<_AnchoredCommentsSheet> {
       );
       if (!mounted) return;
       _mutated = true;
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.gates,
+        SyncTopic.project,
+      }, projectId: widget.projectId);
       await _load();
     } catch (error) {
       if (mounted) setState(() => _error = errorText(error));
@@ -147,61 +161,55 @@ class _AnchoredCommentsSheetState extends State<_AnchoredCommentsSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final inset = MediaQuery.viewInsetsOf(context).bottom;
-    final severities = _isLecturer
+    final canMutate =
+        !widget.readOnly && !OfflineReadOnlyScope.isOfflineOf(context);
+    final isStaff =
+        _isLecturer || (widget.auth.user?.isDepartmentStaff ?? false);
+    final severities = isStaff
         ? const ['INFO', 'WARNING', 'CRITICAL']
         : const ['INFO', 'WARNING'];
     if (!severities.contains(_severity)) _severity = 'INFO';
 
-    return SafeArea(
-      top: false,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.85,
-        ),
-        child: SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(20, 8, 20, 20 + inset),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Nhận xét minh chứng · ${widget.gateCode}',
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Đóng',
-                    onPressed: () => Navigator.pop(context, _mutated),
-                    icon: const Icon(Icons.close),
-                  ),
-                ],
+    return KeyboardSafeSheet(
+      title: 'Nhận xét minh chứng · ${widget.gateCode}',
+      onClose: () => Navigator.pop(context, _mutated),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_error != null) ...[
+            Notice(_error!, retry: _loading ? null : _load),
+            const SizedBox(height: 12),
+          ],
+          if (_loading)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 20),
+              child: Center(
+                child: CircularProgressIndicator(
+                  semanticsLabel: 'Đang tải nhận xét minh chứng',
+                ),
               ),
-              const SizedBox(height: 8),
-              if (_error != null) ...[
-                Notice(_error!, retry: _loading ? null : _load),
-                const SizedBox(height: 12),
-              ],
-              if (_loading)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 20),
-                  child: Center(child: CircularProgressIndicator()),
-                )
-              else if (_comments.isEmpty)
-                const Surface(
-                  child: Text('Chưa có nhận xét gắn minh chứng cho cổng này.'),
-                )
-              else
-                for (final c in _comments)
-                  Padding(
+            )
+          else if (_comments.isEmpty)
+            const Surface(
+              child: Text('Chưa có nhận xét gắn minh chứng cho cổng này.'),
+            )
+          else
+            for (final c in _comments)
+              Builder(
+                builder: (context) {
+                  final sev = textOf(c, 'severity', '').toUpperCase();
+                  final isCritical = sev == 'CRITICAL';
+                  final canResolveThis =
+                      canMutate &&
+                      c['resolvedAt'] == null &&
+                      (!isCritical || isStaff);
+                  return Padding(
                     padding: const EdgeInsets.only(bottom: 10),
                     child: Surface(
                       accentColor: c['resolvedAt'] != null
                           ? AppColors.success
-                          : textOf(c, 'severity', '') == 'CRITICAL'
+                          : isCritical
                           ? AppColors.danger
                           : AppColors.info,
                       padding: const EdgeInsets.all(14),
@@ -243,7 +251,7 @@ class _AnchoredCommentsSheetState extends State<_AnchoredCommentsSheet> {
                               color: AppColors.textMuted,
                             ),
                           ),
-                          if (c['resolvedAt'] == null) ...[
+                          if (canResolveThis) ...[
                             const SizedBox(height: 8),
                             Align(
                               alignment: Alignment.centerRight,
@@ -258,70 +266,93 @@ class _AnchoredCommentsSheetState extends State<_AnchoredCommentsSheet> {
                                 label: const Text('Đánh dấu đã giải quyết'),
                               ),
                             ),
+                          ] else if (c['resolvedAt'] == null &&
+                              isCritical &&
+                              !isStaff) ...[
+                            const SizedBox(height: 8),
+                            const Text(
+                              'Chỉ GVHD / Giảng viên phản biện xác nhận giải quyết mục Nghiêm trọng.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textMuted,
+                                fontStyle: FontStyle.italic,
+                              ),
+                            ),
                           ],
                         ],
                       ),
                     ),
-                  ),
-              const SizedBox(height: 16),
-              Surface(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Text(
-                      'Thêm nhận xét gắn vị trí',
-                      style: TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      key: const Key('anchored-comment-anchor'),
-                      controller: _anchorCtrl,
-                      enabled: !_saving,
-                      maxLength: 120,
-                      decoration: const InputDecoration(
-                        labelText: 'Vị trí tham chiếu',
-                        hintText: 'Ví dụ: SRS trang 12 / Slide 5',
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    HorizontalChoices(
-                      children: [
-                        for (final sev in severities)
-                          ChoiceChip(
-                            label: Text(statusText(sev)),
-                            selected: _severity == sev,
-                            onSelected: _saving
-                                ? null
-                                : (_) => setState(() => _severity = sev),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      key: const Key('anchored-comment-content'),
-                      controller: _contentCtrl,
-                      enabled: !_saving,
-                      minLines: 2,
-                      maxLines: 4,
-                      maxLength: 2000,
-                      decoration: const InputDecoration(
-                        labelText: 'Nội dung nhận xét',
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    FilledButton.icon(
-                      key: const Key('anchored-comment-submit'),
-                      onPressed: _saving ? null : _create,
-                      icon: const Icon(Icons.add_comment_outlined, size: 18),
-                      label: Text(_saving ? 'Đang gửi…' : 'Gửi nhận xét'),
-                    ),
-                  ],
-                ),
+                  );
+                },
               ),
-            ],
-          ),
-        ),
+          if (canMutate) ...[
+            const SizedBox(height: 16),
+            Surface(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Thêm nhận xét gắn vị trí',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    key: const Key('anchored-comment-anchor'),
+                    controller: _anchorCtrl,
+                    enabled: !_saving,
+                    maxLength: 120,
+                    decoration: const InputDecoration(
+                      labelText: 'Vị trí tham chiếu',
+                      hintText: 'Ví dụ: SRS trang 12 / Slide 5',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Mức độ nhận xét',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  HorizontalChoices(
+                    children: [
+                      for (final sev in severities)
+                        ChoiceChip(
+                          label: Text(statusText(sev)),
+                          selected: _severity == sev,
+                          onSelected: _saving
+                              ? null
+                              : (_) => setState(() => _severity = sev),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    key: const Key('anchored-comment-content'),
+                    controller: _contentCtrl,
+                    enabled: !_saving,
+                    minLines: 2,
+                    maxLines: 4,
+                    maxLength: 2000,
+                    decoration: const InputDecoration(
+                      labelText: 'Nội dung nhận xét',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  FilledButton.icon(
+                    key: const Key('anchored-comment-submit'),
+                    onPressed: _saving ? null : _create,
+                    icon: const Icon(Icons.add_comment_outlined, size: 18),
+                    label: Text(_saving ? 'Đang gửi…' : 'Gửi nhận xét'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

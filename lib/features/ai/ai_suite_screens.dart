@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/api_client.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
@@ -71,6 +72,13 @@ class _DefenseMockScreenState extends State<DefenseMockScreen> {
       });
     } catch (error) {
       if (mounted) {
+        if (error is ApiException && error.statusCode == 404) {
+          setState(() {
+            _mock = null;
+            _loading = false;
+          });
+          return;
+        }
         setState(() {
           _error = errorText(error);
           _loading = false;
@@ -80,7 +88,7 @@ class _DefenseMockScreenState extends State<DefenseMockScreen> {
   }
 
   Future<void> _generate() async {
-    if (_generating) return;
+    if (_generating || _evaluatingId != null) return;
     FocusScope.of(context).unfocus();
     setState(() {
       _generating = true;
@@ -101,6 +109,10 @@ class _DefenseMockScreenState extends State<DefenseMockScreen> {
         ),
       );
       if (!mounted) return;
+      for (final ctrl in _answerCtrls.values) {
+        ctrl.dispose();
+      }
+      _answerCtrls.clear();
       setState(() {
         _mock = result;
         _evaluations.clear();
@@ -116,7 +128,13 @@ class _DefenseMockScreenState extends State<DefenseMockScreen> {
   Future<void> _evaluate(Json question) async {
     final qId = textOf(question, 'id', textOf(question, 'question'));
     final answer = _controllerFor(qId).text.trim();
-    if (_evaluatingId != null || answer.isEmpty) return;
+    if (_generating || _evaluatingId != null) return;
+    if (answer.isEmpty) {
+      setState(() {
+        _error = 'Hãy nhập câu trả lời thử của bạn trước khi nhờ AI chấm.';
+      });
+      return;
+    }
     FocusScope.of(context).unfocus();
     setState(() {
       _evaluatingId = qId;
@@ -597,14 +615,9 @@ class _SubmissionPreflightScreenState extends State<SubmissionPreflightScreen> {
   Json? _result;
   String? _error;
 
-  @override
-  void initState() {
-    super.initState();
-    _runCheck();
-  }
-
   Future<void> _runCheck() async {
     if (_running) return;
+    final activeTarget = _target;
     setState(() {
       _running = true;
       _error = null;
@@ -614,13 +627,17 @@ class _SubmissionPreflightScreenState extends State<SubmissionPreflightScreen> {
         await widget.auth.request(
           '/api/v1/ai-suite/projects/${widget.projectId}/submissions/preflight',
           method: 'POST',
-          body: {'target': _target},
+          body: {'target': activeTarget},
           requestTimeout: _suiteTimeout,
         ),
       );
-      if (mounted) setState(() => _result = res);
+      if (mounted && _target == activeTarget) {
+        setState(() => _result = res);
+      }
     } catch (error) {
-      if (mounted) setState(() => _error = errorText(error));
+      if (mounted && _target == activeTarget) {
+        setState(() => _error = errorText(error));
+      }
     } finally {
       if (mounted) setState(() => _running = false);
     }
@@ -665,8 +682,12 @@ class _SubmissionPreflightScreenState extends State<SubmissionPreflightScreen> {
                         onSelected: _running
                             ? null
                             : (_) {
-                                setState(() => _target = entry.key);
-                                _runCheck();
+                                if (_target == entry.key) return;
+                                setState(() {
+                                  _target = entry.key;
+                                  _result = null;
+                                  _error = null;
+                                });
                               },
                       ),
                   ],
@@ -678,7 +699,49 @@ class _SubmissionPreflightScreenState extends State<SubmissionPreflightScreen> {
                 ],
                 if (_running && _result == null)
                   const SkeletonList(itemCount: 3)
-                else if (_result != null) ...[
+                else if (_result == null) ...[
+                  NavyHeroCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Text(
+                          'PRE-FLIGHT CHECKER',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.9,
+                            color: AppColors.amber,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        const Text(
+                          'Kiểm tra độ sẵn sàng trước khi nộp',
+                          style: TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.onNavy,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          'AI rà soát sản phẩm, biên bản, gate và điều kiện khóa để phát hiện lỗi chặn nộp trước hạn.',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            height: 1.45,
+                            color: AppColors.onNavyMuted,
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        FilledButton.icon(
+                          key: const Key('preflight-run-btn'),
+                          onPressed: _running ? null : _runCheck,
+                          icon: const Icon(Icons.fact_check_outlined, size: 18),
+                          label: const Text('Bắt đầu kiểm tra AI'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ] else ...[
                   NavyHeroCard(
                     accentColor: verdictTone == StatusTone.danger
                         ? AppColors.danger
@@ -876,23 +939,34 @@ class _ContributionFairnessScreenState
       _loading = true;
       _error = null;
     });
+    String? loadError;
+    Future<Object?> optionalGet(String path) async {
+      try {
+        return await widget.auth.request(path);
+      } catch (error) {
+        if (error is ApiException &&
+            (error.statusCode == 404 || error.statusCode == 403)) {
+          return null;
+        }
+        loadError ??= errorText(error);
+        return null;
+      }
+    }
+
     try {
       final results = await Future.wait<Object?>([
-        widget.auth
-            .request(
-              '/api/v1/ai-suite/projects/${widget.projectId}/contributions/fairness/latest',
-            )
-            .catchError((_) => null),
-        widget.auth
-            .request(
-              '/api/v1/projects/${widget.projectId}/hub/contribution-heatmap?weeks=4',
-            )
-            .catchError((_) => null),
+        optionalGet(
+          '/api/v1/ai-suite/projects/${widget.projectId}/contributions/fairness/latest',
+        ),
+        optionalGet(
+          '/api/v1/projects/${widget.projectId}/hub/contribution-heatmap?weeks=4',
+        ),
       ]);
       if (!mounted) return;
       setState(() {
         _fairness = results[0] is Map ? objectOf(results[0]) : null;
         _heatmap = results[1] is Map ? objectOf(results[1]) : null;
+        _error = loadError;
         _loading = false;
       });
     } catch (error) {
@@ -1073,7 +1147,8 @@ class _ContributionFairnessScreenState
                         ),
                       ),
                     ],
-                    if (supQuestions.isNotEmpty) ...[
+                    if (supQuestions.isNotEmpty &&
+                        !(widget.auth.user?.isStudent ?? false)) ...[
                       const SizedBox(height: 14),
                       Surface(
                         accentColor: AppColors.info,
@@ -1296,112 +1371,169 @@ Future<Json?> showTaskBreakdownAiSheet(
         ? recordsOf(result['recommendedAssignees'])
         : const <Json>[];
 
+    final selectedIndices = <int>{for (var i = 0; i < criteria.length; i++) i};
     return await showModalBottomSheet<Json>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (sheet) => SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'Gợi ý chia nhỏ công việc (AI)',
-                style: Theme.of(sheet).textTheme.titleLarge,
-              ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  if (textOf(result, 'suggestedPriority', '').isNotEmpty)
-                    StatusBadge(
-                      'Ưu tiên: ${statusText(result['suggestedPriority'])}',
-                      tone: StatusBadge.toneForStatus(
-                        result['suggestedPriority'] as String?,
+      builder: (sheet) => StatefulBuilder(
+        builder: (sheetContext, update) => ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.85,
+          ),
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 12, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Gợi ý chia nhỏ công việc (AI)',
+                          style: Theme.of(sheetContext).textTheme.titleLarge,
+                        ),
                       ),
-                    ),
-                  if (result['suggestedStoryPoints'] != null)
-                    StatusBadge(
-                      '${result['suggestedStoryPoints']} điểm',
-                      tone: StatusTone.info,
-                    ),
-                ],
-              ),
-              if (textOf(result, 'implementationSummary', '').isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Text(
-                  result['implementationSummary'] as String,
-                  style: const TextStyle(color: AppColors.textSoft),
-                ),
-              ],
-              if (criteria.isNotEmpty) ...[
-                const SizedBox(height: 14),
-                const Text(
-                  'Tiêu chí hoàn thành đề xuất:',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.navy,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                for (final c in criteria)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Text(
-                      '• ${textOf(c, 'title')}',
-                      style: const TextStyle(color: AppColors.text),
-                    ),
-                  ),
-              ],
-              if (assignees.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                const Text(
-                  'Gợi ý người phụ trách:',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.navy,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                for (final a in assignees)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Text(
-                      '• ${textOf(a, 'fullName')} (${a['openTaskCount'] ?? 0} việc mở) — ${textOf(a, 'reason')}',
-                      style: const TextStyle(
-                        fontSize: 13,
-                        color: AppColors.textSoft,
+                      IconButton(
+                        tooltip: 'Đóng',
+                        onPressed: () => Navigator.pop(sheetContext),
+                        icon: const Icon(Icons.close),
                       ),
-                    ),
+                    ],
                   ),
-              ],
-              if (risks.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Text(
-                  'Rủi ro cần lưu ý:\n${risks.map((r) => '• $r').join('\n')}',
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: AppColors.warning,
+                ),
+                const Divider(height: 1),
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            if (textOf(
+                              result,
+                              'suggestedPriority',
+                              '',
+                            ).isNotEmpty)
+                              StatusBadge(
+                                'Ưu tiên: ${statusText(result['suggestedPriority'])}',
+                                tone: StatusBadge.toneForStatus(
+                                  result['suggestedPriority'] as String?,
+                                ),
+                              ),
+                            if (result['suggestedStoryPoints'] != null)
+                              StatusBadge(
+                                '${result['suggestedStoryPoints']} điểm',
+                                tone: StatusTone.info,
+                              ),
+                          ],
+                        ),
+                        if (textOf(
+                          result,
+                          'implementationSummary',
+                          '',
+                        ).isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            result['implementationSummary'] as String,
+                            style: const TextStyle(color: AppColors.textSoft),
+                          ),
+                        ],
+                        if (criteria.isNotEmpty) ...[
+                          const SizedBox(height: 14),
+                          Text(
+                            'Tiêu chí hoàn thành đề xuất (${selectedIndices.length}/${criteria.length}):',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.navy,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          for (var i = 0; i < criteria.length; i++)
+                            CheckboxListTile(
+                              contentPadding: EdgeInsets.zero,
+                              dense: true,
+                              controlAffinity: ListTileControlAffinity.leading,
+                              value: selectedIndices.contains(i),
+                              onChanged: (checked) => update(() {
+                                if (checked == true) {
+                                  selectedIndices.add(i);
+                                } else {
+                                  selectedIndices.remove(i);
+                                }
+                              }),
+                              title: Text(
+                                textOf(criteria[i], 'title'),
+                                style: const TextStyle(color: AppColors.text),
+                              ),
+                            ),
+                        ],
+                        if (assignees.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          const Text(
+                            'Gợi ý người phụ trách:',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.navy,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          for (final a in assignees)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 4),
+                              child: Text(
+                                '• ${textOf(a, 'fullName')} (${a['openTaskCount'] ?? 0} việc mở) — ${textOf(a, 'reason')}',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: AppColors.textSoft,
+                                ),
+                              ),
+                            ),
+                        ],
+                        if (risks.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          Text(
+                            'Rủi ro cần lưu ý:\n${risks.map((r) => '• $r').join('\n')}',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: AppColors.warning,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          key: const Key('task-breakdown-apply-btn'),
+                          onPressed: () {
+                            final chosen = [
+                              for (var i = 0; i < criteria.length; i++)
+                                if (selectedIndices.contains(i)) criteria[i],
+                            ];
+                            Navigator.pop<Json>(sheetContext, {
+                              ...result,
+                              'criteria': chosen,
+                            });
+                          },
+                          icon: const Icon(Icons.check, size: 18),
+                          label: const Text('Áp dụng tiêu chí & ưu tiên'),
+                        ),
+                        const SizedBox(height: 6),
+                        TextButton(
+                          onPressed: () => Navigator.pop(sheetContext),
+                          child: const Text('Đóng'),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ],
-              const SizedBox(height: 16),
-              FilledButton.icon(
-                key: const Key('task-breakdown-apply-btn'),
-                onPressed: () => Navigator.pop(sheet, result),
-                icon: const Icon(Icons.check, size: 18),
-                label: const Text('Áp dụng tiêu chí & ưu tiên'),
-              ),
-              const SizedBox(height: 6),
-              TextButton(
-                onPressed: () => Navigator.pop(sheet),
-                child: const Text('Đóng'),
-              ),
-            ],
+            ),
           ),
         ),
       ),

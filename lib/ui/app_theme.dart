@@ -1,55 +1,92 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Shared FAMS-aligned color tokens synchronized with `ai-pms-frontend/src/index.css`.
+import 'aipms_colors.dart';
+
+/// Shared FAMS-aligned color tokens synchronized 1:1 with `ai-pms-frontend/src/index.css`.
 abstract final class AppColors {
-  static const background = Color(0xFFF6F8FB);
-  static const surface = Color(0xFFFFFFFF);
-  static const surfaceMuted = Color(0xFFF1F4F9);
-  static const warmTint = Color(0xFFFFF8F3);
+  static const background = Color(0xFFF8F9FB); // --color-canvas
+  static const surface = Color(0xFFFFFFFF); // --color-surface
+  static const surfaceMuted = Color(0xFFF1F5F9); // --color-subtle
+  static const warmTint = Color(0xFFFFF8F4); // --color-table-header-bg
+  static const tableHeaderBg = Color(0xFFFFF8F4); // --color-table-header-bg
 
-  static const text = Color(0xFF1E2432);
-  static const textSoft = Color(0xFF3A4556);
-  static const textMuted = Color(0xFF637085);
+  static const text = Color(0xFF222836); // --color-ink
+  static const textSoft = Color(0xFF3C4757); // --color-ink-soft
+  static const textMuted = Color(0xFF647083); // --color-ink-muted
 
-  static const primary = Color(0xFFC2410C);
-  static const primaryHover = Color(0xFF9A3412);
-  static const primarySoft = Color(0xFFFFF3EB);
-  static const attentionBg = Color(0xFFFFF5EC);
-  static const attentionBorder = Color(0xFFF37021);
+  static const primary = Color(0xFFC2410C); // --color-primary
+  static const primaryHover = Color(0xFF9A3412); // --color-primary-hover
+  static const primarySoft = Color(0xFFFFF3EB); // --color-primary-subtle
+  static const attentionBg = Color(0xFFFFF4EA); // --color-attention-bg
+  static const attentionBorder = Color(
+    0xFFF37021,
+  ); // --color-attention-border (decorative only)
 
-  static const navy = Color(0xFF1E2534);
-  static const navyDeep = Color(0xFF151B27);
-  static const navyRaised = Color(0xFF2D3648);
-  static const onNavy = Color(0xFFFFFFFF);
-  static const onNavyMuted = Color(0xFFC6CEDB);
+  static const navy = Color(0xFF222836); // --color-brand-navy
+  static const navyDeep = Color(0xFF1A1F2B); // subtle deepened brand navy
+  static const navyRaised = Color(0xFF303747); // --color-brand-navy-raised
+  static const onNavy = Color(0xFFFFFFFF); // --color-on-navy
+  static const onNavyMuted = Color(0xFFC4CBD6); // --color-on-navy-muted
 
-  static const border = Color(0xFFE3E8F0);
-  static const borderStrong = Color(0xFFCBD4E1);
+  static const border = Color(0xFFE4E7EC); // --color-hairline / --color-line
+  static const borderStrong = Color(0xFFCED3DC); // --color-line-strong
 
-  static const teal = Color(0xFF2CC28B);
-  static const tealSoft = Color(0xFFE7F9F1);
-  static const amber = Color(0xFFF7AE70);
-  static const violet = Color(0xFF6D28D9);
-  static const violetSoft = Color(0xFFF5F3FF);
+  static const teal = Color(0xFF39C58F); // --color-brand-teal
+  static const tealSoft = Color(0xFFE8F9F1); // --color-brand-teal-soft
+  static const amber = Color(
+    0xFFF7AE70,
+  ); // --color-accent-amber (decorative / dark surface)
+  static const violet = Color(0xFF7C3AED); // --color-accent-violet
+  static const violetSoft = Color(0xFFFAF5FF); // --color-tag-uiux-bg
   static const violetBorder = Color(0xFFDDD6FE);
 
-  static const success = Color(0xFF0B7B52);
-  static const successBg = Color(0xFFE8F9F1);
-  static const successBorder = Color(0xFFA7E7C7);
+  static const success = Color(0xFF0B7B52); // --color-status-success-text
+  static const successBg = Color(0xFFE8F9F1); // --color-status-success-bg
+  static const successBorder = Color(
+    0xFFA7E7C7,
+  ); // --color-status-success-border
 
-  static const warning = Color(0xFFA94808);
-  static const warningBg = Color(0xFFFFF8F1);
-  static const warningBorder = Color(0xFFFED7B4);
+  static const warning = Color(
+    0xFFA94808,
+  ); // --color-status-warning-text / --color-warning-strong
+  static const warningHover = Color(0xFF873909); // --color-warning-strong-hover
+  static const warningBg = Color(0xFFFFF8F1); // --color-status-warning-bg
+  static const warningBorder = Color(
+    0xFFFED7B4,
+  ); // --color-status-warning-border
 
-  static const danger = Color(0xFFBE2638);
-  static const dangerSoft = Color(0xFFFFF1F2);
-  static const dangerBorder = Color(0xFFF8B9C0);
+  static const dangerDecorative = Color(
+    0xFFF65C65,
+  ); // --color-danger (non-text only)
+  static const danger = Color(
+    0xFFBE2638,
+  ); // --color-danger-text / --color-danger-strong
+  static const dangerHover = Color(0xFF9F1D2E); // --color-danger-strong-hover
+  static const dangerSoft = Color(0xFFFFF1F2); // --color-status-error-bg
+  static const dangerBorder = Color(0xFFF8B9C0); // --color-status-error-border
 
-  static const info = Color(0xFF1D4ED8);
-  static const infoBg = Color(0xFFEFF6FF);
-  static const infoBorder = Color(0xFFBFDBFE);
+  static const info = Color(0xFF1D4ED8); // --color-status-info-text
+  static const infoBg = Color(0xFFEFF6FF); // --color-status-info-bg
+  static const infoBorder = Color(0xFFBFDBFE); // --color-status-info-border
 
-  static const cardShadow = Color(0x101E2534);
+  // Multidisciplinary Major Tags synchronized with FE `index.css`
+  static const tagSe = Color(0xFF1D4ED8);
+  static const tagSeBg = Color(0xFFEFF6FF);
+  static const tagUiux = Color(0xFF6D28D9);
+  static const tagUiuxBg = Color(0xFFFAF5FF);
+  static const tagAi = Color(0xFFA94808);
+  static const tagAiBg = Color(0xFFFFF8F1);
+  static const tagQa = Color(0xFF0B7B52);
+  static const tagQaBg = Color(0xFFE8F9F1);
+  static const tagIs = Color(0xFF475569);
+  static const tagIsBg = Color(0xFFF1F5F9);
+  static const tagMkt = Color(0xFF9A3412);
+  static const tagMktBg = Color(0xFFFFF3EB);
+  static const tagSec = Color(0xFF0F766E);
+  static const tagSecBg = Color(0xFFF0FDFA);
+
+  static const cardShadow = Color(0x10222836);
+  static const heroShadow = Color(0x221A1F2B);
   static const primaryShadow = Color(0x30C2410C);
 }
 
@@ -65,15 +102,17 @@ ThemeData buildAppTheme() {
         onSecondary: AppColors.onNavy,
         surface: AppColors.surface,
         onSurface: AppColors.text,
+        onSurfaceVariant: AppColors.textSoft,
         error: AppColors.danger,
         outline: AppColors.border,
       );
   final border = OutlineInputBorder(
     borderRadius: BorderRadius.circular(14),
-    borderSide: const BorderSide(color: AppColors.border),
+    borderSide: const BorderSide(color: AppColors.textMuted),
   );
   return ThemeData(
     colorScheme: scheme,
+    extensions: const [AipmsColors.light],
     scaffoldBackgroundColor: AppColors.background,
     visualDensity: VisualDensity.standard,
     appBarTheme: const AppBarThemeData(
@@ -121,10 +160,7 @@ ThemeData buildAppTheme() {
       ),
     ),
     iconButtonTheme: IconButtonThemeData(
-      style: IconButton.styleFrom(
-        minimumSize: const Size(48, 48),
-        foregroundColor: AppColors.textSoft,
-      ),
+      style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
@@ -212,6 +248,7 @@ ThemeData buildAppTheme() {
     inputDecorationTheme: InputDecorationThemeData(
       filled: true,
       errorMaxLines: 3,
+      helperMaxLines: 3,
       fillColor: AppColors.surface,
       border: border,
       enabledBorder: border,

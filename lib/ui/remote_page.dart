@@ -192,22 +192,12 @@ class RemotePageState<T> extends State<RemotePage<T>> {
                       const SizedBox(height: 16),
                     ],
                     if (_data != null)
-                      ExcludeFocus(
-                        excluding: _loading,
-                        child: AbsorbPointer(
-                          absorbing: _loading,
-                          child: Semantics(
-                            container: true,
-                            explicitChildNodes: true,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: widget.content(
-                                context,
-                                _data as T,
-                                _load,
-                              ),
-                            ),
-                          ),
+                      Semantics(
+                        container: true,
+                        explicitChildNodes: true,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: widget.content(context, _data as T, _load),
                         ),
                       )
                     else if (_loading)
@@ -217,14 +207,14 @@ class RemotePageState<T> extends State<RemotePage<T>> {
                       ),
                   ],
                 ),
-                if (_loading && _data != null && !widget.showHeading)
+                if (_loading && _data != null)
                   const Positioned(
                     top: 0,
                     left: 20,
                     right: 20,
                     child: IgnorePointer(
                       child: LinearProgressIndicator(
-                        minHeight: 2,
+                        minHeight: 2.5,
                         color: AppColors.primary,
                         backgroundColor: AppColors.primarySoft,
                         semanticsLabel: 'Đang cập nhật dữ liệu',
@@ -248,6 +238,7 @@ class Notice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Semantics(
+    container: true,
     liveRegion: true,
     child: Surface(
       borderColor: AppColors.dangerBorder,
@@ -325,16 +316,11 @@ class Surface extends StatelessWidget {
     clipBehavior: Clip.antiAlias,
     child: accentColor == null
         ? Padding(padding: padding, child: child)
-        : IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Container(width: 4, color: accentColor),
-                Expanded(
-                  child: Padding(padding: padding, child: child),
-                ),
-              ],
+        : DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border(left: BorderSide(color: accentColor!, width: 4)),
             ),
+            child: Padding(padding: padding, child: child),
           ),
   );
 }
@@ -429,146 +415,150 @@ class RecordTile extends StatelessWidget {
         ? AppColors.attentionBorder.withAlpha(135)
         : AppColors.border;
 
-    return MergeSemantics(
-      child: Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: Material(
-          color: cardColor,
-          elevation: highlighted ? 1.5 : 1,
-          shadowColor: AppColors.cardShadow,
-          surfaceTintColor: Colors.transparent,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: BorderSide(color: borderColor),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-              child: Row(
+    final mainRow = Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        leadingWidget ??
+            ExcludeSemantics(
+              child: Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: iconBg,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                alignment: Alignment.center,
+                child: Icon(icon, size: 20, color: iconFg),
+              ),
+            ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  leadingWidget ??
-                      ExcludeSemantics(
-                        child: Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            color: iconBg,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          alignment: Alignment.center,
-                          child: Icon(icon, size: 20, color: iconFg),
-                        ),
-                      ),
-                  const SizedBox(width: 12),
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: Text(
-                                title,
-                                maxLines: onTap == null ? null : 2,
-                                overflow: onTap == null
-                                    ? null
-                                    : TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 15,
-                                  height: 1.35,
-                                  fontWeight: highlighted
-                                      ? FontWeight.w700
-                                      : FontWeight.w600,
-                                  color: AppColors.text,
-                                ),
-                              ),
-                            ),
-                            if (highlighted) ...[
-                              const SizedBox(width: 8),
-                              Container(
-                                width: 8,
-                                height: 8,
-                                margin: const EdgeInsets.only(top: 6),
-                                decoration: const BoxDecoration(
-                                  color: AppColors.primary,
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                        if (badge != null || secondaryBadge != null) ...[
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 4,
-                            children: [
-                              if (badge != null)
-                                StatusBadge(badge!, tone: badgeTone),
-                              if (secondaryBadge != null)
-                                StatusBadge(
-                                  secondaryBadge!,
-                                  tone: secondaryBadgeTone,
-                                ),
-                            ],
-                          ),
-                        ],
-                        if (subtitle.trim().isNotEmpty) ...[
-                          const SizedBox(height: 6),
-                          Text(
-                            subtitle,
-                            maxLines: onTap == null ? null : 3,
-                            overflow: onTap == null
-                                ? null
-                                : TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              height: 1.48,
-                              color: urgent
-                                  ? AppColors.danger
-                                  : AppColors.textMuted,
-                            ),
-                          ),
-                        ],
-                        if (progress != null) ...[
-                          const SizedBox(height: 10),
-                          ProgressBarRow(
-                            label: progressLabel ?? 'Tiến độ',
-                            valueLabel: '${(progress! * 100).round()}%',
-                            progress: progress!,
-                            color: progress! >= 1.0
-                                ? AppColors.success
-                                : AppColors.primary,
-                          ),
-                        ],
-                        if (footer != null) ...[
-                          const SizedBox(height: 8),
-                          footer!,
-                        ],
-                      ],
+                    child: Text(
+                      title,
+                      maxLines: onTap == null ? null : 2,
+                      overflow: onTap == null ? null : TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        height: 1.35,
+                        fontWeight: highlighted
+                            ? FontWeight.w700
+                            : FontWeight.w600,
+                        color: AppColors.text,
+                      ),
                     ),
                   ),
-                  if (onTap != null) ...[
-                    const SizedBox(width: 6),
-                    const Padding(
-                      padding: EdgeInsets.only(top: 2),
-                      child: ExcludeSemantics(
-                        child: Icon(
-                          Icons.chevron_right,
-                          size: 20,
-                          color: AppColors.textMuted,
-                        ),
+                  if (highlighted) ...[
+                    const SizedBox(width: 8),
+                    Container(
+                      width: 8,
+                      height: 8,
+                      margin: const EdgeInsets.only(top: 6),
+                      decoration: const BoxDecoration(
+                        color: AppColors.primary,
+                        shape: BoxShape.circle,
                       ),
                     ),
                   ],
                 ],
               ),
+              if (badge != null || secondaryBadge != null) ...[
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    if (badge != null) StatusBadge(badge!, tone: badgeTone),
+                    if (secondaryBadge != null)
+                      StatusBadge(secondaryBadge!, tone: secondaryBadgeTone),
+                  ],
+                ),
+              ],
+              if (subtitle.trim().isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  subtitle,
+                  maxLines: onTap == null ? null : 3,
+                  overflow: onTap == null ? null : TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    height: 1.48,
+                    color: urgent ? AppColors.danger : AppColors.textMuted,
+                  ),
+                ),
+              ],
+              if (progress != null) ...[
+                const SizedBox(height: 10),
+                ProgressBarRow(
+                  label: progressLabel ?? 'Tiến độ',
+                  valueLabel: '${(progress! * 100).round()}%',
+                  progress: progress!,
+                  color: progress! >= 1.0
+                      ? AppColors.success
+                      : AppColors.primary,
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (onTap != null) ...[
+          const SizedBox(width: 6),
+          const Padding(
+            padding: EdgeInsets.only(top: 2),
+            child: ExcludeSemantics(
+              child: Icon(
+                Icons.chevron_right,
+                size: 20,
+                color: AppColors.textMuted,
+              ),
             ),
           ),
+        ],
+      ],
+    );
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: cardColor,
+        elevation: highlighted ? 1.5 : 1,
+        shadowColor: AppColors.cardShadow,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: borderColor),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            MergeSemantics(
+              child: InkWell(
+                onTap: onTap,
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    14,
+                    14,
+                    14,
+                    footer == null ? 14 : 8,
+                  ),
+                  child: mainRow,
+                ),
+              ),
+            ),
+            if (footer != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(66, 0, 14, 14),
+                child: footer!,
+              ),
+          ],
         ),
       ),
     );

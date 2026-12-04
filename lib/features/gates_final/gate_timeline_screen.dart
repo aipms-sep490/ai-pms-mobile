@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/sync/sync_bus_mixin.dart';
+import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
@@ -24,7 +26,21 @@ class GateTimelineScreen extends StatefulWidget {
   State<GateTimelineScreen> createState() => _GateTimelineScreenState();
 }
 
-class _GateTimelineScreenState extends State<GateTimelineScreen> {
+class _GateTimelineScreenState extends State<GateTimelineScreen>
+    with SyncBusMixin<GateTimelineScreen> {
+  int _revision = 0;
+
+  @override
+  Set<SyncTopic> get syncTopics => const {SyncTopic.gates, SyncTopic.project};
+
+  @override
+  int? get syncProjectId => widget.projectId;
+
+  @override
+  void onSyncBusEvent(SyncEvent event) {
+    if (mounted) setState(() => _revision++);
+  }
+
   Future<List<Json>> _load() async {
     final isStudent = widget.auth.user?.isStudent ?? false;
     Object? raw;
@@ -62,6 +78,7 @@ class _GateTimelineScreenState extends State<GateTimelineScreen> {
     body: RemotePage<List<Json>>(
       title: 'Cổng kiểm duyệt',
       showHeading: false,
+      revision: _revision,
       load: _load,
       content: (context, gates, refresh) {
         if (gates.isEmpty) {
@@ -91,8 +108,14 @@ class _GateTimelineScreenState extends State<GateTimelineScreen> {
                 );
                 final status = textOf(gate, 'status', 'NOT_STARTED');
                 final requiredGate = gate['isRequired'] != false;
-                final openAt = gate['submissionOpenAt'];
-                final closeAt = gate['submissionCloseAt'];
+                final openAt = gate['windowStart'] ?? gate['submissionOpenAt'];
+                final closeAt =
+                    gate['submissionDueAt'] ??
+                    gate['windowEnd'] ??
+                    gate['submissionCloseAt'];
+                final revisionDueAt = gate['revisionDueAt'];
+                final roundNumber =
+                    gate['latestRoundNumber'] ?? gate['roundNumber'];
                 final passed = status.toUpperCase() == 'PASSED';
                 final revise =
                     status.toUpperCase() == 'REVISE_REQUIRED' ||
@@ -112,8 +135,9 @@ class _GateTimelineScreenState extends State<GateTimelineScreen> {
                   subtitle: [
                     if (openAt != null || closeAt != null)
                       'Nộp hồ sơ: ${displayDate(openAt)} → ${displayDate(closeAt)}',
-                    if (gate['roundNumber'] != null)
-                      'Vòng thẩm định: ${gate['roundNumber']}',
+                    if (revisionDueAt != null)
+                      'Hạn chỉnh sửa: ${displayDate(revisionDueAt)}',
+                    if (roundNumber != null) 'Vòng thẩm định: $roundNumber',
                     if (gate['unresolvedCriticalCount'] is int &&
                         (gate['unresolvedCriticalCount'] as int) > 0)
                       'Còn ${gate['unresolvedCriticalCount']} nhận xét CRITICAL chưa xử lý',

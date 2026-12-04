@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/api_client.dart';
 import '../../core/web_app_config.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
@@ -36,13 +37,18 @@ class _LecturerAssignmentsScreenState extends State<LecturerAssignmentsScreen> {
   late String _tab = widget.initialTab;
 
   Future<_AssignmentsData> _load() async {
+    Future<Object?> loadSafe(String path) async {
+      try {
+        return await widget.auth.request(path);
+      } on ApiException catch (e) {
+        if (e.statusCode == 404 || e.statusCode == 403) return null;
+        rethrow;
+      }
+    }
+
     final results = await Future.wait<Object?>([
-      widget.auth
-          .request('/api/v1/reviewers/me/gate-assignments?page=1&pageSize=20')
-          .catchError((_) => null),
-      widget.auth
-          .request('/api/v1/evaluation-assignments/my?page=1&pageSize=20')
-          .catchError((_) => null),
+      loadSafe('/api/v1/reviewers/me/gate-assignments?page=1&pageSize=50'),
+      loadSafe('/api/v1/evaluation-assignments/my?page=1&pageSize=50'),
     ]);
     List<Json> extract(Object? raw) {
       if (raw is Json && raw['items'] is List) return recordsOf(raw['items']);
@@ -118,16 +124,20 @@ class _LecturerAssignmentsScreenState extends State<LecturerAssignmentsScreen> {
                     'ASSIGNED',
                   ).toUpperCase();
                   final revoked = status == 'REVOKED';
+                  final stage = textOf(
+                    row,
+                    'stage',
+                    textOf(
+                      row,
+                      'evaluationType',
+                      textOf(row, 'assignmentType', ''),
+                    ),
+                  ).toUpperCase();
                   final isDefense =
-                      textOf(
-                        row,
-                        'evaluationType',
-                        textOf(row, 'assignmentType', ''),
-                      ).toUpperCase().contains('DEFENSE') ||
-                      row['isNonBlocking'] == true;
+                      stage.contains('DEFENSE') || row['isNonBlocking'] == true;
                   final webPath = _tab == 'gate'
-                      ? '/reviewer/gate-reviews'
-                      : '/evaluator/assignments';
+                      ? '/review/gate-assignments'
+                      : '/evaluator/workspace';
 
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 12),
@@ -175,11 +185,15 @@ class _LecturerAssignmentsScreenState extends State<LecturerAssignmentsScreen> {
                           Text(
                             textOf(
                               row,
-                              'projectTitle',
+                              'projectName',
                               textOf(
                                 row,
-                                'title',
-                                'Đồ án #${row['projectId']}',
+                                'projectTitle',
+                                textOf(
+                                  row,
+                                  'title',
+                                  'Đồ án #${row['projectId']}',
+                                ),
                               ),
                             ),
                             style: Theme.of(context).textTheme.titleMedium,
@@ -187,6 +201,7 @@ class _LecturerAssignmentsScreenState extends State<LecturerAssignmentsScreen> {
                           const SizedBox(height: 6),
                           Text(
                             [
+                              if (stage.isNotEmpty) 'Giai đoạn: $stage',
                               if (textOf(row, 'role', '').isNotEmpty)
                                 'Vai trò: ${textOf(row, 'role')}',
                               if (textOf(row, 'majorName', '').isNotEmpty)

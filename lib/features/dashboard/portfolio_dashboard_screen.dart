@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/realtime_hub_manager.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
+import '../workspace/project_screen.dart';
 import '../workspace/workspace_models.dart';
 
 const _briefTimeout = Duration(seconds: 90);
@@ -24,6 +26,7 @@ class _DepartmentExecutiveBriefScreenState
     extends State<DepartmentExecutiveBriefScreen> {
   bool _loading = true;
   bool _generating = false;
+  int _loadVersion = 0;
   Json? _brief;
   String? _error;
 
@@ -34,6 +37,7 @@ class _DepartmentExecutiveBriefScreenState
   }
 
   Future<void> _loadLatest() async {
+    final version = ++_loadVersion;
     setState(() {
       _loading = true;
       _error = null;
@@ -42,13 +46,13 @@ class _DepartmentExecutiveBriefScreenState
       final raw = await widget.auth.request(
         '/api/v1/ai-suite/department/executive-brief/latest',
       );
-      if (!mounted) return;
+      if (!mounted || version != _loadVersion) return;
       setState(() {
         _brief = raw is Map ? objectOf(raw) : null;
         _loading = false;
       });
     } catch (error) {
-      if (mounted) {
+      if (mounted && version == _loadVersion) {
         setState(() {
           _error = errorText(error);
           _loading = false;
@@ -59,6 +63,7 @@ class _DepartmentExecutiveBriefScreenState
 
   Future<void> _generate() async {
     if (_generating) return;
+    final version = ++_loadVersion;
     setState(() {
       _generating = true;
       _error = null;
@@ -72,9 +77,13 @@ class _DepartmentExecutiveBriefScreenState
           requestTimeout: _briefTimeout,
         ),
       );
-      if (mounted) setState(() => _brief = result);
+      if (mounted && version == _loadVersion) {
+        setState(() => _brief = result);
+      }
     } catch (error) {
-      if (mounted) setState(() => _error = errorText(error));
+      if (mounted && version == _loadVersion) {
+        setState(() => _error = errorText(error));
+      }
     } finally {
       if (mounted) setState(() => _generating = false);
     }
@@ -336,10 +345,16 @@ class PortfolioOverviewSection extends StatefulWidget {
     super.key,
     required this.auth,
     required this.isAdmin,
+    this.revision = 0,
+    this.realtime,
+    this.onChanged,
   });
 
   final AuthController auth;
   final bool isAdmin;
+  final int revision;
+  final RealtimeHubManager? realtime;
+  final VoidCallback? onChanged;
 
   @override
   State<PortfolioOverviewSection> createState() =>
@@ -348,6 +363,7 @@ class PortfolioOverviewSection extends StatefulWidget {
 
 class _PortfolioOverviewSectionState extends State<PortfolioOverviewSection> {
   bool _loading = true;
+  int _loadVersion = 0;
   Json? _portfolio;
   String? _error;
 
@@ -357,7 +373,17 @@ class _PortfolioOverviewSectionState extends State<PortfolioOverviewSection> {
     _load();
   }
 
+  @override
+  void didUpdateWidget(covariant PortfolioOverviewSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.revision != widget.revision ||
+        oldWidget.isAdmin != widget.isAdmin) {
+      _load();
+    }
+  }
+
   Future<void> _load() async {
+    final version = ++_loadVersion;
     setState(() {
       _loading = true;
       _error = null;
@@ -367,13 +393,13 @@ class _PortfolioOverviewSectionState extends State<PortfolioOverviewSection> {
         : '/api/v1/dashboards/department?page=1&pageSize=6';
     try {
       final raw = await widget.auth.request(path);
-      if (!mounted) return;
+      if (!mounted || version != _loadVersion) return;
       setState(() {
         _portfolio = raw is Map ? objectOf(raw) : null;
         _loading = false;
       });
     } catch (error) {
-      if (mounted) {
+      if (mounted && version == _loadVersion) {
         setState(() {
           _error = errorText(error);
           _loading = false;
@@ -495,12 +521,18 @@ class _PortfolioOverviewSectionState extends State<PortfolioOverviewSection> {
                 final analysis = p['analysis'] is Map
                     ? objectOf(p['analysis'])
                     : const <String, dynamic>{};
-                final pct = (analysis['progressPercentage'] as num? ?? 0)
-                    .toDouble();
+                final progressSummary = analysis['progressSummary'] is Map
+                    ? objectOf(analysis['progressSummary'])
+                    : null;
+                final rawPct =
+                    progressSummary?['progressPercentage'] ??
+                    analysis['progressPercentage'];
+                final pct = rawPct is num ? rawPct.toDouble() : 0.0;
                 final risk = textOf(analysis, 'riskLevel', '');
                 final sup = p['supervisor'] is Map
                     ? textOf(objectOf(p['supervisor']), 'name', '')
                     : '';
+                final projectId = p['id'] is int ? p['id'] as int : 0;
                 return RecordTile(
                   title: '${textOf(p, 'code')} · ${textOf(p, 'title')}',
                   subtitle: [
@@ -514,7 +546,27 @@ class _PortfolioOverviewSectionState extends State<PortfolioOverviewSection> {
                   secondaryBadge: risk.isEmpty ? null : statusText(risk),
                   secondaryBadgeTone: StatusBadge.toneForStatus(risk),
                   progress: (pct / 100).clamp(0.0, 1.0),
-                  progressLabel: '${pct.round()}%',
+                  progressLabel: 'Tiến độ',
+                  onTap: projectId > 0
+                      ? () => Navigator.push(
+                          context,
+                          MaterialPageRoute<void>(
+                            builder: (_) => Scaffold(
+                              appBar: AppBar(title: Text(textOf(p, 'code'))),
+                              body: ProjectScreen(
+                                auth: widget.auth,
+                                id: projectId,
+                                showHeading: false,
+                                onChanged: () {
+                                  widget.onChanged?.call();
+                                  _load();
+                                },
+                                realtime: widget.realtime,
+                              ),
+                            ),
+                          ),
+                        )
+                      : null,
                 );
               },
             ),

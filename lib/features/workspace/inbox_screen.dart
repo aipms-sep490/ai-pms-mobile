@@ -10,6 +10,7 @@ import '../../ui/mobile_components.dart';
 import '../../ui/paged_records.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
+import '../dashboard/dashboard_model.dart';
 import 'workspace_models.dart';
 
 class InboxScreen extends StatefulWidget {
@@ -114,6 +115,7 @@ class _InboxScreenState extends State<InboxScreen> {
       sent = true;
       await widget.auth.request(path, method: 'POST');
       widget.onChanged();
+      unawaited(widget.realtime?.syncUnreadCounts());
       WorkspaceSyncBus.instance.emit(const {
         SyncTopic.inbox,
         SyncTopic.dashboard,
@@ -241,9 +243,15 @@ class _InboxScreenState extends State<InboxScreen> {
               item: (context, item, refresh) {
                 if (!showInvites) {
                   final isRead = item['isRead'] == true;
+                  final createdUtc = parseUtcTimestamp(
+                    textOf(item, 'createdAt', ''),
+                  );
+                  final groupLabel = _notificationTimeGroup(createdUtc);
                   return RecordTile(
                     title: textOf(item, 'title'),
-                    subtitle: displayDate(item['createdAt']),
+                    subtitle: groupLabel == null
+                        ? displayDate(item['createdAt'])
+                        : '$groupLabel · ${displayDate(item['createdAt'])}',
                     highlighted: !isRead,
                     badge: isRead ? 'Đã đọc' : 'Mới',
                     badgeTone: isRead ? StatusTone.neutral : StatusTone.primary,
@@ -441,6 +449,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
       if (!mounted) return;
       _marked = true;
       widget.onChanged();
+      unawaited(widget.realtime?.syncUnreadCounts());
       WorkspaceSyncBus.instance.emit(const {
         SyncTopic.inbox,
         SyncTopic.dashboard,
@@ -572,3 +581,14 @@ Future<void> openEntity(
   realtime: realtime,
   projectId: projectId ?? target.projectId,
 );
+
+String? _notificationTimeGroup(DateTime? createdUtc) {
+  if (createdUtc == null) return null;
+  final now = DateTime.now();
+  final local = createdUtc.toLocal();
+  final todayStart = DateTime(now.year, now.month, now.day);
+  if (!local.isBefore(todayStart)) return 'Hôm nay';
+  final weekStart = todayStart.subtract(const Duration(days: 6));
+  if (!local.isBefore(weekStart)) return 'Tuần này';
+  return 'Trước đó';
+}

@@ -116,10 +116,15 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
         '/api/v1/progress-reports/$_reportId',
       );
       if (!mounted) return;
+      final serverSummary = textOf(fresh, 'summary', '');
+      final serverDiffers = serverSummary != _summary.text.trim();
       setState(() {
-        _concurrencyToken = fresh['concurrencyToken'] as String?;
+        _hydrateExisting(fresh);
         _needsReload = false;
-        _notice = 'Đã cập nhật phiên bản mới nhất của báo cáo. Kiểm tra nội dung trước khi lưu hoặc nộp.';
+        _dirty = false;
+        _notice = serverDiffers
+            ? 'Báo cáo đã được tải lại theo phiên bản mới nhất trên máy chủ để tránh ghi đè thay đổi của người khác. Vui lòng kiểm tra trước khi lưu.'
+            : 'Đã đồng bộ phiên bản mới nhất của báo cáo. Bạn có thể tiếp tục lưu hoặc nộp.';
         _loading = false;
       });
     } catch (error) {
@@ -168,11 +173,12 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
             : 'Đã tự động điền gợi ý từ tiến độ công việc. Kiểm tra lại trước khi lưu.';
         _loading = false;
       });
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
         setState(() {
-          _notice =
-              'Không tải được dữ liệu tự điền; bạn vẫn có thể nhập thủ công.';
+          _notice = error is ApiException && error.statusCode == 409
+              ? error.message
+              : 'Không tải được dữ liệu tự điền (${errorText(error)}); bạn vẫn có thể nhập thủ công.';
           _loading = false;
         });
       }
@@ -290,7 +296,7 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
               'completedWork': trimOrNull(_completed),
               'inProgressWork': trimOrNull(_inProgress),
               'plannedWork': trimOrNull(_planned),
-              'issuesAndRisks': trimOrNull(_risks),
+              'issuesAndRisks': null,
               'blockers': trimOrNull(_blockers),
               'risks': trimOrNull(_risks),
               'nextActions': trimOrNull(_nextActions),
@@ -312,7 +318,7 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
               'completedWork': trimOrNull(_completed),
               'inProgressWork': trimOrNull(_inProgress),
               'plannedWork': trimOrNull(_planned),
-              'issuesAndRisks': trimOrNull(_risks),
+              'issuesAndRisks': null,
               'blockers': trimOrNull(_blockers),
               'risks': trimOrNull(_risks),
               'nextActions': trimOrNull(_nextActions),

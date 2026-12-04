@@ -81,51 +81,54 @@ Future<void> showMeetingAiCopilotSheet(
   context: context,
   isScrollControlled: true,
   useSafeArea: true,
-  builder: (sheet) => SizedBox(
-    height: MediaQuery.sizeOf(sheet).height * 0.86,
-    child: Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 12, 8),
-          child: Row(
-            children: [
-              const Icon(
-                Icons.auto_awesome_outlined,
-                size: 20,
-                color: AppColors.primary,
-              ),
-              const SizedBox(width: 8),
-              const Expanded(
-                child: Text(
-                  'Meeting AI Copilot',
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.navy,
+  builder: (sheet) => Padding(
+    padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
+    child: SizedBox(
+      height: MediaQuery.sizeOf(sheet).height * 0.86,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 12, 8),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.auto_awesome_outlined,
+                  size: 20,
+                  color: AppColors.primary,
+                ),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Meeting AI Copilot',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.navy,
+                    ),
                   ),
                 ),
-              ),
-              IconButton(
-                tooltip: 'Đóng AI Copilot',
-                onPressed: () => Navigator.pop(sheet),
-                icon: const Icon(Icons.close),
-              ),
-            ],
+                IconButton(
+                  tooltip: 'Đóng AI Copilot',
+                  onPressed: () => Navigator.pop(sheet),
+                  icon: const Icon(Icons.close),
+                ),
+              ],
+            ),
           ),
-        ),
-        const Divider(height: 1),
-        Expanded(
-          child: MeetingAiCopilotBody(
-            auth: auth,
-            meetingId: meetingId,
-            projectId: projectId,
-            meetingTitle: meetingTitle,
-            concurrencyToken: concurrencyToken,
-            isLiveRoom: true,
-            onChanged: onChanged,
+          const Divider(height: 1),
+          Expanded(
+            child: MeetingAiCopilotBody(
+              auth: auth,
+              meetingId: meetingId,
+              projectId: projectId,
+              meetingTitle: meetingTitle,
+              concurrencyToken: concurrencyToken,
+              isLiveRoom: true,
+              onChanged: onChanged,
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     ),
   ),
 );
@@ -158,7 +161,10 @@ class MeetingAiCopilotBody extends StatefulWidget {
   State<MeetingAiCopilotBody> createState() => _MeetingAiCopilotBodyState();
 }
 
-class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody> {
+class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
+    with WidgetsBindingObserver {
+  static const _maxAudioBytes = 20 * 1024 * 1024; // 20 MiB
+
   final _noteCtrl = TextEditingController();
   final _askCtrl = TextEditingController();
 
@@ -169,6 +175,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody> {
   bool _noteHighlighted = false;
   bool _aiAvailable = true;
   bool _audioSttConfigured = false;
+  bool _inForeground = true;
 
   String? _error;
   String? _notice;
@@ -187,7 +194,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody> {
   String? _coachBusyMode;
   String? _summaryBusyMode;
   final _createdActionKeys = <String>{};
-  final _savedDecisions = <int>{};
+  final _savedDecisions = <String>{};
   Timer? _pollTimer;
 
   String get _base => '/api/v1/meetings/${widget.meetingId}/video/ai';
@@ -207,13 +214,14 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _resolvedProjectId = widget.projectId;
     _resolvedToken = widget.concurrencyToken;
     _tab = widget.isLiveRoom ? _CopilotTab.transcript : _CopilotTab.summary;
     _loadAll();
     if (widget.isLiveRoom) {
       _pollTimer = Timer.periodic(const Duration(seconds: 8), (_) {
-        if (mounted && !_busy && !_loading) {
+        if (mounted && _inForeground && !_busy && !_loading) {
           _loadWorkspace(incremental: true);
         }
       });
@@ -221,7 +229,13 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _inForeground = state == AppLifecycleState.resumed;
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pollTimer?.cancel();
     _noteCtrl.dispose();
     _askCtrl.dispose();
@@ -304,6 +318,10 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody> {
         }
       });
     } catch (error) {
+      if (error is ApiException &&
+          (error.statusCode == 401 || error.statusCode == 403)) {
+        _pollTimer?.cancel();
+      }
       if (!incremental && mounted) rethrow;
     }
   }
@@ -351,7 +369,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody> {
       setState(() {
         _noteHighlighted = false;
         _segments.add(created);
-        _lastSegmentId = idOf(created);
+        // Do NOT advance _lastSegmentId here so concurrent speakers' earlier segments are never skipped.
         _noticeFailed = false;
         _notice = 'Đã thêm ghi chú vào transcript cuộc họp.';
       });
@@ -390,7 +408,26 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody> {
         });
         return;
       }
+      final fileSize = await file.length();
+      if (fileSize != null && fileSize > _maxAudioBytes) {
+        if (mounted) {
+          setState(() {
+            _noticeFailed = true;
+            _notice = 'Tệp âm thanh vượt quá giới hạn 20 MB.';
+          });
+        }
+        return;
+      }
       final bytes = await file.readAsBytes();
+      if (bytes.length > _maxAudioBytes) {
+        if (mounted) {
+          setState(() {
+            _noticeFailed = true;
+            _notice = 'Tệp âm thanh vượt quá giới hạn 20 MB.';
+          });
+        }
+        return;
+      }
       if (!mounted) return;
       setState(() {
         _busy = true;
@@ -413,7 +450,6 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody> {
       if (!mounted) return;
       setState(() {
         _segments.add(created);
-        _lastSegmentId = idOf(created);
         _noticeFailed = false;
         _notice = 'Đã gỡ băng đoạn âm thanh vào transcript.';
       });
@@ -615,8 +651,8 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody> {
           'title': textOf(item, 'title', 'Mục hành động'),
           if (textOf(item, 'description', '').isNotEmpty)
             'description': item['description'],
-          if (item['assigneeUserId'] is int)
-            'assigneeUserId': item['assigneeUserId'],
+          if (item['ownerId'] is int || item['assigneeUserId'] is int)
+            'ownerId': item['ownerId'] ?? item['assigneeUserId'],
           if (item['dueAt'] is String && (item['dueAt'] as String).isNotEmpty)
             'dueAt': item['dueAt'],
         },
@@ -646,7 +682,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody> {
     }
   }
 
-  Future<void> _saveDecisionFromAi(String decision, int index) async {
+  Future<void> _saveDecisionFromAi(String decision, String decisionKey) async {
     if (_busy) return;
     setState(() {
       _busy = true;
@@ -666,15 +702,24 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody> {
         method: 'POST',
         body: {'content': decision, 'concurrencyToken': token ?? ''},
       );
+      // BE rotates meeting.ConcurrencyToken on every decision write; invalidate so next save fetches fresh token.
+      _resolvedToken = null;
       widget.onChanged?.call();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.meetings,
+        SyncTopic.project,
+      }, projectId: _resolvedProjectId);
       if (mounted) {
         setState(() {
-          _savedDecisions.add(index);
+          _savedDecisions.add(decisionKey);
           _noticeFailed = false;
           _notice = 'Đã lưu quyết định vào hồ sơ cuộc họp.';
         });
       }
     } catch (error) {
+      if (error is ApiException && error.requiresReload) {
+        _resolvedToken = null;
+      }
       if (mounted) {
         setState(() {
           _noticeFailed = true;
@@ -1183,36 +1228,44 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody> {
           ),
           const SizedBox(height: 8),
           for (var i = 0; i < decisions.length; i++)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Surface(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SelectableBody('• ${decisions[i]}'),
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: _savedDecisions.contains(i)
-                          ? const StatusBadge(
-                              'Đã lưu quyết định',
-                              tone: StatusTone.success,
-                            )
-                          : OutlinedButton.icon(
-                              onPressed: _busy
-                                  ? null
-                                  : () => _saveDecisionFromAi(decisions[i], i),
-                              icon: const Icon(
-                                Icons.bookmark_add_outlined,
-                                size: 16,
-                              ),
-                              label: const Text('Lưu quyết định'),
-                            ),
+            Builder(
+              builder: (context) {
+                final decisionKey = '${idOf(active)}-$i';
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Surface(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SelectableBody('• ${decisions[i]}'),
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: _savedDecisions.contains(decisionKey)
+                              ? const StatusBadge(
+                                  'Đã lưu quyết định',
+                                  tone: StatusTone.success,
+                                )
+                              : OutlinedButton.icon(
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _saveDecisionFromAi(
+                                          decisions[i],
+                                          decisionKey,
+                                        ),
+                                  icon: const Icon(
+                                    Icons.bookmark_add_outlined,
+                                    size: 16,
+                                  ),
+                                  label: const Text('Lưu quyết định'),
+                                ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-              ),
+                  ),
+                );
+              },
             ),
         ],
         if (actions.isNotEmpty) ...[

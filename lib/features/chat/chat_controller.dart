@@ -29,16 +29,15 @@ class ChatPage {
   late final bool hasMore;
 }
 
+BigInt _sequenceOf(Json m) => BigInt.parse('${m['sequence']}');
+
 List<Json> mergeChatMessages(List<Json> current, List<Json> incoming) {
   final rows = {for (final message in current) chatId(message): message};
   for (final message in incoming) {
     rows[chatId(message)] = message;
   }
-  return rows.values.toList()..sort(
-    (a, b) =>
-        BigInt.parse(a['sequence'] as String)
-            .compareTo(BigInt.parse(b['sequence'] as String)),
-  );
+  return rows.values.toList()
+    ..sort((a, b) => _sequenceOf(a).compareTo(_sequenceOf(b)));
 }
 
 class ChatController extends ChangeNotifier {
@@ -123,9 +122,7 @@ class ChatController extends ChangeNotifier {
         shouldReadLatest = markRead;
         return;
       }
-      final oldest = messages.isEmpty
-          ? null
-          : BigInt.parse(messages.first['sequence'] as String);
+      final oldest = messages.isEmpty ? null : _sequenceOf(messages.first);
       final fetched = <Json>[];
       String? before = older ? _cursor : null;
       ChatPage page;
@@ -149,14 +146,26 @@ class ChatController extends ChangeNotifier {
           break;
         }
         final earliest = page.items
-            .map((m) => BigInt.parse(m['sequence'] as String))
+            .map(_sequenceOf)
             .reduce((a, b) => a < b ? a : b);
         if (earliest <= oldest) break;
       } while (true);
       conversation = detail;
-      messages = mergeChatMessages(older ? messages : [], fetched);
-      _cursor = page.cursor;
-      hasMore = page.hasMore;
+      final hadHistory = messages.isNotEmpty;
+      final earliestFetched = fetched.isEmpty
+          ? null
+          : fetched.map(_sequenceOf).reduce((a, b) => a < b ? a : b);
+      // Preserve loaded older pages (>5 pages deep) during live SignalR catch-up
+      // instead of wiping earlier scrolled history.
+      final reachedOldest =
+          !hadHistory ||
+          oldest == null ||
+          (earliestFetched != null && earliestFetched <= oldest);
+      messages = mergeChatMessages(hadHistory ? messages : const [], fetched);
+      if (reachedOldest) {
+        _cursor = page.cursor;
+        hasMore = page.hasMore;
+      }
       error = null;
       shouldReadLatest = markRead && !older;
     } catch (failure) {

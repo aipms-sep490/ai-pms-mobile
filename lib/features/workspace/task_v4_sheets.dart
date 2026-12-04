@@ -2,21 +2,66 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
+import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
 import 'workspace_models.dart';
 
-const List<String> v4TaskCategories = [
-  'FEATURE',
-  'BUG',
-  'TECH_DEBT',
-  'RESEARCH',
-  'DOCUMENTATION',
-  'MARKETING_RESEARCH',
-  'MARKETING_CONTENT',
-  'MARKETING_CAMPAIGN',
-  'DESIGN',
-  'TESTING',
+/// Exact categories mirroring backend `TaskTaxonomyCatalog` (`ProjectLabelContracts.cs`).
+const List<String> v4ItTaskCategories = [
+  'Requirement/SRS',
+  'Architecture/DB',
+  'UI/UX Design',
+  'Frontend',
+  'Backend',
+  'Integration/External API',
+  'Testing/QA',
+  'Fix Bug/Refactor',
+  'DevOps/Deploy',
 ];
+
+const List<String> v4MktTaskCategories = [
+  'Market Research',
+  'Strategy & STP',
+  'Content & Copy',
+  'Creative/Visual',
+  'Campaign/Channel',
+  'Budget & Media',
+  'Analytics & Report',
+  'Revision/Brand Fix',
+];
+
+const List<String> v4IntegrationTaskCategories = [
+  'Product-Market Align',
+  'Landing & Conversion',
+  'Event & Tracking Spec',
+  'Pilot & A/B Experiment',
+  'Joint Demo & Pitch',
+];
+
+const List<String> v4TaskCategories = [
+  ...v4ItTaskCategories,
+  ...v4MktTaskCategories,
+  ...v4IntegrationTaskCategories,
+];
+
+const List<String> v4ItSubStatuses = [
+  'CODING',
+  'PR_OPENED',
+  'QA_TESTING',
+  'BUG_RETURNED',
+  'MERGED_DEPLOYED',
+];
+
+const List<String> v4MktSubStatuses = [
+  'DRAFTING',
+  'INTERNAL_REVIEW',
+  'MENTOR_BRAND_REVIEW',
+  'REVISION_NEEDED',
+  'SCHEDULED_LIVE',
+  'MEASURED',
+];
+
+const List<String> v4AllSubStatuses = [...v4ItSubStatuses, ...v4MktSubStatuses];
 
 const List<String> v4HandoffFlags = [
   'NONE',
@@ -24,17 +69,50 @@ const List<String> v4HandoffFlags = [
   'WAITING_FOR_MKT',
 ];
 
-String taskCategoryLabel(String? raw) => switch (raw?.toUpperCase()) {
+String taskCategoryLabel(String? raw) => switch (raw) {
+  'Requirement/SRS' => 'Yêu cầu / SRS (IT)',
+  'Architecture/DB' => 'Kiến trúc / CSDL (IT)',
+  'UI/UX Design' => 'Thiết kế UI/UX (IT)',
+  'Frontend' => 'Frontend (IT)',
+  'Backend' => 'Backend (IT)',
+  'Integration/External API' => 'Tích hợp / API ngoài (IT)',
+  'Testing/QA' => 'Kiểm thử / QA (IT)',
+  'Fix Bug/Refactor' => 'Sửa lỗi / Refactor (IT)',
+  'DevOps/Deploy' => 'DevOps / Triển khai (IT)',
+  'Market Research' => 'Nghiên cứu thị trường (MKT)',
+  'Strategy & STP' => 'Chiến lược & STP (MKT)',
+  'Content & Copy' => 'Nội dung & Copy (MKT)',
+  'Creative/Visual' => 'Sáng tạo / Hình ảnh (MKT)',
+  'Campaign/Channel' => 'Chiến dịch / Kênh (MKT)',
+  'Budget & Media' => 'Ngân sách & Media (MKT)',
+  'Analytics & Report' => 'Phân tích & Báo cáo (MKT)',
+  'Revision/Brand Fix' => 'Chỉnh sửa thương hiệu (MKT)',
+  'Product-Market Align' => 'Đồng bộ Sản phẩm - Thị trường (Liên ngành)',
+  'Landing & Conversion' => 'Landing Page & Chuyển đổi (Liên ngành)',
+  'Event & Tracking Spec' => 'Đo lường & Tracking (Liên ngành)',
+  'Pilot & A/B Experiment' => 'Thử nghiệm Pilot / A/B (Liên ngành)',
+  'Joint Demo & Pitch' => 'Demo & Thuyết trình chung (Liên ngành)',
+  // Legacy fallback labels for older cached/test fixtures
   'FEATURE' => 'Tính năng',
   'BUG' => 'Sửa lỗi',
   'TECH_DEBT' => 'Nợ kỹ thuật',
   'RESEARCH' => 'Nghiên cứu',
   'DOCUMENTATION' => 'Tài liệu',
-  'MARKETING_RESEARCH' => 'Nghiên cứu thị trường',
-  'MARKETING_CONTENT' => 'Nội dung Marketing',
-  'MARKETING_CAMPAIGN' => 'Chiến dịch Marketing',
-  'DESIGN' => 'Thiết kế UI/UX',
-  'TESTING' => 'Kiểm thử QA',
+  _ => raw ?? '—',
+};
+
+String disciplineSubStatusLabel(String? raw) => switch (raw?.toUpperCase()) {
+  'CODING' => 'Đang lập trình (IT)',
+  'PR_OPENED' => 'Đã mở PR (IT)',
+  'QA_TESTING' => 'Đang kiểm thử QA (IT)',
+  'BUG_RETURNED' => 'Trả lỗi cần sửa (IT)',
+  'MERGED_DEPLOYED' => 'Đã gộp / Triển khai (IT)',
+  'DRAFTING' => 'Đang soạn thảo (MKT)',
+  'INTERNAL_REVIEW' => 'Duyệt nội bộ (MKT)',
+  'MENTOR_BRAND_REVIEW' => 'Mentor duyệt Brand (MKT)',
+  'REVISION_NEEDED' => 'Cần chỉnh sửa (MKT)',
+  'SCHEDULED_LIVE' => 'Đã lên lịch chạy (MKT)',
+  'MEASURED' => 'Đã đo lường (MKT)',
   _ => raw ?? '—',
 };
 
@@ -72,27 +150,33 @@ class _TaskTaxonomySheet extends StatefulWidget {
 
 class _TaskTaxonomySheetState extends State<_TaskTaxonomySheet> {
   String? _category;
+  String? _subStatus;
   String _handoffFlag = 'NONE';
-  late final TextEditingController _subStatusCtrl;
   bool _saving = false;
   String? _error;
 
   @override
   void initState() {
     super.initState();
-    final rawCat = widget.task['taskCategory'] as String?;
-    _category = v4TaskCategories.contains(rawCat) ? rawCat : null;
-    final rawFlag = widget.task['handoffFlag'] as String?;
-    _handoffFlag = v4HandoffFlags.contains(rawFlag) ? rawFlag! : 'NONE';
-    _subStatusCtrl = TextEditingController(
-      text: textOf(widget.task, 'disciplineSubStatus', ''),
-    );
-  }
-
-  @override
-  void dispose() {
-    _subStatusCtrl.dispose();
-    super.dispose();
+    final rawCat = (widget.task['taskCategory'] as String?)?.trim();
+    if (rawCat != null && rawCat.isNotEmpty) {
+      final matched = v4TaskCategories.where(
+        (c) => c.toLowerCase() == rawCat.toLowerCase(),
+      );
+      _category = matched.isNotEmpty ? matched.first : null;
+    }
+    final rawSub = (widget.task['disciplineSubStatus'] as String?)
+        ?.trim()
+        .toUpperCase();
+    _subStatus = rawSub != null && v4AllSubStatuses.contains(rawSub)
+        ? rawSub
+        : null;
+    final rawFlag = (widget.task['handoffFlag'] as String?)
+        ?.trim()
+        .toUpperCase();
+    _handoffFlag = rawFlag != null && v4HandoffFlags.contains(rawFlag)
+        ? rawFlag
+        : 'NONE';
   }
 
   Future<void> _save() async {
@@ -102,14 +186,13 @@ class _TaskTaxonomySheetState extends State<_TaskTaxonomySheet> {
       _error = null;
     });
     try {
-      final subStatus = _subStatusCtrl.text.trim();
       final updated = objectOf(
         await widget.auth.request(
           '/api/v1/tasks/${idOf(widget.task)}/taxonomy',
           method: 'PATCH',
           body: {
-            if (_category != null) 'taskCategory': _category,
-            if (subStatus.isNotEmpty) 'disciplineSubStatus': subStatus,
+            'taskCategory': _category ?? '',
+            'disciplineSubStatus': _subStatus ?? '',
             'handoffFlag': _handoffFlag,
             if (widget.concurrencyToken.isNotEmpty)
               'concurrencyToken': widget.concurrencyToken,
@@ -127,100 +210,132 @@ class _TaskTaxonomySheetState extends State<_TaskTaxonomySheet> {
   @override
   Widget build(BuildContext context) {
     final inset = MediaQuery.viewInsetsOf(context).bottom;
+    final maxH = (MediaQuery.sizeOf(context).height - inset - 48).clamp(
+      260.0,
+      MediaQuery.sizeOf(context).height * 0.9,
+    );
     return SafeArea(
       top: false,
-      child: SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(20, 8, 20, 20 + inset),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Phân loại 5 trục & bàn giao',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<String?>(
-              key: const Key('task-taxonomy-category'),
-              initialValue: _category,
-              isExpanded: true,
-              itemHeight: null,
-              decoration: const InputDecoration(
-                labelText: 'Danh mục công việc',
-              ),
-              items: [
-                const DropdownMenuItem<String?>(
-                  value: null,
-                  child: Text('Chưa phân loại'),
-                ),
-                for (final cat in v4TaskCategories)
-                  DropdownMenuItem<String?>(
-                    value: cat,
-                    child: Text(taskCategoryLabel(cat)),
-                  ),
-              ],
-              onChanged: _saving ? null : (v) => setState(() => _category = v),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              key: const Key('task-taxonomy-substatus'),
-              controller: _subStatusCtrl,
-              enabled: !_saving,
-              maxLength: 60,
-              decoration: const InputDecoration(
-                labelText: 'Trạng thái chuyên môn (không bắt buộc)',
-                hintText: 'Ví dụ: API_READY, DESIGN_REVIEW',
-              ),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Cờ bàn giao liên ngành (Handoff)',
-              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
-            ),
-            const SizedBox(height: 8),
-            HorizontalChoices(
+      child: Padding(
+        padding: EdgeInsets.only(bottom: inset),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxH),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final flag in v4HandoffFlags)
-                  ChoiceChip(
-                    key: ValueKey('handoff/$flag'),
-                    label: Text(
-                      flag == 'NONE' ? 'Không chờ' : statusText(flag),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Semantics(
+                        header: true,
+                        child: Text(
+                          'Phân loại 5 trục & bàn giao',
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                      ),
                     ),
-                    selected: _handoffFlag == flag,
-                    onSelected: _saving
-                        ? null
-                        : (_) => setState(() => _handoffFlag = flag),
+                    IconButton(
+                      tooltip: 'Đóng',
+                      onPressed: _saving ? null : () => Navigator.pop(context),
+                      icon: const Icon(Icons.close),
+                    ),
+                  ],
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: 10),
+                  FeedbackBanner(_error!, failed: true),
+                ],
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String?>(
+                  key: const Key('task-taxonomy-category'),
+                  initialValue: _category,
+                  isExpanded: true,
+                  itemHeight: null,
+                  decoration: const InputDecoration(
+                    labelText: 'Danh mục công việc (chuẩn học vụ)',
                   ),
-              ],
-            ),
-            if (_error != null) ...[
-              const SizedBox(height: 12),
-              Text(
-                _error!,
-                style: const TextStyle(
-                  color: AppColors.danger,
-                  fontWeight: FontWeight.w600,
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('Chưa phân loại'),
+                    ),
+                    for (final cat in v4TaskCategories)
+                      DropdownMenuItem<String?>(
+                        value: cat,
+                        child: Text(taskCategoryLabel(cat)),
+                      ),
+                  ],
+                  onChanged: _saving
+                      ? null
+                      : (v) => setState(() => _category = v),
                 ),
-              ),
-            ],
-            const SizedBox(height: 18),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              alignment: WrapAlignment.end,
-              children: [
-                OutlinedButton(
-                  onPressed: _saving ? null : () => Navigator.pop(context),
-                  child: const Text('Hủy'),
+                const SizedBox(height: 14),
+                const Text(
+                  'Trạng thái chuyên môn (IT / MKT)',
+                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
                 ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String?>(
+                  key: const Key('task-taxonomy-substatus'),
+                  initialValue: _subStatus,
+                  isExpanded: true,
+                  itemHeight: null,
+                  decoration: const InputDecoration(
+                    labelText: 'Chọn trạng thái chuyên môn (không bắt buộc)',
+                  ),
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('Không đặt'),
+                    ),
+                    for (final sub in v4AllSubStatuses)
+                      DropdownMenuItem<String?>(
+                        value: sub,
+                        child: Text(disciplineSubStatusLabel(sub)),
+                      ),
+                  ],
+                  onChanged: _saving
+                      ? null
+                      : (v) => setState(() => _subStatus = v),
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'Cờ bàn giao liên ngành (Handoff)',
+                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+                ),
+                const SizedBox(height: 8),
+                HorizontalChoices(
+                  children: [
+                    for (final flag in v4HandoffFlags)
+                      ChoiceChip(
+                        key: ValueKey('handoff/$flag'),
+                        label: Text(
+                          flag == 'NONE' ? 'Không chờ' : statusText(flag),
+                        ),
+                        selected: _handoffFlag == flag,
+                        onSelected: _saving
+                            ? null
+                            : (_) => setState(() => _handoffFlag = flag),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 18),
                 FilledButton(
                   key: const Key('task-taxonomy-save-btn'),
                   onPressed: _saving ? null : _save,
                   child: Text(_saving ? 'Đang lưu…' : 'Lưu phân loại'),
                 ),
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  onPressed: _saving ? null : () => Navigator.pop(context),
+                  child: const Text('Hủy'),
+                ),
               ],
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -266,9 +381,11 @@ class _TaskBoardSheet extends StatefulWidget {
 class _TaskBoardSheetState extends State<_TaskBoardSheet> {
   List<Json> _sprints = const [];
   int? _sprintId;
+  int? _initialSprintId;
   int? _storyPoints;
   bool _loading = true;
   bool _saving = false;
+  String? _loadError;
   String? _error;
 
   @override
@@ -277,6 +394,7 @@ class _TaskBoardSheetState extends State<_TaskBoardSheet> {
     _sprintId = widget.task['sprintId'] is int
         ? widget.task['sprintId'] as int
         : null;
+    _initialSprintId = _sprintId;
     _storyPoints = widget.task['storyPoints'] is int
         ? widget.task['storyPoints'] as int
         : null;
@@ -284,26 +402,52 @@ class _TaskBoardSheetState extends State<_TaskBoardSheet> {
   }
 
   Future<void> _loadSprints() async {
+    setState(() {
+      _loading = true;
+      _loadError = null;
+    });
     try {
-      final raw = await widget.auth.request(
-        '/api/v1/projects/${widget.projectId}/sprints?page=1&pageSize=20',
-      );
-      final items = raw is Json && raw['items'] is List
-          ? recordsOf(raw['items'])
-          : raw is List
-          ? recordsOf(raw)
-          : const <Json>[];
+      final collected = <Json>[];
+      var page = 1;
+      while (page <= 5) {
+        final raw = await widget.auth.request(
+          '/api/v1/projects/${widget.projectId}/sprints?page=$page&pageSize=50',
+        );
+        if (!mounted) return;
+        final items = raw is Json && raw['items'] is List
+            ? recordsOf(raw['items'])
+            : raw is List
+            ? recordsOf(raw)
+            : const <Json>[];
+        collected.addAll(items);
+        final totalPages = raw is Json && raw['totalPages'] is int
+            ? raw['totalPages'] as int
+            : 1;
+        if (page >= totalPages || items.isEmpty) break;
+        page++;
+      }
       if (!mounted) return;
-      final validIds = items.map((s) => idOf(s)).toSet();
+      // Preserve current sprint even if it wasn't returned in fetched pages so saving
+      // story points never silently clears sprintId!
+      final validIds = collected.map((s) => idOf(s)).toSet();
+      if (_sprintId != null && !validIds.contains(_sprintId)) {
+        collected.insert(0, {
+          'id': _sprintId,
+          'name': textOf(widget.task, 'sprintName', 'Sprint #$_sprintId'),
+          'status': 'ACTIVE',
+        });
+      }
       setState(() {
-        _sprints = items;
-        if (_sprintId != null && !validIds.contains(_sprintId)) {
-          _sprintId = null;
-        }
+        _sprints = collected;
         _loading = false;
       });
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _loadError = errorText(error);
+          _loading = false;
+        });
+      }
     }
   }
 
@@ -340,104 +484,137 @@ class _TaskBoardSheetState extends State<_TaskBoardSheet> {
   @override
   Widget build(BuildContext context) {
     final inset = MediaQuery.viewInsetsOf(context).bottom;
+    final maxH = (MediaQuery.sizeOf(context).height - inset - 48).clamp(
+      260.0,
+      MediaQuery.sizeOf(context).height * 0.9,
+    );
     return SafeArea(
       top: false,
-      child: SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(20, 8, 20, 20 + inset),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Sprint & Story Points',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            const SizedBox(height: 12),
-            if (_loading)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 16),
-                child: LinearProgressIndicator(),
-              )
-            else ...[
-              DropdownButtonFormField<int?>(
-                key: const Key('task-board-sprint'),
-                initialValue: _sprintId,
-                isExpanded: true,
-                itemHeight: null,
-                decoration: const InputDecoration(labelText: 'Sprint'),
-                items: [
-                  const DropdownMenuItem<int?>(
-                    value: null,
-                    child: Text('Backlog (chưa gắn Sprint)'),
-                  ),
-                  for (final s in _sprints)
-                    DropdownMenuItem<int?>(
-                      value: idOf(s),
-                      child: Text(
-                        '${textOf(s, 'name')}${s['status'] == 'ACTIVE' ? ' (Đang chạy)' : ''}',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: inset),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxH),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Semantics(
+                        header: true,
+                        child: Text(
+                          'Sprint & Story Points',
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
                       ),
                     ),
-                ],
-                onChanged: _saving
-                    ? null
-                    : (v) => setState(() => _sprintId = v),
-              ),
-              const SizedBox(height: 14),
-              const Text(
-                'Story Points',
-                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
-              ),
-              const SizedBox(height: 8),
-              HorizontalChoices(
-                children: [
-                  ChoiceChip(
-                    label: const Text('Chưa đặt'),
-                    selected: _storyPoints == null,
-                    onSelected: _saving
-                        ? null
-                        : (_) => setState(() => _storyPoints = null),
-                  ),
-                  for (final pts in const [1, 2, 3, 5, 8, 13])
-                    ChoiceChip(
-                      label: Text('$pts SP'),
-                      selected: _storyPoints == pts,
-                      onSelected: _saving
-                          ? null
-                          : (_) => setState(() => _storyPoints = pts),
+                    IconButton(
+                      tooltip: 'Đóng',
+                      onPressed: _saving ? null : () => Navigator.pop(context),
+                      icon: const Icon(Icons.close),
                     ),
-                ],
-              ),
-            ],
-            if (_error != null) ...[
-              const SizedBox(height: 12),
-              Text(
-                _error!,
-                style: const TextStyle(
-                  color: AppColors.danger,
-                  fontWeight: FontWeight.w600,
+                  ],
                 ),
-              ),
-            ],
-            const SizedBox(height: 18),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              alignment: WrapAlignment.end,
-              children: [
+                if (_error != null) ...[
+                  const SizedBox(height: 10),
+                  FeedbackBanner(_error!, failed: true),
+                ],
+                const SizedBox(height: 12),
+                if (_loading)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 16),
+                    child: LinearProgressIndicator(),
+                  )
+                else if (_loadError != null)
+                  Notice(_loadError!, retry: _loadSprints)
+                else ...[
+                  DropdownButtonFormField<int?>(
+                    key: const Key('task-board-sprint'),
+                    initialValue: _sprintId,
+                    isExpanded: true,
+                    itemHeight: null,
+                    decoration: const InputDecoration(labelText: 'Sprint'),
+                    items: [
+                      const DropdownMenuItem<int?>(
+                        value: null,
+                        child: Text('Backlog (chưa gắn Sprint)'),
+                      ),
+                      for (final s in _sprints)
+                        () {
+                          final sid = idOf(s);
+                          final st = textOf(s, 'status', '').toUpperCase();
+                          final isCompleted =
+                              st == 'COMPLETED' && sid != _initialSprintId;
+                          return DropdownMenuItem<int?>(
+                            value: sid,
+                            enabled: !isCompleted,
+                            child: Text(
+                              '${textOf(s, 'name')}${st == 'ACTIVE'
+                                  ? ' (Đang chạy)'
+                                  : st == 'COMPLETED'
+                                  ? ' (Đã kết thúc)'
+                                  : ''}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: isCompleted
+                                  ? const TextStyle(color: AppColors.textMuted)
+                                  : null,
+                            ),
+                          );
+                        }(),
+                    ],
+                    onChanged: _saving
+                        ? null
+                        : (v) => setState(() => _sprintId = v),
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'Story Points',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13.5,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  HorizontalChoices(
+                    children: [
+                      ChoiceChip(
+                        label: const Text('Chưa đặt'),
+                        selected: _storyPoints == null,
+                        onSelected: _saving
+                            ? null
+                            : (_) => setState(() => _storyPoints = null),
+                      ),
+                      for (final pts in const [1, 2, 3, 5, 8, 13])
+                        ChoiceChip(
+                          label: Text('$pts SP'),
+                          selected: _storyPoints == pts,
+                          onSelected: _saving
+                              ? null
+                              : (_) => setState(() => _storyPoints = pts),
+                        ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 18),
+                FilledButton(
+                  key: const Key('task-board-save-btn'),
+                  onPressed: _saving || _loading || _loadError != null
+                      ? null
+                      : _save,
+                  child: Text(_saving ? 'Đang lưu…' : 'Lưu cập nhật'),
+                ),
+                const SizedBox(height: 8),
                 OutlinedButton(
                   onPressed: _saving ? null : () => Navigator.pop(context),
                   child: const Text('Hủy'),
                 ),
-                FilledButton(
-                  key: const Key('task-board-save-btn'),
-                  onPressed: _saving || _loading ? null : _save,
-                  child: Text(_saving ? 'Đang lưu…' : 'Lưu cập nhật'),
-                ),
               ],
             ),
-          ],
+          ),
         ),
       ),
     );

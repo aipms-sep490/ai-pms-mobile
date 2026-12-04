@@ -225,10 +225,14 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
                     ),
                   ),
                   StatusBadge(
-                    workload['isAvailable'] == true
+                    workload['hasProfile'] == false
+                        ? 'Chưa cấu hình hồ sơ GVHD'
+                        : workload['isAvailable'] == true
                         ? 'Đang nhận nhóm'
                         : 'Đã đủ định mức',
-                    tone: workload['isAvailable'] == true
+                    tone: workload['hasProfile'] == false
+                        ? StatusTone.warning
+                        : workload['isAvailable'] == true
                         ? StatusTone.success
                         : StatusTone.neutral,
                   ),
@@ -342,6 +346,7 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
                   MaterialPageRoute<void>(
                     builder: (_) => CalendarScreen(
                       auth: widget.auth,
+                      realtime: widget.realtime,
                       onChanged: widget.onChanged,
                     ),
                   ),
@@ -933,12 +938,9 @@ class _SupervisorProjectDetailScreenState
                 ),
               ),
               const SizedBox(height: 16),
-              const SectionHeader(
-                'Công cụ hướng dẫn',
-                icon: Icons.apps_outlined,
-              ),
-              const SizedBox(height: 10),
-              QuickActionGrid(
+              GroupedBentoSection(
+                title: 'Hướng dẫn & Điều phối',
+                icon: Icons.workspaces_outlined,
                 items: [
                   QuickActionItem(
                     label: 'Báo cáo & nhận xét',
@@ -971,11 +973,20 @@ class _SupervisorProjectDetailScreenState
                     ),
                   ),
                   QuickActionItem(
-                    label: _openingChat ? 'Đang mở chat…' : 'Chat nhóm',
-                    subtitle: 'Trao đổi trực tiếp',
-                    icon: Icons.chat_bubble_outline,
-                    tone: StatusTone.success,
-                    onTap: _openingChat ? null : () => _openGroupChat(refresh),
+                    label: 'Công việc đồ án',
+                    subtitle: 'Danh sách & bộ lọc task',
+                    icon: Icons.check_box_outlined,
+                    tone: StatusTone.info,
+                    onTap: () => openSub(
+                      TasksScreen(
+                        auth: widget.auth,
+                        projectId: widget.projectId,
+                        projectTitle: textOf(project, 'title'),
+                        showHeading: false,
+                        onChanged: widget.onChanged,
+                      ),
+                      'Công việc đồ án',
+                    ),
                   ),
                   QuickActionItem(
                     label: 'Action Items',
@@ -996,23 +1007,13 @@ class _SupervisorProjectDetailScreenState
                       if (mounted) await refresh();
                     },
                   ),
-                  QuickActionItem(
-                    label: 'Sức khỏe & đóng góp',
-                    subtitle: 'Heatmap & Silent Member',
-                    icon: Icons.monitor_heart_outlined,
-                    tone: StatusTone.success,
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute<void>(
-                        builder: (_) => LecturerHealthHeatmapScreen(
-                          auth: widget.auth,
-                          projectId: widget.projectId,
-                          projectTitle: textOf(project, 'title'),
-                          realtime: widget.realtime,
-                        ),
-                      ),
-                    ),
-                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              GroupedBentoSection(
+                title: 'Cổng đánh giá & Bàn giao',
+                icon: Icons.school_outlined,
+                items: [
                   QuickActionItem(
                     label: 'Cổng Gate G1–G3',
                     subtitle: 'Tiến độ & nhận xét Gate',
@@ -1071,40 +1072,8 @@ class _SupervisorProjectDetailScreenState
                     },
                   ),
                   QuickActionItem(
-                    label: 'Công việc đồ án',
-                    subtitle: 'Danh sách & bộ lọc task',
-                    icon: Icons.check_box_outlined,
-                    tone: StatusTone.info,
-                    onTap: () => openSub(
-                      TasksScreen(
-                        auth: widget.auth,
-                        projectId: widget.projectId,
-                        projectTitle: textOf(project, 'title'),
-                        showHeading: false,
-                        onChanged: widget.onChanged,
-                      ),
-                      'Công việc đồ án',
-                    ),
-                  ),
-                  QuickActionItem(
-                    label: 'Kênh thảo luận',
-                    subtitle: 'Kênh dự án & liên ngành',
-                    icon: Icons.forum_outlined,
-                    tone: StatusTone.success,
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute<void>(
-                        builder: (_) => ProjectChannelsScreen(
-                          auth: widget.auth,
-                          projectId: widget.projectId,
-                          projectTitle: textOf(project, 'title'),
-                        ),
-                      ),
-                    ),
-                  ),
-                  QuickActionItem(
-                    label: 'Hồ sơ & sức khỏe',
-                    subtitle: 'Health Pulse & COLD',
+                    label: 'Kết quả & COLD',
+                    subtitle: 'Hồ sơ & điểm công bố',
                     icon: Icons.folder_special_outlined,
                     tone: StatusTone.success,
                     onTap: () async {
@@ -1120,32 +1089,49 @@ class _SupervisorProjectDetailScreenState
                       if (mounted) await refresh();
                     },
                   ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              GroupedBentoSection(
+                title: 'Kênh nhóm & Sức khỏe',
+                icon: Icons.monitor_heart_outlined,
+                items: [
                   QuickActionItem(
-                    label: 'Đóng góp & Heatmap',
-                    subtitle: 'Phân tích AI 4 tuần',
-                    icon: Icons.balance_outlined,
+                    label: _openingChat ? 'Đang mở chat…' : 'Chat nhóm',
+                    subtitle: 'Trao đổi trực tiếp',
+                    icon: Icons.chat_bubble_outline,
+                    tone: StatusTone.success,
+                    onTap: _openingChat ? null : () => _openGroupChat(refresh),
+                  ),
+                  QuickActionItem(
+                    label: 'Kênh thảo luận',
+                    subtitle: 'Kênh dự án & liên ngành',
+                    icon: Icons.forum_outlined,
                     tone: StatusTone.info,
                     onTap: () => Navigator.push(
                       context,
                       MaterialPageRoute<void>(
-                        builder: (_) => ContributionFairnessScreen(
+                        builder: (_) => ProjectChannelsScreen(
                           auth: widget.auth,
                           projectId: widget.projectId,
+                          projectTitle: textOf(project, 'title'),
                         ),
                       ),
                     ),
                   ),
                   QuickActionItem(
-                    label: 'Preflight trước nộp',
-                    subtitle: 'Rà soát tiêu chí sẵn sàng',
-                    icon: Icons.fact_check_outlined,
+                    label: 'Sức khỏe & Heatmap',
+                    subtitle: 'Silent Member & cảnh báo',
+                    icon: Icons.monitor_heart_outlined,
                     tone: StatusTone.warning,
                     onTap: () => Navigator.push(
                       context,
                       MaterialPageRoute<void>(
-                        builder: (_) => SubmissionPreflightScreen(
+                        builder: (_) => LecturerHealthHeatmapScreen(
                           auth: widget.auth,
                           projectId: widget.projectId,
+                          projectTitle: textOf(project, 'title'),
+                          realtime: widget.realtime,
                         ),
                       ),
                     ),
@@ -1165,43 +1151,72 @@ class _SupervisorProjectDetailScreenState
                       ),
                     ),
                   ),
-                  QuickActionItem(
-                    label: 'Trợ lý AI',
-                    subtitle: 'Rủi ro & phân tích',
-                    icon: Icons.auto_awesome_outlined,
-                    tone: StatusTone.primary,
-                    onTap: () async {
-                      await Navigator.push(
-                        context,
-                        MaterialPageRoute<void>(
-                          builder: (_) => AiHomeScreen(
-                            auth: widget.auth,
-                            projectId: widget.projectId,
-                          ),
-                        ),
-                      );
-                      if (mounted) await refresh();
-                    },
-                  ),
-                  QuickActionItem(
-                    label: 'Kết quả đã công bố',
-                    subtitle: 'Điểm & chi tiết đánh giá',
-                    icon: Icons.school_outlined,
-                    tone: StatusTone.info,
-                    onTap: () async {
-                      await Navigator.push(
-                        context,
-                        MaterialPageRoute<void>(
-                          builder: (_) => PublishedResultScreen(
-                            auth: widget.auth,
-                            projectId: widget.projectId,
-                          ),
-                        ),
-                      );
-                      if (mounted) await refresh();
-                    },
-                  ),
                 ],
+              ),
+              const SizedBox(height: 18),
+              Surface(
+                accentColor: AppColors.primary,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SectionHeader(
+                      'Trợ lý AI & Rà soát',
+                      icon: Icons.auto_awesome_outlined,
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        FilledButton.icon(
+                          onPressed: () async {
+                            await Navigator.push(
+                              context,
+                              MaterialPageRoute<void>(
+                                builder: (_) => AiHomeScreen(
+                                  auth: widget.auth,
+                                  projectId: widget.projectId,
+                                ),
+                              ),
+                            );
+                            if (mounted) await refresh();
+                          },
+                          icon: const Icon(
+                            Icons.auto_awesome_outlined,
+                            size: 18,
+                          ),
+                          label: const Text('Trợ lý AI'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () => Navigator.push(
+                            context,
+                            MaterialPageRoute<void>(
+                              builder: (_) => SubmissionPreflightScreen(
+                                auth: widget.auth,
+                                projectId: widget.projectId,
+                              ),
+                            ),
+                          ),
+                          icon: const Icon(Icons.fact_check_outlined, size: 18),
+                          label: const Text('Preflight nộp bài'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () => Navigator.push(
+                            context,
+                            MaterialPageRoute<void>(
+                              builder: (_) => ContributionFairnessScreen(
+                                auth: widget.auth,
+                                projectId: widget.projectId,
+                              ),
+                            ),
+                          ),
+                          icon: const Icon(Icons.balance_outlined, size: 18),
+                          label: const Text('Công bằng AI'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
               const SizedBox(height: 16),
               Surface(
@@ -1447,6 +1462,17 @@ class _SupervisorRequestsScreenState extends State<SupervisorRequestsScreen> {
         ],
         item: (context, row, refresh) {
           final pending = row['status'] == 'PENDING';
+          final projectCode = textOf(row, 'projectCode', '');
+          final projectTitle = textOf(
+            row,
+            'projectTitle',
+            'Đồ án #${row['projectId']}',
+          );
+          final assignmentType = textOf(
+            row,
+            'assignmentType',
+            textOf(row, 'role', ''),
+          ).toUpperCase();
           return Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: Surface(
@@ -1463,18 +1489,29 @@ class _SupervisorRequestsScreenState extends State<SupervisorRequestsScreen> {
                       runSpacing: 6,
                       children: [
                         Text(
-                          textOf(
-                            row,
-                            'projectTitle',
-                            'Đồ án #${row['projectId']}',
-                          ),
+                          projectCode.isNotEmpty
+                              ? '$projectCode · $projectTitle'
+                              : projectTitle,
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
-                        StatusBadge(
-                          statusText(row['status']),
-                          tone: StatusBadge.toneForStatus(
-                            row['status'] as String?,
-                          ),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            if (assignmentType.isNotEmpty)
+                              StatusBadge(
+                                assignmentType.contains('MENTOR')
+                                    ? 'Mentor chuyên môn'
+                                    : 'GVHD Chính',
+                                tone: StatusTone.info,
+                              ),
+                            StatusBadge(
+                              statusText(row['status']),
+                              tone: StatusBadge.toneForStatus(
+                                row['status'] as String?,
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -1555,16 +1592,33 @@ class _RespondRequestDialogState extends State<_RespondRequestDialog> {
           ? 'Chấp nhận hướng dẫn nhóm?'
           : 'Từ chối yêu cầu hướng dẫn?',
     ),
-    content: TextField(
-      controller: _note,
-      minLines: 2,
-      maxLines: 4,
-      maxLength: 500,
-      decoration: InputDecoration(
-        labelText: widget.accept
-            ? 'Lời nhắn cho nhóm (không bắt buộc)'
-            : 'Lý do từ chối (khuyến nghị)',
-      ),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (widget.accept) ...[
+          const Text(
+            'Lưu ý quy chế D17 (COI): Khi nhận hướng dẫn đồ án này, bạn sẽ không thể tham gia vai trò Phản biện Gate hoặc Hội đồng chấm của cùng đồ án.',
+            style: TextStyle(
+              fontSize: 12.5,
+              height: 1.45,
+              color: AppColors.textMuted,
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+        TextField(
+          controller: _note,
+          minLines: 2,
+          maxLines: 4,
+          maxLength: 500,
+          decoration: InputDecoration(
+            labelText: widget.accept
+                ? 'Lời nhắn cho nhóm (không bắt buộc)'
+                : 'Lý do từ chối (khuyến nghị)',
+          ),
+        ),
+      ],
     ),
     actions: [
       TextButton(

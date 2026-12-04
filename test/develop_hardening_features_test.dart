@@ -369,12 +369,13 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Tapping DONE / CANCELLED locked items must NOT dispatch PATCH.
+      // Tapping DONE / CANCELLED opens the valid BE reopen transition sheet without auto-dispatching mutations.
       await tester.tap(find.text('Việc đã hoàn tất'));
-      await tester.tap(find.text('Việc đã hủy'));
+      await tester.pumpAndSettle();
+      expect(find.text('Đang thực hiện'), findsOneWidget);
+      Navigator.of(tester.element(find.text('Đang thực hiện'))).pop();
       await tester.pumpAndSettle();
       expect(statusPatchCount, 0);
-      expect(find.textContaining('Đã khóa'), findsNWidgets(2));
 
       // Creating from Project (meetingId == null) must pick MEETING #77, never 'PROJECT'.
       await tester.tap(find.byTooltip('Thêm việc cần làm'));

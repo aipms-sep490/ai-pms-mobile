@@ -80,6 +80,8 @@ class _SignInScreenState extends State<SignInScreen> {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final pendingNotice = widget.auth.pendingSignInNotice;
+    final offlineRestorePending = widget.auth.hasOfflineRestorePending;
     return Scaffold(
       body: SafeArea(
         child: Center(
@@ -185,6 +187,26 @@ class _SignInScreenState extends State<SignInScreen> {
                     ),
                   ),
                   const SizedBox(height: 18),
+                  if (pendingNotice != null) ...[
+                    FeedbackBanner(pendingNotice, tone: StatusTone.info),
+                    const SizedBox(height: 14),
+                  ],
+                  if (offlineRestorePending) ...[
+                    AttentionBanner(
+                      title: 'Không thể kết nối để khôi phục phiên',
+                      message: 'Phiên đăng nhập trước đó vẫn được giữ an toàn. Kiểm tra mạng rồi thử khôi phục lại.',
+                      icon: Icons.wifi_off_outlined,
+                      action: OutlinedButton.icon(
+                        key: const Key('retry-restore-btn'),
+                        onPressed: _anyBusy
+                            ? null
+                            : () => widget.auth.restore(),
+                        icon: const Icon(Icons.refresh, size: 18),
+                        label: const Text('Thử khôi phục phiên'),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                  ],
                   Container(
                     padding: const EdgeInsets.all(20),
                     decoration: BoxDecoration(

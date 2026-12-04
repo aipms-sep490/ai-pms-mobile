@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/api_client.dart';
+import '../../core/sync/workspace_sync_bus.dart';
 import '../../core/web_app_config.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/impact_diff_sheet.dart';
@@ -35,17 +37,22 @@ class _AppealsTrackingScreenState extends State<AppealsTrackingScreen> {
   bool _failed = false;
 
   Future<_AppealsData> _load() async {
+    Future<Object?> loadSafe(String path) async {
+      try {
+        return await widget.auth.request(path);
+      } on ApiException catch (e) {
+        if (e.statusCode == 404) return null;
+        rethrow;
+      }
+    }
+
     final results = await Future.wait<Object?>([
-      widget.auth
-          .request(
-            '/api/v1/projects/${widget.projectId}/result/appeal-windows?page=1&pageSize=20',
-          )
-          .catchError((_) => null),
-      widget.auth
-          .request(
-            '/api/v1/projects/${widget.projectId}/result/correction-requests?page=1&pageSize=20',
-          )
-          .catchError((_) => null),
+      loadSafe(
+        '/api/v1/projects/${widget.projectId}/result/appeal-windows?page=1&pageSize=20',
+      ),
+      loadSafe(
+        '/api/v1/projects/${widget.projectId}/result/correction-requests?page=1&pageSize=20',
+      ),
     ]);
     List<Json> extract(Object? raw) {
       if (raw is Json && raw['items'] is List) return recordsOf(raw['items']);
@@ -90,6 +97,11 @@ class _AppealsTrackingScreenState extends State<AppealsTrackingScreen> {
         },
       );
       widget.onChanged?.call();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.results,
+        SyncTopic.project,
+        SyncTopic.dashboard,
+      }, projectId: widget.projectId);
       if (mounted) {
         setState(() {
           _failed = false;
@@ -111,9 +123,34 @@ class _AppealsTrackingScreenState extends State<AppealsTrackingScreen> {
   }
 
   Future<void> _openWebAppeals() async {
-    final uri = resolveWebAppUri('/project/results');
+    final uri = resolveWebAppUri('/project/result');
     if (uri == null) return;
     await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  String _requestTitle(Json req) {
+    final kind = textOf(req, 'appealKind', '');
+    final comp = textOf(req, 'componentName', '');
+    final compNames = req['componentNames'] is List
+        ? (req['componentNames'] as List).whereType<String>().join(', ')
+        : '';
+    if (comp.isNotEmpty) return '$comp${kind.isNotEmpty ? ' · $kind' : ''}';
+    if (compNames.isNotEmpty) return compNames;
+    if (kind.isNotEmpty) return kind;
+    return textOf(req, 'category', 'Yêu cầu điều chỉnh #${req['id']}');
+  }
+
+  String _resolutionText(Json req) {
+    for (final key in const [
+      'decisionReason',
+      'reviewReason',
+      'supervisorNote',
+      'resolutionNote',
+    ]) {
+      final v = textOf(req, key, '');
+      if (v.isNotEmpty) return v;
+    }
+    return '';
   }
 
   @override
@@ -130,23 +167,7 @@ class _AppealsTrackingScreenState extends State<AppealsTrackingScreen> {
         );
         return [
           if (_notice != null) ...[
-            Semantics(
-              liveRegion: true,
-              child: Surface(
-                color: _failed ? AppColors.dangerSoft : AppColors.successBg,
-                borderColor: _failed
-                    ? AppColors.dangerBorder
-                    : AppColors.successBorder,
-                padding: const EdgeInsets.all(14),
-                child: Text(
-                  _notice!,
-                  style: TextStyle(
-                    color: _failed ? AppColors.danger : AppColors.success,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ),
+            FeedbackBanner(_notice!, failed: _failed),
             const SizedBox(height: 14),
           ],
           const SectionHeader('Cửa sổ phúc khảo'),
@@ -187,13 +208,24 @@ class _AppealsTrackingScreenState extends State<AppealsTrackingScreen> {
             Builder(
               builder: (context) {
                 final status = textOf(req, 'status', 'PENDING').toUpperCase();
-                final canWithdraw =
-                    (widget.auth.user?.isStudent ?? false) &&
-                    status == 'PENDING';
+                final allowedActions = req['allowedActions'] is List
+                    ? (req['allowedActions'] as List)
+                          .map((a) => '$a'.toUpperCase())
+                          .toSet()
+                    : null;
+                final canWithdraw = allowedActions != null
+                    ? allowedActions.contains('WITHDRAW')
+                    : (widget.auth.user?.isStudent ?? false) &&
+                          status == 'PENDING';
+                final accepted = status == 'ACCEPTED' || status == 'APPROVED';
+                final resolution = _resolutionText(req);
+                final submittedAt =
+                    req['submittedAt'] ?? req['createdAt'] ?? req['updatedAt'];
+
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: Surface(
-                    accentColor: status == 'APPROVED'
+                    accentColor: accepted
                         ? AppColors.success
                         : status == 'REJECTED'
                         ? AppColors.danger
@@ -201,19 +233,16 @@ class _AppealsTrackingScreenState extends State<AppealsTrackingScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Row(
+                        Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
+                          runSpacing: 6,
                           children: [
-                            Expanded(
-                              child: Text(
-                                textOf(
-                                  req,
-                                  'category',
-                                  'Yêu cầu điều chỉnh #${req['id']}',
-                                ),
-                                style: Theme.of(context).textTheme.titleMedium,
-                              ),
+                            Text(
+                              _requestTitle(req),
+                              style: Theme.of(context).textTheme.titleMedium,
                             ),
-                            const SizedBox(width: 8),
                             StatusBadge(
                               statusText(status),
                               tone: StatusBadge.toneForStatus(status),
@@ -225,16 +254,16 @@ class _AppealsTrackingScreenState extends State<AppealsTrackingScreen> {
                           SelectableBody(textOf(req, 'reason')),
                         const SizedBox(height: 6),
                         Text(
-                          'Gửi lúc: ${displayDate(req['createdAt'])}',
+                          'Gửi lúc: ${displayDate(submittedAt)}',
                           style: const TextStyle(
                             fontSize: 12.5,
                             color: AppColors.textMuted,
                           ),
                         ),
-                        if (textOf(req, 'resolutionNote', '').isNotEmpty) ...[
+                        if (resolution.isNotEmpty) ...[
                           const SizedBox(height: 8),
                           Text(
-                            'Phản hồi bộ môn: ${textOf(req, 'resolutionNote')}',
+                            'Phản hồi bộ môn: $resolution',
                             style: const TextStyle(
                               fontSize: 13.5,
                               fontWeight: FontWeight.w600,
