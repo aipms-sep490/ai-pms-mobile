@@ -28,6 +28,10 @@ on:
         options:
           - none
           - internal
+      enable_campus_map:
+        description: 'Enable Campus Map entry points (set true only after BE deploys 20261220_add_campus_3d_map.sql)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -72,7 +76,7 @@ jobs:
       - name: Install dependencies & run checks
         run: |
           flutter pub get
-          dart format --output=none --set-exit-if-changed lib test
+          dart format --output=none --set-exit-if-changed lib test integration_test
           flutter analyze
           flutter test
 
@@ -118,10 +122,15 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ENABLE_CAMPUS_MAP_INPUT: ${{ inputs.enable_campus_map }}
         run: |
-          flutter build apk --release --dart-define-from-file="${{ steps.meta.outputs.config_file }}"
+          EXTRA_DEFINES=()
+          if [ "${ENABLE_CAMPUS_MAP_INPUT}" = "true" ]; then
+            EXTRA_DEFINES+=(--dart-define=ENABLE_CAMPUS_MAP=true)
+          fi
+          flutter build apk --release --dart-define-from-file="${{ steps.meta.outputs.config_file }}" "${EXTRA_DEFINES[@]}"
           cp build/app/outputs/flutter-apk/app-release.apk "${RUNNER_TEMP}/ai-pms-universal.apk"
-          flutter build apk --release --split-per-abi --dart-define-from-file="${{ steps.meta.outputs.config_file }}"
+          flutter build apk --release --split-per-abi --dart-define-from-file="${{ steps.meta.outputs.config_file }}" "${EXTRA_DEFINES[@]}"
 
       - name: Build signed Google Play App Bundle (.aab)
         env:
@@ -129,8 +138,13 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ENABLE_CAMPUS_MAP_INPUT: ${{ inputs.enable_campus_map }}
         run: |
-          flutter build appbundle --release --dart-define-from-file="${{ steps.meta.outputs.config_file }}"
+          EXTRA_DEFINES=()
+          if [ "${ENABLE_CAMPUS_MAP_INPUT}" = "true" ]; then
+            EXTRA_DEFINES+=(--dart-define=ENABLE_CAMPUS_MAP=true)
+          fi
+          flutter build appbundle --release --dart-define-from-file="${{ steps.meta.outputs.config_file }}" "${EXTRA_DEFINES[@]}"
 
       - name: Collect & verify release signatures
         run: |

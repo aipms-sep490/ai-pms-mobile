@@ -2,5 +2,6 @@
   "API_BASE_URL": "http://localhost:5080",
   "GOOGLE_AUTH_ORIGIN": "http://localhost:5173",
   "WEB_APP_URL": "http://localhost:5173",
-  "APP_VERSION": "1.2.0"
+  "APP_VERSION": "1.2.0",
+  "ENABLE_CAMPUS_MAP": false
 }

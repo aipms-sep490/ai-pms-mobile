@@ -4,57 +4,63 @@ import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../workspace/workspace_models.dart';
 
-String councilRoleLabel(String? role) => switch ((role ?? '').trim().toUpperCase()) {
-  'CHAIR' => 'Chủ tọa',
-  'CO_CHAIR' => 'Phó chủ tọa',
-  'SECRETARY' => 'Thư ký',
-  'MEMBER' => 'Ủy viên',
-  'REVIEWER' => 'Phản biện',
-  'OBSERVER' => 'Dự thính',
-  _ => (role ?? '').trim().isNotEmpty ? role!.trim() : 'Thành viên',
-};
+String councilRoleLabel(String? role) =>
+    switch ((role ?? '').trim().toUpperCase()) {
+      'CHAIR' => 'Chủ tọa',
+      'CO_CHAIR' => 'Phó chủ tọa',
+      'SECRETARY' => 'Thư ký',
+      'MEMBER' => 'Ủy viên',
+      'REVIEWER' => 'Phản biện',
+      'OBSERVER' => 'Dự thính',
+      _ => (role ?? '').trim().isNotEmpty ? role!.trim() : 'Thành viên',
+    };
 
-String roomTypeLabel(String? roomType) => switch ((roomType ?? '').trim().toLowerCase()) {
-  'defense_room' => 'Phòng Bảo vệ ĐATN',
-  'classroom' => 'Phòng học',
-  'lecture_hall' => 'Giảng đường',
-  'computer_lab' => 'Phòng Lab Máy tính',
-  'exam_room' => 'Phòng Thi & Thực hành',
-  'collaboration' => 'Phòng Thảo luận / Hội thảo',
-  'meeting_room' => 'Phòng Họp / Hội đồng',
-  'auditorium' => 'Hội trường',
-  _ => 'Phòng học thuật',
-};
+String roomTypeLabel(String? roomType) =>
+    switch ((roomType ?? '').trim().toLowerCase()) {
+      'defense_room' => 'Phòng Bảo vệ ĐATN',
+      'classroom' => 'Phòng học',
+      'lecture_hall' => 'Giảng đường',
+      'computer_lab' => 'Phòng Lab Máy tính',
+      'exam_room' => 'Phòng Thi & Thực hành',
+      'collaboration' => 'Phòng Thảo luận / Hội thảo',
+      'meeting_room' => 'Phòng Họp / Hội đồng',
+      'auditorium' => 'Hội trường',
+      _ => 'Phòng học thuật',
+    };
 
-String attendanceStatusLabel(String? status) => switch ((status ?? '').trim().toUpperCase()) {
-  'PRESENT' => 'Có mặt',
-  'LATE' => 'Đi muộn',
-  'ABSENT' => 'Vắng mặt',
-  'EXCUSED' => 'Có phép',
-  _ => 'Chưa điểm danh',
-};
+String attendanceStatusLabel(String? status) =>
+    switch ((status ?? '').trim().toUpperCase()) {
+      'PRESENT' => 'Có mặt',
+      'LATE' => 'Đi muộn',
+      'ABSENT' => 'Vắng mặt',
+      'EXCUSED' => 'Có phép',
+      _ => 'Chưa điểm danh',
+    };
 
-StatusTone attendanceStatusTone(String? status) => switch ((status ?? '').trim().toUpperCase()) {
-  'PRESENT' => StatusTone.success,
-  'LATE' => StatusTone.warning,
-  'ABSENT' => StatusTone.danger,
-  'EXCUSED' => StatusTone.info,
-  _ => StatusTone.neutral,
-};
+StatusTone attendanceStatusTone(String? status) =>
+    switch ((status ?? '').trim().toUpperCase()) {
+      'PRESENT' => StatusTone.success,
+      'LATE' => StatusTone.warning,
+      'ABSENT' => StatusTone.danger,
+      'EXCUSED' => StatusTone.info,
+      _ => StatusTone.neutral,
+    };
 
-String equipmentStatusLabel(String? status) => switch ((status ?? '').trim().toUpperCase()) {
-  'WORKING' => 'Hoạt động tốt',
-  'MAINTENANCE' => 'Đang bảo trì',
-  'BROKEN' => 'Hỏng / Cần xử lý',
-  _ => status?.trim().isNotEmpty == true ? status!.trim() : 'Không rõ',
-};
+String equipmentStatusLabel(String? status) =>
+    switch ((status ?? '').trim().toUpperCase()) {
+      'WORKING' => 'Hoạt động tốt',
+      'MAINTENANCE' => 'Đang bảo trì',
+      'BROKEN' => 'Hỏng / Cần xử lý',
+      _ => status?.trim().isNotEmpty == true ? status!.trim() : 'Không rõ',
+    };
 
-StatusTone equipmentStatusTone(String? status) => switch ((status ?? '').trim().toUpperCase()) {
-  'WORKING' => StatusTone.success,
-  'MAINTENANCE' => StatusTone.warning,
-  'BROKEN' => StatusTone.danger,
-  _ => StatusTone.neutral,
-};
+StatusTone equipmentStatusTone(String? status) =>
+    switch ((status ?? '').trim().toUpperCase()) {
+      'WORKING' => StatusTone.success,
+      'MAINTENANCE' => StatusTone.warning,
+      'BROKEN' => StatusTone.danger,
+      _ => StatusTone.neutral,
+    };
 
 class CampusRoomImage {
   const CampusRoomImage({
@@ -268,7 +274,9 @@ class CampusRoomSummary {
 
   factory CampusRoomSummary.fromJson(Json json) {
     final pos = json['position'] is List ? json['position'] as List : const [];
-    final dim = json['dimensions'] is List ? json['dimensions'] as List : const [];
+    final dim = json['dimensions'] is List
+        ? json['dimensions'] as List
+        : const [];
     return CampusRoomSummary(
       id: textOf(json, 'id', ''),
       code: textOf(json, 'code', ''),
@@ -451,8 +459,12 @@ class CampusSessionCard {
     teamName: json['teamName'] as String?,
     committeeName: json['committeeName'] as String?,
     supervisorName: json['supervisorName'] as String?,
-    groupMembers: json['groupMembers'] is List ? recordsOf(json['groupMembers']) : const [],
-    evaluators: json['evaluators'] is List ? recordsOf(json['evaluators']) : const [],
+    groupMembers: json['groupMembers'] is List
+        ? recordsOf(json['groupMembers'])
+        : const [],
+    evaluators: json['evaluators'] is List
+        ? recordsOf(json['evaluators'])
+        : const [],
   );
 }
 
@@ -497,7 +509,9 @@ class CampusRoomDetail {
       sessions: json['sessions'] is List
           ? recordsOf(json['sessions']).map(CampusSessionCard.fromJson).toList()
           : const [],
-      equipment: json['equipment'] is List ? recordsOf(json['equipment']) : const [],
+      equipment: json['equipment'] is List
+          ? recordsOf(json['equipment'])
+          : const [],
       equipmentReady: readiness['ready'] != false,
       equipmentIssues: issues,
       images: json['images'] is List
@@ -601,7 +615,9 @@ class CampusAttendanceRoster {
   final List<Json> studentAttendees;
 
   factory CampusAttendanceRoster.fromJson(Json json) {
-    final sum = json['summary'] is Json ? json['summary'] as Json : const <String, dynamic>{};
+    final sum = json['summary'] is Json
+        ? json['summary'] as Json
+        : const <String, dynamic>{};
     return CampusAttendanceRoster(
       sessionKind: textOf(json, 'sessionKind', 'DEFENSE'),
       sessionId: (json['sessionId'] as num?)?.toInt() ?? 0,

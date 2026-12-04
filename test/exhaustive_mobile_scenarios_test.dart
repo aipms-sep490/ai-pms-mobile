@@ -1,13 +1,17 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:ai_pms_mobile/app.dart';
 import 'package:ai_pms_mobile/core/api_client.dart';
 import 'package:ai_pms_mobile/core/refresh_token_store.dart';
 import 'package:ai_pms_mobile/core/sync/workspace_sync_bus.dart';
+import 'package:ai_pms_mobile/core/web_app_config.dart';
+import 'package:ai_pms_mobile/features/ai/ai_screen.dart';
 import 'package:ai_pms_mobile/features/ai/ai_suite_screens.dart';
 import 'package:ai_pms_mobile/features/auth/auth_controller.dart';
 import 'package:ai_pms_mobile/features/auth/forgot_password_screen.dart';
 import 'package:ai_pms_mobile/features/auth/reset_password_screen.dart';
+import 'package:ai_pms_mobile/features/campus_map/campus_map_screen.dart';
 import 'package:ai_pms_mobile/features/chat/chat_controller.dart';
 import 'package:ai_pms_mobile/features/chat/chat_screen.dart';
 import 'package:ai_pms_mobile/features/collaboration/project_channels_screen.dart';
@@ -958,6 +962,80 @@ void main() {
             handle.dispose();
           }
         }
+      },
+    );
+  });
+
+  group('Pre-Merge Release Gate Regressions (AI Supervisor Route & Campus Map Gate)', () {
+    testWidgets(
+      'TC-AI-02: Lecturer AiHomeScreen loads /api/v1/dashboards/supervisor projects.items instead of 404 route',
+      (tester) async {
+        var legacyCalls = 0;
+        var supervisorDashboardCalls = 0;
+        final auth = await _authed(_lecturerUser, (request) async {
+          if (request.url.path == '/api/v1/supervisors/me/projects') {
+            legacyCalls++;
+            return json({'status': 404}, 404);
+          }
+          if (request.url.path == '/api/v1/dashboards/supervisor') {
+            supervisorDashboardCalls++;
+            return json({
+              'asOfUtc': '2026-12-04T05:00:00Z',
+              'projects': {
+                'items': [
+                  {'id': 11, 'code': 'SE28', 'title': 'AI-PMS Mobile Platform'},
+                  {'id': 12, 'code': 'SE29', 'title': 'Smart Campus Analytics'},
+                ],
+                'page': 1,
+                'pageSize': 20,
+                'totalCount': 2,
+              },
+            });
+          }
+          return json({}, 404);
+        });
+        addTearDown(auth.dispose);
+
+        await tester.pumpWidget(_app(AiHomeScreen(auth: auth)));
+        await tester.pumpAndSettle();
+
+        expect(legacyCalls, 0);
+        expect(supervisorDashboardCalls, 1);
+        expect(find.text('Chọn đồ án áp dụng công cụ AI'), findsOneWidget);
+        expect(find.text('SE28 · AI-PMS Mobile Platform'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'TC-MAP-01: enableCampusMap defaults false hiding AppBar map button & CampusMapScreen handles 404 gracefully',
+      (tester) async {
+        expect(enableCampusMap, isFalse);
+
+        final auth = await _authed(_studentUser, (request) async {
+          if (request.url.path == '/api/v1/dashboards/student') {
+            return json(dashboard());
+          }
+          if (request.url.path.startsWith('/api/v1/campus-map/')) {
+            return json({'status': 404, 'title': 'Not Found'}, 404);
+          }
+          return json({}, 404);
+        });
+        addTearDown(auth.dispose);
+
+        // 1. Default production/staging build hides campus-map-btn until BE deploys migration.
+        await tester.pumpWidget(AiPmsApp(auth: auth));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('campus-map-btn')), findsNothing);
+
+        // 2. Direct CampusMapScreen mount still shows clean Vietnamese sync notice on 404.
+        await tester.pumpWidget(_app(CampusMapScreen(auth: auth)));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('Tính năng Bản đồ Campus đang được đồng bộ'),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
       },
     );
   });

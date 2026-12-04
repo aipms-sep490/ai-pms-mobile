@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/api_client.dart';
 import '../../core/sync/sync_bus_mixin.dart';
 import '../../core/sync/workspace_sync_bus.dart';
+import '../../core/web_app_config.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/paged_records.dart';
@@ -1788,10 +1789,13 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
                       session['status'] as String?,
                     ),
                     subtitle: [
-                      if (room.isNotEmpty) 'Phòng: $room · Chạm để xem chỉ đường FPT',
+                      if (room.isNotEmpty)
+                        enableCampusMap
+                            ? 'Phòng: $room · Chạm để xem chỉ đường FPT'
+                            : 'Phòng: $room',
                       'Thời gian: ${displayDate(session['startAt'])}',
                     ].join('\n'),
-                    onTap: room.isEmpty
+                    onTap: !enableCampusMap || room.isEmpty
                         ? null
                         : () => Navigator.push<void>(
                             context,

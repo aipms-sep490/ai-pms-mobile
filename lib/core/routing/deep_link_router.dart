@@ -20,6 +20,7 @@ import '../../features/workspace/workspace_models.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../realtime_hub_manager.dart';
+import '../web_app_config.dart';
 
 /// Unified, role-aware V4 navigation router for Inbox notifications, Supervisor
 /// Triage Queue, Student Next Actions, Calendar items, AI evidence, and Push taps.
@@ -359,7 +360,13 @@ abstract final class DeepLinkRouter {
           );
         }
       case 'CAMPUS_MAP':
-        screen = CampusMapScreen(auth: auth);
+        screen = enableCampusMap
+            ? CampusMapScreen(auth: auth)
+            : _WebWorkflowGuidanceScreen(
+                title: 'Bản đồ Campus',
+                subtitle: target.label,
+                kind: type,
+              );
       case 'DEFENSE_SESSION':
         final pid = await _resolveProjectId(auth, explicitProjectId);
         screen = _WebWorkflowGuidanceScreen(
@@ -367,7 +374,9 @@ abstract final class DeepLinkRouter {
           subtitle: target.label,
           kind: type,
           projectId: pid,
-          openCampusMapBuilder: () => CampusMapScreen(auth: auth),
+          openCampusMapBuilder: enableCampusMap
+              ? () => CampusMapScreen(auth: auth)
+              : null,
           openProjectBuilder: pid != null && pid > 0
               ? () => _projectScreen(
                   auth: auth,

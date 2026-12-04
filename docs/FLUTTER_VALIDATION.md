@@ -189,4 +189,22 @@ Nhánh `feat/mobile-v4-complete-overhaul`, bổ sung đầy đủ ma trận kị
 | L9 Live Staging Runtime & Visual Audit (`Pixel_10_Pro`) | **Đạt (0 crash)** | Cài và chạy `vn.edu.aipms.ai_pms_mobile/.MainActivity` (cold start 3.87s), kiểm tra trực quan 7 màn hình thật (Portrait Sign-In, Validation lỗi rỗng, Timeout/Network error banner, Forgot Password, Reset Password, xoay ngang Landscape, bàn phím Gboard IME); `adb logcat -d -s AndroidRuntime:E flutter:E ActivityManager:E` ghi nhận **0 lỗi / 0 crash / 0 ANR** |
 | Giới hạn cần thiết bị vật lý / tài khoản thật | **Ghi nhận trung thực** | Kiểm thử audio/video LiveKit 2 thiết bị thật, đẩy thông báo nền FCM/APNs (cần cấu hình Firebase Console), Google Sign-In OAuth thật, và build/test iOS trên macOS/Xcode chưa thực hiện trên máy Windows hiện tại |
 
+## Cổng Tiền Phát hành (Pre-Merge & Release Hardening) — 04/12/2026
+
+Đối chiếu trực tiếp toàn bộ 175 route của Mobile với **OpenAPI live của Staging (`https://api-staging.khaidz.com/swagger/v1/swagger.json`, 614 paths)** sau mốc merge `2df6d0e` (`develop`), xử lý triệt để toàn bộ 3 điểm chặn phát hành và xác minh bản build **Android Release APK có R8 Minify/Shrink**:
+
+- **Sửa lỗi Route Giảng viên (`P1`):** Chuyển `AiHomeScreen` (`lib/features/ai/ai_screen.dart`) từ route không tồn tại `/api/v1/supervisors/me/projects` sang `/api/v1/dashboards/supervisor?page=1&pageSize=20` (đọc `projects.items`), khôi phục bộ chọn đồ án AI cho Giảng viên (bảo vệ bằng `TC-AI-02`).
+- **Cô lập an toàn `campus_map` bằng Feature Flag (`P0`):** Bổ sung `enableCampusMap` (`ENABLE_CAMPUS_MAP`, mặc định `false` trong `config/staging.json`, `config/production.json`, `config/example.json`) tại toàn bộ 3 điểm vào (`lib/app.dart`, `lib/core/routing/deep_link_router.dart`, `lib/features/workspace/project_quick_actions_screen.dart`) và bắt lỗi `404`/`501` thân thiện trong `CampusMapScreen` — tránh hoàn toàn lỗi 404 trên Staging/Prod khi BE chưa deploy `20261220_add_campus_3d_map.sql` (bảo vệ bằng `TC-MAP-01`). Khi BE deploy xong, chỉ cần đổi `"ENABLE_CAMPUS_MAP": true` là kích hoạt toàn bộ luồng.
+- **Sửa lỗi CI Format (`P0`):** Chuẩn hóa `dart format` cho 3 file `campus_map` (`campus_map_models.dart`, `campus_map_screen.dart`, `campus_map_screen_test.dart`).
+
+| Cổng kiểm chứng phát hành | Trạng thái | Bằng chứng thực tế |
+| --- | --- | --- |
+| Dart format (CI Gate) | **Đạt** | `dart format --output=none --set-exit-if-changed lib test integration_test` (**101 files, 0 changed**) |
+| Static analysis (`flutter analyze`) | **Đạt** | **No issues found** (4.3s) |
+| Full Automated Tests & LCOV Coverage | **Đạt (134 / 134 · 67.13%)** | **134/134 PASSED** (thêm `TC-AI-02` & `TC-MAP-01`); LCOV coverage **11,902 / 17,729 dòng (67.13%)** trên 70 file nguồn (`features/campus_map` 84.1%, `core/network` 85.6%, `core/api_client` 84.7%, `features/dashboard` 80.6%) |
+| Staging Live OpenAPI Write Parity | **Đạt (26 / 26 core writes)** | Toàn bộ 26 endpoint ghi DB lõi (Auth, Task, Taxonomy, Comments, Meetings, Decisions, Action Items, Progress Reports, Working Agreement, Peer Evaluations, Final Lock, Anchored Comments, Appeals Withdraw, Chat, Device Tokens) khớp 100% URL + HTTP method với `https://api-staging.khaidz.com/swagger/v1/swagger.json` |
+| Web Release Build (Staging) | **Đạt** | `flutter build web --release --dart-define-from-file=config/staging.json` → `√ Built build\web` + Wasm dry run đạt (56.4s) |
+| Android Release APK (R8 Minify + Shrink) | **Đạt** | `flutter build apk --release --dart-define-from-file=config/staging.json` (OpenJDK 21 `F:\tools\jdk-21` + Gradle 9.5.0) → `build/app/outputs/flutter-apk/app-release.apk` (**99.2 MB**), 0 lỗi R8/ProGuard |
+
+
 

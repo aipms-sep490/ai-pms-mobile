@@ -204,7 +204,12 @@ Future<http.Response> _campusApiMock(
           'teamName': 'Nhóm G01',
           'committeeName': 'Hội đồng SE-01',
           'groupMembers': [
-            {'userId': 101, 'fullName': 'Nguyễn Minh SV', 'studentCode': 'DE180001', 'isLeader': true},
+            {
+              'userId': 101,
+              'fullName': 'Nguyễn Minh SV',
+              'studentCode': 'DE180001',
+              'isLeader': true,
+            },
           ],
           'evaluators': [
             {'userId': 201, 'fullName': 'TS. Chủ Tọa', 'role': 'CHAIR'},
@@ -315,144 +320,160 @@ Future<http.Response> _campusApiMock(
 }
 
 void main() {
-  testWidgets('Student views assigned defense room, opens detail with core absence sync, and navigates', (tester) async {
-    final auth = await _signedInAuth(
-      _studentUser,
-      (req) => _campusApiMock(req, hasAssignment: true),
-    );
-    addTearDown(auth.dispose);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(),
-        home: CampusMapScreen(auth: auth),
-      ),
-    );
-    await tester.pumpAndSettle();
+  testWidgets(
+    'Student views assigned defense room, opens detail with core absence sync, and navigates',
+    (tester) async {
+      final auth = await _signedInAuth(
+        _studentUser,
+        (req) => _campusApiMock(req, hasAssignment: true),
+      );
+      addTearDown(auth.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          home: CampusMapScreen(auth: auth),
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    expect(find.text('AL-301'), findsOneWidget);
-    expect(find.textContaining('SEP490-G01'), findsWidgets);
+      expect(find.text('AL-301'), findsOneWidget);
+      expect(find.textContaining('SEP490-G01'), findsWidgets);
 
-    // Open Room Detail
-    await tester.tap(find.text('Chi tiết phòng'));
-    await tester.pumpAndSettle();
+      // Open Room Detail
+      await tester.tap(find.text('Chi tiết phòng'));
+      await tester.pumpAndSettle();
 
-    expect(find.textContaining('Chủ tọa'), findsWidgets);
-    expect(find.textContaining('Thư ký'), findsWidgets);
-    expect(find.textContaining('Vắng bảo vệ (AI-PMS): Báo ốm có giấy'), findsOneWidget);
-    expect(find.textContaining('09:05'), findsOneWidget);
+      expect(find.textContaining('Chủ tọa'), findsWidgets);
+      expect(find.textContaining('Thư ký'), findsWidgets);
+      expect(
+        find.textContaining('Vắng bảo vệ (AI-PMS): Báo ốm có giấy'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('09:05'), findsOneWidget);
 
-    // Tap navigate from Room Detail -> returns to Navigation tab with route steps
-    await tester.tap(find.text('Chỉ đường đến đây'));
-    await tester.pumpAndSettle();
+      // Tap navigate from Room Detail -> returns to Navigation tab with route steps
+      await tester.tap(find.text('Chỉ đường đến đây'));
+      await tester.pumpAndSettle();
 
-    expect(find.text('77.5 m'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.textContaining('Đi thang máy lên Tầng 3'),
-      250,
-      scrollable: find.byType(Scrollable).last,
-    );
-    expect(find.textContaining('Đi thang máy lên Tầng 3'), findsOneWidget);
-  });
+      expect(find.text('77.5 m'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.textContaining('Đi thang máy lên Tầng 3'),
+        250,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(find.textContaining('Đi thang máy lên Tầng 3'), findsOneWidget);
+    },
+  );
 
-  testWidgets('Handles non-blocking optional defense empty state and Council attendance marking', (tester) async {
-    Map<String, dynamic>? putBody;
-    final auth = await _signedInAuth(
-      _lecturerUser,
-      (req) => _campusApiMock(
-        req,
-        hasAssignment: false,
-        canMarkAttendance: true,
-        onAttendancePut: (body) => putBody = body,
-      ),
-    );
-    addTearDown(auth.dispose);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(),
-        home: CampusMapScreen(auth: auth),
-      ),
-    );
-    await tester.pumpAndSettle();
+  testWidgets(
+    'Handles non-blocking optional defense empty state and Council attendance marking',
+    (tester) async {
+      Map<String, dynamic>? putBody;
+      final auth = await _signedInAuth(
+        _lecturerUser,
+        (req) => _campusApiMock(
+          req,
+          hasAssignment: false,
+          canMarkAttendance: true,
+          onAttendancePut: (body) => putBody = body,
+        ),
+      );
+      addTearDown(auth.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          home: CampusMapScreen(auth: auth),
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    expect(find.text('Chưa có phòng được phân công'), findsOneWidget);
+      expect(find.text('Chưa có phòng được phân công'), findsOneWidget);
 
-    final verticalList = find.byWidgetPredicate(
-      (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
-    );
-    await tester.tap(find.text('Khám phá sơ đồ'));
-    await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.text('AL-301'),
-      250,
-      scrollable: verticalList.last,
-    );
-    expect(find.text('AL-301'), findsOneWidget);
+      final verticalList = find.byWidgetPredicate(
+        (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+      );
+      await tester.tap(find.text('Khám phá sơ đồ'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('AL-301'),
+        250,
+        scrollable: verticalList.last,
+      );
+      expect(find.text('AL-301'), findsOneWidget);
 
-    await tester.tap(find.text('AL-301'));
-    await tester.pumpAndSettle();
+      await tester.tap(find.text('AL-301'));
+      await tester.pumpAndSettle();
 
-    // Mark Council member present via ChoiceChip
-    final lateChip = find.text('Muộn').first;
-    await tester.scrollUntilVisible(
-      lateChip,
-      250,
-      scrollable: verticalList.last,
-    );
-    await tester.ensureVisible(lateChip);
-    await tester.pumpAndSettle();
-    await tester.tap(lateChip);
-    await tester.pumpAndSettle();
+      // Mark Council member present via ChoiceChip
+      final lateChip = find.text('Muộn').first;
+      await tester.scrollUntilVisible(
+        lateChip,
+        250,
+        scrollable: verticalList.last,
+      );
+      await tester.ensureVisible(lateChip);
+      await tester.pumpAndSettle();
+      await tester.tap(lateChip);
+      await tester.pumpAndSettle();
 
-    expect(putBody, isNotNull);
-    expect((putBody!['entries'] as List).first['status'], 'LATE');
-  });
+      expect(putBody, isNotNull);
+      expect((putBody!['entries'] as List).first['status'], 'LATE');
+    },
+  );
 
-  testWidgets('Zero-Overlap certification at 320x667@2.0x and 812x375+IME on CampusMapScreen & Detail', (tester) async {
-    final auth = await _signedInAuth(
-      _studentUser,
-      (req) => _campusApiMock(req, hasAssignment: true),
-    );
-    addTearDown(auth.dispose);
+  testWidgets(
+    'Zero-Overlap certification at 320x667@2.0x and 812x375+IME on CampusMapScreen & Detail',
+    (tester) async {
+      final auth = await _signedInAuth(
+        _studentUser,
+        (req) => _campusApiMock(req, hasAssignment: true),
+      );
+      addTearDown(auth.dispose);
 
-    final viewports = [
-      (size: const Size(320, 667), scale: 2.0, ime: 0.0),
-      (size: const Size(812, 375), scale: 1.0, ime: 244.0),
-    ];
+      final viewports = [
+        (size: const Size(320, 667), scale: 2.0, ime: 0.0),
+        (size: const Size(812, 375), scale: 1.0, ime: 244.0),
+      ];
 
-    final errors = <FlutterErrorDetails>[];
-    final prev = FlutterError.onError;
-    FlutterError.onError = errors.add;
-    try {
-      for (final screen in [
-        CampusMapScreen(auth: auth),
-        CampusRoomDetailScreen(auth: auth, roomCode: 'AL-301'),
-      ]) {
-        for (final vp in viewports) {
-          tester.view.devicePixelRatio = 1.0;
-          tester.view.physicalSize = vp.size;
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: buildAppTheme(),
-              builder: (context, child) => MediaQuery(
-                data: MediaQuery.of(context).copyWith(
-                  textScaler: TextScaler.linear(vp.scale),
-                  viewInsets: EdgeInsets.only(bottom: vp.ime),
+      final errors = <FlutterErrorDetails>[];
+      final prev = FlutterError.onError;
+      FlutterError.onError = errors.add;
+      try {
+        for (final screen in [
+          CampusMapScreen(auth: auth),
+          CampusRoomDetailScreen(auth: auth, roomCode: 'AL-301'),
+        ]) {
+          for (final vp in viewports) {
+            tester.view.devicePixelRatio = 1.0;
+            tester.view.physicalSize = vp.size;
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: buildAppTheme(),
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(context).copyWith(
+                    textScaler: TextScaler.linear(vp.scale),
+                    viewInsets: EdgeInsets.only(bottom: vp.ime),
+                  ),
+                  child: child!,
                 ),
-                child: child!,
+                home: screen,
               ),
-              home: screen,
-            ),
-          );
-          await tester.pump(const Duration(milliseconds: 250));
-          await tester.pumpAndSettle();
-          expect(tester.takeException(), isNull);
-          expect(errors, isEmpty, reason: errors.map((e) => e.exceptionAsString()).join('\n'));
+            );
+            await tester.pump(const Duration(milliseconds: 250));
+            await tester.pumpAndSettle();
+            expect(tester.takeException(), isNull);
+            expect(
+              errors,
+              isEmpty,
+              reason: errors.map((e) => e.exceptionAsString()).join('\n'),
+            );
+          }
         }
+      } finally {
+        FlutterError.onError = prev;
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
       }
-    } finally {
-      FlutterError.onError = prev;
-      tester.view.resetPhysicalSize();
-      tester.view.resetDevicePixelRatio();
-    }
-  });
+    },
+  );
 }

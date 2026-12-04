@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'core/push/push_notification_service.dart';
 import 'core/realtime_hub_manager.dart';
 import 'core/sync/workspace_sync_bus.dart';
+import 'core/web_app_config.dart';
 import 'features/ai/ai_screen.dart';
 import 'features/auth/auth_controller.dart';
 import 'features/auth/force_change_password_screen.dart';
@@ -667,17 +668,18 @@ class _WorkspaceState extends State<_Workspace> {
               ),
             ),
           if (hasChat) _chatActionButton(),
-          IconButton(
-            key: const Key('campus-map-btn'),
-            tooltip: 'Bản đồ Campus',
-            icon: const Icon(Icons.map_outlined, color: AppColors.primary),
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(
-                builder: (_) => CampusMapScreen(auth: widget.auth),
+          if (enableCampusMap)
+            IconButton(
+              key: const Key('campus-map-btn'),
+              tooltip: 'Bản đồ Campus',
+              icon: const Icon(Icons.map_outlined, color: AppColors.primary),
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => CampusMapScreen(auth: widget.auth),
+                ),
               ),
             ),
-          ),
           IconButton(
             tooltip: 'Trợ lý AI',
             icon: const Icon(

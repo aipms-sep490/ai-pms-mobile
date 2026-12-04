@@ -297,13 +297,14 @@ class _AiHomeScreenState extends State<AiHomeScreen> {
           }
           if (auth.user?.isLecturer ?? false) {
             try {
-              final raw = await auth.request(
-                '/api/v1/supervisors/me/projects?page=1&pageSize=20',
+              final raw = await auth.getJson(
+                '/api/v1/dashboards/supervisor?page=1&pageSize=20',
               );
-              final items = raw is Map && raw['items'] is List
+              final projectsNode = raw['projects'];
+              final items = projectsNode is Map && projectsNode['items'] is List
+                  ? recordsOf(projectsNode['items'])
+                  : raw['items'] is List
                   ? recordsOf(raw['items'])
-                  : raw is List
-                  ? recordsOf(raw)
                   : const <Json>[];
               final firstId = items.isNotEmpty ? idOf(items.first) : null;
               return {'projectId': firstId, 'projects': items};

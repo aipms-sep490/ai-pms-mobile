@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/api_client.dart';
 import '../../core/web_app_config.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
@@ -123,7 +124,10 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = errorText(e);
+        _error =
+            e is ApiException && (e.statusCode == 404 || e.statusCode == 501)
+            ? 'Tính năng Bản đồ Campus đang được đồng bộ trên máy chủ. Vui lòng thử lại sau.'
+            : errorText(e);
         _loading = false;
       });
     }
@@ -209,7 +213,9 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
           'algorithm': 'astar',
         },
       ).query;
-      final res = await widget.auth.getJson('/api/v1/campus-map/navigation?$qs');
+      final res = await widget.auth.getJson(
+        '/api/v1/campus-map/navigation?$qs',
+      );
       if (!mounted) return;
       final rawRoute = res['route'];
       setState(() {
@@ -230,10 +236,8 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
     final requestedNavRoom = await Navigator.push<String>(
       context,
       MaterialPageRoute<String>(
-        builder: (_) => CampusRoomDetailScreen(
-          auth: widget.auth,
-          roomCode: roomCode,
-        ),
+        builder: (_) =>
+            CampusRoomDetailScreen(auth: widget.auth, roomCode: roomCode),
       ),
     );
     if (requestedNavRoom != null && requestedNavRoom.isNotEmpty && mounted) {
@@ -280,74 +284,74 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
                 ),
               )
             : _error != null
-                ? Center(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(20),
-                      child: _CampusCard(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            const Text(
-                              'Không tải được Bản đồ Campus',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.text,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              _error!,
-                              style: const TextStyle(
-                                fontSize: 14,
-                                color: AppColors.textSoft,
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-                            FilledButton(
-                              onPressed: () => unawaited(_bootstrap()),
-                              child: const Text('Thử lại'),
-                            ),
-                          ],
+            ? Center(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(20),
+                  child: _CampusCard(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Text(
+                          'Không tải được Bản đồ Campus',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.text,
+                          ),
                         ),
-                      ),
+                        const SizedBox(height: 8),
+                        Text(
+                          _error!,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            color: AppColors.textSoft,
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        FilledButton(
+                          onPressed: () => unawaited(_bootstrap()),
+                          child: const Text('Thử lại'),
+                        ),
+                      ],
                     ),
-                  )
-                : Column(
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-                        child: HorizontalChoices(
-                          children: [
-                            ChoiceChip(
-                              label: const Text('Phòng của tôi'),
-                              selected: _tabIndex == 0,
-                              onSelected: (_) => setState(() => _tabIndex = 0),
-                            ),
-                            ChoiceChip(
-                              label: const Text('Sơ đồ & Phòng'),
-                              selected: _tabIndex == 1,
-                              onSelected: (_) => setState(() => _tabIndex = 1),
-                            ),
-                            ChoiceChip(
-                              label: const Text('Chỉ đường'),
-                              selected: _tabIndex == 2,
-                              onSelected: (_) => setState(() => _tabIndex = 2),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const Divider(height: 1, color: AppColors.border),
-                      Expanded(
-                        child: switch (_tabIndex) {
-                          0 => _buildMyRoomsTab(),
-                          1 => _buildExploreTab(),
-                          _ => _buildNavigationTab(),
-                        },
-                      ),
-                    ],
                   ),
+                ),
+              )
+            : Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+                    child: HorizontalChoices(
+                      children: [
+                        ChoiceChip(
+                          label: const Text('Phòng của tôi'),
+                          selected: _tabIndex == 0,
+                          onSelected: (_) => setState(() => _tabIndex = 0),
+                        ),
+                        ChoiceChip(
+                          label: const Text('Sơ đồ & Phòng'),
+                          selected: _tabIndex == 1,
+                          onSelected: (_) => setState(() => _tabIndex = 1),
+                        ),
+                        ChoiceChip(
+                          label: const Text('Chỉ đường'),
+                          selected: _tabIndex == 2,
+                          onSelected: (_) => setState(() => _tabIndex = 2),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1, color: AppColors.border),
+                  Expanded(
+                    child: switch (_tabIndex) {
+                      0 => _buildMyRoomsTab(),
+                      1 => _buildExploreTab(),
+                      _ => _buildNavigationTab(),
+                    },
+                  ),
+                ],
+              ),
       ),
     );
   }
@@ -364,7 +368,10 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const StatusBadge('Đại học FPT Đà Nẵng', tone: StatusTone.primary),
+                const StatusBadge(
+                  'Đại học FPT Đà Nẵng',
+                  tone: StatusTone.primary,
+                ),
                 const SizedBox(height: 10),
                 const Text(
                   'Phòng bảo vệ & thẩm định của bạn',
@@ -522,12 +529,14 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
                       runSpacing: 8,
                       children: [
                         FilledButton.icon(
-                          onPressed: () => unawaited(_navigateToRoom(item.roomCode)),
+                          onPressed: () =>
+                              unawaited(_navigateToRoom(item.roomCode)),
                           icon: const Icon(Icons.navigation_outlined),
                           label: const Text('Chỉ đường'),
                         ),
                         OutlinedButton.icon(
-                          onPressed: () => unawaited(_openRoomDetail(item.roomCode)),
+                          onPressed: () =>
+                              unawaited(_openRoomDetail(item.roomCode)),
                           icon: const Icon(Icons.meeting_room_outlined),
                           label: const Text('Chi tiết phòng'),
                         ),
@@ -607,7 +616,8 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
                       '${textOf(hit, 'buildingName', '')} · Tầng ${hit['floorNumber'] ?? ''}',
                     ),
                     trailing: const Icon(Icons.chevron_right),
-                    onTap: () => unawaited(_openRoomDetail(textOf(hit, 'code', ''))),
+                    onTap: () =>
+                        unawaited(_openRoomDetail(textOf(hit, 'code', ''))),
                   ),
               ],
             ),
@@ -631,7 +641,9 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
               for (final f in floors)
                 ChoiceChip(
                   label: Text(
-                    f.myAssignedCount > 0 ? 'T${f.floorNumber} ★' : 'T${f.floorNumber}',
+                    f.myAssignedCount > 0
+                        ? 'T${f.floorNumber} ★'
+                        : 'T${f.floorNumber}',
                   ),
                   selected: _selectedFloorId == f.id,
                   onSelected: (_) => unawaited(_loadFloorRooms(f.id)),
@@ -704,12 +716,18 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
                   const SizedBox(height: 4),
                   Text(
                     room.name,
-                    style: const TextStyle(fontSize: 13, color: AppColors.textSoft),
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: AppColors.textSoft,
+                    ),
                   ),
                   const SizedBox(height: 4),
                   Text(
                     '${roomTypeLabel(room.roomType)} · ${room.capacity} chỗ',
-                    style: const TextStyle(fontSize: 12, color: AppColors.textMuted),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textMuted,
+                    ),
                   ),
                 ],
               ),
@@ -785,9 +803,7 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
               ),
               const SizedBox(height: 12),
               Text(
-                _targetRoomCode != null
-                    ? 'Đích đến: Phòng $_targetRoomCode'
-                    : 'Chọn một phòng ở tab Sơ đồ hoặc Phòng của tôi để bắt đầu chỉ đường.',
+                _targetRoomCode != null ? 'Đích đến: Phòng $_targetRoomCode' : 'Chọn một phòng ở tab Sơ đồ hoặc Phòng của tôi để bắt đầu chỉ đường.',
                 style: const TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w700,
@@ -835,9 +851,15 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
                       tone: StatusTone.info,
                     ),
                     if (route.usedSkybridge)
-                      const StatusBadge('Qua Cầu nối cam T3', tone: StatusTone.warning),
+                      const StatusBadge(
+                        'Qua Cầu nối cam T3',
+                        tone: StatusTone.warning,
+                      ),
                     if (route.usedElevator)
-                      const StatusBadge('Dùng thang máy', tone: StatusTone.success),
+                      const StatusBadge(
+                        'Dùng thang máy',
+                        tone: StatusTone.success,
+                      ),
                   ],
                 ),
                 const SizedBox(height: 10),
@@ -879,7 +901,9 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
                           decoration: BoxDecoration(
                             color: AppColors.primarySoft,
                             borderRadius: BorderRadius.circular(13),
-                            border: Border.all(color: AppColors.attentionBorder),
+                            border: Border.all(
+                              color: AppColors.attentionBorder,
+                            ),
                           ),
                           child: Text(
                             '${step.stepNumber}',
@@ -982,7 +1006,10 @@ class _CampusRoomDetailScreenState extends State<CampusRoomDetailScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = errorText(e);
+        _error =
+            e is ApiException && (e.statusCode == 404 || e.statusCode == 501)
+            ? 'Tính năng Bản đồ Campus đang được đồng bộ trên máy chủ. Vui lòng thử lại sau.'
+            : errorText(e);
         _loading = false;
       });
     }
@@ -1015,11 +1042,7 @@ class _CampusRoomDetailScreenState extends State<CampusRoomDetailScreen> {
         method: 'PUT',
         body: {
           'entries': [
-            {
-              'userId': userId,
-              'attendeeType': attendeeType,
-              'status': status,
-            },
+            {'userId': userId, 'attendeeType': attendeeType, 'status': status},
           ],
         },
       );
@@ -1034,9 +1057,8 @@ class _CampusRoomDetailScreenState extends State<CampusRoomDetailScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(errorText(e))),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(errorText(e))));
     } finally {
       if (mounted) setState(() => _marking = false);
     }
@@ -1054,15 +1076,14 @@ class _CampusRoomDetailScreenState extends State<CampusRoomDetailScreen> {
         },
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Đã báo lỗi thiết bị "$name".')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Đã báo lỗi thiết bị "$name".')));
       await _load();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(errorText(e))),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(errorText(e))));
     } finally {
       if (mounted) setState(() => _reportingEquipment = false);
     }
@@ -1098,27 +1119,170 @@ class _CampusRoomDetailScreenState extends State<CampusRoomDetailScreen> {
         child: _loading
             ? const Center(child: CircularProgressIndicator())
             : _error != null || detail == null
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: _CampusCard(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: _CampusCard(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(_error ?? 'Không tìm thấy phòng.'),
+                        const SizedBox(height: 12),
+                        FilledButton(
+                          onPressed: () => unawaited(_load()),
+                          child: const Text('Thử lại'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              )
+            : ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  _CampusCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
                           children: [
-                            Text(_error ?? 'Không tìm thấy phòng.'),
-                            const SizedBox(height: 12),
-                            FilledButton(
-                              onPressed: () => unawaited(_load()),
-                              child: const Text('Thử lại'),
+                            StatusBadge(
+                              detail.summary.status.labelVi,
+                              tone: detail.summary.status.tone,
+                            ),
+                            StatusBadge(
+                              detail.equipmentReady
+                                  ? 'Sẵn sàng thiết bị'
+                                  : 'Có cảnh báo thiết bị',
+                              tone: detail.equipmentReady
+                                  ? StatusTone.success
+                                  : StatusTone.danger,
                             ),
                           ],
                         ),
+                        const SizedBox(height: 10),
+                        Text(
+                          detail.summary.name,
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.text,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${detail.buildingName} · Tầng ${detail.summary.floorNumber} · ${detail.summary.capacity} chỗ · ${roomTypeLabel(detail.summary.roomType)}',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: AppColors.textSoft,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            FilledButton.icon(
+                              onPressed: () =>
+                                  Navigator.pop(context, detail.summary.code),
+                              icon: const Icon(Icons.navigation_outlined),
+                              label: const Text('Chỉ đường đến đây'),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: () => unawaited(_openWeb3D()),
+                              icon: const Icon(Icons.view_in_ar_outlined),
+                              label: const Text('Xem 3D Web'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (detail.equipmentIssues.isNotEmpty) ...[
+                    _CampusCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Cảnh báo kỹ thuật / thiết bị',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.danger,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          for (final issue in detail.equipmentIssues)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 4),
+                              child: Text(
+                                '• $issue',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: AppColors.textSoft,
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                  )
-                : ListView(
-                    padding: const EdgeInsets.all(16),
-                    children: [
+                    const SizedBox(height: 12),
+                  ],
+                  Text(
+                    'Lịch bảo vệ & thẩm định (${detail.sessions.length})',
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.text,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  if (detail.sessions.isEmpty)
+                    const _CampusCard(
+                      child: Text(
+                        'Chưa có lịch bảo vệ hoặc thẩm định tại phòng này.',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: AppColors.textSoft,
+                        ),
+                      ),
+                    )
+                  else
+                    for (final s in detail.sessions) ...[
+                      _buildSessionCard(s),
+                      const SizedBox(height: 10),
+                    ],
+                  if (detail.equipment.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      'Thiết bị trong phòng (${detail.equipment.length})',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.text,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    for (final eq in detail.equipment) ...[
+                      _buildEquipmentCard(detail, eq),
+                      const SizedBox(height: 8),
+                    ],
+                  ],
+                  if (detail.images.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      'Hình ảnh phòng (${detail.images.length})',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.text,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    for (final img in detail.images) ...[
                       _CampusCard(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1126,185 +1290,49 @@ class _CampusRoomDetailScreenState extends State<CampusRoomDetailScreen> {
                             Wrap(
                               spacing: 8,
                               runSpacing: 6,
+                              crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
-                                StatusBadge(
-                                  detail.summary.status.labelVi,
-                                  tone: detail.summary.status.tone,
+                                Text(
+                                  img.caption.isNotEmpty
+                                      ? img.caption
+                                      : 'Ảnh phòng ${detail.summary.code}',
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.text,
+                                  ),
                                 ),
+                                if (img.is360Equirectangular)
+                                  const StatusBadge(
+                                    '360°',
+                                    tone: StatusTone.primary,
+                                  ),
                                 StatusBadge(
-                                  detail.equipmentReady
-                                      ? 'Sẵn sàng thiết bị'
-                                      : 'Có cảnh báo thiết bị',
-                                  tone: detail.equipmentReady
+                                  img.verificationStatus == 'verified'
+                                      ? 'Thực tế'
+                                      : 'Tham chiếu',
+                                  tone: img.verificationStatus == 'verified'
                                       ? StatusTone.success
-                                      : StatusTone.danger,
+                                      : StatusTone.neutral,
                                 ),
                               ],
-                            ),
-                            const SizedBox(height: 10),
-                            Text(
-                              detail.summary.name,
-                              style: const TextStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.w800,
-                                color: AppColors.text,
-                              ),
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              '${detail.buildingName} · Tầng ${detail.summary.floorNumber} · ${detail.summary.capacity} chỗ · ${roomTypeLabel(detail.summary.roomType)}',
+                              'Góc chụp: ${img.cameraAngle}',
                               style: const TextStyle(
-                                fontSize: 13,
-                                color: AppColors.textSoft,
+                                fontSize: 12,
+                                color: AppColors.textMuted,
                               ),
-                            ),
-                            const SizedBox(height: 12),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                FilledButton.icon(
-                                  onPressed: () => Navigator.pop(context, detail.summary.code),
-                                  icon: const Icon(Icons.navigation_outlined),
-                                  label: const Text('Chỉ đường đến đây'),
-                                ),
-                                OutlinedButton.icon(
-                                  onPressed: () => unawaited(_openWeb3D()),
-                                  icon: const Icon(Icons.view_in_ar_outlined),
-                                  label: const Text('Xem 3D Web'),
-                                ),
-                              ],
                             ),
                           ],
                         ),
                       ),
-                      const SizedBox(height: 12),
-                      if (detail.equipmentIssues.isNotEmpty) ...[
-                        _CampusCard(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'Cảnh báo kỹ thuật / thiết bị',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.danger,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              for (final issue in detail.equipmentIssues)
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 4),
-                                  child: Text(
-                                    '• $issue',
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      color: AppColors.textSoft,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                      ],
-                      Text(
-                        'Lịch bảo vệ & thẩm định (${detail.sessions.length})',
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.text,
-                        ),
-                      ),
                       const SizedBox(height: 8),
-                      if (detail.sessions.isEmpty)
-                        const _CampusCard(
-                          child: Text(
-                            'Chưa có lịch bảo vệ hoặc thẩm định tại phòng này.',
-                            style: TextStyle(fontSize: 13, color: AppColors.textSoft),
-                          ),
-                        )
-                      else
-                        for (final s in detail.sessions) ...[
-                          _buildSessionCard(s),
-                          const SizedBox(height: 10),
-                        ],
-                      if (detail.equipment.isNotEmpty) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          'Thiết bị trong phòng (${detail.equipment.length})',
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w800,
-                            color: AppColors.text,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        for (final eq in detail.equipment) ...[
-                          _buildEquipmentCard(detail, eq),
-                          const SizedBox(height: 8),
-                        ],
-                      ],
-                      if (detail.images.isNotEmpty) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          'Hình ảnh phòng (${detail.images.length})',
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w800,
-                            color: AppColors.text,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        for (final img in detail.images) ...[
-                          _CampusCard(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Wrap(
-                                  spacing: 8,
-                                  runSpacing: 6,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  children: [
-                                    Text(
-                                      img.caption.isNotEmpty
-                                          ? img.caption
-                                          : 'Ảnh phòng ${detail.summary.code}',
-                                      style: const TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w700,
-                                        color: AppColors.text,
-                                      ),
-                                    ),
-                                    if (img.is360Equirectangular)
-                                      const StatusBadge('360°', tone: StatusTone.primary),
-                                    StatusBadge(
-                                      img.verificationStatus == 'verified'
-                                          ? 'Thực tế'
-                                          : 'Tham chiếu',
-                                      tone: img.verificationStatus == 'verified'
-                                          ? StatusTone.success
-                                          : StatusTone.neutral,
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  'Góc chụp: ${img.cameraAngle}',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: AppColors.textMuted,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                        ],
-                      ],
                     ],
-                  ),
+                  ],
+                ],
+              ),
       ),
     );
   }
@@ -1371,7 +1399,10 @@ class _CampusRoomDetailScreenState extends State<CampusRoomDetailScreen> {
             runSpacing: 6,
             children: [
               StatusBadge(s.gateLabel, tone: StatusTone.primary),
-              StatusBadge('${s.startTime} – ${s.endTime}', tone: StatusTone.info),
+              StatusBadge(
+                '${s.startTime} – ${s.endTime}',
+                tone: StatusTone.info,
+              ),
             ],
           ),
           const SizedBox(height: 8),
@@ -1415,7 +1446,10 @@ class _CampusRoomDetailScreenState extends State<CampusRoomDetailScreen> {
                 padding: const EdgeInsets.only(bottom: 3),
                 child: Text(
                   '• ${textOf(ev, 'fullName', '')} (${councilRoleLabel(ev['role'] as String?)})',
-                  style: const TextStyle(fontSize: 13, color: AppColors.textSoft),
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: AppColors.textSoft,
+                  ),
                 ),
               ),
           ],
@@ -1438,12 +1472,17 @@ class _CampusRoomDetailScreenState extends State<CampusRoomDetailScreen> {
                   roster.quorumMet
                       ? 'Đủ Hội đồng (${roster.presentCouncil}/${roster.totalCouncil})'
                       : 'Chờ Hội đồng (${roster.presentCouncil}/${roster.quorumRequired})',
-                  tone: roster.quorumMet ? StatusTone.success : StatusTone.warning,
+                  tone: roster.quorumMet
+                      ? StatusTone.success
+                      : StatusTone.warning,
                 ),
               ],
             ),
             const SizedBox(height: 8),
-            for (final att in [...roster.councilAttendees, ...roster.studentAttendees]) ...[
+            for (final att in [
+              ...roster.councilAttendees,
+              ...roster.studentAttendees,
+            ]) ...[
               _buildAttendeeRow(s, roster.canMarkAttendance, att),
               const SizedBox(height: 6),
             ],

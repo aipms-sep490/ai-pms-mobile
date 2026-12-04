@@ -9,6 +9,14 @@ const String webAppBaseUrl = String.fromEnvironment(
   defaultValue: 'https://aipims.khaidz.com',
 );
 
+/// Compile-time gate for `/api/v1/campus-map/*` entry points.
+/// Keep `false` until backend migration `20261220_add_campus_3d_map.sql` is
+/// merged and deployed to target environments.
+const bool enableCampusMap = bool.fromEnvironment(
+  'ENABLE_CAMPUS_MAP',
+  defaultValue: false,
+);
+
 /// Resolves a relative path safely onto [webAppBaseUrl], blocking untrusted schemes/hosts.
 Uri? resolveWebAppUri([String relativePath = '/']) {
   final base = Uri.tryParse(webAppBaseUrl.trim());
