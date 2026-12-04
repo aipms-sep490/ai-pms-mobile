@@ -1,10 +1,12 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'core/push/push_notification_service.dart';
 import 'core/realtime_hub_manager.dart';
 import 'core/sync/workspace_sync_bus.dart';
+import 'core/update/apk_update_service.dart';
 import 'core/web_app_config.dart';
 import 'features/ai/ai_screen.dart';
 import 'features/auth/auth_controller.dart';
@@ -206,6 +208,7 @@ class _WorkspaceState extends State<_Workspace> {
       _applyTopics(event.topics);
     });
     _bindPush(widget.pushService);
+    unawaited(ApkUpdateService.instance.checkSilently());
   }
 
   @override
@@ -698,19 +701,37 @@ class _WorkspaceState extends State<_Workspace> {
       ),
       body: SafeArea(
         bottom: false,
-        child: PageView(
-          key: const Key('workspace-pages'),
-          controller: _pages,
-          physics: MediaQuery.viewInsetsOf(context).bottom > 0
-              ? const NeverScrollableScrollPhysics()
-              : const PageScrollPhysics(),
-          onPageChanged: (index) => setState(() {
-            _selected = index;
-            _visited.add(index);
-          }),
+        child: Column(
           children: [
-            for (var i = 0; i < pages.length; i++)
-              ExcludeFocus(excluding: i != _selected, child: pages[i]),
+            ListenableBuilder(
+              listenable: ApkUpdateService.instance,
+              builder: (context, _) {
+                final updates = ApkUpdateService.instance;
+                if (!updates.shouldShowBanner) return const SizedBox.shrink();
+                final release = updates.availableRelease!;
+                return _ApkUpdateBannerStrip(
+                  release: release,
+                  onDismiss: updates.dismissBanner,
+                );
+              },
+            ),
+            Expanded(
+              child: PageView(
+                key: const Key('workspace-pages'),
+                controller: _pages,
+                physics: MediaQuery.viewInsetsOf(context).bottom > 0
+                    ? const NeverScrollableScrollPhysics()
+                    : const PageScrollPhysics(),
+                onPageChanged: (index) => setState(() {
+                  _selected = index;
+                  _visited.add(index);
+                }),
+                children: [
+                  for (var i = 0; i < pages.length; i++)
+                    ExcludeFocus(excluding: i != _selected, child: pages[i]),
+                ],
+              ),
+            ),
           ],
         ),
       ),
@@ -730,6 +751,63 @@ class _WorkspaceState extends State<_Workspace> {
       ),
     );
   }
+}
+
+class _ApkUpdateBannerStrip extends StatelessWidget {
+  const _ApkUpdateBannerStrip({required this.release, required this.onDismiss});
+
+  final ApkReleaseInfo release;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    child: Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      decoration: const BoxDecoration(
+        color: AppColors.attentionBg,
+        border: Border(bottom: BorderSide(color: AppColors.attentionBorder)),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.system_update_outlined,
+            size: 18,
+            color: AppColors.primary,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Đã có AI-PMS v${release.versionName}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: AppColors.navy,
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          TextButton(
+            key: const Key('workspace-update-download-btn'),
+            onPressed: () => launchUrl(
+              release.downloadUri,
+              mode: LaunchMode.externalApplication,
+            ),
+            child: const Text('Tải APK'),
+          ),
+          IconButton(
+            tooltip: 'Đóng thông báo cập nhật',
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            onPressed: onDismiss,
+            icon: const Icon(Icons.close, size: 18, color: AppColors.textMuted),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class _RetainedPage extends StatefulWidget {

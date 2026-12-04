@@ -7,9 +7,11 @@ import 'core/network/offline_cache_store.dart';
 import 'core/push/push_notification_service.dart';
 import 'core/refresh_token_store.dart';
 import 'features/auth/auth_controller.dart';
+import 'ui/app_error_boundary.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  installReleaseErrorBoundary();
   if (!kIsWeb) {
     OfflineCacheStore.instance.configurePersistence(
       SecureOfflineCachePersistence(),

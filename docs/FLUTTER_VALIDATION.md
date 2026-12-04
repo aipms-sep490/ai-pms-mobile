@@ -206,5 +206,13 @@ Nhánh `feat/mobile-v4-complete-overhaul`, bổ sung đầy đủ ma trận kị
 | Web Release Build (Staging) | **Đạt** | `flutter build web --release --dart-define-from-file=config/staging.json` → `√ Built build\web` + Wasm dry run đạt (56.4s) |
 | Android Release APK (R8 Minify + Shrink) | **Đạt** | `flutter build apk --release --dart-define-from-file=config/staging.json` (OpenJDK 21 `F:\tools\jdk-21` + Gradle 9.5.0) → `build/app/outputs/flutter-apk/app-release.apk` (**99.2 MB**), 0 lỗi R8/ProGuard |
 
+## Hoàn thiện vận hành phân phối APK trực tiếp (`v1.2.1+13`) — 04/12/2026
+
+- **Kiểm tra cập nhật APK trong ứng dụng (`lib/core/update/apk_update_service.dart`):** Tự động kiểm tra nhẹ bản phát hành mới nhất từ GitHub Releases (chỉ cho phép host HTTPS tin cậy của GitHub, ưu tiên tệp `arm64-v8a-release.apk`, timeout 6s, không chặn khởi động) kèm thanh thông báo gọn có thể đóng ở workspace và nút **Kiểm tra cập nhật APK** ngay trong màn Tài khoản (`ProfileScreen`).
+- **Global Error Boundary cho bản Release (`lib/ui/app_error_boundary.dart`, `lib/main.dart`):** Gắn `FlutterError.onError`, `PlatformDispatcher.onError` và `ErrorWidget.builder` hiển thị thẻ khôi phục tiếng Việt đạt WCAG AA thay cho khung xám rỗng trong bản Release.
+- **Chẩn đoán rõ lỗi Google Sign-In trên APK Release (`lib/features/auth/google_auth.dart`):** Phân tách rõ lỗi cấu hình chứng chỉ `clientConfigurationError`/`providerConfigurationError` và thiếu dịch vụ Google Play `uiUnavailable`.
+- **Kiểm chứng:** `dart format --output=none --set-exit-if-changed lib test integration_test` (**104 files, 0 diff**), `flutter analyze` (**0 issues**), `flutter test` (**140/140 PASSED**), `flutter build web --release` (**Đạt + Wasm dry run**), và phát hành **Signed APK `v1.2.1` (Build 13)** qua GitHub Actions (`release-android.yml`).
+
+
 
 

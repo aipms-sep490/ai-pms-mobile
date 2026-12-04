@@ -1,12 +1,19 @@
 /// Build-time environment configuration helpers for Web companion links & app version.
 const String appVersion = String.fromEnvironment(
   'APP_VERSION',
-  defaultValue: '1.2.0',
+  defaultValue: '1.2.1',
 );
 
 const String webAppBaseUrl = String.fromEnvironment(
   'WEB_APP_URL',
   defaultValue: 'https://aipims.khaidz.com',
+);
+
+/// Optional GitHub Releases `/latest` API endpoint used for direct-APK update checks.
+/// Blank by default so unit/widget tests never trigger live external network calls.
+const String apkReleasesApiUrl = String.fromEnvironment(
+  'APK_RELEASES_API_URL',
+  defaultValue: '',
 );
 
 /// Compile-time gate for `/api/v1/campus-map/*` entry points.

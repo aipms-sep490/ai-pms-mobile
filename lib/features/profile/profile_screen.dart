@@ -1,9 +1,10 @@
-import 'dart:typed_data';
-
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/api_client.dart';
+import '../../core/update/apk_update_service.dart';
 import '../../core/web_app_config.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
@@ -14,10 +15,16 @@ import 'academic_profile_sheet.dart';
 import 'change_password_sheet.dart';
 
 class ProfileScreen extends StatefulWidget {
-  const ProfileScreen({super.key, required this.auth, this.showHeading = true});
+  const ProfileScreen({
+    super.key,
+    required this.auth,
+    this.showHeading = true,
+    this.updateService,
+  });
 
   final AuthController auth;
   final bool showHeading;
+  final ApkUpdateService? updateService;
 
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
@@ -33,7 +40,50 @@ class _ProfileScreenState extends State<ProfileScreen> {
   String? _error;
   String? _notice;
   String? _externalLoginsError;
+  String? _updateMessage;
+  bool _updateCheckFailed = false;
   Uint8List? _avatarBytes;
+
+  ApkUpdateService get _updates =>
+      widget.updateService ?? ApkUpdateService.instance;
+
+  Future<void> _checkForApkUpdate() async {
+    if (_updates.status == ApkUpdateCheckStatus.checking) return;
+    setState(() {
+      _updateMessage = null;
+      _updateCheckFailed = false;
+    });
+    final release = await _updates.checkForUpdate(force: true);
+    if (!mounted) return;
+    setState(() {
+      if (release != null) {
+        _updateMessage = null;
+        _updateCheckFailed = false;
+      } else if (_updates.status == ApkUpdateCheckStatus.upToDate) {
+        _updateMessage =
+            'Bạn đang dùng phiên bản mới nhất (v${_updates.currentVersion}).';
+        _updateCheckFailed = false;
+      } else {
+        _updateMessage = 'Chưa kiểm tra được bản cập nhật lúc này. Kiểm tra mạng rồi thử lại.';
+        _updateCheckFailed = true;
+      }
+    });
+  }
+
+  Future<void> _openApkDownload(ApkReleaseInfo release) async {
+    final launched = await launchUrl(
+      release.downloadUri,
+      mode: LaunchMode.externalApplication,
+    );
+    if (!launched && mounted) {
+      setState(() {
+        _updateMessage =
+            'Không mở được trình duyệt tải APK. Hãy truy cập GitHub Releases để tải v${release.versionName}.';
+        _updateCheckFailed = true;
+      });
+    }
+  }
+
   String? _avatarToken;
   bool _hasAvatar = false;
   List<Json>? _externalLogins;
@@ -488,6 +538,77 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 subtitle: 'AI-PMS · Phiên bản $appVersion',
                 icon: Icons.settings_outlined,
                 children: [
+                  if (!kIsWeb)
+                    ListenableBuilder(
+                      listenable: _updates,
+                      builder: (context, _) {
+                        final checking =
+                            _updates.status == ApkUpdateCheckStatus.checking;
+                        final release = _updates.availableRelease;
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (release != null) ...[
+                              AttentionBanner(
+                                title:
+                                    'Đã có bản APK mới v${release.versionName}',
+                                message: release.assetName != null
+                                    ? 'Tệp cài đặt: ${release.assetName}. Nhấn để tải bản mới và cài đè trực tiếp.'
+                                    : 'Nhấn để mở trang tải bản cập nhật APK mới nhất.',
+                                icon: Icons.system_update_outlined,
+                                action: FilledButton.icon(
+                                  key: const Key('download-apk-update-btn'),
+                                  onPressed: () => _openApkDownload(release),
+                                  icon: const Icon(
+                                    Icons.download_outlined,
+                                    size: 18,
+                                  ),
+                                  label: Text(
+                                    'Tải APK v${release.versionName}',
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                            ],
+                            if (_updateMessage != null) ...[
+                              FeedbackBanner(
+                                _updateMessage!,
+                                failed: _updateCheckFailed,
+                                tone: _updateCheckFailed
+                                    ? StatusTone.danger
+                                    : StatusTone.success,
+                              ),
+                              const SizedBox(height: 10),
+                            ],
+                            OutlinedButton.icon(
+                              key: const Key('check-apk-update-btn'),
+                              onPressed: checking || _anyBusy
+                                  ? null
+                                  : _checkForApkUpdate,
+                              icon: checking
+                                  ? const ExcludeSemantics(
+                                      child: SizedBox.square(
+                                        dimension: 18,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      ),
+                                    )
+                                  : const Icon(
+                                      Icons.system_update_alt_outlined,
+                                      size: 18,
+                                    ),
+                              label: Text(
+                                checking
+                                    ? 'Đang kiểm tra cập nhật…'
+                                    : 'Kiểm tra cập nhật APK',
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                          ],
+                        );
+                      },
+                    ),
                   OutlinedButton.icon(
                     key: const Key('sign-out-button'),
                     onPressed: _anyBusy ? null : _signOut,

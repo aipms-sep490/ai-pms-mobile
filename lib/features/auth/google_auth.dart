@@ -113,12 +113,25 @@ class PlatformGoogleIdTokenProvider
       }
       return token;
     } on GoogleSignInException catch (error) {
-      if (error.code == GoogleSignInExceptionCode.canceled) {
-        throw const ApiException('Bạn đã hủy đăng nhập bằng Google.');
-      }
-      throw const ApiException(
-        'Chưa kết nối được dịch vụ đăng nhập Google trên thiết bị này. Bạn có thể đăng nhập bằng mật khẩu.',
-      );
+      throw switch (error.code) {
+        GoogleSignInExceptionCode.canceled => const ApiException(
+          'Bạn đã hủy đăng nhập bằng Google.',
+        ),
+        GoogleSignInExceptionCode.interrupted => const ApiException(
+          'Quá trình đăng nhập Google bị gián đoạn. Vui lòng thử lại.',
+        ),
+        GoogleSignInExceptionCode.clientConfigurationError ||
+        GoogleSignInExceptionCode.providerConfigurationError =>
+          const ApiException(
+            'Bản cài đặt này chưa được cấp quyền Google Sign-In (SHA-1/SHA-256). Vui lòng đăng nhập bằng email và mật khẩu.',
+          ),
+        GoogleSignInExceptionCode.uiUnavailable => const ApiException(
+          'Thiết bị chưa sẵn sàng dịch vụ Google Play. Vui lòng đăng nhập bằng email và mật khẩu.',
+        ),
+        _ => const ApiException(
+          'Chưa kết nối được dịch vụ đăng nhập Google trên thiết bị này. Bạn có thể đăng nhập bằng mật khẩu.',
+        ),
+      };
     } on ApiException {
       rethrow;
     } catch (_) {

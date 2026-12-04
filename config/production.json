@@ -2,6 +2,7 @@
   "API_BASE_URL": "https://api-staging.khaidz.com",
   "GOOGLE_AUTH_ORIGIN": "https://aipims.khaidz.com",
   "WEB_APP_URL": "https://aipims.khaidz.com",
-  "APP_VERSION": "1.2.0",
-  "ENABLE_CAMPUS_MAP": false
+  "APP_VERSION": "1.2.1",
+  "ENABLE_CAMPUS_MAP": false,
+  "APK_RELEASES_API_URL": "https://api.github.com/repos/aipms-sep490/ai-pms-mobile/releases/latest"
 }
