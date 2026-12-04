@@ -3,6 +3,9 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 
 import 'app_theme.dart';
+import 'mascot_widgets.dart';
+
+export 'mascot_widgets.dart';
 
 /// Shared Vietnamese role label mapping across all screens.
 String roleDisplayName(String role) => switch (role.trim().toUpperCase()) {
@@ -562,17 +565,19 @@ class QuickActionGrid extends StatelessWidget {
         for (var i = 0; i < items.length; i += 2) {
           final hasSecond = i + 1 < items.length;
           rows.add(
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(child: _QuickActionTile(item: items[i])),
-                const SizedBox(width: spacing),
-                Expanded(
-                  child: hasSecond
-                      ? _QuickActionTile(item: items[i + 1])
-                      : const SizedBox.shrink(),
-                ),
-              ],
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: _QuickActionTile(item: items[i])),
+                  const SizedBox(width: spacing),
+                  Expanded(
+                    child: hasSecond
+                        ? _QuickActionTile(item: items[i + 1])
+                        : const SizedBox.shrink(),
+                  ),
+                ],
+              ),
             ),
           );
           if (i + 2 < items.length) {
@@ -1530,66 +1535,29 @@ class GroupedBentoSection extends StatelessWidget {
   }
 }
 
-/// Lightweight branded loader matching the FAMS navy/orange visual identity and
+/// Branded Orange Academic Fox loader synchronized with Web FE `PageLoading`,
 /// respecting `MediaQuery.disableAnimationsOf(context)`.
 class AipmsMascotLoader extends StatelessWidget {
   const AipmsMascotLoader({
     super.key,
-    this.message = 'Đang đồng bộ dữ liệu…',
+    this.message = 'Đợi AI-PMS một xíu nhé!',
+    this.subtitle,
     this.darkSurface = false,
+    this.variant = FoxLoaderVariant.route,
   });
 
   final String message;
+  final String? subtitle;
   final bool darkSurface;
+  final FoxLoaderVariant variant;
 
   @override
-  Widget build(BuildContext context) {
-    final reducedMotion = MediaQuery.disableAnimationsOf(context);
-    final accent = darkSurface ? AppColors.amber : AppColors.primary;
-    return Semantics(
-      container: true,
-      excludeSemantics: true,
-      label: message,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 52,
-            height: 52,
-            decoration: BoxDecoration(
-              color: darkSurface ? AppColors.navyRaised : AppColors.primarySoft,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: darkSurface
-                    ? AppColors.attentionBorder.withAlpha(140)
-                    : AppColors.attentionBorder.withAlpha(110),
-              ),
-            ),
-            alignment: Alignment.center,
-            child: reducedMotion
-                ? Icon(Icons.school_outlined, size: 24, color: accent)
-                : SizedBox.square(
-                    dimension: 24,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2.6,
-                      color: accent,
-                    ),
-                  ),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            message,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w600,
-              color: darkSurface ? AppColors.onNavyMuted : AppColors.textMuted,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => AipmsFoxLoader(
+    title: message,
+    subtitle: subtitle,
+    darkSurface: darkSurface,
+    variant: variant,
+  );
 }
 
 /// Small live status dot for realtime SignalR connection visibility.

@@ -4,12 +4,14 @@ import '../../core/api_client.dart';
 import '../../core/network/offline_cache_store.dart';
 import '../../core/realtime_hub_manager.dart';
 import '../../core/routing/deep_link_router.dart';
+import '../../core/web_app_config.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../ai/ai_screen.dart';
 import '../auth/auth_controller.dart';
 import '../calendar/calendar_screen.dart';
+import '../campus_map/campus_map_screen.dart';
 import '../chat/chat_screen.dart';
 import '../workspace/workspace_models.dart';
 import 'dashboard_model.dart';
@@ -47,6 +49,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   DateTime? _offlineSavedAt;
   bool _loading = true;
   bool _showAllActions = false;
+  bool _showAllDeadlines = false;
   int _loadVersion = 0;
 
   bool get _isStudent => widget.auth.user?.roles.contains('STUDENT') ?? false;
@@ -267,7 +270,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
           const SizedBox(height: 16),
           if (_loading && dashboard == null)
-            const SkeletonList(includeHero: true, itemCount: 3),
+            const Center(
+              child: AipmsFoxLoader(
+                variant: FoxLoaderVariant.inline,
+                title: 'Đợi AI-PMS một xíu nhé!',
+                subtitle: 'Đang tải tổng quan tiến độ và hạn cần theo dõi…',
+              ),
+            ),
           if (_offlineSavedAt != null) ...[
             OfflineCacheBanner(
               savedAtUtc: _offlineSavedAt!,
@@ -292,8 +301,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   onTap: _openCalendar,
                 ),
                 QuickActionItem(
-                  label: 'Trợ lý AI',
-                  subtitle: 'Hỏi đáp & tiến độ',
+                  label: 'Trợ lý Octo-AI',
+                  subtitle: 'Hỏi đáp & soát bài',
                   icon: Icons.auto_awesome_outlined,
                   tone: StatusTone.primary,
                   onTap: () => Navigator.push(
@@ -306,9 +315,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                   ),
                 ),
+                if (enableCampusMap)
+                  QuickActionItem(
+                    label: 'Bản đồ 3D Campus',
+                    subtitle: 'Phòng bảo vệ & chỉ đường',
+                    icon: Icons.map_outlined,
+                    tone: StatusTone.warning,
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => CampusMapScreen(auth: widget.auth),
+                      ),
+                    ),
+                  ),
                 QuickActionItem(
-                  label: 'Trò chuyện',
-                  subtitle: 'Nhắn tin với nhóm',
+                  label: 'Trò chuyện nhóm',
+                  subtitle: 'Nhắn tin cùng F-Froggy',
                   icon: Icons.chat_bubble_outline,
                   tone: StatusTone.success,
                   onTap: () => Navigator.push(
@@ -321,7 +343,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                   ),
                 ),
-                if (widget.onOpenProject != null)
+                if (!enableCampusMap && widget.onOpenProject != null)
                   QuickActionItem(
                     label: 'Không gian đồ án',
                     subtitle: dashboard.project?.code ?? 'Xem mốc & nhóm',
@@ -351,7 +373,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 )
               else ...[
                 for (final item
-                    in (_showAllActions ? _nextActions : _nextActions.take(5)))
+                    in (_showAllActions ? _nextActions : _nextActions.take(4)))
                   RecordTile(
                     title: textOf(item, 'title'),
                     icon: DeepLinkRouter.iconForKind(textOf(item, 'kind', '')),
@@ -364,12 +386,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     badgeTone: StatusBadge.toneForStatus(
                       item['status'] as String?,
                     ),
+                    secondaryBadge: _countdownBadge(
+                      item['dueAt'],
+                      dashboard.asOfUtc,
+                    )?.$1,
+                    secondaryBadgeTone:
+                        _countdownBadge(item['dueAt'], dashboard.asOfUtc)?.$2 ??
+                        StatusTone.neutral,
                     subtitle: item['dueAt'] != null
                         ? '${DeepLinkRouter.labelForKind(textOf(item, 'kind', ''))} · Hạn ${displayDate(item['dueAt'])}'
                         : DeepLinkRouter.labelForKind(textOf(item, 'kind', '')),
                     onTap: () => _openNextAction(item),
                   ),
-                if (_nextActions.length > 5)
+                if (_nextActions.length > 4)
                   Align(
                     alignment: Alignment.centerLeft,
                     child: TextButton.icon(
@@ -389,14 +418,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
               ],
             ],
-            const SizedBox(height: 22),
-            SectionHeader(
-              'Hạn cần theo dõi',
-              icon: Icons.event_note_outlined,
-              trailing: StatusBadge('${dashboard.deadlines.length} mục'),
-            ),
-            const SizedBox(height: 10),
-            _deadlines(dashboard),
+            ...() {
+              final uniqueDeadlines = _deduplicatedDeadlines(dashboard);
+              if (uniqueDeadlines.isEmpty && _nextActions.isNotEmpty) {
+                return const <Widget>[];
+              }
+              return [
+                const SizedBox(height: 22),
+                SectionHeader(
+                  'Hạn cần theo dõi',
+                  icon: Icons.event_note_outlined,
+                  trailing: StatusBadge('${uniqueDeadlines.length} mục'),
+                ),
+                const SizedBox(height: 10),
+                _deadlines(uniqueDeadlines, dashboard.asOfUtc),
+              ];
+            }(),
             const SizedBox(height: 24),
             Text(
               'Cập nhật ${formatVietnamTime(dashboard.asOfUtc)} · Giờ Việt Nam',
@@ -415,7 +452,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final isDeptStaff = user?.isDepartmentStaff ?? false;
     final isAdmin = user?.isAdmin ?? false;
     final isPureAdmin = isAdmin && !isDeptStaff;
-    final canSeePortfolio = isAdmin || isDeptStaff;
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
       children: [
@@ -481,7 +517,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               const SizedBox(height: 12),
               Text(
                 isPureAdmin
-                    ? 'Theo dõi nhanh tình trạng toàn bộ đồ án trên hệ thống, mức độ rủi ro và thông báo quản trị ngay trên điện thoại.'
+                    ? 'Giám sát trạng thái nền tảng, tài khoản người dùng, phân quyền RBAC, hàng đợi email và nhật ký bảo mật theo thời gian thực.'
                     : isDeptStaff
                     ? 'Theo dõi danh mục đồ án thuộc Bộ môn, mức rủi ro, bản tin điều hành AI hàng tuần và thông báo học vụ ngay trên điện thoại.'
                     : 'Tài khoản đã được kết nối đồng bộ. Bạn có thể theo dõi lịch, thông báo hệ thống và hỏi trợ lý AI học vụ ngay trên ứng dụng.',
@@ -513,16 +549,32 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                 ),
               ),
+            if (enableCampusMap)
+              QuickActionItem(
+                label: 'Bản đồ 3D Campus',
+                subtitle: 'Sơ đồ tòa nhà & phòng học',
+                icon: Icons.map_outlined,
+                tone: StatusTone.info,
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => CampusMapScreen(auth: widget.auth),
+                  ),
+                ),
+              ),
+            if (!isPureAdmin)
+              QuickActionItem(
+                label: 'Lịch tổng hợp',
+                subtitle: 'Lịch họp & mốc liên quan',
+                icon: Icons.calendar_month_outlined,
+                tone: StatusTone.info,
+                onTap: _openCalendar,
+              ),
             QuickActionItem(
-              label: 'Lịch tổng hợp',
-              subtitle: 'Lịch họp & mốc liên quan',
-              icon: Icons.calendar_month_outlined,
-              tone: StatusTone.info,
-              onTap: _openCalendar,
-            ),
-            QuickActionItem(
-              label: 'Trợ lý AI học vụ',
-              subtitle: 'Tra cứu quy chế & hướng dẫn',
+              label: 'Trợ lý Octo-AI',
+              subtitle: isPureAdmin
+                  ? 'Tra cứu quy chế & hệ thống'
+                  : 'Tra cứu quy chế & hướng dẫn',
               icon: Icons.auto_awesome_outlined,
               tone: StatusTone.primary,
               onTap: () => Navigator.push(
@@ -550,18 +602,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
           ],
         ),
-        if (canSeePortfolio)
+        if (isPureAdmin)
+          AdminPlatformOverviewSection(
+            auth: widget.auth,
+            revision: widget.revision,
+          )
+        else if (isDeptStaff)
           PortfolioOverviewSection(
             auth: widget.auth,
-            isAdmin: isPureAdmin,
+            isAdmin: false,
             revision: widget.revision,
             realtime: widget.realtime,
             onChanged: widget.onChanged,
           ),
         const SizedBox(height: 16),
-        const AttentionBanner(
+        AttentionBanner(
           title: 'Nghiệp vụ chuyên sâu trên AI-PMS Web',
-          message: 'Các biểu mẫu quản trị học kỳ, phân công hội đồng, thiết lập rubric và phê duyệt chính thức được tối ưu đầy đủ trên phiên bản web.',
+          message: isPureAdmin
+              ? 'Cấu hình học kỳ, ma trận phân quyền RBAC, quản trị tài khoản hàng loạt và xuất báo cáo hệ thống được tối ưu đầy đủ trên AI-PMS Web.'
+              : 'Các biểu mẫu quản trị học kỳ, phân công hội đồng, thiết lập rubric và phê duyệt chính thức được tối ưu đầy đủ trên phiên bản web.',
           icon: Icons.laptop_mac_outlined,
         ),
       ],
@@ -830,8 +889,42 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _deadlines(StudentDashboard dashboard) {
-    if (dashboard.deadlines.isEmpty) {
+  List<DashboardDeadline> _deduplicatedDeadlines(StudentDashboard dashboard) {
+    if (_nextActions.isEmpty) return dashboard.deadlines;
+    final seenEntityKeys = <String>{};
+    final seenTitles = <String>{};
+    for (final action in _nextActions) {
+      final kind = textOf(action, 'kind', '').toUpperCase();
+      final entityId =
+          action['entityId'] ?? action['relatedEntityId'] ?? action['id'];
+      if (kind.isNotEmpty && entityId != null) {
+        seenEntityKeys.add('$kind:$entityId');
+      }
+      final title = textOf(action, 'title', '').trim().toLowerCase();
+      if (title.isNotEmpty) seenTitles.add(title);
+    }
+    return dashboard.deadlines.where((d) {
+      final kind = d.isMilestone ? 'MILESTONE' : 'TASK';
+      final key = '$kind:${d.id}';
+      if (seenEntityKeys.contains(key)) return false;
+      if (seenTitles.contains(d.title.trim().toLowerCase())) return false;
+      return true;
+    }).toList();
+  }
+
+  (String, StatusTone)? _countdownBadge(Object? rawDue, DateTime asOfUtc) {
+    final due = parseUtcTimestamp(rawDue is String ? rawDue : '');
+    if (due == null) return null;
+    final diffHours = due.difference(asOfUtc).inHours;
+    if (diffHours < 0) return ('Quá hạn', StatusTone.danger);
+    if (diffHours <= 24) return ('Hôm nay', StatusTone.warning);
+    final days = (diffHours / 24).ceil();
+    if (days <= 3) return ('Còn $days ngày', StatusTone.warning);
+    return null;
+  }
+
+  Widget _deadlines(List<DashboardDeadline> deadlines, DateTime asOfUtc) {
+    if (deadlines.isEmpty) {
       return const EmptyStateCard(
         icon: Icons.event_available_outlined,
         tone: StatusTone.success,
@@ -840,21 +933,45 @@ class _DashboardScreenState extends State<DashboardScreen> {
             'Mọi hạn mới của đồ án và công việc sẽ tự động hiển thị tại đây.',
       );
     }
-    return Surface(
-      padding: EdgeInsets.zero,
-      child: Column(
-        children: [
-          for (var index = 0; index < dashboard.deadlines.length; index++) ...[
-            if (index > 0) const Divider(height: 1, color: AppColors.border),
-            InkWell(
-              onTap: widget.onOpenDeadline == null
-                  ? null
-                  : () => widget.onOpenDeadline!(dashboard.deadlines[index]),
-              child: _DeadlineRow(deadline: dashboard.deadlines[index]),
+    final visible = _showAllDeadlines ? deadlines : deadlines.take(4).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Surface(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              for (var index = 0; index < visible.length; index++) ...[
+                if (index > 0)
+                  const Divider(height: 1, color: AppColors.border),
+                InkWell(
+                  onTap: widget.onOpenDeadline == null
+                      ? null
+                      : () => widget.onOpenDeadline!(visible[index]),
+                  child: _DeadlineRow(deadline: visible[index]),
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (deadlines.length > 4)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () =>
+                  setState(() => _showAllDeadlines = !_showAllDeadlines),
+              icon: Icon(
+                _showAllDeadlines ? Icons.expand_less : Icons.expand_more,
+                size: 18,
+              ),
+              label: Text(
+                _showAllDeadlines
+                    ? 'Thu gọn'
+                    : 'Xem tất cả (${deadlines.length})',
+              ),
             ),
-          ],
-        ],
-      ),
+          ),
+      ],
     );
   }
 }

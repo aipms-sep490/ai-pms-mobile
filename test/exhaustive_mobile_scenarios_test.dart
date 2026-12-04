@@ -1008,9 +1008,9 @@ void main() {
     );
 
     testWidgets(
-      'TC-MAP-01: enableCampusMap defaults false hiding AppBar map button & CampusMapScreen handles 404 gracefully',
+      'TC-MAP-01: enableCampusMap defaults true showing AppBar 3D map button & CampusMapScreen handles 404 gracefully',
       (tester) async {
-        expect(enableCampusMap, isFalse);
+        expect(enableCampusMap, isTrue);
 
         final auth = await _authed(_studentUser, (request) async {
           if (request.url.path == '/api/v1/dashboards/student') {
@@ -1023,10 +1023,10 @@ void main() {
         });
         addTearDown(auth.dispose);
 
-        // 1. Default production/staging build hides campus-map-btn until BE deploys migration.
+        // 1. Default staging/production build now exposes campus-map-btn because BE 3D map is live.
         await tester.pumpWidget(AiPmsApp(auth: auth));
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('campus-map-btn')), findsNothing);
+        expect(find.byKey(const Key('campus-map-btn')), findsOneWidget);
 
         // 2. Direct CampusMapScreen mount still shows clean Vietnamese sync notice on 404.
         await tester.pumpWidget(_app(CampusMapScreen(auth: auth)));

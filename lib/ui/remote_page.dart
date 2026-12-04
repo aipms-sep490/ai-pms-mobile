@@ -201,9 +201,16 @@ class RemotePageState<T> extends State<RemotePage<T>> {
                         ),
                       )
                     else if (_loading)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 8),
-                        child: SkeletonList(itemCount: 3),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        child: Center(
+                          child: AipmsFoxLoader(
+                            variant: FoxLoaderVariant.inline,
+                            title: 'Đợi AI-PMS một xíu nhé!',
+                            subtitle:
+                                'Đang chuẩn bị ${widget.title.toLowerCase()}…',
+                          ),
+                        ),
                       ),
                   ],
                 ),

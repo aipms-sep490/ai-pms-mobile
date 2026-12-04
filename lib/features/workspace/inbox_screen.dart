@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/formatting/vietnamese_humanizer.dart';
 import '../../core/realtime_hub_manager.dart';
 import '../../core/routing/deep_link_router.dart';
 import '../../core/sync/workspace_sync_bus.dart';
@@ -247,14 +248,31 @@ class _InboxScreenState extends State<InboxScreen> {
                     textOf(item, 'createdAt', ''),
                   );
                   final groupLabel = _notificationTimeGroup(createdUtc);
+                  final cleanTitle = humanizeNotificationText(
+                    textOf(item, 'title'),
+                    stripProjectCodeTag: true,
+                  );
+                  final snippet = humanizeNotificationText(
+                    textOf(item, 'content', ''),
+                  );
+                  final timeLine = groupLabel == null
+                      ? displayDate(item['createdAt'])
+                      : '$groupLabel · ${displayDate(item['createdAt'])}';
                   return RecordTile(
-                    title: textOf(item, 'title'),
-                    subtitle: groupLabel == null
-                        ? displayDate(item['createdAt'])
-                        : '$groupLabel · ${displayDate(item['createdAt'])}',
+                    title: cleanTitle,
+                    subtitle: snippet.isNotEmpty ? snippet : timeLine,
+                    footer: snippet.isNotEmpty
+                        ? Text(
+                            timeLine,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppColors.textMuted,
+                            ),
+                          )
+                        : null,
                     highlighted: !isRead,
-                    badge: isRead ? 'Đã đọc' : 'Mới',
-                    badgeTone: isRead ? StatusTone.neutral : StatusTone.primary,
+                    badge: isRead ? null : 'Mới',
+                    badgeTone: StatusTone.primary,
                     icon: isRead
                         ? Icons.drafts_outlined
                         : Icons.mark_email_unread_outlined,
@@ -511,7 +529,10 @@ class _NotificationScreenState extends State<NotificationScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  textOf(item, 'title'),
+                                  humanizeNotificationText(
+                                    textOf(item, 'title'),
+                                    stripProjectCodeTag: true,
+                                  ),
                                   style: Theme.of(context).textTheme.titleLarge,
                                 ),
                                 const SizedBox(height: 4),
@@ -531,7 +552,9 @@ class _NotificationScreenState extends State<NotificationScreen> {
                         padding: EdgeInsets.symmetric(vertical: 14),
                         child: Divider(),
                       ),
-                      SelectableBody(textOf(item, 'content')),
+                      SelectableBody(
+                        humanizeNotificationText(textOf(item, 'content')),
+                      ),
                     ],
                   ),
                 ),

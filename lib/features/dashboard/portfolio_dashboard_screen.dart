@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/formatting/vietnamese_humanizer.dart';
 import '../../core/realtime_hub_manager.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
@@ -574,4 +575,270 @@ class _PortfolioOverviewSectionState extends State<PortfolioOverviewSection> {
       ],
     );
   }
+}
+
+/// Platform-only overview for pure `ADMIN` users backed strictly by authorized
+/// platform endpoints (never calls academic `/dashboards/admin` which returns 403).
+class AdminPlatformOverviewSection extends StatefulWidget {
+  const AdminPlatformOverviewSection({
+    super.key,
+    required this.auth,
+    this.revision = 0,
+  });
+
+  final AuthController auth;
+  final int revision;
+
+  @override
+  State<AdminPlatformOverviewSection> createState() =>
+      _AdminPlatformOverviewSectionState();
+}
+
+class _AdminPlatformOverviewSectionState
+    extends State<AdminPlatformOverviewSection> {
+  bool _loading = true;
+  String? _error;
+  Json? _system;
+  Json? _meSummary;
+  Json? _emailSummary;
+  int? _rolesCount;
+  List<Json> _auditLogs = const [];
+  int _loadVersion = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant AdminPlatformOverviewSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.revision != widget.revision) {
+      _load();
+    }
+  }
+
+  Future<Object?> _safeGet(String path) async {
+    try {
+      return await widget.auth.request(path);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _load() async {
+    final version = ++_loadVersion;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final results = await Future.wait<Object?>([
+        _safeGet('/api/v1/system'),
+        _safeGet('/api/v1/dashboards/me'),
+        _safeGet('/api/v1/notifications/email-deliveries/summary'),
+        _safeGet('/api/v1/security/roles?page=1&pageSize=100'),
+        _safeGet('/api/v1/security/audit-logs?page=1&pageSize=5'),
+      ]);
+      if (!mounted || version != _loadVersion) return;
+
+      final system = results[0] is Map ? objectOf(results[0]) : null;
+      final me = results[1] is Map ? objectOf(results[1]) : null;
+      final email = results[2] is Map ? objectOf(results[2]) : null;
+      int? rolesCount;
+      if (results[3] is Map) {
+        final map = objectOf(results[3]);
+        final items = map['items'] is List ? recordsOf(map['items']) : null;
+        rolesCount = (map['totalCount'] as num?)?.toInt() ?? items?.length;
+      } else if (results[3] is List) {
+        rolesCount = (results[3] as List).length;
+      }
+
+      List<Json> audits = const [];
+      if (results[4] is Map) {
+        final map = objectOf(results[4]);
+        if (map['items'] is List) {
+          audits = recordsOf(map['items']);
+        }
+      } else if (results[4] is List) {
+        audits = recordsOf(results[4]);
+      }
+
+      final hasAnyData =
+          system != null ||
+          me != null ||
+          email != null ||
+          rolesCount != null ||
+          audits.isNotEmpty;
+
+      setState(() {
+        _system = system;
+        _meSummary = me;
+        _emailSummary = email;
+        _rolesCount = rolesCount;
+        _auditLogs = audits;
+        _error = hasAnyData
+            ? null
+            : 'Chưa kết nối được dịch vụ giám sát nền tảng.';
+        _loading = false;
+      });
+    } catch (error) {
+      if (mounted && version == _loadVersion) {
+        setState(() {
+          _error = errorText(error);
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const Padding(
+        padding: EdgeInsets.only(top: 16),
+        child: Center(
+          child: AipmsFoxLoader(
+            variant: FoxLoaderVariant.inline,
+            title: 'Đang kiểm tra trạng thái hệ thống…',
+            subtitle: 'Tải thông số nền tảng, RBAC và nhật ký bảo mật…',
+          ),
+        ),
+      );
+    }
+    if (_error != null) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 16),
+        child: Notice(_error!, retry: _load),
+      );
+    }
+
+    final sysStatus = textOf(_system ?? const {}, 'status', 'Đang hoạt động');
+    final sysVersion = textOf(_system ?? const {}, 'version', '');
+    final activeUsers = (_meSummary?['activeUsersCount'] as num?)?.toInt() ?? 0;
+    final sentEmails =
+        (_emailSummary?['sentCount'] as num?)?.toInt() ??
+        (_emailSummary?['sent'] as num?)?.toInt() ??
+        0;
+    final failedEmails =
+        (_emailSummary?['failedCount'] as num?)?.toInt() ??
+        (_emailSummary?['failed'] as num?)?.toInt() ??
+        0;
+    final pendingEmails =
+        (_emailSummary?['pendingCount'] as num?)?.toInt() ??
+        (_emailSummary?['pending'] as num?)?.toInt() ??
+        0;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 18),
+        SectionHeader(
+          'Trạng thái nền tảng',
+          icon: Icons.monitor_heart_outlined,
+          trailing: StatusBadge(
+            sysStatus.toUpperCase() == 'HEALTHY' ||
+                    sysStatus.toUpperCase() == 'OK' ||
+                    sysStatus.toUpperCase() == 'RUNNING'
+                ? 'Đang hoạt động'
+                : humanizeDisplayText(sysStatus),
+            tone: StatusTone.success,
+          ),
+        ),
+        const SizedBox(height: 10),
+        InfoMetaGrid(
+          items: [
+            InfoMetaItem(
+              label: 'Tài khoản hoạt động',
+              value: '$activeUsers người dùng',
+              icon: Icons.people_outline,
+              tone: StatusTone.info,
+            ),
+            InfoMetaItem(
+              label: 'Vai trò RBAC',
+              value: _rolesCount != null
+                  ? '$_rolesCount vai trò'
+                  : 'Đã đồng bộ',
+              icon: Icons.verified_user_outlined,
+              tone: StatusTone.primary,
+            ),
+            InfoMetaItem(
+              label: 'Hàng đợi Email SMTP',
+              value: failedEmails > 0
+                  ? '$failedEmails lỗi · $pendingEmails chờ'
+                  : '$sentEmails đã gửi · $pendingEmails chờ',
+              icon: Icons.mark_email_read_outlined,
+              tone: failedEmails > 0 ? StatusTone.danger : StatusTone.success,
+            ),
+            InfoMetaItem(
+              label: 'Phiên bản máy chủ',
+              value: sysVersion.isNotEmpty ? sysVersion : 'Trực tuyến',
+              icon: Icons.dns_outlined,
+              tone: StatusTone.neutral,
+            ),
+          ],
+        ),
+        if (_auditLogs.isNotEmpty) ...[
+          const SizedBox(height: 18),
+          SectionHeader(
+            'Hoạt động bảo mật gần đây',
+            icon: Icons.shield_outlined,
+            trailing: StatusBadge('${_auditLogs.length} sự kiện'),
+          ),
+          const SizedBox(height: 10),
+          for (final log in _auditLogs.take(5))
+            RecordTile(
+              title: _formatAuditTitle(log),
+              subtitle: [
+                if (textOf(
+                  log,
+                  'actorName',
+                  textOf(log, 'actorEmail', ''),
+                ).isNotEmpty)
+                  textOf(log, 'actorName', textOf(log, 'actorEmail', '')),
+                if (log['createdAt'] != null || log['occurredAt'] != null)
+                  displayDate(log['createdAt'] ?? log['occurredAt']),
+              ].join(' · '),
+              icon: Icons.security_outlined,
+              badge: _auditOutcomeLabel(textOf(log, 'outcome', '')),
+              badgeTone:
+                  textOf(log, 'outcome', '').toUpperCase().contains('FAIL') ||
+                      textOf(
+                        log,
+                        'outcome',
+                        '',
+                      ).toUpperCase().contains('DENIED')
+                  ? StatusTone.danger
+                  : StatusTone.success,
+            ),
+        ],
+      ],
+    );
+  }
+
+  String _formatAuditTitle(Json log) {
+    final summary = textOf(log, 'summary', textOf(log, 'detail', ''));
+    if (summary.isNotEmpty) return humanizeDisplayText(summary);
+    final action = textOf(log, 'action', 'Hoạt động hệ thống');
+    return switch (action.toUpperCase()) {
+      'LOGIN_SUCCESS' => 'Đăng nhập hệ thống thành công',
+      'LOGIN_FAILED' => 'Đăng nhập thất bại',
+      'USER_CREATED' => 'Tạo tài khoản người dùng mới',
+      'USER_UPDATED' => 'Cập nhật thông tin tài khoản',
+      'ROLE_ASSIGNED' => 'Gán vai trò hệ thống',
+      'ROLE_REVOKED' => 'Thu hồi vai trò hệ thống',
+      'PASSWORD_CHANGED' => 'Thay đổi mật khẩu tài khoản',
+      'PASSWORD_RESET' => 'Đặt lại mật khẩu tài khoản',
+      _ => humanizeDisplayText(action.replaceAll('_', ' ')),
+    };
+  }
+
+  String _auditOutcomeLabel(String outcome) => switch (outcome.toUpperCase()) {
+    'SUCCESS' || 'SUCCEEDED' || 'OK' => 'Thành công',
+    'FAILED' || 'FAILURE' => 'Thất bại',
+    'DENIED' || 'FORBIDDEN' => 'Bị từ chối',
+    '' => 'Ghi nhận',
+    _ => humanizeDisplayText(outcome),
+  };
 }

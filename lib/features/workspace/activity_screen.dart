@@ -1460,12 +1460,7 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
                         const SizedBox(height: 10),
                       ],
                       OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppColors.onNavy,
-                          side: BorderSide(
-                            color: AppColors.onNavy.withAlpha(110),
-                          ),
-                        ),
+                        style: navyHeroOutlinedButtonStyle(),
                         label: const Text(
                           'Tóm tắt báo cáo bằng AI',
                           softWrap: true,

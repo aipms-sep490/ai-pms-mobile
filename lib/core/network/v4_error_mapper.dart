@@ -307,6 +307,39 @@ String? mapV4ErrorCode(String? code) => switch (code) {
   // Gates, Blueprint, Checklists, Cold & Final Lock
   'GATE_3_NOT_PASSED' || 'REVIEW_GATE_3_NOT_PASSED' =>
     'Đồ án cần đạt cổng kiểm duyệt Gate 3 trước khi khóa hồ sơ bàn giao Final.',
+  'FINAL_SUBMISSION_PERIOD_REQUIRED' => 'Học kỳ hiện chưa mở đợt nộp hồ sơ cuối kỳ. Vui lòng chờ Bộ môn mở cửa sổ nộp.',
+  'DRAFT_REQUIRED' => 'Nhóm chưa tạo bản nháp gói hồ sơ nộp cuối kỳ (Final).',
+  'REQUIREMENTS_NOT_CONFIGURED' =>
+    'Đợt đồ án chưa cấu hình danh mục yêu cầu hồ sơ nộp cuối kỳ.',
+  'EMPTY_PACKAGE' => 'Gói hồ sơ bàn giao hiện đang trống. Cần đính kèm ít nhất một sản phẩm hợp lệ.',
+  'WINDOW_NOT_STARTED' => 'Cửa sổ nộp hồ sơ chưa đến thời điểm mở.',
+  'WINDOW_CLOSED' => 'Cửa sổ nộp hồ sơ đã đóng.',
+  'AMBIGUOUS_FINAL_SUBMISSION_WINDOW' => 'Hệ thống ghi nhận nhiều cửa sổ nộp cuối kỳ trùng lặp. Vui lòng liên hệ Bộ môn.',
+  'ALREADY_SUBMITTED' => 'Gói hồ sơ cuối kỳ đã được nộp trước đó.',
+  'SEMESTER_CLOSED' => 'Học kỳ hiện tại đã đóng.',
+  'PERIOD_INACTIVE' => 'Đợt đồ án hiện không ở trạng thái hoạt động.',
+  'ACADEMIC_SCOPE_INACTIVE' =>
+    'Phạm vi học kỳ hoặc đợt đồ án hiện không còn hoạt động.',
+  'REQUIRED_DELIVERABLE_MISSING' =>
+    'Còn sản phẩm bàn giao bắt buộc chưa được tải lên hoặc gắn vào gói nộp.',
+  'VERSION_INELIGIBLE' =>
+    'Có phiên bản sản phẩm chưa đủ điều kiện đưa vào gói bàn giao cuối kỳ.',
+  'FILE_CONTENT_INVALID' =>
+    'Có tệp đính kèm không hợp lệ hoặc chưa vượt qua kiểm tra bảo mật.',
+  'VERSION_NOT_IN_PROJECT' =>
+    'Có phiên bản tệp đính kèm không thuộc đồ án hiện tại.',
+  'DUPLICATE_DELIVERABLE_VERSION' =>
+    'Gói hồ sơ đang chứa phiên bản sản phẩm bàn giao bị trùng lặp.',
+  'COLD_REPORT_REQUIRED' =>
+    'Thiếu báo cáo bắt buộc trong danh mục hồ sơ chấm độc lập.',
+  'COLD_REPORT_NOT_SUBMITTED' =>
+    'Còn báo cáo trong danh mục hồ sơ chấm độc lập chưa được nộp.',
+  'COLD_PACKAGE_LOCKED' =>
+    'Gói hồ sơ chấm độc lập đã được niêm phong và không thể chỉnh sửa.',
+  'TASK_APPROVAL_MANAGER_REQUIRED' => 'Chỉ Trưởng nhóm hoặc Giảng viên hướng dẫn chính mới có quyền xác nhận hoàn thành công việc. Vui lòng chuyển sang Chờ nghiệm thu.',
+  'TASK_CRITERIA_INCOMPLETE' => 'Công việc vẫn còn tiêu chí nghiệm thu chưa hoàn tất. Cần đánh dấu đủ trước khi chốt Hoàn thành.',
+  'LEADER_REPLACEMENT_REQUIRED' => 'Thành viên rút học đang là Trưởng nhóm. Vui lòng chỉ định Trưởng nhóm kế nhiệm trước khi xác nhận.',
+  'RESULT_ALREADY_EXISTS' => 'Không thể mở khóa điểm quá trình 20% vì đồ án đã có kết quả tổng hợp hoặc đã công bố điểm.',
   'GATE_NOT_PASSED' => 'Cổng kiểm duyệt trước đó chưa đạt yêu cầu.',
   'GATE_IMMUTABLE_LOCKED' =>
     'Cổng kiểm duyệt này đã được khóa cố định và không thể chỉnh sửa.',

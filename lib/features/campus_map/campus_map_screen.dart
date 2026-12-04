@@ -1,11 +1,14 @@
 import 'dart:async';
+import 'dart:typed_data';
 
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/api_client.dart';
 import '../../core/web_app_config.dart';
 import '../../ui/app_theme.dart';
+import '../../ui/keyboard_safe_sheet.dart';
 import '../../ui/mobile_components.dart';
 import '../auth/auth_controller.dart';
 import '../workspace/workspace_models.dart';
@@ -30,8 +33,10 @@ class CampusMapScreen extends StatefulWidget {
   State<CampusMapScreen> createState() => _CampusMapScreenState();
 }
 
+enum _MapViewMode { isometric3D, exploded3D, flat2D }
+
 class _CampusMapScreenState extends State<CampusMapScreen> {
-  int _tabIndex = 0; // 0: Phòng của tôi, 1: Sơ đồ & Phòng, 2: Chỉ đường
+  int _tabIndex = 0; // 0: Phòng của tôi, 1: Sơ đồ 3D & Phòng, 2: Chỉ đường
   bool _loading = true;
   String? _error;
 
@@ -42,15 +47,22 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
 
   String? _selectedBuildingId;
   String? _selectedFloorId;
+  DateTime? _selectedDate;
+  _MapViewMode _mapViewMode = _MapViewMode.isometric3D;
+  String _statusFilter = 'ALL'; // ALL, MY_ASSIGNED, AVAILABLE, IN_USE
   String _searchQuery = '';
   List<Json> _searchResults = const [];
   bool _searching = false;
 
   String _startNodeId = 'nav-gate-main';
+  String? _startQrCode;
   String _routeProfile = 'fastest';
   String? _targetRoomCode;
   CampusRouteResult? _route;
   bool _loadingRoute = false;
+  int _activeStepIndex = 0;
+  bool _playingWalkthrough = false;
+  Timer? _walkthroughTimer;
 
   final _searchCtrl = TextEditingController();
 
@@ -61,11 +73,36 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
     ('nav-alpha-f3-bridge', 'Cầu nối cam T3'),
   ];
 
+  static const _qrPresets = <(String, String)>[
+    ('FPTDN-GATE-01', 'QR Cổng chính'),
+    ('FPTDN-ALPHA-L1', 'QR Sảnh Alpha T1'),
+    ('FPTDN-ALPHA-L3', 'QR Sảnh Alpha T3'),
+    ('FPTDN-BRIDGE-03', 'QR Cầu nối cam T3'),
+    ('FPTDN-GAMMA-L1', 'QR Sảnh Gamma T1'),
+    ('FPTDN-GAMMA-L3', 'QR Sảnh Gamma T3'),
+  ];
+
   static const _routeProfiles = <(String, String)>[
     ('fastest', 'Nhanh nhất'),
     ('accessible', 'Thang máy'),
     ('covered', 'Mái che'),
   ];
+
+  String? get _dateQueryParam {
+    final d = _selectedDate;
+    if (d == null) return null;
+    final y = d.year.toString().padLeft(4, '0');
+    final m = d.month.toString().padLeft(2, '0');
+    final day = d.day.toString().padLeft(2, '0');
+    return '$y-$m-$day';
+  }
+
+  String _appendDateQuery(String path) {
+    final date = _dateQueryParam;
+    if (date == null) return path;
+    final sep = path.contains('?') ? '&' : '?';
+    return '$path${sep}date=$date';
+  }
 
   @override
   void initState() {
@@ -79,9 +116,106 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
 
   @override
   void dispose() {
+    _walkthroughTimer?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
+
+  void _stopWalkthrough() {
+    _walkthroughTimer?.cancel();
+    _walkthroughTimer = null;
+    if (mounted && _playingWalkthrough) {
+      setState(() => _playingWalkthrough = false);
+    }
+  }
+
+  void _toggleWalkthrough() {
+    final steps = _route?.steps ?? const [];
+    if (steps.isEmpty) return;
+    if (_playingWalkthrough) {
+      _stopWalkthrough();
+      return;
+    }
+    setState(() {
+      _playingWalkthrough = true;
+      if (_activeStepIndex >= steps.length - 1) _activeStepIndex = 0;
+    });
+    _walkthroughTimer?.cancel();
+    _walkthroughTimer = Timer.periodic(const Duration(milliseconds: 2800), (
+      timer,
+    ) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      final total = _route?.steps.length ?? 0;
+      if (total == 0 || _activeStepIndex >= total - 1) {
+        _stopWalkthrough();
+        return;
+      }
+      setState(() => _activeStepIndex++);
+    });
+  }
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate ?? now,
+      firstDate: now.subtract(const Duration(days: 90)),
+      lastDate: now.add(const Duration(days: 180)),
+      helpText: 'Chọn ngày xem lịch phòng',
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _selectedDate = picked);
+    unawaited(_bootstrap());
+  }
+
+  Future<void> _openQrPresetSheet() async {
+    final chosen = await showModalBottomSheet<String?>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheet) => KeyboardSafeSheet(
+        title: 'Chọn mốc QR khu vực FPT',
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final qr in _qrPresets)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(
+                  Icons.qr_code_2_outlined,
+                  color: AppColors.primary,
+                ),
+                title: Text(qr.$2),
+                subtitle: Text(qr.$1),
+                trailing: _startQrCode == qr.$1
+                    ? const Icon(Icons.check_circle, color: AppColors.primary)
+                    : const Icon(Icons.chevron_right),
+                onTap: () => Navigator.pop(sheet, qr.$1),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || chosen == null) return;
+    setState(() => _startQrCode = chosen);
+    if (_targetRoomCode != null) {
+      unawaited(_navigateToRoom(_targetRoomCode!));
+    }
+  }
+
+  bool _matchesStatusFilter(CampusRoomSummary room) => switch (_statusFilter) {
+    'MY_ASSIGNED' => room.status.assignmentState == 'ASSIGNED_TO_ME',
+    'AVAILABLE' =>
+      room.status.operationalState == 'ACTIVE' &&
+          room.status.scheduleState == 'AVAILABLE',
+    'IN_USE' =>
+      room.status.scheduleState == 'IN_USE' ||
+          room.status.scheduleState == 'UPCOMING',
+    _ => true,
+  };
 
   Future<void> _bootstrap() async {
     if (mounted) {
@@ -92,7 +226,7 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
     }
     try {
       final results = await Future.wait<Object?>([
-        widget.auth.request('/api/v1/campus-map/buildings'),
+        widget.auth.request(_appendDateQuery('/api/v1/campus-map/buildings')),
         widget.auth.getJson('/api/v1/campus-map/my-assignments'),
       ]);
       if (!mounted) return;
@@ -136,7 +270,9 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
   Future<void> _loadFloors(String buildingId) async {
     try {
       final raw = await widget.auth.request(
-        '/api/v1/campus-map/buildings/${Uri.encodeComponent(buildingId)}/floors',
+        _appendDateQuery(
+          '/api/v1/campus-map/buildings/${Uri.encodeComponent(buildingId)}/floors',
+        ),
       );
       if (!mounted) return;
       final floors = recordsOf(raw).map(CampusFloor.fromJson).toList();
@@ -161,7 +297,9 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
   Future<void> _loadFloorRooms(String floorId) async {
     try {
       final raw = await widget.auth.request(
-        '/api/v1/campus-map/floors/${Uri.encodeComponent(floorId)}/rooms',
+        _appendDateQuery(
+          '/api/v1/campus-map/floors/${Uri.encodeComponent(floorId)}/rooms',
+        ),
       );
       if (!mounted) return;
       final rooms = recordsOf(raw).map(CampusRoomSummary.fromJson).toList();
@@ -199,15 +337,20 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
   }
 
   Future<void> _navigateToRoom(String roomCode) async {
+    _stopWalkthrough();
     setState(() {
       _targetRoomCode = roomCode;
       _tabIndex = 2;
       _loadingRoute = true;
+      _activeStepIndex = 0;
     });
     try {
       final qs = Uri(
         queryParameters: {
-          'startNodeId': _startNodeId,
+          if (_startQrCode != null && _startQrCode!.isNotEmpty)
+            'startQr': _startQrCode!
+          else
+            'startNodeId': _startNodeId,
           'targetRoomId': roomCode,
           'routeProfile': _routeProfile,
           'algorithm': 'astar',
@@ -259,13 +402,23 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text(
-          'Bản đồ Campus FPT',
+          'Bản đồ 3D Campus FPT',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
           IconButton(
-            tooltip: 'Mở Bản đồ 3D trên Web',
+            tooltip: _selectedDate == null
+                ? 'Chọn ngày xem lịch phòng'
+                : 'Đổi ngày ($_dateQueryParam)',
+            icon: Icon(
+              Icons.calendar_today_outlined,
+              color: _selectedDate != null ? AppColors.primary : null,
+            ),
+            onPressed: _loading ? null : _pickDate,
+          ),
+          IconButton(
+            tooltip: 'Mở mô hình 3D WebGL',
             icon: const Icon(Icons.open_in_new_outlined),
             onPressed: () => unawaited(_openWeb3DMap(_targetRoomCode)),
           ),
@@ -657,84 +810,248 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  currentFloor.name,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.text,
-                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            currentFloor.name,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.text,
+                            ),
+                          ),
+                          if (_selectedDate != null)
+                            Text(
+                              'Lịch ngày $_dateQueryParam',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.primary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (_selectedDate != null)
+                      TextButton(
+                        onPressed: () {
+                          setState(() => _selectedDate = null);
+                          unawaited(_bootstrap());
+                        },
+                        child: const Text('Hôm nay'),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                HorizontalChoices(
+                  children: [
+                    ChoiceChip(
+                      key: const Key('campus-view-3d'),
+                      avatar: const Icon(Icons.view_in_ar_outlined, size: 16),
+                      label: const Text('3D Nổi khối'),
+                      selected: _mapViewMode == _MapViewMode.isometric3D,
+                      onSelected: (_) => setState(
+                        () => _mapViewMode = _MapViewMode.isometric3D,
+                      ),
+                    ),
+                    ChoiceChip(
+                      key: const Key('campus-view-exploded'),
+                      avatar: const Icon(Icons.layers_outlined, size: 16),
+                      label: const Text('Tách tầng 3D'),
+                      selected: _mapViewMode == _MapViewMode.exploded3D,
+                      onSelected: (_) => setState(
+                        () => _mapViewMode = _MapViewMode.exploded3D,
+                      ),
+                    ),
+                    ChoiceChip(
+                      key: const Key('campus-view-2d'),
+                      avatar: const Icon(Icons.grid_on_outlined, size: 16),
+                      label: const Text('Sơ đồ 2D'),
+                      selected: _mapViewMode == _MapViewMode.flat2D,
+                      onSelected: (_) =>
+                          setState(() => _mapViewMode = _MapViewMode.flat2D),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 10),
                 AspectRatio(
-                  aspectRatio: 1.35,
+                  aspectRatio: 1.28,
                   child: DecoratedBox(
                     decoration: BoxDecoration(
-                      color: AppColors.background,
-                      borderRadius: BorderRadius.circular(12),
+                      gradient: _mapViewMode == _MapViewMode.flat2D
+                          ? null
+                          : const LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                AppColors.mapCanvasTop,
+                                AppColors.mapCanvasBottom,
+                              ],
+                            ),
+                      color: _mapViewMode == _MapViewMode.flat2D
+                          ? AppColors.background
+                          : null,
+                      borderRadius: BorderRadius.circular(14),
                       border: Border.all(color: AppColors.border),
                     ),
                     child: ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: CustomPaint(
-                        painter: _FloorPlan2DPainter(
-                          floor: currentFloor,
-                          rooms: rooms,
+                      borderRadius: BorderRadius.circular(14),
+                      child: InteractiveViewer(
+                        minScale: 0.85,
+                        maxScale: 3.0,
+                        child: CustomPaint(
+                          size: Size.infinite,
+                          painter: switch (_mapViewMode) {
+                            _MapViewMode.isometric3D =>
+                              _FloorPlan3DIsometricPainter(
+                                floor: currentFloor,
+                                rooms: rooms,
+                                highlightedCodes: rooms
+                                    .where(_matchesStatusFilter)
+                                    .map((r) => r.code)
+                                    .toSet(),
+                                targetRoomCode: _targetRoomCode,
+                              ),
+                            _MapViewMode.exploded3D =>
+                              _ExplodedBuilding3DPainter(
+                                floors: floors,
+                                activeFloorId: currentFloor.id,
+                              ),
+                            _MapViewMode.flat2D => _FloorPlan2DPainter(
+                              floor: currentFloor,
+                              rooms: rooms,
+                            ),
+                          },
                         ),
                       ),
                     ),
                   ),
+                ),
+                const SizedBox(height: 8),
+                const Wrap(
+                  spacing: 10,
+                  runSpacing: 6,
+                  children: [
+                    _LegendDot(
+                      color: AppColors.mapMine,
+                      label: 'Phòng của tôi ★',
+                    ),
+                    _LegendDot(
+                      color: AppColors.mapAvailable,
+                      label: 'Còn trống',
+                    ),
+                    _LegendDot(
+                      color: AppColors.mapInUse,
+                      label: 'Đang diễn ra',
+                    ),
+                    _LegendDot(
+                      color: AppColors.mapUpcoming,
+                      label: 'Sắp diễn ra',
+                    ),
+                    _LegendDot(
+                      color: AppColors.mapMaintenance,
+                      label: 'Bảo trì',
+                    ),
+                  ],
                 ),
               ],
             ),
           ),
         ],
-        const SizedBox(height: 12),
-        for (final room in rooms) ...[
-          _CampusCard(
-            child: InkWell(
-              onTap: () => unawaited(_openRoomDetail(room.code)),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
+        const SizedBox(height: 10),
+        HorizontalChoices(
+          children: [
+            for (final entry in const {
+              'ALL': 'Tất cả',
+              'MY_ASSIGNED': 'Phòng của tôi ★',
+              'AVAILABLE': 'Còn trống',
+              'IN_USE': 'Đang dùng',
+            }.entries)
+              ChoiceChip(
+                label: Text(entry.value),
+                selected: _statusFilter == entry.key,
+                onSelected: (_) => setState(() => _statusFilter = entry.key),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        ...() {
+          final visibleRooms = rooms.where(_matchesStatusFilter).toList();
+          if (visibleRooms.isEmpty) {
+            return const [
+              EmptyStateCard(
+                icon: Icons.meeting_room_outlined,
+                tone: StatusTone.neutral,
+                title: 'Không có phòng phù hợp bộ lọc trên tầng này.',
+                subtitle: 'Chọn "Tất cả" hoặc chuyển sang tầng khác để xem.',
+              ),
+            ];
+          }
+          return [
+            for (final room in visibleRooms) ...[
+              _CampusCard(
+                child: InkWell(
+                  onTap: () => unawaited(_openRoomDetail(room.code)),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  room.code,
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppColors.text,
+                                  ),
+                                ),
+                                StatusBadge(
+                                  room.status.labelVi,
+                                  tone: room.status.tone,
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Icon(
+                            Icons.chevron_right,
+                            color: AppColors.textMuted,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
                       Text(
-                        room.code,
+                        room.name,
                         style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.text,
+                          fontSize: 13,
+                          color: AppColors.textSoft,
                         ),
                       ),
-                      StatusBadge(room.status.labelVi, tone: room.status.tone),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${roomTypeLabel(room.roomType)} · ${room.capacity} chỗ',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    room.name,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      color: AppColors.textSoft,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '${roomTypeLabel(room.roomType)} · ${room.capacity} chỗ',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: AppColors.textMuted,
-                    ),
-                  ),
-                ],
+                ),
               ),
-            ),
-          ),
-          const SizedBox(height: 8),
-        ],
+              const SizedBox(height: 8),
+            ],
+          ];
+        }(),
       ],
     );
   }
@@ -764,14 +1081,27 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
                   for (final s in _quickStarts)
                     ChoiceChip(
                       label: Text(s.$2),
-                      selected: _startNodeId == s.$1,
+                      selected: _startQrCode == null && _startNodeId == s.$1,
                       onSelected: (_) {
-                        setState(() => _startNodeId = s.$1);
+                        setState(() {
+                          _startQrCode = null;
+                          _startNodeId = s.$1;
+                        });
                         if (_targetRoomCode != null) {
                           unawaited(_navigateToRoom(_targetRoomCode!));
                         }
                       },
                     ),
+                  ActionChip(
+                    key: const Key('campus-qr-picker-btn'),
+                    avatar: const Icon(Icons.qr_code_2_outlined, size: 16),
+                    label: Text(
+                      _startQrCode != null
+                          ? 'QR: $_startQrCode'
+                          : 'Chọn mốc QR',
+                    ),
+                    onPressed: _openQrPresetSheet,
+                  ),
                 ],
               ),
               const SizedBox(height: 12),
@@ -826,9 +1156,10 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
         const SizedBox(height: 12),
         if (_loadingRoute)
           const Center(
-            child: Padding(
-              padding: EdgeInsets.all(24),
-              child: CircularProgressIndicator(),
+            child: AipmsFoxLoader(
+              variant: FoxLoaderVariant.inline,
+              title: 'Đang tính lộ trình tối ưu…',
+              subtitle: 'Tìm tuyến đường qua thang máy & cầu nối cam…',
             ),
           )
         else if (route != null && route.found) ...[
@@ -871,6 +1202,54 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
                     color: AppColors.onNavy,
                   ),
                 ),
+                if (route.steps.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      IconButton.outlined(
+                        tooltip: 'Bước trước',
+                        style: navyHeroOutlinedButtonStyle(),
+                        onPressed: _activeStepIndex > 0
+                            ? () {
+                                _stopWalkthrough();
+                                setState(() => _activeStepIndex--);
+                              }
+                            : null,
+                        icon: const Icon(Icons.chevron_left),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          style: navyHeroOutlinedButtonStyle(fullWidth: true),
+                          onPressed: _toggleWalkthrough,
+                          icon: Icon(
+                            _playingWalkthrough
+                                ? Icons.pause_rounded
+                                : Icons.play_arrow_rounded,
+                            size: 18,
+                          ),
+                          label: Text(
+                            _playingWalkthrough
+                                ? 'Tạm dừng (${_activeStepIndex + 1}/${route.steps.length})'
+                                : 'Dẫn đường từng bước',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      IconButton.outlined(
+                        tooltip: 'Bước tiếp theo',
+                        style: navyHeroOutlinedButtonStyle(),
+                        onPressed: _activeStepIndex < route.steps.length - 1
+                            ? () {
+                                _stopWalkthrough();
+                                setState(() => _activeStepIndex++);
+                              }
+                            : null,
+                        icon: const Icon(Icons.chevron_right),
+                      ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),
@@ -888,58 +1267,86 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                for (final step in route.steps) ...[
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Container(
-                          width: 26,
-                          height: 26,
-                          alignment: Alignment.center,
+                for (var idx = 0; idx < route.steps.length; idx++) ...[
+                  Builder(
+                    builder: (context) {
+                      final step = route.steps[idx];
+                      final isActive = idx == _activeStepIndex;
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () {
+                          _stopWalkthrough();
+                          setState(() => _activeStepIndex = idx);
+                        },
+                        child: Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.all(10),
                           decoration: BoxDecoration(
-                            color: AppColors.primarySoft,
-                            borderRadius: BorderRadius.circular(13),
+                            color: isActive
+                                ? AppColors.primarySoft
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(12),
                             border: Border.all(
-                              color: AppColors.attentionBorder,
+                              color: isActive
+                                  ? AppColors.attentionBorder
+                                  : Colors.transparent,
                             ),
                           ),
-                          child: Text(
-                            '${step.stepNumber}',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w800,
-                              color: AppColors.primary,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
+                          child: Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                step.instruction,
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppColors.text,
-                                ),
-                              ),
-                              if (step.distanceFromPrevM > 0)
-                                Text(
-                                  '${step.distanceFromPrevM.toStringAsFixed(1)} m',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: AppColors.textMuted,
+                              Container(
+                                width: 28,
+                                height: 28,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: isActive
+                                      ? AppColors.primary
+                                      : AppColors.primarySoft,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: AppColors.attentionBorder,
                                   ),
                                 ),
+                                child: Icon(
+                                  _maneuverIcon(step.maneuver),
+                                  size: 15,
+                                  color: isActive
+                                      ? AppColors.onNavy
+                                      : AppColors.primary,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Bước ${step.stepNumber}: ${step.instruction}',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: isActive
+                                            ? FontWeight.w700
+                                            : FontWeight.w600,
+                                        color: AppColors.text,
+                                      ),
+                                    ),
+                                    if (step.distanceFromPrevM > 0)
+                                      Text(
+                                        '${step.distanceFromPrevM.toStringAsFixed(1)} m',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: AppColors.textMuted,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
                             ],
                           ),
                         ),
-                      ],
-                    ),
+                      );
+                    },
                   ),
                 ],
               ],
@@ -1287,6 +1694,8 @@ class _CampusRoomDetailScreenState extends State<CampusRoomDetailScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            _CampusPhotoTile(url: img.url),
+                            const SizedBox(height: 10),
                             Wrap(
                               spacing: 8,
                               runSpacing: 6,
@@ -1319,7 +1728,7 @@ class _CampusRoomDetailScreenState extends State<CampusRoomDetailScreen> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              'Góc chụp: ${img.cameraAngle}',
+                              'Góc chụp: ${_cameraAngleLabel(img.cameraAngle)}',
                               style: const TextStyle(
                                 fontSize: 12,
                                 color: AppColors.textMuted,
@@ -1672,4 +2081,420 @@ class _FloorPlan2DPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _FloorPlan2DPainter oldDelegate) =>
       oldDelegate.floor.id != floor.id || oldDelegate.rooms != rooms;
+}
+
+IconData _maneuverIcon(String maneuver) => switch (maneuver.toUpperCase()) {
+  'START' => Icons.my_location_outlined,
+  'ARRIVE' => Icons.flag_rounded,
+  'LEFT' => Icons.turn_left_rounded,
+  'RIGHT' => Icons.turn_right_rounded,
+  'ELEVATOR_UP' || 'ELEVATOR_DOWN' => Icons.elevator_outlined,
+  'STAIRS_UP' || 'STAIRS_DOWN' => Icons.stairs_outlined,
+  'SKYBRIDGE' => Icons.compare_arrows_rounded,
+  _ => Icons.straight_rounded,
+};
+
+String _cameraAngleLabel(String angle) => switch (angle.trim().toLowerCase()) {
+  'center' => 'Trung tâm phòng',
+  'front' => 'Phía trước',
+  'back' => 'Phía sau',
+  'entrance' => 'Cửa vào',
+  'overview' => 'Toàn cảnh',
+  '' => 'Toàn cảnh',
+  _ => angle,
+};
+
+class _LegendDot extends StatelessWidget {
+  const _LegendDot({required this.color, required this.label});
+
+  final Color color;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Container(
+        width: 9,
+        height: 9,
+        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+      ),
+      const SizedBox(width: 5),
+      Text(
+        label,
+        style: const TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w600,
+          color: AppColors.textSoft,
+        ),
+      ),
+    ],
+  );
+}
+
+/// Pure-Flutter 60fps 3D Isometric extruded floor & room renderer so students
+/// and lecturers get responsive interactive 3D architecture on every Android
+/// device without WebGL overhead.
+class _FloorPlan3DIsometricPainter extends CustomPainter {
+  const _FloorPlan3DIsometricPainter({
+    required this.floor,
+    required this.rooms,
+    required this.highlightedCodes,
+    this.targetRoomCode,
+  });
+
+  final CampusFloor floor;
+  final List<CampusRoomSummary> rooms;
+  final Set<String> highlightedCodes;
+  final String? targetRoomCode;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cx = size.width / 2;
+    final cy = size.height * 0.56;
+    final span = floor.slabW + floor.slabD + 6;
+    final unit = (size.width * 0.86) / (span * 0.88);
+    final cos30 = 0.866;
+    final sin30 = 0.44;
+
+    Offset iso(double x, double z, [double y = 0]) => Offset(
+      cx + (x - z) * cos30 * unit,
+      cy + (x + z) * sin30 * unit - y * unit,
+    );
+
+    void drawPoly(List<Offset> pts, Paint paint) {
+      final path = Path()..moveTo(pts.first.dx, pts.first.dy);
+      for (var i = 1; i < pts.length; i++) {
+        path.lineTo(pts[i].dx, pts[i].dy);
+      }
+      path.close();
+      canvas.drawPath(path, paint);
+    }
+
+    // 1. Extruded Architectural Floor Slab
+    final hw = floor.slabW / 2;
+    final hd = floor.slabD / 2;
+    const slabH = 1.4;
+    final topSlab = [
+      iso(-hw, -hd, 0),
+      iso(hw, -hd, 0),
+      iso(hw, hd, 0),
+      iso(-hw, hd, 0),
+    ];
+    final botSlab = [
+      iso(-hw, -hd, -slabH),
+      iso(hw, -hd, -slabH),
+      iso(hw, hd, -slabH),
+      iso(-hw, hd, -slabH),
+    ];
+
+    // Subtle ground drop shadow
+    drawPoly(
+      botSlab.map((p) => p.translate(0, 6)).toList(),
+      Paint()..color = AppColors.mapDropShadow,
+    );
+    // Left-front slab wall
+    drawPoly([
+      topSlab[3],
+      topSlab[2],
+      botSlab[2],
+      botSlab[3],
+    ], Paint()..color = AppColors.mapSlabLeft);
+    // Right-front slab wall
+    drawPoly([
+      topSlab[1],
+      topSlab[2],
+      botSlab[2],
+      botSlab[1],
+    ], Paint()..color = AppColors.mapSlabRight);
+    // Slab top deck
+    drawPoly(topSlab, Paint()..color = AppColors.surface);
+    drawPoly(
+      topSlab,
+      Paint()
+        ..color = AppColors.borderStrong
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2,
+    );
+
+    // 2. Central Atrium courtyard (FPT Alpha style)
+    if (floor.hasAtrium) {
+      const a = 4.4;
+      final atriumPts = [
+        iso(-a, -a, 0.04),
+        iso(a, -a, 0.04),
+        iso(a, a, 0.04),
+        iso(-a, a, 0.04),
+      ];
+      drawPoly(atriumPts, Paint()..color = AppColors.mapAtrium);
+      drawPoly(
+        atriumPts,
+        Paint()
+          ..color = AppColors.mapSlabRight
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1,
+      );
+    }
+
+    // 3. Orange Skybridge marker on Floor 3 (Alpha <-> Gamma connector)
+    if (floor.floorNumber == 3) {
+      final bridge = [
+        iso(hw, -2.1, 0.1),
+        iso(hw + 4.2, -2.1, 0.1),
+        iso(hw + 4.2, 2.1, 0.1),
+        iso(hw, 2.1, 0.1),
+      ];
+      drawPoly(bridge, Paint()..color = AppColors.attentionBorder);
+    }
+
+    // 4. Painter's algorithm sort (back-to-front by x + z) for crisp 3D overlap
+    final sorted = [...rooms]
+      ..sort((a, b) => (a.posX + a.posZ).compareTo(b.posX + b.posZ));
+
+    for (final room in sorted) {
+      final matched = highlightedCodes.contains(room.code);
+      final isMine = room.status.assignmentState == 'ASSIGNED_TO_ME';
+      final isTarget =
+          targetRoomCode != null &&
+          room.code.toUpperCase() == targetRoomCode!.toUpperCase();
+      final rw = room.width * 0.48;
+      final rd = room.depth * 0.48;
+      final rh = (isMine || isTarget) ? 2.8 : 2.1;
+
+      final baseColor = isMine ? AppColors.mapMine : room.status.mapBorderColor;
+      final topColor = matched
+          ? Color.lerp(baseColor, AppColors.onNavy, isMine ? 0.22 : 0.42)!
+          : AppColors.surfaceMuted;
+      final leftWall = matched
+          ? Color.lerp(baseColor, AppColors.navyDeep, 0.16)!
+          : AppColors.border;
+      final rightWall = matched
+          ? Color.lerp(baseColor, AppColors.navyDeep, 0.30)!
+          : AppColors.borderStrong;
+
+      final b1 = iso(room.posX + rw, room.posZ - rd, 0);
+      final b2 = iso(room.posX + rw, room.posZ + rd, 0);
+      final b3 = iso(room.posX - rw, room.posZ + rd, 0);
+
+      final t0 = iso(room.posX - rw, room.posZ - rd, rh);
+      final t1 = iso(room.posX + rw, room.posZ - rd, rh);
+      final t2 = iso(room.posX + rw, room.posZ + rd, rh);
+      final t3 = iso(room.posX - rw, room.posZ + rd, rh);
+
+      drawPoly([t3, t2, b2, b3], Paint()..color = leftWall);
+      drawPoly([t1, t2, b2, b1], Paint()..color = rightWall);
+      drawPoly([t0, t1, t2, t3], Paint()..color = topColor);
+      drawPoly(
+        [t0, t1, t2, t3],
+        Paint()
+          ..color = (isMine || isTarget) ? AppColors.onNavy : baseColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = (isMine || isTarget) ? 1.8 : 1.0,
+      );
+
+      final roofCenter = iso(room.posX, room.posZ, rh);
+      final label = isMine ? '★ ${room.code}' : room.code;
+      final tp = TextPainter(
+        text: TextSpan(
+          text: label,
+          style: TextStyle(
+            fontSize: (isMine || isTarget) ? 9.5 : 8.5,
+            fontWeight: FontWeight.w800,
+            color: (isMine || isTarget) ? AppColors.onNavy : AppColors.navy,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      if (isMine || isTarget) {
+        final pill = RRect.fromRectAndRadius(
+          Rect.fromCenter(
+            center: roofCenter,
+            width: tp.width + 10,
+            height: tp.height + 4,
+          ),
+          const Radius.circular(6),
+        );
+        canvas.drawRRect(
+          pill,
+          Paint()
+            ..color = isTarget ? AppColors.primary : AppColors.mapMineStrong,
+        );
+      }
+      tp.paint(
+        canvas,
+        Offset(roofCenter.dx - tp.width / 2, roofCenter.dy - tp.height / 2),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _FloorPlan3DIsometricPainter oldDelegate) =>
+      oldDelegate.floor.id != floor.id ||
+      oldDelegate.rooms != rooms ||
+      oldDelegate.highlightedCodes != highlightedCodes ||
+      oldDelegate.targetRoomCode != targetRoomCode;
+}
+
+/// 3D Exploded multi-floor stack visualizer matching Web FE "Tách tầng" view.
+class _ExplodedBuilding3DPainter extends CustomPainter {
+  const _ExplodedBuilding3DPainter({
+    required this.floors,
+    required this.activeFloorId,
+  });
+
+  final List<CampusFloor> floors;
+  final String activeFloorId;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (floors.isEmpty) return;
+    final sorted = [...floors]
+      ..sort((a, b) => a.floorNumber.compareTo(b.floorNumber));
+    final count = sorted.length;
+    final cx = size.width * 0.46;
+    final topPad = 34.0;
+    final botPad = 26.0;
+    final stepY = count <= 1
+        ? 0.0
+        : ((size.height - topPad - botPad) / (count - 1)).clamp(16.0, 38.0);
+    final baseY = size.height - botPad;
+    final w = size.width * 0.28;
+    final h = w * 0.42;
+
+    for (var i = 0; i < count; i++) {
+      final floor = sorted[i];
+      final y = baseY - i * stepY;
+      final isActive = floor.id == activeFloorId;
+      final hasMine = floor.myAssignedCount > 0;
+
+      final pts = [
+        Offset(cx, y - h),
+        Offset(cx + w, y),
+        Offset(cx, y + h),
+        Offset(cx - w, y),
+      ];
+      final fill = isActive
+          ? AppColors.attentionBorder.withAlpha(220)
+          : hasMine
+          ? AppColors.mapMine.withAlpha(185)
+          : AppColors.surface.withAlpha(225);
+      final stroke = isActive
+          ? AppColors.primary
+          : hasMine
+          ? AppColors.mapMineStrong
+          : AppColors.borderStrong;
+
+      final path = Path()..moveTo(pts[0].dx, pts[0].dy);
+      for (var k = 1; k < 4; k++) {
+        path.lineTo(pts[k].dx, pts[k].dy);
+      }
+      path.close();
+      canvas.drawPath(path, Paint()..color = fill);
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = stroke
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = isActive ? 2.0 : 1.1,
+      );
+
+      final label =
+          'Tầng ${floor.floorNumber}${hasMine ? ' ★' : ''} (${floor.roomCount}P)';
+      final tp = TextPainter(
+        text: TextSpan(
+          text: label,
+          style: TextStyle(
+            fontSize: isActive ? 11.5 : 10.5,
+            fontWeight: isActive ? FontWeight.w800 : FontWeight.w600,
+            color: isActive ? AppColors.primary : AppColors.textSoft,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(cx + w + 10, y - tp.height / 2));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ExplodedBuilding3DPainter oldDelegate) =>
+      oldDelegate.floors != floors ||
+      oldDelegate.activeFloorId != activeFloorId;
+}
+
+/// Safe room photo loader that fetches bytes via HTTP with silent fallback
+/// placeholder so offline/404 assets never emit uncaught image errors.
+class _CampusPhotoTile extends StatefulWidget {
+  const _CampusPhotoTile({required this.url});
+
+  final String url;
+
+  @override
+  State<_CampusPhotoTile> createState() => _CampusPhotoTileState();
+}
+
+class _CampusPhotoTileState extends State<_CampusPhotoTile> {
+  Uint8List? _bytes;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_fetch());
+  }
+
+  Future<void> _fetch() async {
+    try {
+      final path = widget.url.trim();
+      if (path.isEmpty) {
+        if (mounted) setState(() => _loading = false);
+        return;
+      }
+      final uri = path.startsWith('http')
+          ? Uri.tryParse(path)
+          : resolveWebAppUri(path);
+      if (uri == null || !['http', 'https'].contains(uri.scheme)) {
+        if (mounted) setState(() => _loading = false);
+        return;
+      }
+      final res = await http.get(uri).timeout(const Duration(seconds: 8));
+      if (!mounted) return;
+      final ct = res.headers['content-type'] ?? '';
+      if (res.statusCode == 200 &&
+          res.bodyBytes.isNotEmpty &&
+          ct.toLowerCase().contains('image')) {
+        setState(() {
+          _bytes = res.bodyBytes;
+          _loading = false;
+        });
+      } else {
+        setState(() => _loading = false);
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(10),
+    child: AspectRatio(
+      aspectRatio: 16 / 9,
+      child: _bytes != null
+          ? Image.memory(_bytes!, fit: BoxFit.cover)
+          : Container(
+              color: AppColors.surfaceMuted,
+              alignment: Alignment.center,
+              child: _loading
+                  ? const SizedBox.square(
+                      dimension: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(
+                      Icons.photo_camera_outlined,
+                      size: 32,
+                      color: AppColors.textMuted,
+                    ),
+            ),
+    ),
+  );
 }

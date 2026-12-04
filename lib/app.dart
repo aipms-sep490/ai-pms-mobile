@@ -111,22 +111,46 @@ class _AiPmsAppState extends State<AiPmsApp> with WidgetsBindingObserver {
                           double.infinity,
                         ),
                       ),
-                      child: const Center(
+                      child: Center(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(
-                              'AI-PMS',
-                              style: TextStyle(
-                                fontSize: 22,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -0.3,
-                                color: AppColors.navy,
-                              ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 34,
+                                  height: 34,
+                                  padding: const EdgeInsets.all(5),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.surface,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: AppColors.border),
+                                  ),
+                                  child: Image.asset(
+                                    'assets/branding/app_logo.png',
+                                    fit: BoxFit.contain,
+                                    filterQuality: FilterQuality.medium,
+                                    semanticLabel: 'Logo AI-PMS',
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                const Text(
+                                  'AI-PMS',
+                                  style: TextStyle(
+                                    fontSize: 22,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: -0.3,
+                                    color: AppColors.navy,
+                                  ),
+                                ),
+                              ],
                             ),
-                            SizedBox(height: 14),
-                            AipmsMascotLoader(
-                              message: 'Đang mở không gian của bạn…',
+                            const SizedBox(height: 10),
+                            const AipmsMascotLoader(
+                              variant: FoxLoaderVariant.bootstrap,
+                              message: 'Đang khởi tạo hệ thống AI-PMS',
+                              subtitle: 'Chuẩn bị không gian quản lý đồ án học thuật…',
                             ),
                           ],
                         ),
@@ -235,6 +259,10 @@ class _WorkspaceState extends State<_Workspace> {
         ),
       );
     });
+    final hub = widget.realtime;
+    if (hub != null) {
+      unawaited(hub.syncUnreadCounts());
+    }
     final pending = push.consumePendingTap();
     if (pending != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -398,8 +426,8 @@ class _WorkspaceState extends State<_Workspace> {
 
     if (hub == null) {
       return IconButton(
-        tooltip: 'Trò chuyện',
-        icon: const Icon(Icons.chat_bubble_outline),
+        tooltip: 'Trò chuyện nhóm (F-Froggy)',
+        icon: const FroggyChatMascot(variant: FroggyMascotVariant.badge),
         onPressed: openChat,
       );
     }
@@ -408,13 +436,18 @@ class _WorkspaceState extends State<_Workspace> {
       builder: (context, _) {
         final unread = hub.unreadChatCount;
         return IconButton(
-          tooltip: unread > 0 ? 'Trò chuyện ($unread chưa đọc)' : 'Trò chuyện',
+          tooltip: unread > 0
+              ? 'Trò chuyện nhóm ($unread chưa đọc)'
+              : 'Trò chuyện nhóm (F-Froggy)',
           icon: ExcludeSemantics(
             child: Badge(
               isLabelVisible: unread > 0,
-              backgroundColor: AppColors.primary,
+              backgroundColor: AppColors.chatPrimary,
               label: Text(unread > 99 ? '99+' : '$unread'),
-              child: const Icon(Icons.chat_bubble_outline),
+              child: FroggyChatMascot(
+                variant: FroggyMascotVariant.badge,
+                online: hub.isLive,
+              ),
             ),
           ),
           onPressed: openChat,
@@ -674,7 +707,7 @@ class _WorkspaceState extends State<_Workspace> {
           if (enableCampusMap)
             IconButton(
               key: const Key('campus-map-btn'),
-              tooltip: 'Bản đồ Campus',
+              tooltip: 'Bản đồ 3D Campus',
               icon: const Icon(Icons.map_outlined, color: AppColors.primary),
               onPressed: () => Navigator.push(
                 context,
@@ -684,11 +717,8 @@ class _WorkspaceState extends State<_Workspace> {
               ),
             ),
           IconButton(
-            tooltip: 'Trợ lý AI',
-            icon: const Icon(
-              Icons.auto_awesome_outlined,
-              color: AppColors.primary,
-            ),
+            tooltip: 'Trợ lý Octo-AI',
+            icon: const OctoAiMascot(variant: OctoMascotVariant.badge),
             onPressed: () => Navigator.push(
               context,
               MaterialPageRoute<void>(

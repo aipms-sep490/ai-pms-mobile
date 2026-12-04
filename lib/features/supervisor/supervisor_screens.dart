@@ -5,6 +5,7 @@ import '../../core/network/offline_cache_store.dart';
 import '../../core/realtime_hub_manager.dart';
 import '../../core/routing/deep_link_router.dart';
 import '../../core/sync/workspace_sync_bus.dart';
+import '../../core/web_app_config.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/paged_records.dart';
@@ -13,6 +14,7 @@ import '../ai/ai_screen.dart';
 import '../ai/ai_suite_screens.dart';
 import '../auth/auth_controller.dart';
 import '../calendar/calendar_screen.dart';
+import '../campus_map/campus_map_screen.dart';
 import '../chat/chat_controller.dart';
 import '../chat/chat_screen.dart';
 import '../collaboration/project_channels_screen.dart';
@@ -361,9 +363,22 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
               tone: StatusTone.success,
               onTap: widget.onOpenProjects,
             ),
+            if (enableCampusMap)
+              QuickActionItem(
+                label: 'Bản đồ 3D Campus',
+                subtitle: 'Phòng chấm & điểm danh',
+                icon: Icons.map_outlined,
+                tone: StatusTone.warning,
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => CampusMapScreen(auth: widget.auth),
+                  ),
+                ),
+              ),
             QuickActionItem(
-              label: 'Trợ lý AI',
-              subtitle: 'Tra cứu quy chế học vụ',
+              label: 'Trợ lý Octo-AI',
+              subtitle: 'Tra cứu & phân tích đồ án',
               icon: Icons.auto_awesome_outlined,
               tone: StatusTone.primary,
               onTap: () => Navigator.push(
@@ -1072,7 +1087,7 @@ class _SupervisorProjectDetailScreenState
                     },
                   ),
                   QuickActionItem(
-                    label: 'Kết quả & COLD',
+                    label: 'Kết quả & Chấm độc lập',
                     subtitle: 'Hồ sơ & điểm công bố',
                     icon: Icons.folder_special_outlined,
                     tone: StatusTone.success,
@@ -1198,7 +1213,7 @@ class _SupervisorProjectDetailScreenState
                             ),
                           ),
                           icon: const Icon(Icons.fact_check_outlined, size: 18),
-                          label: const Text('Preflight nộp bài'),
+                          label: const Text('Kiểm tra trước nộp'),
                         ),
                         OutlinedButton.icon(
                           onPressed: () => Navigator.push(

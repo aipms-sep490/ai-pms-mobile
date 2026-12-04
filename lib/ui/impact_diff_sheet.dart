@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/formatting/vietnamese_humanizer.dart';
 import 'app_theme.dart';
 import 'mobile_components.dart';
 import 'remote_page.dart';
@@ -339,6 +340,13 @@ class ContextualBlockerBanner extends StatelessWidget {
     final fg = isDanger ? AppColors.danger : AppColors.warning;
     final bg = isDanger ? AppColors.dangerSoft : AppColors.warningBg;
     final border = isDanger ? AppColors.dangerBorder : AppColors.warningBorder;
+    final normalizedBlockers = <String>[];
+    for (final raw in blockers) {
+      final clean = humanizeBlockerCode(raw);
+      if (clean.isNotEmpty && !normalizedBlockers.contains(clean)) {
+        normalizedBlockers.add(clean);
+      }
+    }
     return Semantics(
       liveRegion: true,
       child: Surface(
@@ -379,11 +387,11 @@ class ContextualBlockerBanner extends StatelessWidget {
                 ),
               ),
             ],
-            if (blockers.isNotEmpty) ...[
+            if (normalizedBlockers.isNotEmpty) ...[
               const SizedBox(height: 8),
-              for (final item in blockers)
+              for (final item in normalizedBlockers)
                 Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
+                  padding: const EdgeInsets.only(bottom: 6),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [

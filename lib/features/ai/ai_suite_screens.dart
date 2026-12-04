@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/formatting/vietnamese_humanizer.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
@@ -278,7 +279,13 @@ class _DefenseMockScreenState extends State<DefenseMockScreen> {
                 ),
                 const SizedBox(height: 16),
                 if (_loading)
-                  const SkeletonList(itemCount: 3)
+                  const Center(
+                    child: AipmsFoxLoader(
+                      variant: FoxLoaderVariant.inline,
+                      title: 'Đợi AI-PMS một xíu nhé!',
+                      subtitle: 'Đang chuẩn bị bộ câu hỏi luyện bảo vệ…',
+                    ),
+                  )
                 else if (_mock == null)
                   const EmptyStateCard(
                     icon: Icons.record_voice_over_outlined,
@@ -293,22 +300,26 @@ class _DefenseMockScreenState extends State<DefenseMockScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          textOf(_mock!, 'headline', 'Đánh giá sẵn sàng'),
+                          humanizeDisplayText(
+                            textOf(_mock!, 'headline', 'Đánh giá sẵn sàng'),
+                          ),
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                         const SizedBox(height: 8),
                         SelectableBody(
-                          textOf(_mock!, 'readinessAssessment', ''),
+                          humanizeDisplayText(
+                            textOf(_mock!, 'readinessAssessment', ''),
+                          ),
                         ),
                       ],
                     ),
                   ),
                   if (weakSpots.isNotEmpty) ...[
                     const SizedBox(height: 12),
-                    AttentionBanner(
+                    _NumberedAlertListCard(
                       title: 'Điểm yếu hội đồng có thể xoáy sâu',
-                      message: weakSpots.map((w) => '• $w').join('\n'),
                       icon: Icons.warning_amber_rounded,
+                      items: weakSpots.map(humanizeDisplayText).toList(),
                     ),
                   ],
                   const SizedBox(height: 18),
@@ -367,7 +378,8 @@ class _DefenseMockScreenState extends State<DefenseMockScreen> {
                       ? StatusTone.success
                       : StatusTone.warning,
                 ),
-                if (category.isNotEmpty) StatusBadge(category),
+                if (category.isNotEmpty)
+                  StatusBadge(humanizeDefenseCategory(category)),
               ],
             ),
             const SizedBox(height: 10),
@@ -673,8 +685,8 @@ class _SubmissionPreflightScreenState extends State<SubmissionPreflightScreen> {
                   children: [
                     for (final entry in const {
                       'FINAL_SUBMISSION': 'Nộp cuối kỳ',
-                      'COLD': 'Chấm nguội (COLD)',
-                      'REVIEW_GATE': 'Review Gate',
+                      'COLD': 'Hồ sơ chấm độc lập',
+                      'REVIEW_GATE': 'Cổng kiểm duyệt',
                     }.entries)
                       ChoiceChip(
                         label: Text(entry.value),
@@ -698,20 +710,34 @@ class _SubmissionPreflightScreenState extends State<SubmissionPreflightScreen> {
                   const SizedBox(height: 14),
                 ],
                 if (_running && _result == null)
-                  const SkeletonList(itemCount: 3)
+                  const Center(
+                    child: AipmsFoxLoader(
+                      variant: FoxLoaderVariant.inline,
+                      title: 'Đang rà soát hồ sơ trước khi nộp…',
+                      subtitle: 'Octo-AI đang kiểm tra điều kiện cổng Gate, minh chứng và khóa hồ sơ…',
+                    ),
+                  )
                 else if (_result == null) ...[
                   NavyHeroCard(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const Text(
-                          'PRE-FLIGHT CHECKER',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.9,
-                            color: AppColors.amber,
-                          ),
+                        const Row(
+                          children: [
+                            OctoAiMascot(variant: OctoMascotVariant.badge),
+                            SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'KIỂM TRA TIỀN NỘP · OCTO-AI',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.7,
+                                  color: AppColors.amber,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 8),
                         const Text(
@@ -724,7 +750,7 @@ class _SubmissionPreflightScreenState extends State<SubmissionPreflightScreen> {
                         ),
                         const SizedBox(height: 6),
                         const Text(
-                          'AI rà soát sản phẩm, biên bản, gate và điều kiện khóa để phát hiện lỗi chặn nộp trước hạn.',
+                          'AI rà soát sản phẩm bàn giao, biên bản họp, cổng kiểm duyệt và điều kiện khóa để phát hiện lỗi chặn nộp trước hạn.',
                           style: TextStyle(
                             fontSize: 13.5,
                             height: 1.45,
@@ -742,79 +768,128 @@ class _SubmissionPreflightScreenState extends State<SubmissionPreflightScreen> {
                     ),
                   ),
                 ] else ...[
-                  NavyHeroCard(
-                    accentColor: verdictTone == StatusTone.danger
-                        ? AppColors.danger
-                        : verdictTone == StatusTone.success
-                        ? AppColors.teal
-                        : AppColors.attentionBorder,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 6,
-                          crossAxisAlignment: WrapCrossAlignment.center,
+                  Builder(
+                    builder: (context) {
+                      final passCount = checks
+                          .where(
+                            (c) =>
+                                textOf(c, 'status', '').toUpperCase() == 'PASS',
+                          )
+                          .length;
+                      final warnCount = checks
+                          .where(
+                            (c) =>
+                                textOf(c, 'status', '').toUpperCase() == 'WARN',
+                          )
+                          .length;
+                      final failCount = checks
+                          .where(
+                            (c) =>
+                                textOf(c, 'status', '').toUpperCase() == 'FAIL',
+                          )
+                          .length;
+                      return NavyHeroCard(
+                        accentColor: verdictTone == StatusTone.danger
+                            ? AppColors.danger
+                            : verdictTone == StatusTone.success
+                            ? AppColors.teal
+                            : AppColors.attentionBorder,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            const Text(
-                              'PRE-FLIGHT CHECKER',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 0.9,
-                                color: AppColors.amber,
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                const OctoAiMascot(
+                                  variant: OctoMascotVariant.badge,
+                                ),
+                                const Text(
+                                  'KIỂM TRA TIỀN NỘP',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.7,
+                                    color: AppColors.amber,
+                                  ),
+                                ),
+                                StatusBadge(
+                                  _preflightVerdictLabel(verdict),
+                                  tone: verdictTone,
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            ProgressBarRow(
+                              label: 'Độ sẵn sàng nộp bài',
+                              valueLabel: '${score.round()}/100',
+                              progress: (score / 100).clamp(0.0, 1.0),
+                              color: verdictTone == StatusTone.danger
+                                  ? AppColors.danger
+                                  : AppColors.teal,
+                              darkSurface: true,
+                            ),
+                            if (checks.isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  HeroMetricPill(
+                                    label: 'Đạt',
+                                    value: '$passCount',
+                                    icon: Icons.check_circle_outline,
+                                  ),
+                                  HeroMetricPill(
+                                    label: 'Cảnh báo',
+                                    value: '$warnCount',
+                                    icon: Icons.warning_amber_rounded,
+                                    highlight: warnCount > 0,
+                                  ),
+                                  HeroMetricPill(
+                                    label: 'Chặn nộp',
+                                    value: '$failCount',
+                                    icon: Icons.block_outlined,
+                                    highlight: failCount > 0,
+                                  ),
+                                ],
+                              ),
+                            ],
+                            const SizedBox(height: 12),
+                            Text(
+                              humanizeDisplayText(textOf(_result!, 'summary')),
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                height: 1.5,
+                                color: AppColors.onNavyMuted,
                               ),
                             ),
-                            StatusBadge(
-                              _preflightVerdictLabel(verdict),
-                              tone: verdictTone,
+                            const SizedBox(height: 14),
+                            OutlinedButton.icon(
+                              key: const Key('preflight-rerun-btn'),
+                              style: navyHeroOutlinedButtonStyle(
+                                fullWidth: true,
+                              ),
+                              onPressed: _running ? null : _runCheck,
+                              icon: const Icon(Icons.refresh, size: 18),
+                              label: Text(
+                                _running
+                                    ? 'Đang rà soát lại…'
+                                    : 'Chạy lại kiểm tra',
+                              ),
                             ),
                           ],
                         ),
-                        const SizedBox(height: 12),
-                        ProgressBarRow(
-                          label: 'Độ sẵn sàng nộp bài',
-                          valueLabel: '${score.round()}/100',
-                          progress: (score / 100).clamp(0.0, 1.0),
-                          color: verdictTone == StatusTone.danger
-                              ? AppColors.danger
-                              : AppColors.teal,
-                          darkSurface: true,
-                        ),
-                        const SizedBox(height: 10),
-                        Text(
-                          textOf(_result!, 'summary'),
-                          style: const TextStyle(
-                            fontSize: 13.5,
-                            height: 1.45,
-                            color: AppColors.onNavyMuted,
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: AppColors.onNavy,
-                            side: BorderSide(
-                              color: AppColors.onNavy.withAlpha(110),
-                            ),
-                          ),
-                          onPressed: _running ? null : _runCheck,
-                          icon: const Icon(Icons.refresh, size: 18),
-                          label: Text(
-                            _running
-                                ? 'Đang rà soát lại…'
-                                : 'Chạy lại kiểm tra',
-                          ),
-                        ),
-                      ],
-                    ),
+                      );
+                    },
                   ),
                   if (fixes.isNotEmpty) ...[
                     const SizedBox(height: 14),
-                    AttentionBanner(
+                    _NumberedAlertListCard(
                       title: 'Việc cần xử lý ưu tiên trước khi nộp',
-                      message: fixes.map((f) => '• $f').join('\n'),
                       icon: Icons.priority_high_rounded,
+                      items: fixes.map(humanizeDisplayText).toList(),
                     ),
                   ],
                   const SizedBox(height: 18),
@@ -837,7 +912,9 @@ class _SubmissionPreflightScreenState extends State<SubmissionPreflightScreen> {
                             : st == 'FAIL'
                             ? StatusTone.danger
                             : StatusTone.warning;
-                        final fix = textOf(check, 'fixSuggestion', '');
+                        final fix = humanizeDisplayText(
+                          textOf(check, 'fixSuggestion', ''),
+                        );
                         return Padding(
                           padding: const EdgeInsets.only(bottom: 10),
                           child: Surface(
@@ -846,18 +923,21 @@ class _SubmissionPreflightScreenState extends State<SubmissionPreflightScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Wrap(
-                                  spacing: 8,
-                                  runSpacing: 4,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                      textOf(check, 'item'),
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        color: AppColors.navy,
+                                    Expanded(
+                                      child: Text(
+                                        humanizeDisplayText(
+                                          textOf(check, 'item'),
+                                        ),
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          color: AppColors.navy,
+                                        ),
                                       ),
                                     ),
+                                    const SizedBox(width: 8),
                                     StatusBadge(
                                       st == 'PASS'
                                           ? 'Đạt'
@@ -870,19 +950,32 @@ class _SubmissionPreflightScreenState extends State<SubmissionPreflightScreen> {
                                 ),
                                 const SizedBox(height: 6),
                                 Text(
-                                  textOf(check, 'detail'),
+                                  humanizeDisplayText(textOf(check, 'detail')),
                                   style: const TextStyle(
                                     color: AppColors.textSoft,
+                                    height: 1.45,
                                   ),
                                 ),
                                 if (fix.isNotEmpty) ...[
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    'Gợi ý sửa: $fix',
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                      color: AppColors.primary,
+                                  const SizedBox(height: 8),
+                                  Container(
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 8,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.primarySoft,
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Text(
+                                      'Gợi ý xử lý: $fix',
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        height: 1.4,
+                                        fontWeight: FontWeight.w600,
+                                        color: AppColors.primary,
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -1578,5 +1671,103 @@ String _fairnessSignalLabel(String raw) => switch (raw.toUpperCase()) {
   'OVERLOADED_BURNOUT' => 'Nguy cơ quá tải',
   'LOW_ENGAGEMENT_RISK' => 'Ít tham gia',
   'PEER_MISMATCH' => 'Lệch đánh giá chéo',
-  _ => raw,
+  _ => humanizeDisplayText(raw),
 };
+
+/// Clean numbered alert list replacing dense wall-of-text bullet blocks for
+/// defense weaknesses and pre-flight priority fixes.
+class _NumberedAlertListCard extends StatelessWidget {
+  const _NumberedAlertListCard({
+    required this.title,
+    required this.icon,
+    required this.items,
+  });
+
+  final String title;
+  final IconData icon;
+  final List<String> items;
+
+  @override
+  Widget build(BuildContext context) => Surface(
+    color: AppColors.warningBg,
+    borderColor: AppColors.warningBorder,
+    padding: const EdgeInsets.all(16),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: AppColors.primarySoft,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              alignment: Alignment.center,
+              child: Icon(icon, size: 19, color: AppColors.warning),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.navy,
+                ),
+              ),
+            ),
+            StatusBadge('${items.length}', tone: StatusTone.warning),
+          ],
+        ),
+        const SizedBox(height: 12),
+        for (var i = 0; i < items.length; i++) ...[
+          if (i > 0)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Divider(
+                height: 1,
+                color: AppColors.warningBorder.withAlpha(150),
+              ),
+            ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 24,
+                height: 24,
+                margin: const EdgeInsets.only(top: 1),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppColors.warningBorder),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  '${i + 1}',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.warning,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  items[i],
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    height: 1.48,
+                    color: AppColors.text,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ],
+    ),
+  );
+}

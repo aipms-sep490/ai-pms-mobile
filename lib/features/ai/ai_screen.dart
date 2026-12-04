@@ -320,6 +320,11 @@ class _AiHomeScreenState extends State<AiHomeScreen> {
               : const <Json>[];
           final loadedId = data['projectId'] as int?;
           final id = _selectedProjectId ?? loadedId;
+          final user = auth.user;
+          final isStudent = user?.isStudent ?? false;
+          final isLecturer = user?.isLecturer ?? false;
+          final isDeptStaff = user?.isDepartmentStaff ?? false;
+          final canViewRiskDigest = !isStudent && (isLecturer || isDeptStaff);
           void open(Widget screen) => Navigator.push(
             context,
             MaterialPageRoute<void>(builder: (_) => screen),
@@ -357,53 +362,79 @@ class _AiHomeScreenState extends State<AiHomeScreen> {
               const SizedBox(height: 14),
             ],
             NavyHeroCard(
+              accentColor: AppColors.assistantPrimary,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      const Text(
-                        'TRỢ LÝ AI HỌC VỤ',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.9,
-                          color: AppColors.amber,
-                        ),
+                      const OctoAiMascot(
+                        variant: OctoMascotVariant.header,
+                        interactive: true,
                       ),
-                      StatusBadge(
-                        id != null ? 'Đồ án & học vụ' : 'Học vụ',
-                        tone: StatusTone.primary,
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                const Text(
+                                  'TRỢ LÝ OCTO-AI',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.9,
+                                    color: AppColors.amber,
+                                  ),
+                                ),
+                                StatusBadge(
+                                  id != null ? 'Đồ án & học vụ' : 'Học vụ',
+                                  tone: StatusTone.info,
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            const Text(
+                              'Cùng đồng hành đồ án của bạn',
+                              style: TextStyle(
+                                fontSize: 19,
+                                height: 1.25,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.3,
+                                color: AppColors.onNavy,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 10),
-                  const Text(
-                    'Cùng tìm bước tiếp theo',
-                    style: TextStyle(
-                      fontSize: 21,
-                      height: 1.25,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.3,
-                      color: AppColors.onNavy,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  const Text(
-                    'Hỏi về đồ án hoặc học vụ. Xem nguồn tham chiếu trước khi áp dụng gợi ý.',
-                    style: TextStyle(
+                  const SizedBox(height: 8),
+                  Text(
+                    isStudent
+                        ? 'Hỏi đáp theo ngữ cảnh đồ án, gõ lệnh nhanh /, gửi PDF/ảnh nhờ soát bài và luyện trả lời bảo vệ.'
+                        : isLecturer
+                        ? 'Tra cứu quy chế, phân tích rủi ro tiến độ nhóm, soát hồ sơ trước khi ký khóa và công bằng đóng góp.'
+                        : 'Tra cứu nhanh quy chế, hướng dẫn vận hành và chính sách học vụ của hệ thống AI-PMS.',
+                    style: const TextStyle(
                       fontSize: 13.5,
                       height: 1.45,
                       color: AppColors.onNavyMuted,
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
                   FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.assistantPrimary,
+                      foregroundColor: AppColors.onNavy,
+                    ),
                     icon: const Icon(Icons.add_comment_outlined),
-                    label: const Text('Hỏi trợ lý AI'),
+                    label: const Text('Trò chuyện với Octo-AI'),
                     onPressed: () =>
                         open(AssistantChatScreen(auth: auth, projectId: id)),
                   ),
@@ -415,7 +446,7 @@ class _AiHomeScreenState extends State<AiHomeScreen> {
             const SizedBox(height: 10),
             RecordTile(
               title: 'Lịch sử hội thoại',
-              subtitle: 'Mở lại trao đổi trước đây',
+              subtitle: 'Mở lại trao đổi trước đây cùng Octo-AI',
               icon: Icons.history,
               badgeTone: StatusTone.info,
               onTap: () =>
@@ -430,67 +461,51 @@ class _AiHomeScreenState extends State<AiHomeScreen> {
                 onTap: () => open(AssistantHistoryScreen(auth: auth)),
               ),
               const SizedBox(height: 18),
-              const SectionHeader(
-                'Theo dõi đồ án',
+              SectionHeader(
+                isStudent
+                    ? 'Công cụ AI thiết yếu cho đồ án'
+                    : 'Công cụ AI hỗ trợ hướng dẫn',
                 icon: Icons.auto_awesome_outlined,
               ),
               const SizedBox(height: 10),
               QuickActionGrid(
                 items: [
-                  QuickActionItem(
-                    label: 'Cảnh báo & tiến độ AI',
-                    subtitle: 'Rủi ro & ưu tiên',
-                    icon: Icons.insights_outlined,
-                    tone: StatusTone.primary,
-                    onTap: () => open(
-                      AiDocumentScreen(
-                        auth: auth,
-                        title: 'Tiến độ & rủi ro',
-                        projectId: id,
-                        load: () => auth.request(
-                          '/api/v1/projects/$id/ai/digest',
-                          requestTimeout: _aiTimeout,
+                  if (canViewRiskDigest)
+                    QuickActionItem(
+                      key: const Key('ai-tool-risk-digest'),
+                      label: 'Tiến độ & rủi ro AI',
+                      subtitle: 'Cảnh báo sớm & ưu tiên',
+                      icon: Icons.insights_outlined,
+                      tone: StatusTone.primary,
+                      onTap: () => open(
+                        AiDocumentScreen(
+                          auth: auth,
+                          title: 'Tiến độ & rủi ro',
+                          projectId: id,
+                          load: () => auth.request(
+                            '/api/v1/projects/$id/ai/digest',
+                            requestTimeout: _aiTimeout,
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                  QuickActionItem(
-                    label: 'Bây giờ cần làm gì?',
-                    subtitle: 'Gợi ý bước tiếp theo',
-                    icon: Icons.assistant_outlined,
-                    tone: StatusTone.success,
-                    onTap: () => open(
-                      AiDocumentScreen(
-                        auth: auth,
-                        title: 'Bây giờ cần làm gì?',
-                        projectId: id,
-                        load: () => auth.request(
-                          '/api/v1/projects/$id/ai/workflow-assistance?mode=NEXT_STEPS',
-                          requestTimeout: _aiTimeout,
-                        ),
+                    )
+                  else
+                    QuickActionItem(
+                      key: const Key('ai-tool-guidance'),
+                      label: 'Bước tiếp theo & Gỡ nghẽn',
+                      subtitle: 'Việc cần làm & điểm chặn',
+                      icon: Icons.assistant_outlined,
+                      tone: StatusTone.success,
+                      onTap: () => open(
+                        _ProjectGuidanceScreen(auth: auth, projectId: id),
                       ),
                     ),
-                  ),
                   QuickActionItem(
-                    label: 'Vì sao bị chặn?',
-                    subtitle: 'Rà soát điểm nghẽn',
-                    icon: Icons.report_problem_outlined,
-                    tone: StatusTone.warning,
-                    onTap: () => open(
-                      AiDocumentScreen(
-                        auth: auth,
-                        title: 'Vì sao bị chặn?',
-                        projectId: id,
-                        load: () => auth.request(
-                          '/api/v1/projects/$id/ai/workflow-assistance?mode=BLOCKERS',
-                          requestTimeout: _aiTimeout,
-                        ),
-                      ),
-                    ),
-                  ),
-                  QuickActionItem(
-                    label: 'Kiểm tra trước khi nộp',
-                    subtitle: 'Preflight & điểm sẵn sàng',
+                    key: const Key('ai-tool-preflight'),
+                    label: isLecturer
+                        ? 'Soát hồ sơ trước ký khóa'
+                        : 'Kiểm tra trước khi nộp',
+                    subtitle: 'Điểm sẵn sàng & lỗi chặn',
                     icon: Icons.fact_check_outlined,
                     tone: StatusTone.info,
                     onTap: () => open(
@@ -498,7 +513,10 @@ class _AiHomeScreenState extends State<AiHomeScreen> {
                     ),
                   ),
                   QuickActionItem(
-                    label: 'Luyện bảo vệ thử (AI)',
+                    key: const Key('ai-tool-defense'),
+                    label: isLecturer
+                        ? 'Luyện hỏi hội đồng'
+                        : 'Luyện bảo vệ thử (AI)',
                     subtitle: 'Hỏi đáp & chấm trả lời',
                     icon: Icons.record_voice_over_outlined,
                     tone: StatusTone.primary,
@@ -506,8 +524,9 @@ class _AiHomeScreenState extends State<AiHomeScreen> {
                         open(DefenseMockScreen(auth: auth, projectId: id)),
                   ),
                   QuickActionItem(
+                    key: const Key('ai-tool-fairness'),
                     label: 'Công bằng đóng góp',
-                    subtitle: 'Phân tích AI & Heatmap',
+                    subtitle: 'Phân tích đóng góp & Heatmap',
                     icon: Icons.balance_outlined,
                     tone: StatusTone.success,
                     onTap: () => open(
@@ -518,7 +537,7 @@ class _AiHomeScreenState extends State<AiHomeScreen> {
               ),
               const SizedBox(height: 18),
               const SectionHeader(
-                'Phân tích & kết quả',
+                'Lưu trữ & kết quả',
                 icon: Icons.analytics_outlined,
               ),
               const SizedBox(height: 10),
@@ -529,25 +548,27 @@ class _AiHomeScreenState extends State<AiHomeScreen> {
                 badgeTone: StatusTone.info,
                 onTap: () => open(AiRunsScreen(auth: auth, projectId: id)),
               ),
-              RecordTile(
-                title: 'Phân tích tiến độ mới',
-                subtitle: 'Tạo và lưu một lần phân tích theo dữ liệu hiện tại',
-                icon: Icons.analytics_outlined,
-                badgeTone: StatusTone.primary,
-                onTap: () => open(
-                  AiDocumentScreen(
-                    auth: auth,
-                    title: 'Phân tích tiến độ',
-                    projectId: id,
-                    isMutation: true,
-                    load: () => auth.request(
-                      '/api/v1/projects/$id/ai/progress-analysis',
-                      method: 'POST',
-                      requestTimeout: _aiTimeout,
+              if (canViewRiskDigest)
+                RecordTile(
+                  key: const Key('ai-tool-new-progress-analysis'),
+                  title: 'Phân tích tiến độ mới',
+                  subtitle: 'Tạo và lưu một lần phân tích rủi ro theo dữ liệu hiện tại',
+                  icon: Icons.analytics_outlined,
+                  badgeTone: StatusTone.primary,
+                  onTap: () => open(
+                    AiDocumentScreen(
+                      auth: auth,
+                      title: 'Phân tích tiến độ',
+                      projectId: id,
+                      isMutation: true,
+                      load: () => auth.request(
+                        '/api/v1/projects/$id/ai/progress-analysis',
+                        method: 'POST',
+                        requestTimeout: _aiTimeout,
+                      ),
                     ),
                   ),
                 ),
-              ),
               RecordTile(
                 title: 'Kết quả đã công bố',
                 subtitle: 'Điểm và kết quả do hệ thống công bố',
@@ -562,6 +583,57 @@ class _AiHomeScreenState extends State<AiHomeScreen> {
       ),
     );
   }
+}
+
+/// Unified 2-tab project guidance screen for Students combining NEXT_STEPS and
+/// BLOCKERS into one clean view without exposing forbidden risk-analysis APIs.
+class _ProjectGuidanceScreen extends StatefulWidget {
+  const _ProjectGuidanceScreen({required this.auth, required this.projectId});
+
+  final AuthController auth;
+  final int projectId;
+
+  @override
+  State<_ProjectGuidanceScreen> createState() => _ProjectGuidanceScreenState();
+}
+
+class _ProjectGuidanceScreenState extends State<_ProjectGuidanceScreen> {
+  String _mode = 'NEXT_STEPS';
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Bước tiếp theo & Gỡ nghẽn')),
+    body: RemotePage<Json>(
+      title: 'Gợi ý đồ án',
+      showHeading: false,
+      scopeKey: '${widget.projectId}/$_mode',
+      leading: [
+        HorizontalChoices(
+          children: [
+            ChoiceChip(
+              label: const Text('Cần làm ngay'),
+              selected: _mode == 'NEXT_STEPS',
+              onSelected: (_) => setState(() => _mode = 'NEXT_STEPS'),
+            ),
+            ChoiceChip(
+              label: const Text('Điểm đang bị chặn'),
+              selected: _mode == 'BLOCKERS',
+              onSelected: (_) => setState(() => _mode = 'BLOCKERS'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+      ],
+      load: () async => objectOf(
+        await widget.auth.request(
+          '/api/v1/projects/${widget.projectId}/ai/workflow-assistance?mode=$_mode',
+          requestTimeout: _aiTimeout,
+        ),
+      ),
+      content: (context, data, _) =>
+          aiContent(context, widget.auth, data, projectId: widget.projectId),
+    ),
+  );
 }
 
 class AiDocumentScreen extends StatefulWidget {
@@ -1285,6 +1357,54 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
   final _feedbackSent = <int, int>{};
   final _sendingFeedback = <int>{};
   String _mode = 'CHAT';
+  String _octoQuip = OctoAiMascot.welcomeQuips.first;
+  bool _showSlashCommands = false;
+
+  List<(String, String, String)> _slashCommandsForUser() {
+    final isStudent = widget.auth.user?.isStudent ?? false;
+    return [
+      (
+        '/tiendo',
+        'Tiến độ & việc quá hạn',
+        'Tóm tắt tiến độ hiện tại và các công việc sắp đến hạn.',
+      ),
+      (
+        '/soatbaocao',
+        'Rà soát báo cáo',
+        'Rà soát báo cáo tiến độ của nhóm theo tiêu chí học vụ.',
+      ),
+      if (isStudent)
+        (
+          '/baocao',
+          'Dàn ý báo cáo tuần',
+          'Gợi ý dàn ý báo cáo tiến độ tuần này dựa trên công việc của nhóm.',
+        ),
+      (
+        '/bienban',
+        'Soạn biên bản họp',
+        'Tóm tắt nội dung chính và các việc cần chốt sau buổi họp.',
+      ),
+      (
+        '/task',
+        'Chia nhỏ công việc',
+        'Gợi ý cách chia nhỏ hạng mục công việc và phân công hợp lý.',
+      ),
+      (
+        '/lichhop',
+        'Chuẩn bị buổi họp',
+        'Cần chuẩn bị gì trước buổi họp tiếp theo với GVHD?',
+      ),
+    ];
+  }
+
+  void _applySlashCommand(String prompt) {
+    _query.text = prompt;
+    _query.selection = TextSelection.fromPosition(
+      TextPosition(offset: _query.text.length),
+    );
+    setState(() => _showSlashCommands = false);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -1814,12 +1934,38 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
     hasContext: _file != null,
     child: Scaffold(
       appBar: AppBar(
-        title: const Text(
-          'Hỏi trợ lý AI',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+        title: Row(
+          children: [
+            OctoAiMascot(
+              variant: OctoMascotVariant.header,
+              mood: _busy
+                  ? OctoMascotMood.thinking
+                  : _error != null
+                  ? OctoMascotMood.oops
+                  : OctoMascotMood.idle,
+            ),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Text(
+                'Octo-AI · Trợ lý học vụ',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Lệnh nhanh /',
+            onPressed: _busy
+                ? null
+                : () =>
+                      setState(() => _showSlashCommands = !_showSlashCommands),
+            icon: Icon(
+              Icons.bolt_outlined,
+              color: _showSlashCommands ? AppColors.assistantPrimary : null,
+            ),
+          ),
           IconButton(
             tooltip: 'Tùy chọn',
             onPressed: _busy || _loading ? null : _options,
@@ -1873,30 +2019,101 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          const AttentionBanner(
-                            title: 'Bạn muốn hỏi gì?',
-                            message: 'Chọn một gợi ý hoặc viết câu hỏi bên dưới. AI chỉ dùng dữ liệu trong phạm vi bạn được phép xem.',
-                            icon: Icons.auto_awesome_outlined,
+                          Surface(
+                            color: AppColors.assistantSubtle,
+                            borderColor: AppColors.assistantBorder,
+                            padding: const EdgeInsets.all(18),
+                            child: Column(
+                              children: [
+                                OctoAiMascot(
+                                  variant: OctoMascotVariant.welcome,
+                                  mood: OctoMascotMood.happy,
+                                  interactive: true,
+                                  onQuipChanged: (q) =>
+                                      setState(() => _octoQuip = q),
+                                ),
+                                const SizedBox(height: 10),
+                                Text(
+                                  'Xin chào ${widget.auth.user?.fullName ?? 'bạn'}!',
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    fontSize: 16.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppColors.assistantDeep,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  _octoQuip,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.assistantPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                const Wrap(
+                                  alignment: WrapAlignment.center,
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    StatusBadge(
+                                      'PDF · DOCX · Ảnh',
+                                      tone: StatusTone.info,
+                                    ),
+                                    StatusBadge(
+                                      'Gõ / lệnh nhanh',
+                                      tone: StatusTone.primary,
+                                    ),
+                                    StatusBadge(
+                                      'Dẫn chứng nguồn',
+                                      tone: StatusTone.success,
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
                           ),
                           const SizedBox(height: 12),
                           for (final prompt in [
                             if (widget.projectId != null)
-                              'Việc nào đang chặn tiến độ?',
-                            'Cần chuẩn bị gì trước buổi họp?',
-                            'Quy định nộp báo cáo là gì?',
+                              'Việc nào đang chặn tiến độ đồ án?',
+                            if (widget.auth.user?.isStudent == true)
+                              'Gợi ý dàn ý báo cáo tuần này cho nhóm'
+                            else
+                              'Soạn biên bản và đầu việc cần chốt sau buổi họp',
+                            'Tiêu chí đánh giá và quy định nộp hồ sơ là gì?',
                           ])
                             RecordTile(
                               title: prompt,
-                              subtitle: 'Nhấn để điền vào ô hỏi',
+                              subtitle: 'Chạm để điền nhanh vào ô hỏi',
                               icon: Icons.north_west,
-                              badgeTone: StatusTone.primary,
+                              badgeTone: StatusTone.info,
                               onTap: _busy ? null : () => _query.text = prompt,
                             ),
                         ],
                       ),
                     for (final turn in _turns) ...[
                       _AiQuestion(textOf(turn, 'query')),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 12),
+                      const Padding(
+                        padding: EdgeInsets.only(bottom: 8),
+                        child: Row(
+                          children: [
+                            OctoAiMascot(variant: OctoMascotVariant.badge),
+                            SizedBox(width: 6),
+                            Text(
+                              'Octo-AI',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.assistantPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                       ...aiContent(
                         context,
                         widget.auth,
@@ -1909,15 +2126,62 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
                     ],
                     if (_streamingQuery != null) ...[
                       _AiQuestion(_streamingQuery!),
-                      const SizedBox(height: 16),
-                      _AiReadingSection(
-                        'Đang trả lời…',
-                        _streamPreview ?? 'Đang tổng hợp dữ liệu…',
+                      const SizedBox(height: 12),
+                      Surface(
+                        color: AppColors.assistantSubtle,
+                        borderColor: AppColors.assistantBorder,
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Row(
+                              children: [
+                                OctoAiMascot(
+                                  variant: OctoMascotVariant.typing,
+                                  mood: OctoMascotMood.thinking,
+                                ),
+                                SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Octo-AI đang tổng hợp dữ liệu…',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.assistantDeep,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (_streamPreview != null &&
+                                _streamPreview!.trim().isNotEmpty) ...[
+                              const SizedBox(height: 10),
+                              SelectableBody(_streamPreview!),
+                            ],
+                          ],
+                        ),
                       ),
                     ],
                     if (_unsyncedResponse != null) ...[
                       _AiQuestion(_unsyncedQuery!),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 12),
+                      const Padding(
+                        padding: EdgeInsets.only(bottom: 8),
+                        child: Row(
+                          children: [
+                            OctoAiMascot(variant: OctoMascotVariant.badge),
+                            SizedBox(width: 6),
+                            Text(
+                              'Octo-AI',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.assistantPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                       ...aiContent(
                         context,
                         widget.auth,
@@ -1952,6 +2216,26 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        if (_showSlashCommands)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+                            child: HorizontalChoices(
+                              children: [
+                                for (final cmd in _slashCommandsForUser())
+                                  ActionChip(
+                                    avatar: const Icon(
+                                      Icons.bolt_outlined,
+                                      size: 15,
+                                      color: AppColors.assistantPrimary,
+                                    ),
+                                    label: Text('${cmd.$1} · ${cmd.$2}'),
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _applySlashCommand(cmd.$3),
+                                  ),
+                              ],
+                            ),
+                          ),
                         if (_file != null)
                           Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -1994,8 +2278,19 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
                                   minLines: 1,
                                   maxLines: 4,
                                   maxLength: 2000,
+                                  onChanged: (value) {
+                                    final wantsSlash =
+                                        value.trim() == '/' ||
+                                        value.startsWith('/');
+                                    if (wantsSlash != _showSlashCommands) {
+                                      setState(
+                                        () => _showSlashCommands = wantsSlash,
+                                      );
+                                    }
+                                  },
                                   decoration: const InputDecoration(
-                                    hintText: 'Câu hỏi của bạn…',
+                                    hintText:
+                                        'Hỏi Octo-AI hoặc gõ / lệnh nhanh…',
                                     counterText: '',
                                   ),
                                 ),

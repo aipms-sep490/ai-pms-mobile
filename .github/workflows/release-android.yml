@@ -29,9 +29,9 @@ on:
           - none
           - internal
       enable_campus_map:
-        description: 'Enable Campus Map entry points (set true only after BE deploys 20261220_add_campus_3d_map.sql)'
+        description: 'Enable Campus Map 3D entry points'
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: write

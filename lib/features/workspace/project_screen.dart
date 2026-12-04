@@ -327,8 +327,8 @@ class _ProjectScreenState extends State<ProjectScreen> {
                     : () => _openGroupChat(idOf(project), refresh),
               ),
               QuickActionItem(
-                label: 'Action Items',
-                subtitle: 'Việc phát sinh sau họp',
+                label: 'Hành động sau họp',
+                subtitle: 'Việc cần chốt sau cuộc họp',
                 icon: Icons.checklist_outlined,
                 tone: StatusTone.warning,
                 onTap: () async {
@@ -410,8 +410,8 @@ class _ProjectScreenState extends State<ProjectScreen> {
                 },
               ),
               QuickActionItem(
-                label: 'Hồ sơ & COLD',
-                subtitle: 'Sản phẩm & lịch sử điểm',
+                label: 'Hồ sơ & Chấm độc lập',
+                subtitle: 'Sản phẩm & lịch sử nộp',
                 icon: Icons.folder_special_outlined,
                 tone: StatusTone.info,
                 onTap: () async {
@@ -507,63 +507,85 @@ class _ProjectScreenState extends State<ProjectScreen> {
           ),
           const SizedBox(height: 18),
           Surface(
-            accentColor: AppColors.primary,
+            color: AppColors.assistantSubtle.withAlpha(140),
+            borderColor: AppColors.assistantBorder,
+            accentColor: AppColors.assistantPrimary,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const SectionHeader(
-                  'Trợ lý & Công cụ AI đồ án',
-                  icon: Icons.auto_awesome_outlined,
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                Row(
                   children: [
-                    FilledButton.icon(
-                      onPressed: () async {
-                        await Navigator.push(
+                    const OctoAiMascot(variant: OctoMascotVariant.header),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Trợ lý Octo-AI cho đồ án',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.assistantDeep,
+                            ),
+                          ),
+                          SizedBox(height: 2),
+                          Text(
+                            'Soát hồ sơ, luyện bảo vệ & xem công bằng đóng góp.',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: AppColors.textSoft,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppColors.assistantPrimary,
+                          foregroundColor: AppColors.onNavy,
+                          minimumSize: const Size(0, 44),
+                        ),
+                        onPressed: () async {
+                          await Navigator.push(
+                            context,
+                            MaterialPageRoute<void>(
+                              builder: (_) => AiHomeScreen(
+                                auth: widget.auth,
+                                projectId: idOf(project),
+                              ),
+                            ),
+                          );
+                          if (mounted) await refresh();
+                        },
+                        icon: const Icon(Icons.auto_awesome_outlined, size: 17),
+                        label: const Text('Mở Octo-AI'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 44),
+                        ),
+                        onPressed: () => Navigator.push(
                           context,
                           MaterialPageRoute<void>(
-                            builder: (_) => AiHomeScreen(
+                            builder: (_) => ContributionFairnessScreen(
                               auth: widget.auth,
                               projectId: idOf(project),
                             ),
                           ),
-                        );
-                        if (mounted) await refresh();
-                      },
-                      icon: const Icon(Icons.auto_awesome_outlined, size: 18),
-                      label: const Text('Trợ lý AI'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: () => Navigator.push(
-                        context,
-                        MaterialPageRoute<void>(
-                          builder: (_) => DefenseMockScreen(
-                            auth: widget.auth,
-                            projectId: idOf(project),
-                          ),
                         ),
+                        icon: const Icon(Icons.balance_outlined, size: 17),
+                        label: const Text('Đóng góp'),
                       ),
-                      icon: const Icon(
-                        Icons.record_voice_over_outlined,
-                        size: 18,
-                      ),
-                      label: const Text('Luyện bảo vệ AI'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: () => Navigator.push(
-                        context,
-                        MaterialPageRoute<void>(
-                          builder: (_) => ContributionFairnessScreen(
-                            auth: widget.auth,
-                            projectId: idOf(project),
-                          ),
-                        ),
-                      ),
-                      icon: const Icon(Icons.balance_outlined, size: 18),
-                      label: const Text('Đóng góp & Heatmap'),
                     ),
                   ],
                 ),

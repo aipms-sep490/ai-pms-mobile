@@ -1,7 +1,7 @@
 /// Build-time environment configuration helpers for Web companion links & app version.
 const String appVersion = String.fromEnvironment(
   'APP_VERSION',
-  defaultValue: '1.2.2',
+  defaultValue: '1.3.0',
 );
 
 const String webAppBaseUrl = String.fromEnvironment(
@@ -17,11 +17,10 @@ const String apkReleasesApiUrl = String.fromEnvironment(
 );
 
 /// Compile-time gate for `/api/v1/campus-map/*` entry points.
-/// Keep `false` until backend migration `20261220_add_campus_3d_map.sql` is
-/// merged and deployed to target environments.
+/// Enabled by default now that backend 3D campus map APIs are live.
 const bool enableCampusMap = bool.fromEnvironment(
   'ENABLE_CAMPUS_MAP',
-  defaultValue: false,
+  defaultValue: true,
 );
 
 /// Resolves a relative path safely onto [webAppBaseUrl], blocking untrusted schemes/hosts.

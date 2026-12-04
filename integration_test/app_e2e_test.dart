@@ -60,6 +60,14 @@ const _dualRoleUser = <String, Object?>{
   'mustChangePassword': false,
 };
 
+const _adminUser = <String, Object?>{
+  'id': 1,
+  'email': 'admin.e2e@aipms.edu.vn',
+  'fullName': 'Quản trị viên Hệ thống',
+  'roles': ['ADMIN'],
+  'mustChangePassword': false,
+};
+
 Future<void> _enterTextClean(
   WidgetTester tester,
   Finder finder,
@@ -496,6 +504,193 @@ void main() {
         await tester.tap(find.byKey(const Key('dual-role-switch-btn')));
         await tester.pumpAndSettle();
         expect(find.text('Đồ án'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'E2E-04: v1.3.0 Pure Admin 0-403 Dashboard -> 3D Campus Map (3D/Exploded/2D) -> Octo-AI Botchat',
+      (tester) async {
+        OfflineCacheStore.instance.wipeAll();
+        var forbiddenAdminDashboardCalls = 0;
+
+        final api = ApiClient(
+          origin: 'https://api-staging.khaidz.com',
+          client: MockClient((request) async {
+            final p = request.url.path;
+            if (p == '/api/v1/auth/login') {
+              return _json(_loginPayload(_adminUser));
+            }
+            if (p == '/api/v1/auth/me') {
+              return _json(_adminUser);
+            }
+            if (p == '/api/v1/auth/logout') {
+              return http.Response('', 204);
+            }
+            if (p == '/api/v1/dashboards/admin') {
+              forbiddenAdminDashboardCalls++;
+              return _json({
+                'code': 'ADMIN_NOT_ACADEMIC_AUTHORITY',
+                'detail':
+                    'Quản trị viên hệ thống không thực hiện nghiệp vụ học vụ.',
+              }, 403);
+            }
+            if (p == '/api/v1/system') {
+              return _json({'status': 'Healthy', 'version': '4.2.0'});
+            }
+            if (p == '/api/v1/dashboards/me') {
+              return _json({'activeUsersCount': 128});
+            }
+            if (p == '/api/v1/notifications/email-deliveries/summary') {
+              return _json({
+                'sentCount': 45,
+                'pendingCount': 0,
+                'failedCount': 0,
+              });
+            }
+            if (p == '/api/v1/security/roles') {
+              return _json({
+                'items': [
+                  {'id': 1, 'name': 'ADMIN'},
+                  {'id': 2, 'name': 'LECTURER'},
+                  {'id': 3, 'name': 'STUDENT'},
+                ],
+                'totalCount': 3,
+              });
+            }
+            if (p == '/api/v1/security/audit-logs') {
+              return _json({
+                'items': [
+                  {
+                    'id': 10,
+                    'action': 'ROLE_SYNC',
+                    'actorName': 'Admin',
+                    'createdAt': DateTime.now().toUtc().toIso8601String(),
+                  },
+                ],
+                'totalCount': 1,
+              });
+            }
+            if (p == '/api/v1/campus-map/buildings') {
+              return _json([
+                {
+                  'id': 'bldg-alpha',
+                  'code': 'ALPHA',
+                  'name': 'Tòa nhà Alpha',
+                  'description': 'Tòa Alpha 13 tầng',
+                  'designFloorCount': 13,
+                  'totalRooms': 72,
+                  'myAssignedRoomCount': 0,
+                  'conflictRoomCount': 0,
+                },
+              ]);
+            }
+            if (p == '/api/v1/campus-map/buildings/bldg-alpha/floors') {
+              return _json([
+                {
+                  'id': 'floor-alpha-03',
+                  'buildingId': 'bldg-alpha',
+                  'buildingCode': 'ALPHA',
+                  'floorNumber': 3,
+                  'name': 'Tầng 3 — Hội đồng Bảo vệ',
+                  'slabW': 30.0,
+                  'slabD': 29.0,
+                  'hasAtrium': true,
+                  'roomCount': 1,
+                  'myAssignedCount': 0,
+                },
+              ]);
+            }
+            if (p == '/api/v1/campus-map/floors/floor-alpha-03/rooms') {
+              return _json([
+                {
+                  'id': 'db-1',
+                  'code': 'AL-301',
+                  'name': 'Phòng IT (AL-301)',
+                  'floorId': 'floor-alpha-03',
+                  'buildingId': 'bldg-alpha',
+                  'buildingCode': 'ALPHA',
+                  'floorNumber': 3,
+                  'roomType': 'defense_room',
+                  'capacity': 25,
+                  'position': [-10.8, 0.0, -5.2],
+                  'dimensions': [5.4, 3.1, 5.8],
+                  'status': {
+                    'operationalState': 'ACTIVE',
+                    'scheduleState': 'AVAILABLE',
+                    'assignmentState': 'NONE',
+                    'hasConflict': false,
+                    'conflictCount': 0,
+                    'activeScheduleCount': 0,
+                  },
+                },
+              ]);
+            }
+            if (p == '/api/v1/campus-map/my-assignments') {
+              return _json({
+                'userState': 'NO_ASSIGNED_ROOM',
+                'roomSchedulingEnabled': false,
+                'assignments': [],
+              });
+            }
+            return _json({'items': [], 'totalCount': 0});
+          }),
+        );
+        final auth = AuthController(
+          api: api,
+          storage: MemoryRefreshTokenStore(),
+          ownsApi: true,
+        );
+        addTearDown(auth.dispose);
+        await auth.restore();
+
+        await tester.pumpWidget(AiPmsApp(auth: auth));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('email-field')),
+          'admin.e2e@aipms.edu.vn',
+        );
+        await tester.enterText(
+          find.byKey(const Key('password-field')),
+          'AdminPass123!',
+        );
+        await _dismissKeyboardAndTap(
+          tester,
+          find.byKey(const Key('sign-in-button')),
+        );
+
+        // 1. Admin Platform Overview loaded with ZERO 403 /dashboards/admin calls.
+        expect(forbiddenAdminDashboardCalls, 0);
+        expect(find.text('Trạng thái nền tảng'), findsOneWidget);
+        expect(find.text('128 người dùng'), findsOneWidget);
+
+        // 2. Open 3D Campus Map and toggle 3D -> Exploded 3D -> 2D cleanly.
+        await tester.tap(find.byKey(const Key('campus-map-btn')));
+        await tester.pumpAndSettle();
+        expect(find.text('Bản đồ 3D Campus FPT'), findsOneWidget);
+
+        final explodedBtn = find.byKey(const Key('campus-view-exploded'));
+        await tester.ensureVisible(explodedBtn);
+        await tester.tap(explodedBtn);
+        await tester.pumpAndSettle();
+
+        final view2dBtn = find.byKey(const Key('campus-view-2d'));
+        await tester.ensureVisible(view2dBtn);
+        await tester.tap(view2dBtn);
+        await tester.pumpAndSettle();
+
+        final view3dBtn = find.byKey(const Key('campus-view-3d'));
+        await tester.ensureVisible(view3dBtn);
+        await tester.tap(view3dBtn);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+
+        // 3. Open Octo-AI Assistant cleanly.
+        await tester.tap(find.byTooltip('Trợ lý Octo-AI'));
+        await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
       },
     );

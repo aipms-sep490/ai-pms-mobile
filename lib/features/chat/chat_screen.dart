@@ -299,21 +299,56 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
       revision: _revision,
       load: _load,
       leading: [
-        if (widget.realtime != null) ...[
-          ListenableBuilder(
-            listenable: widget.realtime!,
-            builder: (context, _) => Align(
-              alignment: Alignment.centerLeft,
-              child: LiveStatusPill(
-                connected: widget.realtime!.chatConnected,
-                reconnecting:
-                    widget.realtime!.chatStatus ==
-                    HubConnectionStatus.reconnecting,
+        Surface(
+          color: AppColors.chatSubtle,
+          borderColor: AppColors.chatBorder,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(
+            children: [
+              FroggyChatMascot(
+                variant: FroggyMascotVariant.header,
+                interactive: true,
+                online: widget.realtime?.chatConnected ?? false,
               ),
-            ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Trò chuyện cùng F-Froggy',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.chatDeep,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    if (widget.realtime != null)
+                      ListenableBuilder(
+                        listenable: widget.realtime!,
+                        builder: (context, _) => LiveStatusPill(
+                          connected: widget.realtime!.chatConnected,
+                          reconnecting:
+                              widget.realtime!.chatStatus ==
+                              HubConnectionStatus.reconnecting,
+                        ),
+                      )
+                    else
+                      const Text(
+                        'Trao đổi nhóm & gửi tài liệu nhanh',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textSoft,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 10),
-        ],
+        ),
+        const SizedBox(height: 10),
         TextField(
           controller: _searchCtrl,
           decoration: InputDecoration(
@@ -352,15 +387,48 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
       ],
       content: (context, rows, refresh) => [
         if (rows.isEmpty)
-          EmptyStateCard(
-            icon: Icons.chat_bubble_outline,
-            tone: StatusTone.primary,
-            title: 'Bắt đầu trao đổi',
-            subtitle: 'Nhắn với thành viên hoặc mở cuộc trò chuyện nhóm để theo dõi đồ án cùng nhau.',
-            action: FilledButton.icon(
-              onPressed: _busy ? null : _newConversation,
-              icon: const Icon(Icons.add_comment_outlined),
-              label: const Text('Cuộc trò chuyện mới'),
+          Surface(
+            color: AppColors.chatSubtle.withAlpha(140),
+            borderColor: AppColors.chatBorder,
+            padding: const EdgeInsets.all(22),
+            child: Column(
+              children: [
+                const FroggyChatMascot(
+                  variant: FroggyMascotVariant.welcome,
+                  interactive: true,
+                  online: true,
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Bắt đầu trao đổi cùng F-Froggy',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.chatDeep,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Nhắn với thành viên hoặc mở cuộc trò chuyện nhóm để theo dõi đồ án cùng nhau.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    height: 1.45,
+                    color: AppColors.textSoft,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.chatPrimary,
+                    foregroundColor: AppColors.onNavy,
+                  ),
+                  onPressed: _busy ? null : _newConversation,
+                  icon: const Icon(Icons.add_comment_outlined),
+                  label: const Text('Cuộc trò chuyện mới'),
+                ),
+              ],
             ),
           ),
         if (rows.isNotEmpty && !rows.any(_matches))
@@ -1412,10 +1480,21 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
       appBar: AppBar(
         title: ListenableBuilder(
           listenable: _chat,
-          builder: (context, _) => Text(
-            textOf(_chat.conversation ?? {}, 'title', 'Trò chuyện'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+          builder: (context, _) => Row(
+            children: [
+              FroggyChatMascot(
+                variant: FroggyMascotVariant.badge,
+                online: _onlineCount > 1,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  textOf(_chat.conversation ?? {}, 'title', 'Trò chuyện'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
           ),
         ),
         actions: [
@@ -1463,8 +1542,8 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
             ],
           ),
           IconButton(
-            tooltip: 'Tóm tắt bằng AI',
-            icon: const Icon(Icons.auto_awesome_outlined),
+            tooltip: 'Tóm tắt bằng Octo-AI',
+            icon: const OctoAiMascot(variant: OctoMascotVariant.badge),
             onPressed: () => Navigator.push(
               context,
               MaterialPageRoute<void>(
@@ -1501,18 +1580,29 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                       horizontal: 16,
                       vertical: 6,
                     ),
-                    color: AppColors.warmTint,
-                    child: Text(
-                      _typingUsers.length > 1
-                          ? '${_typingUsers.length} người đang nhập tin nhắn…'
-                          : _typingUsers.isNotEmpty
-                          ? 'Ai đó đang nhập tin nhắn…'
-                          : '$_onlineCount thành viên đang xem cuộc trò chuyện',
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.primary,
-                      ),
+                    color: AppColors.chatSubtle,
+                    child: Row(
+                      children: [
+                        const FroggyChatMascot(
+                          variant: FroggyMascotVariant.badge,
+                          online: true,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _typingUsers.length > 1
+                                ? '${_typingUsers.length} người đang nhập tin nhắn…'
+                                : _typingUsers.isNotEmpty
+                                ? 'Ai đó đang nhập tin nhắn…'
+                                : '$_onlineCount thành viên đang xem cuộc trò chuyện',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.chatPrimary,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 if (_error != null || _chat.error != null)
@@ -1551,13 +1641,41 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                                     padding: const EdgeInsets.symmetric(
                                       vertical: 20,
                                     ),
-                                    child: Text(
-                                      _chat.loading && _chat.messages.isEmpty
-                                          ? 'Đang tải cuộc trò chuyện…'
-                                          : _chat.messages.isEmpty
-                                          ? 'Chưa có tin nhắn trong cuộc trò chuyện.'
-                                          : 'Bắt đầu cuộc trò chuyện',
-                                    ),
+                                    child:
+                                        _chat.loading && _chat.messages.isEmpty
+                                        ? const AipmsFoxLoader(
+                                            variant: FoxLoaderVariant.inline,
+                                            title: 'Đang tải cuộc trò chuyện…',
+                                            subtitle: 'Đồng bộ tin nhắn mới nhất của nhóm…',
+                                          )
+                                        : _chat.messages.isEmpty
+                                        ? const Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              FroggyChatMascot(
+                                                variant:
+                                                    FroggyMascotVariant.welcome,
+                                                interactive: true,
+                                                online: true,
+                                              ),
+                                              SizedBox(height: 10),
+                                              Text(
+                                                'Chưa có tin nhắn. Gửi lời chào đầu tiên cùng F-Froggy!',
+                                                textAlign: TextAlign.center,
+                                                style: TextStyle(
+                                                  color: AppColors.textSoft,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                            ],
+                                          )
+                                        : const Text(
+                                            'Bắt đầu cuộc trò chuyện',
+                                            style: TextStyle(
+                                              color: AppColors.textMuted,
+                                              fontSize: 12.5,
+                                            ),
+                                          ),
                                   ),
                           );
                         }

@@ -1,0 +1,243 @@
+import '../network/v4_error_mapper.dart';
+
+/// Centralized Vietnamese display humanizer so raw backend enum codes,
+/// workflow blocker identifiers, and LLM technical keys never leak into UI.
+final RegExp _rawUpperSnakeRe = RegExp(
+  r'^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+(?::[A-Za-z0-9:_-]+)?$',
+);
+
+/// Translates any backend blocker code (including `CODE:suffix` forms) into
+/// natural, actionable Vietnamese.
+String humanizeBlockerCode(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return '';
+
+  // Split optional suffix like `REQUIRED_DELIVERABLE_MISSING:42` or `COLD_REPORT_REQUIRED:12`.
+  final colonIdx = trimmed.indexOf(':');
+  final baseCode = (colonIdx > 0 ? trimmed.substring(0, colonIdx) : trimmed)
+      .trim()
+      .toUpperCase();
+  final suffix = colonIdx > 0 ? trimmed.substring(colonIdx + 1).trim() : '';
+
+  final mapped = _blockerCodeDictionary[baseCode] ?? mapV4ErrorCode(baseCode);
+  if (mapped != null) {
+    if (suffix.isNotEmpty && _isHumanReadableSuffix(suffix)) {
+      return '$mapped ($suffix)';
+    }
+    return mapped;
+  }
+
+  // Fallback for unknown UPPER_SNAKE_CASE codes so raw tokens never appear.
+  if (_rawUpperSnakeRe.hasMatch(trimmed)) {
+    return 'Còn điều kiện nghiệp vụ chưa đáp ứng. Vui lòng kiểm tra danh mục hồ sơ và trạng thái cổng kiểm duyệt.';
+  }
+
+  // Already a descriptive message — sanitize any embedded raw technical codes.
+  return humanizeDisplayText(trimmed);
+}
+
+bool _isHumanReadableSuffix(String suffix) {
+  // Suppress raw numeric DB IDs like `:42` or `:12:305` from user-facing banners.
+  if (RegExp(r'^[\d:_-]+$').hasMatch(suffix)) return false;
+  return suffix.length <= 24;
+}
+
+const Map<String, String> _blockerCodeDictionary = {
+  // Final submission & 2-step Pre-Defense Lock rules
+  'GATE_3_NOT_PASSED':
+      'Đồ án chưa vượt qua Cổng kiểm duyệt Gate 3 (cần đạt trạng thái Đạt).',
+  'REVIEW_GATE_3_NOT_PASSED':
+      'Đồ án chưa vượt qua Cổng kiểm duyệt Gate 3 (cần đạt trạng thái Đạt).',
+  'FINAL_SUBMISSION_PERIOD_REQUIRED': 'Học kỳ hiện chưa mở đợt nộp hồ sơ cuối kỳ. Vui lòng chờ Bộ môn mở cửa sổ nộp.',
+  'DRAFT_REQUIRED': 'Nhóm chưa tạo bản nháp gói hồ sơ nộp cuối kỳ (Final).',
+  'REQUIREMENTS_NOT_CONFIGURED':
+      'Đợt đồ án chưa được Bộ môn cấu hình danh mục yêu cầu hồ sơ nộp cuối kỳ.',
+  'EMPTY_PACKAGE': 'Gói hồ sơ bàn giao hiện đang trống. Cần đính kèm ít nhất một sản phẩm bàn giao hợp lệ.',
+  'LEADER_REQUIRED': 'Chỉ Trưởng nhóm mới có quyền thực hiện thao tác gửi duyệt hoặc nộp hồ sơ này.',
+  'PROJECT_NOT_ACTIVE': 'Đồ án chưa ở trạng thái Đang thực hiện nên tạm khóa các thao tác nộp bài.',
+  'ACADEMIC_SCOPE_INACTIVE':
+      'Phạm vi học kỳ hoặc đợt đồ án hiện không còn hoạt động.',
+  'SEMESTER_CLOSED': 'Học kỳ hiện tại đã đóng.',
+  'PERIOD_INACTIVE': 'Đợt đồ án hiện không ở trạng thái hoạt động.',
+  'WINDOW_NOT_STARTED': 'Cửa sổ nộp hồ sơ chưa đến thời điểm mở.',
+  'WINDOW_CLOSED': 'Cửa sổ nộp hồ sơ đã đóng.',
+  'AMBIGUOUS_FINAL_SUBMISSION_WINDOW': 'Hệ thống ghi nhận nhiều cửa sổ nộp cuối kỳ trùng lặp. Vui lòng liên hệ Bộ môn.',
+  'ALREADY_SUBMITTED': 'Gói hồ sơ cuối kỳ đã được nộp trước đó.',
+  'VERSION_NOT_IN_PROJECT':
+      'Có phiên bản tệp đính kèm không thuộc đồ án hiện tại.',
+  'DUPLICATE_DELIVERABLE_VERSION':
+      'Gói hồ sơ đang chứa phiên bản sản phẩm bàn giao bị trùng lặp.',
+  'VERSION_INELIGIBLE':
+      'Có phiên bản sản phẩm chưa đủ điều kiện đưa vào gói bàn giao cuối kỳ.',
+  'FILE_CONTENT_INVALID':
+      'Có tệp đính kèm không hợp lệ hoặc chưa vượt qua kiểm tra bảo mật.',
+  'REQUIRED_DELIVERABLE_MISSING':
+      'Còn sản phẩm bàn giao bắt buộc chưa được tải lên hoặc gắn vào gói nộp.',
+  'FINAL_LOCK_PENDING':
+      'Hồ sơ bàn giao Final đang chờ Giảng viên hướng dẫn chính ký khóa.',
+  'LEGACY_ONE_STEP_FINAL_LOCK_DISABLED': 'Hệ thống áp dụng quy trình khóa Final 2 bước (Trưởng nhóm gửi duyệt → GVHD chính ký khóa).',
+  'FINAL_PACKAGE_REQUIRED':
+      'Cần hoàn tất gói hồ sơ bàn giao cuối kỳ trước khi thực hiện bước này.',
+
+  // Cold submission & grading readiness blockers
+  'COLD_REPORT_REQUIRED':
+      'Thiếu báo cáo bắt buộc trong danh mục hồ sơ chấm độc lập.',
+  'COLD_REPORT_NOT_SUBMITTED':
+      'Còn báo cáo trong danh mục hồ sơ chấm độc lập chưa được nộp.',
+  'COLD_PACKAGE_LOCKED':
+      'Gói hồ sơ chấm độc lập đã được niêm phong và không thể chỉnh sửa.',
+  'COLD_PACKAGE_REQUIRED':
+      'Cần niêm phong gói hồ sơ chấm độc lập trước khi phân công chấm.',
+  'COLD_PACKAGE_INCOMPLETE':
+      'Gói hồ sơ chấm độc lập chưa đủ các minh chứng bắt buộc.',
+  'COLD_SCHEME_REQUIRED': 'Học kỳ chưa thiết lập cấu trúc điểm chấm độc lập.',
+  'COLD_COMPONENT_REQUIRED':
+      'Chưa cấu hình đầy đủ thành phần điểm chấm độc lập.',
+  'COLD_COMMITTEE_INVALID':
+      'Phân công giảng viên chấm độc lập chưa hợp lệ hoặc chưa xác nhận.',
+  'COLD_EVIDENCE_CHANGED':
+      'Minh chứng hồ sơ đã thay đổi sau lần chấm trước, cần rà soát lại.',
+  'COLD_GRADING_PENDING': 'Vẫn còn phiếu chấm độc lập chưa hoàn tất.',
+  'COLD_PROJECT_NOT_READY':
+      'Đồ án chưa đủ điều kiện mở quy trình chấm độc lập.',
+  'COLD_WINDOW_NOT_COMPLETED': 'Thời gian chấm hồ sơ độc lập chưa kết thúc.',
+  'PROJECT_READ_ONLY':
+      'Đồ án đang ở chế độ chỉ đọc nên không thể thay đổi hồ sơ.',
+
+  // Gate & Review blockers
+  'UNRESOLVED_CRITICAL_COMMENTS':
+      'Vẫn còn nhận xét mức Nghiêm trọng chưa được xử lý dứt điểm.',
+  'INTEGRATION_DELIVERABLE_REQUIRED':
+      'Đồ án liên ngành cần bổ sung ít nhất 1 sản phẩm tích hợp (IT–MKT).',
+  'ATTRIBUTION_LIMITS_REQUIRED':
+      'Đồ án Marketing cần khai báo đầy đủ giới hạn quy kết dữ liệu.',
+  'DEFENSE_COMMITTEE_REQUIRED':
+      'Cần xác nhận Hội đồng bảo vệ trước khi thực hiện bước này.',
+  'COUNCIL_QUORUM_UNMET':
+      'Chưa đủ số lượng thành viên Hội đồng tối thiểu theo quy chế.',
+  'TASK_APPROVAL_MANAGER_REQUIRED': 'Chỉ Trưởng nhóm hoặc GVHD chính mới được chốt Hoàn thành. Vui lòng chuyển sang Chờ nghiệm thu.',
+  'TASK_CRITERIA_INCOMPLETE': 'Cần hoàn tất toàn bộ tiêu chí nghiệm thu của công việc trước khi chốt Hoàn thành.',
+};
+
+/// Translates task/milestone dependency types (`FINISH_TO_START`, etc.).
+String humanizeDependencyType(String raw) => switch (raw.trim().toUpperCase()) {
+  'FINISH_TO_START' => 'Hoàn thành trước khi bắt đầu',
+  'START_TO_START' => 'Bắt đầu song song cùng nhau',
+  'FINISH_TO_FINISH' => 'Hoàn thành cùng nhau',
+  'START_TO_FINISH' => 'Bắt đầu trước khi hoàn thành',
+  '' => 'Phụ thuộc tiến độ',
+  _ => 'Phụ thuộc tiến độ',
+};
+
+/// Translates defense mock question categories to natural Vietnamese.
+String humanizeDefenseCategory(String raw) {
+  final normalized = raw.trim().toUpperCase();
+  return switch (normalized) {
+    'ARCHITECTURE' || 'SYSTEM_ARCHITECTURE' => 'Kiến trúc hệ thống',
+    'TECHNICAL' || 'TECH' => 'Kỹ thuật triển khai',
+    'SECURITY' => 'Bảo mật & an toàn',
+    'DATA' || 'DATABASE' || 'ANALYTICS' => 'Dữ liệu & đo lường',
+    'INTEGRATION' || 'INTERDISCIPLINARY' => 'Tích hợp liên ngành',
+    'MARKETING' || 'GROWTH' || 'CAMPAIGN' => 'Chiến lược Marketing',
+    'BUSINESS' || 'PRODUCT' || 'VALUE' => 'Sản phẩm & giá trị',
+    'TESTING' || 'QA' || 'QUALITY' => 'Kiểm thử & chất lượng',
+    'PROCESS' || 'TEAMWORK' || 'MANAGEMENT' => 'Quy trình & phối hợp',
+    'EXPERIMENT' || 'AB_TEST' => 'Thử nghiệm & đánh giá',
+    'ETHICS' || 'COMPLIANCE' || 'POLICY' => 'Quy chế & tuân thủ',
+    'GENERAL' || '' => 'Câu hỏi tổng hợp',
+    _ =>
+      _rawUpperSnakeRe.hasMatch(normalized)
+          ? 'Phản biện chuyên môn'
+          : raw.trim(),
+  };
+}
+
+/// Sanitizes technical enum tokens, backend status tags, and LLM field names
+/// inside descriptive Vietnamese strings (Pre-flight, Defense weaknesses,
+/// Notifications) while preserving readability and real domain identifiers.
+String humanizeDisplayText(String raw) {
+  var text = raw.trim();
+  if (text.isEmpty) return text;
+
+  // 1. Replace parenthetical raw codes like `(GATE_3_NOT_PASSED)`, `(hasDraft)`,
+  // `(requiredCount)`, `(POL-05 / INTEGRATION)`, `(IN_REVIEW)`, `(DONE)`.
+  text = text
+      .replaceAll(RegExp(r'\s*\(GATE_3_NOT_PASSED\)'), '')
+      .replaceAll(RegExp(r'\s*\(COLD_PACKAGE_INCOMPLETE\)'), '')
+      .replaceAll(RegExp(r'\s*\(POL-05\s*/\s*INTEGRATION\)'), ' (liên ngành)')
+      .replaceAll(RegExp(r'\s*\(requiredCount\)'), '')
+      .replaceAll(RegExp(r'\s*\(hasDraft\)'), '')
+      .replaceAll(RegExp(r'\s*\(hasDraft\s*=\s*false\)'), '')
+      .replaceAll(RegExp(r'\s*\(hasDraft\s*=\s*true\)'), '')
+      .replaceAll(RegExp(r'\s*\(Pre-Defense Lock\)', caseSensitive: false), '')
+      .replaceAll(RegExp(r'\s*\(COLD\)'), ' (chấm độc lập)')
+      .replaceAll(RegExp(r'\s*\(IN_REVIEW\)'), '')
+      .replaceAll(RegExp(r'\s*\(DONE\)'), '')
+      .replaceAll(RegExp(r'\s*\(PASSED\)'), '')
+      .replaceAll(RegExp(r'\s*\(CRITICAL\)'), '');
+
+  // 2. Replace raw camelCase / snake_case LLM variable snippets cleanly.
+  text = text
+      .replaceAllMapped(
+        RegExp(r'missingCount\s*=\s*(\d+)'),
+        (m) => 'số mục còn thiếu: ${m.group(1)}',
+      )
+      .replaceAll(RegExp(r'\bmissingCount\b'), 'số mục còn thiếu')
+      .replaceAll(RegExp(r'\brequiredCount\b'), 'yêu cầu bắt buộc')
+      .replaceAll(RegExp(r'\bhasDraft\s*=\s*false\b'), 'chưa có bản nháp')
+      .replaceAll(RegExp(r'\bhasDraft\s*=\s*true\b'), 'đã có bản nháp')
+      .replaceAll(RegExp(r'\bFINAL_SUBMISSION\b'), 'hồ sơ cuối kỳ')
+      .replaceAll(RegExp(r'\bINTEGRATION\b'), 'tích hợp liên ngành')
+      .replaceAll(RegExp(r'\bColdManifestSha256\b'), 'mã niêm phong hồ sơ')
+      .replaceAll(RegExp(r'\bScanStatus\s*=\s*READY\b'), 'đã quét an toàn')
+      .replaceAll(RegExp(r'\bWAIVED_WITHDRAWN\b'), 'được miễn / đã rút')
+      .replaceAll(
+        RegExp(r'\bUNRESOLVED_CRITICAL_COMMENTS\b'),
+        'nhận xét nghiêm trọng chưa xử lý',
+      )
+      .replaceAll(RegExp(r'\bCOMMON\b'), 'chung')
+      .replaceAll(RegExp(r'\bMAJOR_SPECIFIC\b'), 'theo chuyên ngành');
+
+  // 3. Replace standalone uppercase workflow status tokens in prose.
+  const statusMap = <String, String>{
+    'PLANNED': 'Chưa mở',
+    'PASSED': 'Đạt',
+    'FAILED': 'Chưa đạt',
+    'BLOCKED': 'Đang bị chặn',
+    'IN_REVIEW': 'Chờ nghiệm thu',
+    'IN_PROGRESS': 'Đang thực hiện',
+    'TODO': 'Chưa làm',
+    'OPEN': 'Đang mở',
+    'LOCKED': 'Đã khóa',
+    'ACTIVE': 'Đang hoạt động',
+    'DONE': 'Hoàn thành',
+    'CRITICAL': 'Nghiêm trọng',
+  };
+  for (final entry in statusMap.entries) {
+    text = text.replaceAll(RegExp('\\b${entry.key}\\b'), entry.value);
+  }
+
+  // 4. Clean double spaces or empty parentheses left after cleanup.
+  text = text
+      .replaceAll(RegExp(r'\(\s*\)'), '')
+      .replaceAll(RegExp(r'\s{2,}'), ' ')
+      .replaceAllMapped(RegExp(r'\s+([.,;:])'), (m) => m.group(1)!)
+      .trim();
+  return text;
+}
+
+/// Cleans notification titles and snippets (removing raw status codes and
+/// noisy raw project UUID prefixes like `(PRJ-8E5AA4CA)` in headlines).
+String humanizeNotificationText(
+  String raw, {
+  bool stripProjectCodeTag = false,
+}) {
+  var text = humanizeDisplayText(raw);
+  if (stripProjectCodeTag) {
+    text = text
+        .replaceAll(RegExp(r'\s*\(PRJ-[A-Z0-9]{6,12}\)'), '')
+        .replaceAll(RegExp(r'\s{2,}'), ' ')
+        .trim();
+  }
+  return text;
+}

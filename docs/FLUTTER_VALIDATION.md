@@ -219,6 +219,31 @@ Nhánh `feat/mobile-v4-complete-overhaul`, bổ sung đầy đủ ma trận kị
 - **Đồng bộ logo màn hình Đăng nhập:** Bổ sung `assets/branding/app_logo.png` (512×512 RGBA trong suốt) vào `pubspec.yaml` và thay biểu tượng cũ trên thẻ Hero của `SignInScreen` (`lib/features/auth/sign_in_screen.dart`).
 - **Kiểm chứng:** `dart format --output=none --set-exit-if-changed lib test integration_test` (**104 files, 0 diff**), `flutter analyze` (**0 issues**), `flutter test` (**140/140 PASSED**), `flutter build apk --release --dart-define-from-file=config/staging.json` (**99.4 MB, 0 lỗi AAPT2/R8**), `flutter build web --release --dart-define-from-file=config/staging.json` (**Đạt + Wasm dry run**).
 
+## Nâng cấp Toàn diện UI/UX, Bộ 3 Mascot FPT, Bản đồ 3D Campus & Tinh gọn AI (`v1.3.0+15`) — 04/12/2026
+
+Đối chiếu trực tiếp 18 ảnh UAT thực tế trên LDPlayer 9 cùng hợp đồng mới nhất của `ai-pms-backend` (`develop` @ `82ea7a3`, live Staging 636 OpenAPI paths gồm đủ 13 API `/api/v1/campus-map/*` và phê duyệt công việc 2 cấp PR #155) và `ai-pms-frontend` (`develop` @ `e73f76a5`, giữ read-only tuyệt đối):
+
+- **Xóa sạch mã kỹ thuật & sửa toàn bộ lỗi UAT (`lib/core/formatting/vietnamese_humanizer.dart`, `lib/core/network/v4_error_mapper.dart`, `lib/ui/app_theme.dart`):**
+  - Chuẩn hóa **50+ mã blocker** (`GATE_3_NOT_PASSED`, `FINAL_SUBMISSION_PERIOD_REQUIRED`, `DRAFT_REQUIRED`, `REQUIREMENTS_NOT_CONFIGURED`, `EMPTY_PACKAGE`, v.v.), 4 loại phụ thuộc (`FINISH_TO_START`), mã trạng thái/kỹ thuật (`PR_OPENED`, `IN_REVIEW`, `DONE`, `hasDraft=false`, `missingCount`, `POL-05`, `PRJ-xxx`) và đồng bộ 4 mã lỗi phê duyệt công việc 2 cấp (`TASK_APPROVAL_MANAGER_REQUIRED`, `TASK_CRITERIA_INCOMPLETE`, `LEADER_REPLACEMENT_REQUIRED`, `RESULT_ALREADY_EXISTS`).
+  - Khắc phục triệt để **lỗi nút trắng tàng hình** trên cả 3 thẻ `NavyHeroCard` (`SubmissionPreflightScreen`, `MeetingAiCopilotScreen`, `ActivityScreen`) bằng `navyHeroOutlinedButtonStyle`.
+  - Xử lý triệt để **2 lỗi 403**: ẩn `/ai/digest` & `/ai/progress-analysis` khỏi Sinh viên (N6) và thay `PortfolioOverviewSection` lỗi 403 trên Pure `ADMIN` bằng **`AdminPlatformOverviewSection`** gọi đúng các API nền tảng hợp lệ (`/system`, `/dashboards/me`, `/notifications/email-deliveries/summary`, `/security/roles`, `/security/audit-logs`).
+  - Nâng cấp bố cục trực quan: khử trùng lặp Dashboard SV (`Việc cần xử lý ngay` top 4 + đếm ngược hạn), cân đều 100% hàng Bento `QuickActionGrid` (`IntrinsicHeight`), gọn bộ lọc Công việc còn 2 tầng, tái thiết kế `TaskDetailScreen` (Tiêu đề đầu tiên, lưới 2 cột, tra tên thật của công việc phụ thuộc, trục timeline dọc `Khởi tạo · Cần thực hiện`), gọn Hộp thư thông báo và danh sách đánh số `01..N` cho Pre-flight / Điểm yếu hội đồng.
+- **Kích hoạt & nâng cấp Bản đồ 3D Campus (`ENABLE_CAMPUS_MAP: true`, `lib/features/campus_map/campus_map_screen.dart`):**
+  - Bật chính thức ở cả `staging.json`, `production.json`, `example.json`, `web_app_config.dart`, `release-android.yml` và `EntityTarget.supportedTypes`.
+  - Dựng **3D Isometric Extrusion** thuần Flutter 60fps + **Tách tầng 3D (`Exploded 3D`)** + **Mặt bằng 2D**, bổ sung chọn ngày (`?date=`), lọc trạng thái phòng, bảng chọn mã QR `FPTDN-*`, dẫn đường từng bước (**Guided Walkthrough** Play/Pause/Prev/Next) và hiển thị ảnh thật của phòng an toàn (`_CampusPhotoTile`).
+- **Đồng bộ trọn bộ 3 Mascot FPT (`assets/mascots/`, `lib/ui/mascot_widgets.dart`) & Tinh gọn AI:**
+  - **Cáo Cam Học thuật (`AipmsFoxLoader`)** chuẩn 1:1 `PageLoading.tsx` (hào quang + 2 quỹ đạo ngược chiều + nhún mượt + tuân thủ `disableAnimations`) tại Bootstrap, `RemotePage`, Chat, AI & Bản đồ 3D.
+  - **Bạch tuộc Xanh Octo-AI (`OctoAiMascot`)** với 5 cảm xúc, tương tác chạm đổi câu cổ vũ, bảng lệnh nhanh `/` theo đúng vai trò, bong bóng đang suy nghĩ & avatar trả lời AI.
+  - **Ếch Xanh F-Froggy (`FroggyChatMascot`)** tại danh sách trò chuyện, header phòng chat, trạng thái trống & thanh đang nhập.
+  - Tinh gọn AI còn **4 công cụ thiết yếu cho Sinh viên** (0 lỗi 403, gộp `Bước tiếp theo & Gỡ điểm nghẽn` 2 tab), **4 công cụ cho Giảng viên**, và **Octo-AI + Bản đồ 3D cho Admin**.
+- **Kết quả kiểm chứng tự động & E2E:**
+  - `dart format --output=none --set-exit-if-changed lib test integration_test`: **Đạt** (**107 files, 0 diff**).
+  - `flutter analyze`: **No issues found** (0 errors, 0 warnings, 0 infos).
+  - `flutter test`: **147/147 PASSED** (gồm 7 bộ kiểm thử mới trong `test/v130_ux_mascot_3dmap_test.dart`, kiểm tra 0 màu cứng `design_tokens_guard_test.dart`, Zero-Overlap `320dp@2.0x` + `812×375+IME` & WCAG AA).
+  - `flutter test integration_test/app_e2e_test.dart -d emulator-5554`: **4/4 PASSED** trên Android thật (`E2E-01` Student Full Journey, `E2E-02` First-login Gate, `E2E-03` Dual-Role Switcher, `E2E-04` Pure Admin 0-403 Dashboard → 3D Campus Map 3D/Tách tầng/2D → Octo-AI).
+  - `flutter build apk --release --dart-define-from-file=config/staging.json`: **Đạt** (**100.7 MB**, 0 lỗi AAPT2/R8).
+  - `flutter build web --release --dart-define-from-file=config/staging.json`: **Đạt** (Wasm dry run succeeded).
+
 
 
 

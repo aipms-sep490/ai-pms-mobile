@@ -1081,10 +1081,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
             const SizedBox(height: 8),
             OutlinedButton.icon(
               key: const Key('meeting-ai-live-pulse-btn'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: AppColors.onNavy,
-                side: BorderSide(color: AppColors.onNavy.withAlpha(110)),
-              ),
+              style: navyHeroOutlinedButtonStyle(fullWidth: true),
               onPressed: _busy ? null : () => _generateSummary('LIVE_PULSE'),
               icon: const Icon(Icons.bolt_outlined, size: 18),
               label: Text(

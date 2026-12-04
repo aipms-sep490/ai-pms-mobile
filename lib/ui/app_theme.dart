@@ -85,6 +85,34 @@ abstract final class AppColors {
   static const tagSec = Color(0xFF0F766E);
   static const tagSecBg = Color(0xFFF0FDFA);
 
+  // FPT Tri-Mascot Palette synchronized 1:1 with FE `src/index.css`
+  static const assistantPrimary = Color(0xFF0066B3);
+  static const assistantHover = Color(0xFF004E8C);
+  static const assistantDeep = Color(0xFF0F294A);
+  static const assistantAccent = Color(0xFF0EA5E9);
+  static const assistantSubtle = Color(0xFFEFF6FF);
+  static const assistantBorder = Color(0xFFBFDBFE);
+
+  static const chatPrimary = Color(0xFF0B7B52);
+  static const chatDeep = Color(0xFF064E3B);
+  static const chatAccent = Color(0xFF0DB14B);
+  static const chatSubtle = Color(0xFFE8F9F1);
+  static const chatBorder = Color(0xFFA7E7C7);
+
+  // Native 3D Campus Map Isometric & Status Tokens
+  static const mapCanvasTop = Color(0xFFF0F4FA);
+  static const mapCanvasBottom = Color(0xFFE7EEF7);
+  static const mapDropShadow = Color(0x160F172A);
+  static const mapSlabLeft = Color(0xFFCBD5E1);
+  static const mapSlabRight = Color(0xFF94A3B8);
+  static const mapAtrium = Color(0xFFE2E8F0);
+  static const mapMine = Color(0xFF2563EB);
+  static const mapMineStrong = Color(0xFF1D4ED8);
+  static const mapAvailable = Color(0xFF10B981);
+  static const mapInUse = Color(0xFFEF4444);
+  static const mapUpcoming = Color(0xFFF97316);
+  static const mapMaintenance = Color(0xFF64748B);
+
   static const cardShadow = Color(0x10222836);
   static const heroShadow = Color(0x221A1F2B);
   static const primaryShadow = Color(0x30C2410C);
@@ -321,3 +349,17 @@ ThemeData buildAppTheme() {
     ),
   );
 }
+
+/// High-contrast button style for OutlinedButtons rendered inside dark [NavyHeroCard]
+/// containers (explicitly overrides global white outlinedButtonTheme background).
+ButtonStyle navyHeroOutlinedButtonStyle({bool fullWidth = false}) =>
+    OutlinedButton.styleFrom(
+      minimumSize: Size(fullWidth ? double.infinity : 48, 48),
+      backgroundColor: AppColors.navyRaised.withAlpha(210),
+      foregroundColor: AppColors.onNavy,
+      disabledBackgroundColor: AppColors.navyRaised.withAlpha(110),
+      disabledForegroundColor: AppColors.onNavyMuted,
+      side: BorderSide(color: AppColors.onNavy.withAlpha(115)),
+      textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+    );

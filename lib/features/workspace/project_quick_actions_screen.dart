@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/api_client.dart';
+import '../../core/formatting/vietnamese_humanizer.dart';
 import '../../core/sync/sync_bus_mixin.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../core/web_app_config.dart';
@@ -1584,7 +1585,7 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
                         runSpacing: 6,
                         children: [
                           const Text(
-                            'Tiến độ hồ sơ kiểm tra (COLD)',
+                            'Tiến độ hồ sơ chấm độc lập',
                             style: TextStyle(fontWeight: FontWeight.w700),
                           ),
                           if (packageStatus != null && packageStatus.isNotEmpty)
@@ -1612,11 +1613,15 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
                     if (blockers.isNotEmpty) ...[
                       const SizedBox(height: 8),
                       for (final b in blockers)
-                        Text(
-                          '• $b',
-                          style: const TextStyle(
-                            color: AppColors.danger,
-                            fontSize: 13,
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Text(
+                            '• ${humanizeBlockerCode(b)}',
+                            style: const TextStyle(
+                              color: AppColors.danger,
+                              fontSize: 13,
+                              height: 1.4,
+                            ),
                           ),
                         ),
                     ],
