@@ -63,7 +63,7 @@ class _LecturerHealthHeatmapScreenState
         await widget.auth.request(
           '/api/v1/chat/conversations/direct',
           method: 'POST',
-          body: {'recipientUserId': recipientUserId},
+          body: {'recipientUserId': '$recipientUserId'},
         ),
       );
       if (!mounted) return;
@@ -97,7 +97,7 @@ class _LecturerHealthHeatmapScreenState
       textOf(member, 'lastActivityAt', textOf(member, 'lastActiveAt', '')),
     );
     if (lastAt != null &&
-        DateTime.now().toUtc().difference(lastAt).inDays > 10) {
+        widget.auth.api.serverNowUtc().difference(lastAt).inDays > 10) {
       return true;
     }
     return false;
@@ -119,9 +119,50 @@ class _LecturerHealthHeatmapScreenState
           'INSUFFICIENT_DATA',
         ).toUpperCase();
         final isInsufficient = pulseStatus == 'INSUFFICIENT_DATA';
-        final signals = pulse['signals'] is List
-            ? recordsOf(pulse['signals'])
-            : const <Json>[];
+        final rawSignals = pulse['signals'];
+        final signals = <Json>[];
+        if (rawSignals is List) {
+          signals.addAll(recordsOf(rawSignals));
+        } else if (rawSignals is Map) {
+          final map = objectOf(rawSignals);
+          void addSignal(String key, String label, String unit) {
+            final v = map[key];
+            if (v == null) return;
+            signals.add({
+              'code': key,
+              'label': label,
+              'status': v is num && v == 0 ? 'WARNING' : 'INFO',
+              'detail': '$v$unit',
+            });
+          }
+
+          addSignal('activeTasksCount', 'Công việc đang thực hiện', ' việc');
+          addSignal('overdueTasksCount', 'Công việc quá hạn', ' việc');
+          addSignal('blockedTasksCount', 'Công việc bị chặn', ' việc');
+          addSignal(
+            'silentMembersCount',
+            'Thành viên im lặng > 10 ngày',
+            ' SV',
+          );
+          addSignal(
+            'daysSinceLastMeeting',
+            'Ngày từ buổi họp gần nhất',
+            ' ngày',
+          );
+          addSignal('reportsSubmittedCount', 'Báo cáo đã nộp', ' báo cáo');
+          if (signals.isEmpty) {
+            for (final entry in map.entries) {
+              if (entry.value != null) {
+                signals.add({
+                  'code': entry.key,
+                  'label': entry.key,
+                  'status': 'INFO',
+                  'detail': '${entry.value}',
+                });
+              }
+            }
+          }
+        }
         final heatmap = data.heatmap;
         final members = heatmap != null && heatmap['members'] is List
             ? recordsOf(heatmap['members'])
@@ -242,6 +283,7 @@ class _LecturerHealthHeatmapScreenState
                       ? m['studentId'] as int
                       : 0;
                   final totalActions =
+                      m['totalActions'] ??
                       m['totalActivities'] ??
                       m['totalCount'] ??
                       m['activityCount'] ??

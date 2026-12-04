@@ -33,6 +33,7 @@ class _MeetingEditorScreenState extends State<MeetingEditorScreen> {
   int _durationMinutes = 60;
   String _channelChoice = 'IN_APP_VIDEO'; // IN_APP_VIDEO | ONSITE | EXTERNAL
   bool _saving = false;
+  bool _dirty = false;
   String? _error;
 
   @override
@@ -44,12 +45,43 @@ class _MeetingEditorScreenState extends State<MeetingEditorScreen> {
     super.dispose();
   }
 
+  Future<void> _confirmDiscard(bool didPop) async {
+    if (didPop || _saving) return;
+    if (!_dirty) {
+      if (mounted && Navigator.canPop(context)) Navigator.pop(context);
+      return;
+    }
+    final discard = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        scrollable: true,
+        title: const Text('Bỏ lịch họp đang soạn?'),
+        content: const Text('Thông tin lịch họp chưa lưu sẽ bị bỏ.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Tiếp tục soạn'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Bỏ bản soạn'),
+          ),
+        ],
+      ),
+    );
+    if (discard == true && mounted) {
+      setState(() => _dirty = false);
+      Navigator.pop(context);
+    }
+  }
+
   Future<void> _pickDateTime() async {
     final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
     final date = await showDatePicker(
       context: context,
-      initialDate: _startLocal.isBefore(now) ? now : _startLocal,
-      firstDate: now.subtract(const Duration(days: 1)),
+      initialDate: _startLocal.isBefore(today) ? today : _startLocal,
+      firstDate: today,
       lastDate: now.add(const Duration(days: 365)),
     );
     if (!mounted || date == null) return;
@@ -66,6 +98,7 @@ class _MeetingEditorScreenState extends State<MeetingEditorScreen> {
         time.hour,
         time.minute,
       );
+      _dirty = true;
     });
   }
 
@@ -73,6 +106,14 @@ class _MeetingEditorScreenState extends State<MeetingEditorScreen> {
     if (_saving) return;
     FocusScope.of(context).unfocus();
     if (!_form.currentState!.validate()) return;
+    if (_startLocal.isBefore(
+      DateTime.now().subtract(const Duration(minutes: 5)),
+    )) {
+      setState(
+        () => _error = 'Thời gian bắt đầu không được nằm trong quá khứ.',
+      );
+      return;
+    }
     setState(() {
       _saving = true;
       _error = null;
@@ -116,7 +157,13 @@ class _MeetingEditorScreenState extends State<MeetingEditorScreen> {
         SyncTopic.dashboard,
         SyncTopic.project,
       }, projectId: widget.projectId);
-      if (mounted) Navigator.pop(context, created);
+      if (mounted) {
+        setState(() {
+          _dirty = false;
+          _saving = false;
+        });
+        Navigator.pop(context, created);
+      }
     } catch (error) {
       if (mounted) setState(() => _error = errorText(error));
     } finally {
@@ -126,7 +173,8 @@ class _MeetingEditorScreenState extends State<MeetingEditorScreen> {
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !_saving,
+    canPop: !_saving && !_dirty,
+    onPopInvokedWithResult: (didPop, _) => _confirmDiscard(didPop),
     child: Scaffold(
       appBar: AppBar(
         title: const Text('Tạo lịch họp'),
@@ -156,6 +204,7 @@ class _MeetingEditorScreenState extends State<MeetingEditorScreen> {
                         controller: _titleCtrl,
                         enabled: !_saving,
                         maxLength: 255,
+                        onChanged: (_) => setState(() => _dirty = true),
                         decoration: const InputDecoration(
                           labelText: 'Tiêu đề cuộc họp (bắt buộc)',
                           hintText: 'Ví dụ: Họp rà soát tiến độ tuần 7',
@@ -171,6 +220,7 @@ class _MeetingEditorScreenState extends State<MeetingEditorScreen> {
                         minLines: 2,
                         maxLines: 5,
                         maxLength: 2000,
+                        onChanged: (_) => setState(() => _dirty = true),
                         decoration: const InputDecoration(
                           labelText: 'Nội dung họp (Agenda)',
                           hintText: 'Các đầu mục cần trao đổi & quyết định…',
@@ -264,6 +314,8 @@ class _MeetingEditorScreenState extends State<MeetingEditorScreen> {
                         TextFormField(
                           controller: _locationCtrl,
                           enabled: !_saving,
+                          maxLength: 255,
+                          onChanged: (_) => setState(() => _dirty = true),
                           decoration: const InputDecoration(
                             labelText: 'Địa điểm (bắt buộc)',
                             hintText: 'Ví dụ: Phòng học P.302 hoặc Thư viện',
@@ -280,7 +332,9 @@ class _MeetingEditorScreenState extends State<MeetingEditorScreen> {
                         TextFormField(
                           controller: _urlCtrl,
                           enabled: !_saving,
+                          maxLength: 1000,
                           keyboardType: TextInputType.url,
+                          onChanged: (_) => setState(() => _dirty = true),
                           decoration: const InputDecoration(
                             labelText: 'Liên kết họp (https://…)',
                             hintText: 'https://meet.google.com/…',
@@ -373,38 +427,45 @@ class _MeetingNotesDialogState extends State<MeetingNotesDialog> {
   Widget build(BuildContext context) => AlertDialog(
     scrollable: true,
     title: const Text('Cập nhật ghi chú & biên bản'),
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        TextField(
-          key: const Key('meeting-notes-input'),
-          controller: _notesCtrl,
-          minLines: 2,
-          maxLines: 4,
-          decoration: const InputDecoration(labelText: 'Ghi chú cuộc họp'),
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _minutesCtrl,
-          minLines: 2,
-          maxLines: 5,
-          decoration: const InputDecoration(labelText: 'Biên bản chi tiết'),
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _decisionsCtrl,
-          minLines: 1,
-          maxLines: 3,
-          decoration: const InputDecoration(labelText: 'Quyết định đã chốt'),
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _blockersCtrl,
-          minLines: 1,
-          maxLines: 3,
-          decoration: const InputDecoration(labelText: 'Vướng mắc'),
-        ),
-      ],
+    content: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 480),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            key: const Key('meeting-notes-input'),
+            controller: _notesCtrl,
+            minLines: 2,
+            maxLines: 4,
+            maxLength: 4000,
+            decoration: const InputDecoration(labelText: 'Ghi chú cuộc họp'),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _minutesCtrl,
+            minLines: 2,
+            maxLines: 5,
+            maxLength: 10000,
+            decoration: const InputDecoration(labelText: 'Biên bản chi tiết'),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _decisionsCtrl,
+            minLines: 1,
+            maxLines: 3,
+            maxLength: 4000,
+            decoration: const InputDecoration(labelText: 'Quyết định đã chốt'),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _blockersCtrl,
+            minLines: 1,
+            maxLines: 3,
+            maxLength: 4000,
+            decoration: const InputDecoration(labelText: 'Vướng mắc'),
+          ),
+        ],
+      ),
     ),
     actions: [
       TextButton(

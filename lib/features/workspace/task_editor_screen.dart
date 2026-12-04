@@ -1169,6 +1169,16 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                               title: Text(
                                                 textOf(row, 'fullName'),
                                               ),
+                                              subtitle:
+                                                  textOf(
+                                                    row,
+                                                    'majorName',
+                                                    '',
+                                                  ).isNotEmpty
+                                                  ? Text(
+                                                      textOf(row, 'majorName'),
+                                                    )
+                                                  : null,
                                               value: _assignees.contains(
                                                 idOf(row, 'userId'),
                                               ),

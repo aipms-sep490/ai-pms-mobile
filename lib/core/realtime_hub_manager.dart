@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../features/auth/auth_controller.dart';
 import 'signalr_client.dart';
+import 'sync/workspace_sync_bus.dart';
 import 'ws_connector.dart';
 
 class ChatHubEvent {
@@ -41,7 +42,8 @@ class LiveNotificationEvent {
 }
 
 /// Coordinates foreground SignalR connections for `/hubs/chat` and `/hubs/notifications`.
-/// Automatically starts/stops with auth session and app lifecycle.
+/// Self-heals on JWT rotation/role changes, syncs authoritative unread counts,
+/// and bridges realtime events into [WorkspaceSyncBus].
 class RealtimeHubManager extends ChangeNotifier {
   RealtimeHubManager({
     required this.auth,
@@ -59,6 +61,7 @@ class RealtimeHubManager extends ChangeNotifier {
   SignalRHubClient? _chatHub;
   SignalRHubClient? _notificationHub;
   int? _connectedUserId;
+  String _connectedRolesKey = '';
   bool _paused = false;
   bool _disposed = false;
   int _hubEpoch = 0;
@@ -66,8 +69,12 @@ class RealtimeHubManager extends ChangeNotifier {
   HubConnectionStatus _chatStatus = HubConnectionStatus.disconnected;
   HubConnectionStatus _notificationStatus = HubConnectionStatus.disconnected;
   int _unreadNotificationBump = 0;
+  int _serverUnreadNotifications = 0;
+  int _unreadChatCount = 0;
   LiveNotificationEvent? _latestNotification;
+  final Set<int> _seenNotificationIds = <int>{};
   final Map<String, int> _watchedConversations = <String, int>{};
+  final List<String> _watchOrder = <String>[];
 
   final _chatEvents = StreamController<ChatHubEvent>.broadcast();
   final _notificationEvents =
@@ -78,7 +85,16 @@ class RealtimeHubManager extends ChangeNotifier {
   bool get chatConnected => _chatStatus == HubConnectionStatus.connected;
   bool get notificationConnected =>
       _notificationStatus == HubConnectionStatus.connected;
+  bool get isLive => chatConnected || notificationConnected;
+  bool get isReconnecting =>
+      _chatStatus == HubConnectionStatus.reconnecting ||
+      _chatStatus == HubConnectionStatus.connecting ||
+      _notificationStatus == HubConnectionStatus.reconnecting ||
+      _notificationStatus == HubConnectionStatus.connecting;
   int get unreadNotificationBump => _unreadNotificationBump;
+  int get totalUnreadNotifications =>
+      _serverUnreadNotifications + _unreadNotificationBump;
+  int get unreadChatCount => _unreadChatCount;
   LiveNotificationEvent? get latestNotification => _latestNotification;
 
   Stream<ChatHubEvent> get chatEvents => _chatEvents.stream;
@@ -100,6 +116,44 @@ class RealtimeHubManager extends ChangeNotifier {
     _notify();
   }
 
+  void setServerUnreadNotifications(int count) {
+    final normalized = count < 0 ? 0 : count;
+    if (_serverUnreadNotifications == normalized &&
+        _unreadNotificationBump == 0) {
+      return;
+    }
+    _serverUnreadNotifications = normalized;
+    _unreadNotificationBump = 0;
+    _notify();
+  }
+
+  void setUnreadChatCount(int count) {
+    final normalized = count < 0 ? 0 : count;
+    if (_unreadChatCount == normalized) return;
+    _unreadChatCount = normalized;
+    _notify();
+  }
+
+  void clearChatUnread() => setUnreadChatCount(0);
+
+  /// Fetches authoritative unread notification count (and chat unread count for non-admin).
+  Future<void> syncUnreadCounts() async {
+    if (_disposed || auth.status != SessionStatus.authenticated) return;
+    try {
+      final raw = await auth.request('/api/v1/notifications/unread-count');
+      if (_disposed || auth.status != SessionStatus.authenticated) return;
+      if (raw is Map<String, dynamic>) {
+        final count =
+            _asInt(raw['unreadCount'] ?? raw['count'] ?? raw['total']) ?? 0;
+        setServerUnreadNotifications(count);
+      } else if (raw is num) {
+        setServerUnreadNotifications(raw.toInt());
+      }
+    } catch (_) {
+      // Best-effort badge refresh must never disrupt active UX.
+    }
+  }
+
   void setAppPaused(bool paused) {
     if (_paused == paused || _disposed) return;
     _paused = paused;
@@ -115,9 +169,10 @@ class RealtimeHubManager extends ChangeNotifier {
     if (conversationId.isEmpty || _disposed) return;
     final count = (_watchedConversations[conversationId] ?? 0) + 1;
     _watchedConversations[conversationId] = count;
-    if (count == 1) {
-      await _chatHub?.invoke('WatchConversation', [conversationId]);
-    }
+    _watchOrder
+      ..remove(conversationId)
+      ..add(conversationId);
+    await _chatHub?.invoke('WatchConversation', [conversationId]);
   }
 
   Future<void> unwatchConversation(String conversationId) async {
@@ -125,7 +180,11 @@ class RealtimeHubManager extends ChangeNotifier {
     final current = _watchedConversations[conversationId] ?? 0;
     if (current <= 1) {
       _watchedConversations.remove(conversationId);
+      _watchOrder.remove(conversationId);
       await _chatHub?.invoke('UnwatchConversation', [conversationId]);
+      if (_watchOrder.isNotEmpty) {
+        await _chatHub?.invoke('WatchConversation', [_watchOrder.last]);
+      }
     } else {
       _watchedConversations[conversationId] = current - 1;
     }
@@ -134,8 +193,12 @@ class RealtimeHubManager extends ChangeNotifier {
   Future<void> dropConversationWatch(String conversationId) async {
     if (conversationId.isEmpty) return;
     final existed = _watchedConversations.remove(conversationId) != null;
+    _watchOrder.remove(conversationId);
     if (existed) {
       await _chatHub?.invoke('UnwatchConversation', [conversationId]);
+      if (_watchOrder.isNotEmpty) {
+        await _chatHub?.invoke('WatchConversation', [_watchOrder.last]);
+      }
     }
   }
 
@@ -152,8 +215,13 @@ class RealtimeHubManager extends ChangeNotifier {
     final isAuthed = auth.status == SessionStatus.authenticated && user != null;
     if (!isAuthed) {
       _connectedUserId = null;
+      _connectedRolesKey = '';
       _watchedConversations.clear();
+      _watchOrder.clear();
+      _seenNotificationIds.clear();
       _unreadNotificationBump = 0;
+      _serverUnreadNotifications = 0;
+      _unreadChatCount = 0;
       _latestNotification = null;
       final epoch = ++_hubEpoch;
       _enqueueHubOp(() => _stopHubs(epoch));
@@ -166,12 +234,25 @@ class RealtimeHubManager extends ChangeNotifier {
       _enqueueHubOp(() => _stopHubs(epoch));
       return;
     }
+    final rolesKey = ([...user.roles]..sort()).join(',');
+    final isPureAdmin =
+        user.roles.isNotEmpty &&
+        user.roles.every((r) => r.toUpperCase() == 'ADMIN');
+    final notifDead =
+        _notificationHub == null ||
+        _notificationStatus == HubConnectionStatus.disconnected;
+    final chatDead =
+        !isPureAdmin &&
+        (_chatHub == null || _chatStatus == HubConnectionStatus.disconnected);
     if (!forceRestart &&
         _connectedUserId == user.id &&
-        _notificationHub != null) {
+        _connectedRolesKey == rolesKey &&
+        !notifDead &&
+        !chatDead) {
       return;
     }
     _connectedUserId = user.id;
+    _connectedRolesKey = rolesKey;
     final epoch = ++_hubEpoch;
     _enqueueHubOp(() => _startHubs(epoch));
   }
@@ -201,11 +282,9 @@ class RealtimeHubManager extends ChangeNotifier {
       chat.addStatusListener((next) {
         if (_disposed || epoch != _hubEpoch) return;
         _chatStatus = next;
-        if (next == HubConnectionStatus.connected &&
-            _watchedConversations.isNotEmpty) {
-          for (final id in List<String>.of(_watchedConversations.keys)) {
-            unawaited(chat.invoke('WatchConversation', [id]));
-          }
+        if (next == HubConnectionStatus.connected && _watchOrder.isNotEmpty) {
+          // Backend stores a single active Watching slot per connection.
+          unawaited(chat.invoke('WatchConversation', [_watchOrder.last]));
         }
         _notify();
       });
@@ -213,6 +292,7 @@ class RealtimeHubManager extends ChangeNotifier {
         'MessagesChanged',
         'ConversationChanged',
         'ReadStateChanged',
+        'ReactionsChanged',
         'AccessRevoked',
       ]) {
         chat.on(name, (args) {
@@ -223,6 +303,13 @@ class RealtimeHubManager extends ChangeNotifier {
           final id = map['conversationId']?.toString();
           if (name == 'AccessRevoked' && id != null && id.isNotEmpty) {
             _watchedConversations.remove(id);
+            _watchOrder.remove(id);
+          }
+          if (name == 'MessagesChanged' &&
+              map['shouldNotify'] == true &&
+              (id == null || !_watchedConversations.containsKey(id))) {
+            _unreadChatCount++;
+            _notify();
           }
           _chatEvents.add(ChatHubEvent(type: name, conversationId: id));
         });
@@ -261,7 +348,6 @@ class RealtimeHubManager extends ChangeNotifier {
       unawaited(chat.start());
     }
 
-    // Native clients can send Bearer header to /hubs/notifications; web also tries cleanly.
     final notifications = SignalRHubClient(
       api: auth.api,
       hubPath: '/hubs/notifications',
@@ -272,6 +358,9 @@ class RealtimeHubManager extends ChangeNotifier {
     notifications.addStatusListener((next) {
       if (_disposed || epoch != _hubEpoch) return;
       _notificationStatus = next;
+      if (next == HubConnectionStatus.connected) {
+        unawaited(syncUnreadCounts());
+      }
       _notify();
     });
     notifications.on('NotificationReceived', (args) {
@@ -282,6 +371,12 @@ class RealtimeHubManager extends ChangeNotifier {
           ? args.first as Map<String, dynamic>
           : const <String, dynamic>{};
       final id = _asInt(map['notificationId']) ?? 0;
+      if (id > 0 && !_seenNotificationIds.add(id)) {
+        return;
+      }
+      if (_seenNotificationIds.length > 200) {
+        _seenNotificationIds.remove(_seenNotificationIds.first);
+      }
       final event = LiveNotificationEvent(
         notificationId: id,
         title: _asNonEmptyString(map['title']) ?? 'Thông báo mới',
@@ -293,10 +388,58 @@ class RealtimeHubManager extends ChangeNotifier {
       _unreadNotificationBump++;
       _latestNotification = event;
       _notificationEvents.add(event);
+      _emitSyncTopicsForNotification(event.relatedEntityType);
       _notify();
     });
     _notificationHub = notifications;
     unawaited(notifications.start());
+  }
+
+  void _emitSyncTopicsForNotification(String? rawType) {
+    final type = (rawType ?? '').trim().toUpperCase();
+    final topics = <SyncTopic>{SyncTopic.inbox, SyncTopic.dashboard};
+    if (type.contains('TASK')) {
+      topics.addAll(const {
+        SyncTopic.tasks,
+        SyncTopic.project,
+        SyncTopic.calendar,
+      });
+    } else if (type.contains('MILESTONE')) {
+      topics.addAll(const {
+        SyncTopic.milestones,
+        SyncTopic.project,
+        SyncTopic.calendar,
+      });
+    } else if (type.contains('MEETING') || type.contains('ACTION_ITEM')) {
+      topics.addAll(const {
+        SyncTopic.meetings,
+        SyncTopic.project,
+        SyncTopic.calendar,
+      });
+    } else if (type.contains('REPORT')) {
+      topics.addAll(const {
+        SyncTopic.reports,
+        SyncTopic.project,
+        SyncTopic.calendar,
+      });
+    } else if (type.contains('GATE') || type.contains('FINAL')) {
+      topics.addAll(const {
+        SyncTopic.gates,
+        SyncTopic.project,
+        SyncTopic.calendar,
+      });
+    } else if (type.contains('RESULT') ||
+        type.contains('APPEAL') ||
+        type.contains('CORRECTION')) {
+      topics.addAll(const {SyncTopic.results, SyncTopic.project});
+    } else if (type.contains('PROJECT') ||
+        type.contains('TEAM') ||
+        type.contains('AGREEMENT') ||
+        type.contains('PEER') ||
+        type.contains('SUPERVISOR')) {
+      topics.add(SyncTopic.project);
+    }
+    WorkspaceSyncBus.instance.emit(topics);
   }
 
   Future<void> _stopHubs(int epoch) async {

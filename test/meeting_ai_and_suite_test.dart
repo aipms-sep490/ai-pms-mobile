@@ -554,6 +554,15 @@ void main() {
         _wrap(SubmissionPreflightScreen(auth: auth, projectId: 1)),
       );
       await tester.pumpAndSettle();
+      // Opening SubmissionPreflightScreen must not auto-POST before explicit user trigger.
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('preflight-run-btn')),
+        240,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('preflight-run-btn')));
+      await tester.pumpAndSettle();
       expect(find.text('76/100'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text('Video demo sản phẩm'),

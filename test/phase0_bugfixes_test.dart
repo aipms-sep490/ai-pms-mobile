@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:ai_pms_mobile/core/api_client.dart';
 import 'package:ai_pms_mobile/core/refresh_token_store.dart';
 import 'package:ai_pms_mobile/features/auth/auth_controller.dart';
@@ -85,9 +87,9 @@ void main() {
   );
 
   testWidgets(
-    'D-05: ActionItemsScreen locks DONE and CANCELLED items and confirms OPEN -> DONE',
+    'D-05: ActionItemsScreen follows BE state machine (TODO -> IN_PROGRESS -> DONE) and gates terminal reopen',
     (tester) async {
-      var statusPosts = 0;
+      final postedStatuses = <String>[];
       final api = ApiClient(
         origin: 'https://api.example.test',
         client: MockClient((request) async {
@@ -112,17 +114,25 @@ void main() {
                 },
                 {
                   'id': 3,
-                  'title': 'Việc đang mở',
-                  'status': 'OPEN',
+                  'title': 'Việc đang làm',
+                  'status': 'IN_PROGRESS',
                   'concurrencyToken': 't3',
+                },
+                {
+                  'id': 4,
+                  'title': 'Việc mới tạo',
+                  'status': 'TODO',
+                  'concurrencyToken': 't4',
                 },
               ]),
             );
           }
-          if (request.url.path == '/api/v1/projects/1/action-items/3/status' &&
+          if (request.url.path.startsWith('/api/v1/projects/1/action-items/') &&
+              request.url.path.endsWith('/status') &&
               request.method == 'POST') {
-            statusPosts++;
-            return json({'id': 3, 'status': 'DONE'});
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            postedStatuses.add(body['status'] as String);
+            return json({'id': 3, 'status': body['status']});
           }
           return json({}, 404);
         }),
@@ -139,20 +149,24 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Tapping DONE & CANCELLED must NOT send any POST request.
-      await tester.tap(find.text('Việc đã xong'));
+      // TODO item offers IN_PROGRESS (never illegal TODO -> DONE direct jump).
+      await tester.tap(find.text('Việc mới tạo'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Việc đã hủy'));
+      expect(find.text('Đang thực hiện'), findsWidgets);
+      expect(find.text('Xác nhận đã hoàn thành'), findsNothing);
+      await tester.tap(find.text('Chuyển sang đang thực hiện'));
       await tester.pumpAndSettle();
-      expect(statusPosts, 0);
+      expect(postedStatuses, ['IN_PROGRESS']);
 
-      // Tapping OPEN shows confirmation dialog and posts status=DONE.
-      await tester.tap(find.text('Việc đang mở'));
+      // IN_PROGRESS item offers DONE with confirmation dialog.
+      await tester.tap(find.text('Việc đang làm'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Xác nhận đã hoàn thành'));
       await tester.pumpAndSettle();
       expect(find.text('Đánh dấu hoàn thành?'), findsOneWidget);
       await tester.tap(find.text('Hoàn thành'));
       await tester.pumpAndSettle();
-      expect(statusPosts, 1);
+      expect(postedStatuses, ['IN_PROGRESS', 'DONE']);
     },
   );
 

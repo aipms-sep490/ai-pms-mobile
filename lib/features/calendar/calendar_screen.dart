@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
 import '../../core/network/offline_cache_store.dart';
+import '../../core/realtime_hub_manager.dart';
 import '../../core/routing/deep_link_router.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/mobile_components.dart';
@@ -16,11 +17,13 @@ class CalendarScreen extends StatefulWidget {
     super.key,
     required this.auth,
     required this.onChanged,
+    this.realtime,
     this.showHeading = false,
   });
 
   final AuthController auth;
   final VoidCallback onChanged;
+  final RealtimeHubManager? realtime;
   final bool showHeading;
 
   @override
@@ -34,6 +37,8 @@ class _CalendarScreenState extends State<CalendarScreen> {
   int _loadVersion = 0;
   String? _cursor;
   String? _nextCursor;
+  String? _sessionFrom;
+  String? _sessionTo;
   DateTime? _offlineSavedAt;
   final _items = <Json>[];
   StreamSubscription<SyncEvent>? _syncSub;
@@ -47,6 +52,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
           SyncTopic.milestones,
           SyncTopic.meetings,
           SyncTopic.reports,
+          SyncTopic.gates,
           SyncTopic.calendar,
         })
         .listen((_) {
@@ -68,9 +74,14 @@ class _CalendarScreenState extends State<CalendarScreen> {
     final windowDays = _windowDays;
     final sourceType = _sourceType;
     final cacheKey = '$windowDays/$sourceType';
-    final now = widget.auth.api.serverNowUtc();
-    final from = now.subtract(const Duration(days: 1)).toIso8601String();
-    final to = now.add(Duration(days: windowDays)).toIso8601String();
+    // Freeze (from, to) per paging session so BE SHA-256 cursor validation matches.
+    if (cursor == null || _sessionFrom == null || _sessionTo == null) {
+      final now = widget.auth.api.serverNowUtc();
+      _sessionFrom = now.subtract(const Duration(days: 1)).toIso8601String();
+      _sessionTo = now.add(Duration(days: windowDays)).toIso8601String();
+    }
+    final from = _sessionFrom!;
+    final to = _sessionTo!;
     final query = Uri(
       queryParameters: {
         'from': from,
@@ -103,6 +114,9 @@ class _CalendarScreenState extends State<CalendarScreen> {
           cacheKey,
         );
         if (cached != null && cached.data is List) {
+          if (!mounted || version != _loadVersion) {
+            return List<Json>.of(_items);
+          }
           _offlineSavedAt = cached.savedAtUtc;
           _nextCursor = null;
           return recordsOf(cached.data);
@@ -115,6 +129,8 @@ class _CalendarScreenState extends State<CalendarScreen> {
   void _reload() => setState(() {
     _cursor = null;
     _nextCursor = null;
+    _sessionFrom = null;
+    _sessionTo = null;
     _revision++;
   });
 
@@ -170,6 +186,10 @@ class _CalendarScreenState extends State<CalendarScreen> {
               'MEETING': 'Cuộc họp',
               'TASK': 'Công việc',
               'MILESTONE': 'Mốc tiến độ',
+              'PROGRESS_REPORT': 'Báo cáo',
+              'REVIEW_GATE': 'Cổng đánh giá',
+              'FINAL_SUBMISSION': 'Nộp cuối kỳ',
+              'DEFENSE_SESSION': 'Lịch bảo vệ',
             }.entries)
               ChoiceChip(
                 label: Text(entry.value),
@@ -198,9 +218,11 @@ class _CalendarScreenState extends State<CalendarScreen> {
         for (final item in items)
           Builder(
             builder: (context) {
-              final type = textOf(item, 'sourceType', '');
+              final type = textOf(item, 'sourceType', '').toUpperCase();
               final target = _targetFor(item);
-              final rawWhen = item['startAt'] ?? item['dueAt'];
+              final rawWhen = type == 'MEETING' || type == 'DEFENSE_SESSION'
+                  ? (item['startAt'] ?? item['dueAt'])
+                  : (item['dueAt'] ?? item['startAt']);
               final parsedWhen = rawWhen is String
                   ? parseApiUtcTimestamp(rawWhen)?.toLocal()
                   : null;
@@ -221,9 +243,10 @@ class _CalendarScreenState extends State<CalendarScreen> {
                 icon: DeepLinkRouter.iconForKind(type),
                 urgent: urgent,
                 badge: DeepLinkRouter.labelForKind(type),
-                badgeTone: switch (type.toUpperCase()) {
-                  'MEETING' => StatusTone.info,
-                  'MILESTONE' => StatusTone.primary,
+                badgeTone: switch (type) {
+                  'MEETING' || 'DEFENSE_SESSION' => StatusTone.info,
+                  'MILESTONE' || 'REVIEW_GATE' => StatusTone.primary,
+                  'FINAL_SUBMISSION' => StatusTone.warning,
                   _ => StatusTone.neutral,
                 },
                 secondaryBadge: statusText(item['status']),
@@ -240,6 +263,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
                           auth: widget.auth,
                           target: target,
                           onChanged: widget.onChanged,
+                          realtime: widget.realtime,
                         );
                         if (mounted) await refresh();
                       },

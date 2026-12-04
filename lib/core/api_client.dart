@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import 'http_client_factory.dart';
 import 'network/v4_error_mapper.dart';
 
 export 'network/v4_error_mapper.dart'
@@ -15,18 +16,33 @@ class ApiException implements Exception {
     this.statusCode = 0,
     this.errorCode,
     this.blockingRequirements = const [],
+    this.fieldErrors = const {},
+    this.isNetworkError = false,
   });
 
   final String message;
   final int statusCode;
   final String? errorCode;
   final List<String> blockingRequirements;
+  final Map<String, List<String>> fieldErrors;
+  final bool isNetworkError;
 
   bool get hasBlockers => blockingRequirements.isNotEmpty;
   bool get requiresReload =>
       statusCode == 409 ||
       errorCode == 'STALE_CONCURRENCY_TOKEN' ||
       errorCode == 'CONCURRENCY_CONFLICT';
+
+  /// Returns a formatted message including deduplicated backend blockers if present.
+  String get detailedMessage {
+    if (blockingRequirements.isEmpty) return message;
+    final extra = blockingRequirements
+        .where((b) => !message.contains(b))
+        .take(4)
+        .toList();
+    if (extra.isEmpty) return message;
+    return '$message (${extra.join('; ')})';
+  }
 
   @override
   String toString() => message;
@@ -63,7 +79,7 @@ class ApiClient {
     http.Client? client,
     this.timeout = const Duration(seconds: 15),
   }) : _origin = origin.trim(),
-       _client = client ?? http.Client();
+       _client = client ?? createPlatformHttpClient();
 
   final String _origin;
   final http.Client _client;
@@ -257,10 +273,14 @@ class ApiClient {
     } on ApiException {
       rethrow;
     } on TimeoutException {
-      throw const ApiException('Kết nối quá thời gian chờ. Vui lòng thử lại.');
+      throw const ApiException(
+        'Kết nối quá thời gian chờ. Vui lòng thử lại.',
+        isNetworkError: true,
+      );
     } catch (_) {
       throw const ApiException(
         'Không kết nối được máy chủ. Kiểm tra mạng và thử lại.',
+        isNetworkError: true,
       );
     }
   }
@@ -320,19 +340,24 @@ class ApiClient {
           return;
         } on TimeoutException {
           finishError(
-            const ApiException('Kết nối quá thời gian chờ. Vui lòng thử lại.'),
+            const ApiException(
+              'Kết nối quá thời gian chờ. Vui lòng thử lại.',
+              isNetworkError: true,
+            ),
           );
           return;
         } catch (_) {
           finishError(
             const ApiException(
               'Không kết nối được máy chủ. Kiểm tra mạng và thử lại.',
+              isNetworkError: true,
             ),
           );
           return;
         }
         if (cancelled || controller.isClosed) {
-          unawaited(response.stream.drain<void>().catchError((Object _) {}));
+          final cancelSub = response.stream.listen((_) {});
+          unawaited(cancelSub.cancel().catchError((Object _) {}));
           return;
         }
         _recordServerDate(response.headers);
@@ -418,6 +443,7 @@ ApiException _errorFromResponse(int statusCode, Uint8List bodyBytes) {
     statusCode: statusCode,
     errorCode: parsed.errorCode,
     blockingRequirements: parsed.blockingRequirements,
+    fieldErrors: parsed.fieldErrors,
   );
 }
 

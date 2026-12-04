@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
@@ -14,6 +15,7 @@ import '../../ui/paged_records.dart';
 import '../auth/auth_controller.dart';
 import '../chat/composer_exit_guard.dart';
 import '../dashboard/dashboard_model.dart';
+import '../results/student_result_screen.dart';
 import '../workspace/workspace_models.dart';
 import '../workspace/task_editor_screen.dart';
 import 'ai_suite_screens.dart';
@@ -61,11 +63,113 @@ class _AiQuestion extends StatelessWidget {
   );
 }
 
-/// A small, inert reader: headings, lists and bold text; no HTML or URL actions.
+/// A small, inert reader: headings, lists, inline code, fenced code blocks and bold text; no HTML or URL actions.
 class _AiReadingSection extends StatelessWidget {
   const _AiReadingSection(this.title, this.content);
   final String title;
   final String? content;
+
+  static List<Widget> _buildBlocks(BuildContext context, String text) {
+    final blocks = <Widget>[];
+    final lines = text.split('\n');
+    var i = 0;
+    while (i < lines.length) {
+      final raw = lines[i];
+      if (raw.trimLeft().startsWith('```')) {
+        final codeLines = <String>[];
+        i++;
+        while (i < lines.length && !lines[i].trimLeft().startsWith('```')) {
+          codeLines.add(lines[i]);
+          i++;
+        }
+        if (i < lines.length) i++;
+        blocks.add(
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: AppColors.surfaceMuted,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: AppColors.border),
+            ),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Text(
+                codeLines.join('\n'),
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 12.5,
+                  height: 1.45,
+                  color: AppColors.navy,
+                ),
+              ),
+            ),
+          ),
+        );
+        continue;
+      }
+      if (raw.trim().isEmpty) {
+        blocks.add(const SizedBox(height: 8));
+        i++;
+        continue;
+      }
+      final heading = RegExp(r'^#{1,6}\s+').hasMatch(raw);
+      final line = raw
+          .replaceFirst(RegExp(r'^#{1,6}\s+'), '')
+          .replaceFirst(RegExp(r'^\s*[-*]\s+'), '• ');
+      final spans = <TextSpan>[];
+      var end = 0;
+      for (final match in RegExp(
+        r'\*\*([^*]+)\*\*|`([^`]+)`',
+      ).allMatches(line)) {
+        if (match.start > end) {
+          spans.add(TextSpan(text: line.substring(end, match.start)));
+        }
+        if (match.group(1) != null) {
+          spans.add(
+            TextSpan(
+              text: match.group(1),
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          );
+        } else if (match.group(2) != null) {
+          spans.add(
+            TextSpan(
+              text: match.group(2),
+              style: const TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 13,
+                backgroundColor: AppColors.surfaceMuted,
+                color: AppColors.navy,
+              ),
+            ),
+          );
+        }
+        end = match.end;
+      }
+      if (end < line.length) {
+        spans.add(TextSpan(text: line.substring(end)));
+      }
+      blocks.add(
+        Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Semantics(
+            header: heading,
+            child: Text.rich(
+              TextSpan(children: spans),
+              style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                fontWeight: heading ? FontWeight.w600 : FontWeight.w400,
+              ),
+            ),
+          ),
+        ),
+      );
+      i++;
+    }
+    return blocks;
+  }
+
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(bottom: 20),
@@ -85,58 +189,10 @@ class _AiReadingSection extends StatelessWidget {
           SelectionArea(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final raw
-                    in (content!.trim().isEmpty
-                            ? 'Chưa có thông tin.'
-                            : content!)
-                        .split('\n'))
-                  if (raw.trim().isEmpty)
-                    const SizedBox(height: 8)
-                  else
-                    Builder(
-                      builder: (context) {
-                        final heading = RegExp(r'^#{1,6}\s+').hasMatch(raw);
-                        final line = raw
-                            .replaceFirst(RegExp(r'^#{1,6}\s+'), '')
-                            .replaceFirst(RegExp(r'^\s*[-*]\s+'), '• ');
-                        final spans = <TextSpan>[];
-                        var end = 0;
-                        for (final match in RegExp(
-                          r'\*\*([^*]+)\*\*',
-                        ).allMatches(line)) {
-                          spans.add(
-                            TextSpan(text: line.substring(end, match.start)),
-                          );
-                          spans.add(
-                            TextSpan(
-                              text: match.group(1),
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          );
-                          end = match.end;
-                        }
-                        spans.add(TextSpan(text: line.substring(end)));
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 4),
-                          child: Semantics(
-                            header: heading,
-                            child: Text.rich(
-                              TextSpan(children: spans),
-                              style: Theme.of(context).textTheme.bodyLarge
-                                  ?.copyWith(
-                                    fontWeight: heading
-                                        ? FontWeight.w600
-                                        : FontWeight.w400,
-                                  ),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-              ],
+              children: _buildBlocks(
+                context,
+                content!.trim().isEmpty ? 'Chưa có thông tin.' : content!,
+              ),
             ),
           ),
         ],
@@ -145,259 +201,366 @@ class _AiReadingSection extends StatelessWidget {
   );
 }
 
-EntityTarget? aiEvidenceTarget(Json source) {
-  final type = textOf(source, 'sourceType', '').toUpperCase();
+EntityTarget? aiEvidenceTarget(Json source, {int? projectId}) {
+  final rawType = textOf(source, 'sourceType', '').toUpperCase();
+  final type = switch (rawType) {
+    'MEETING_ACTION_ITEM' => 'ACTION_ITEM',
+    'PROJECT_RESULT' => 'RESULT',
+    _ => rawType,
+  };
   final prefix = switch (type) {
     'TASK' => 'TASK-',
     'MILESTONE' => 'MS-',
     'MEETING' => 'MTG-',
     'PROGRESS_REPORT' => 'PR-',
-    'ACTION_ITEM' || 'MEETING_ACTION_ITEM' => 'AI-',
+    'ACTION_ITEM' => 'AI-',
     'WORKING_AGREEMENT' => 'WA-',
-    'PROJECT_RESULT' || 'RESULT' => 'RES-',
+    'RESULT' => 'RES-',
     _ => null,
   };
   if (prefix == null) return null;
+  final resolvedProjectId =
+      source['projectId'] is int && (source['projectId'] as int) > 0
+      ? source['projectId'] as int
+      : projectId;
+  final label = textOf(source, 'title', '');
   final rawValue = source['sourceId'];
   if (rawValue is int) {
-    return rawValue > 0 ? EntityTarget(type, rawValue) : null;
+    return rawValue > 0
+        ? EntityTarget(
+            type,
+            rawValue,
+            projectId: resolvedProjectId,
+            label: label.isEmpty ? null : label,
+          )
+        : null;
   }
   var raw = textOf(source, 'sourceId', '');
   if (raw.startsWith(prefix)) raw = raw.substring(prefix.length);
   if (!RegExp(r'^[1-9][0-9]*$').hasMatch(raw)) return null;
   final id = int.tryParse(raw);
   if (id == null || '$id' != raw) return null;
-  return EntityTarget(type, id);
+  return EntityTarget(
+    type,
+    id,
+    projectId: resolvedProjectId,
+    label: label.isEmpty ? null : label,
+  );
 }
 
-class AiHomeScreen extends StatelessWidget {
+class AiHomeScreen extends StatefulWidget {
   const AiHomeScreen({super.key, required this.auth, this.projectId});
   final AuthController auth;
   final int? projectId;
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Trợ lý AI')),
-    body: RemotePage<Json>(
-      title: 'AI đồng hành',
-      showHeading: false,
-      load: () async {
-        if (projectId != null) return {'projectId': projectId};
-        if (!(auth.user?.isStudent ?? false)) return {'projectId': null};
-        final dashboard = StudentDashboard.fromJson(
-          await auth.getJson('/api/v1/dashboards/student'),
-        );
-        return {'projectId': dashboard.project?.id};
-      },
-      content: (context, data, refresh) {
-        final id = data['projectId'] as int?;
-        void open(Widget screen) => Navigator.push(
-          context,
-          MaterialPageRoute<void>(builder: (_) => screen),
-        );
-        return [
-          NavyHeroCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    const Text(
-                      'TRỢ LÝ AI HỌC VỤ',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.9,
-                        color: AppColors.amber,
+  State<AiHomeScreen> createState() => _AiHomeScreenState();
+}
+
+class _AiHomeScreenState extends State<AiHomeScreen> {
+  int? _selectedProjectId;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedProjectId = widget.projectId;
+  }
+
+  @override
+  void didUpdateWidget(covariant AiHomeScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.projectId != widget.projectId) {
+      _selectedProjectId = widget.projectId;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final auth = widget.auth;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Trợ lý AI')),
+      body: RemotePage<Json>(
+        title: 'AI đồng hành',
+        showHeading: false,
+        load: () async {
+          if (widget.projectId != null) {
+            return {'projectId': widget.projectId, 'projects': const <Json>[]};
+          }
+          if (auth.user?.isStudent ?? false) {
+            final dashboard = StudentDashboard.fromJson(
+              await auth.getJson('/api/v1/dashboards/student'),
+            );
+            return {
+              'projectId': dashboard.project?.id,
+              'projects': const <Json>[],
+            };
+          }
+          if (auth.user?.isLecturer ?? false) {
+            try {
+              final raw = await auth.request(
+                '/api/v1/supervisors/me/projects?page=1&pageSize=20',
+              );
+              final items = raw is Map && raw['items'] is List
+                  ? recordsOf(raw['items'])
+                  : raw is List
+                  ? recordsOf(raw)
+                  : const <Json>[];
+              final firstId = items.isNotEmpty ? idOf(items.first) : null;
+              return {'projectId': firstId, 'projects': items};
+            } catch (_) {
+              return {'projectId': null, 'projects': const <Json>[]};
+            }
+          }
+          return {'projectId': null, 'projects': const <Json>[]};
+        },
+        content: (context, data, refresh) {
+          final lecturerProjects = data['projects'] is List
+              ? recordsOf(data['projects'])
+              : const <Json>[];
+          final loadedId = data['projectId'] as int?;
+          final id = _selectedProjectId ?? loadedId;
+          void open(Widget screen) => Navigator.push(
+            context,
+            MaterialPageRoute<void>(builder: (_) => screen),
+          );
+          return [
+            if (widget.projectId == null && lecturerProjects.length > 1) ...[
+              FormSectionCard(
+                title: 'Chọn đồ án áp dụng công cụ AI',
+                icon: Icons.folder_outlined,
+                children: [
+                  DropdownButtonFormField<int>(
+                    initialValue: lecturerProjects.any((p) => idOf(p) == id)
+                        ? id
+                        : idOf(lecturerProjects.first),
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Đồ án đang chọn',
+                    ),
+                    items: [
+                      for (final p in lecturerProjects)
+                        DropdownMenuItem(
+                          value: idOf(p),
+                          child: Text(
+                            '${textOf(p, 'code', '#${idOf(p)}')} · ${textOf(p, 'title')}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (value) =>
+                        setState(() => _selectedProjectId = value),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+            ],
+            NavyHeroCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      const Text(
+                        'TRỢ LÝ AI HỌC VỤ',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.9,
+                          color: AppColors.amber,
+                        ),
                       ),
-                    ),
-                    StatusBadge(
-                      id != null ? 'Đồ án & học vụ' : 'Học vụ',
-                      tone: StatusTone.primary,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                const Text(
-                  'Cùng tìm bước tiếp theo',
-                  style: TextStyle(
-                    fontSize: 21,
-                    height: 1.25,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.3,
-                    color: AppColors.onNavy,
+                      StatusBadge(
+                        id != null ? 'Đồ án & học vụ' : 'Học vụ',
+                        tone: StatusTone.primary,
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  'Hỏi về đồ án hoặc học vụ. Xem nguồn tham chiếu trước khi áp dụng gợi ý.',
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    height: 1.45,
-                    color: AppColors.onNavyMuted,
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Cùng tìm bước tiếp theo',
+                    style: TextStyle(
+                      fontSize: 21,
+                      height: 1.25,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.3,
+                      color: AppColors.onNavy,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 16),
-                FilledButton.icon(
-                  icon: const Icon(Icons.add_comment_outlined),
-                  label: const Text('Hỏi trợ lý AI'),
-                  onPressed: () =>
-                      open(AssistantChatScreen(auth: auth, projectId: id)),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 18),
-          const SectionHeader('Hội thoại & lưu trữ', icon: Icons.history),
-          const SizedBox(height: 10),
-          RecordTile(
-            title: 'Lịch sử hội thoại',
-            subtitle: 'Mở lại trao đổi trước đây',
-            icon: Icons.history,
-            badgeTone: StatusTone.info,
-            onTap: () =>
-                open(AssistantHistoryScreen(auth: auth, projectId: id)),
-          ),
-          if (id != null) ...[
-            RecordTile(
-              title: 'Lịch sử học vụ chung',
-              subtitle: 'Các hội thoại không gắn với đồ án',
-              icon: Icons.menu_book_outlined,
-              badgeTone: StatusTone.neutral,
-              onTap: () => open(AssistantHistoryScreen(auth: auth)),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Hỏi về đồ án hoặc học vụ. Xem nguồn tham chiếu trước khi áp dụng gợi ý.',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      height: 1.45,
+                      color: AppColors.onNavyMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    icon: const Icon(Icons.add_comment_outlined),
+                    label: const Text('Hỏi trợ lý AI'),
+                    onPressed: () =>
+                        open(AssistantChatScreen(auth: auth, projectId: id)),
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 18),
-            const SectionHeader(
-              'Theo dõi đồ án',
-              icon: Icons.auto_awesome_outlined,
-            ),
-            const SizedBox(height: 10),
-            QuickActionGrid(
-              items: [
-                QuickActionItem(
-                  label: 'Cảnh báo & tiến độ AI',
-                  subtitle: 'Rủi ro & ưu tiên',
-                  icon: Icons.insights_outlined,
-                  tone: StatusTone.primary,
-                  onTap: () => open(
-                    AiDocumentScreen(
-                      auth: auth,
-                      title: 'Tiến độ & rủi ro',
-                      projectId: id,
-                      load: () =>
-                          auth.request('/api/v1/projects/$id/ai/digest'),
-                    ),
-                  ),
-                ),
-                QuickActionItem(
-                  label: 'Bây giờ cần làm gì?',
-                  subtitle: 'Gợi ý bước tiếp theo',
-                  icon: Icons.assistant_outlined,
-                  tone: StatusTone.success,
-                  onTap: () => open(
-                    AiDocumentScreen(
-                      auth: auth,
-                      title: 'Bây giờ cần làm gì?',
-                      projectId: id,
-                      load: () => auth.request(
-                        '/api/v1/projects/$id/ai/workflow-assistance?mode=NEXT_STEPS',
-                        requestTimeout: _aiTimeout,
-                      ),
-                    ),
-                  ),
-                ),
-                QuickActionItem(
-                  label: 'Vì sao bị chặn?',
-                  subtitle: 'Rà soát điểm nghẽn',
-                  icon: Icons.report_problem_outlined,
-                  tone: StatusTone.warning,
-                  onTap: () => open(
-                    AiDocumentScreen(
-                      auth: auth,
-                      title: 'Vì sao bị chặn?',
-                      projectId: id,
-                      load: () => auth.request(
-                        '/api/v1/projects/$id/ai/workflow-assistance?mode=BLOCKERS',
-                        requestTimeout: _aiTimeout,
-                      ),
-                    ),
-                  ),
-                ),
-                QuickActionItem(
-                  label: 'Kiểm tra trước khi nộp',
-                  subtitle: 'Preflight & điểm sẵn sàng',
-                  icon: Icons.fact_check_outlined,
-                  tone: StatusTone.info,
-                  onTap: () => open(
-                    SubmissionPreflightScreen(auth: auth, projectId: id),
-                  ),
-                ),
-                QuickActionItem(
-                  label: 'Luyện bảo vệ thử (AI)',
-                  subtitle: 'Hỏi đáp & chấm trả lời',
-                  icon: Icons.record_voice_over_outlined,
-                  tone: StatusTone.primary,
-                  onTap: () =>
-                      open(DefenseMockScreen(auth: auth, projectId: id)),
-                ),
-                QuickActionItem(
-                  label: 'Công bằng đóng góp',
-                  subtitle: 'Phân tích AI & Heatmap',
-                  icon: Icons.balance_outlined,
-                  tone: StatusTone.success,
-                  onTap: () => open(
-                    ContributionFairnessScreen(auth: auth, projectId: id),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 18),
-            const SectionHeader(
-              'Phân tích & kết quả',
-              icon: Icons.analytics_outlined,
-            ),
+            const SectionHeader('Hội thoại & lưu trữ', icon: Icons.history),
             const SizedBox(height: 10),
             RecordTile(
-              title: 'Lịch sử phân tích AI',
-              subtitle: 'Các kết quả đã được lưu trên hệ thống',
-              icon: Icons.manage_search,
+              title: 'Lịch sử hội thoại',
+              subtitle: 'Mở lại trao đổi trước đây',
+              icon: Icons.history,
               badgeTone: StatusTone.info,
-              onTap: () => open(AiRunsScreen(auth: auth, projectId: id)),
+              onTap: () =>
+                  open(AssistantHistoryScreen(auth: auth, projectId: id)),
             ),
-            RecordTile(
-              title: 'Phân tích tiến độ mới',
-              subtitle: 'Tạo và lưu một lần phân tích theo dữ liệu hiện tại',
-              icon: Icons.analytics_outlined,
-              badgeTone: StatusTone.primary,
-              onTap: () => open(
-                AiDocumentScreen(
-                  auth: auth,
-                  title: 'Phân tích tiến độ',
-                  projectId: id,
-                  isMutation: true,
-                  load: () => auth.request(
-                    '/api/v1/projects/$id/ai/progress-analysis',
-                    method: 'POST',
-                    requestTimeout: _aiTimeout,
+            if (id != null) ...[
+              RecordTile(
+                title: 'Lịch sử học vụ chung',
+                subtitle: 'Các hội thoại không gắn với đồ án',
+                icon: Icons.menu_book_outlined,
+                badgeTone: StatusTone.neutral,
+                onTap: () => open(AssistantHistoryScreen(auth: auth)),
+              ),
+              const SizedBox(height: 18),
+              const SectionHeader(
+                'Theo dõi đồ án',
+                icon: Icons.auto_awesome_outlined,
+              ),
+              const SizedBox(height: 10),
+              QuickActionGrid(
+                items: [
+                  QuickActionItem(
+                    label: 'Cảnh báo & tiến độ AI',
+                    subtitle: 'Rủi ro & ưu tiên',
+                    icon: Icons.insights_outlined,
+                    tone: StatusTone.primary,
+                    onTap: () => open(
+                      AiDocumentScreen(
+                        auth: auth,
+                        title: 'Tiến độ & rủi ro',
+                        projectId: id,
+                        load: () => auth.request(
+                          '/api/v1/projects/$id/ai/digest',
+                          requestTimeout: _aiTimeout,
+                        ),
+                      ),
+                    ),
+                  ),
+                  QuickActionItem(
+                    label: 'Bây giờ cần làm gì?',
+                    subtitle: 'Gợi ý bước tiếp theo',
+                    icon: Icons.assistant_outlined,
+                    tone: StatusTone.success,
+                    onTap: () => open(
+                      AiDocumentScreen(
+                        auth: auth,
+                        title: 'Bây giờ cần làm gì?',
+                        projectId: id,
+                        load: () => auth.request(
+                          '/api/v1/projects/$id/ai/workflow-assistance?mode=NEXT_STEPS',
+                          requestTimeout: _aiTimeout,
+                        ),
+                      ),
+                    ),
+                  ),
+                  QuickActionItem(
+                    label: 'Vì sao bị chặn?',
+                    subtitle: 'Rà soát điểm nghẽn',
+                    icon: Icons.report_problem_outlined,
+                    tone: StatusTone.warning,
+                    onTap: () => open(
+                      AiDocumentScreen(
+                        auth: auth,
+                        title: 'Vì sao bị chặn?',
+                        projectId: id,
+                        load: () => auth.request(
+                          '/api/v1/projects/$id/ai/workflow-assistance?mode=BLOCKERS',
+                          requestTimeout: _aiTimeout,
+                        ),
+                      ),
+                    ),
+                  ),
+                  QuickActionItem(
+                    label: 'Kiểm tra trước khi nộp',
+                    subtitle: 'Preflight & điểm sẵn sàng',
+                    icon: Icons.fact_check_outlined,
+                    tone: StatusTone.info,
+                    onTap: () => open(
+                      SubmissionPreflightScreen(auth: auth, projectId: id),
+                    ),
+                  ),
+                  QuickActionItem(
+                    label: 'Luyện bảo vệ thử (AI)',
+                    subtitle: 'Hỏi đáp & chấm trả lời',
+                    icon: Icons.record_voice_over_outlined,
+                    tone: StatusTone.primary,
+                    onTap: () =>
+                        open(DefenseMockScreen(auth: auth, projectId: id)),
+                  ),
+                  QuickActionItem(
+                    label: 'Công bằng đóng góp',
+                    subtitle: 'Phân tích AI & Heatmap',
+                    icon: Icons.balance_outlined,
+                    tone: StatusTone.success,
+                    onTap: () => open(
+                      ContributionFairnessScreen(auth: auth, projectId: id),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              const SectionHeader(
+                'Phân tích & kết quả',
+                icon: Icons.analytics_outlined,
+              ),
+              const SizedBox(height: 10),
+              RecordTile(
+                title: 'Lịch sử phân tích AI',
+                subtitle: 'Các kết quả đã được lưu trên hệ thống',
+                icon: Icons.manage_search,
+                badgeTone: StatusTone.info,
+                onTap: () => open(AiRunsScreen(auth: auth, projectId: id)),
+              ),
+              RecordTile(
+                title: 'Phân tích tiến độ mới',
+                subtitle: 'Tạo và lưu một lần phân tích theo dữ liệu hiện tại',
+                icon: Icons.analytics_outlined,
+                badgeTone: StatusTone.primary,
+                onTap: () => open(
+                  AiDocumentScreen(
+                    auth: auth,
+                    title: 'Phân tích tiến độ',
+                    projectId: id,
+                    isMutation: true,
+                    load: () => auth.request(
+                      '/api/v1/projects/$id/ai/progress-analysis',
+                      method: 'POST',
+                      requestTimeout: _aiTimeout,
+                    ),
                   ),
                 ),
               ),
-            ),
-            RecordTile(
-              title: 'Kết quả đã công bố',
-              subtitle: 'Điểm và kết quả do hệ thống công bố',
-              icon: Icons.school_outlined,
-              badgeTone: StatusTone.success,
-              onTap: () =>
-                  open(PublishedResultScreen(auth: auth, projectId: id)),
-            ),
-          ],
-        ];
-      },
-    ),
-  );
+              RecordTile(
+                title: 'Kết quả đã công bố',
+                subtitle: 'Điểm và kết quả do hệ thống công bố',
+                icon: Icons.school_outlined,
+                badgeTone: StatusTone.success,
+                onTap: () =>
+                    open(StudentResultScreen(auth: auth, projectId: id)),
+              ),
+            ],
+          ];
+        },
+      ),
+    );
+  }
 }
 
 class AiDocumentScreen extends StatefulWidget {
@@ -706,7 +869,7 @@ List<Widget> aiContent(
     widgets.add(const _AiReadingSection('Nguồn tham chiếu', null));
   }
   for (final source in evidence) {
-    final target = aiEvidenceTarget(source);
+    final target = aiEvidenceTarget(source, projectId: draftProjectId);
     widgets.add(
       RecordTile(
         title: textOf(source, 'title'),
@@ -1115,6 +1278,9 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
   String? _unsyncedQuery;
   String? _streamPreview;
   String? _streamingQuery;
+  StreamSubscription<String>? _streamSub;
+  Completer<void>? _streamDone;
+  bool _streamCancelled = false;
   final _feedbackSent = <int, int>{};
   final _sendingFeedback = <int>{};
   String _mode = 'CHAT';
@@ -1126,9 +1292,20 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
 
   @override
   void dispose() {
+    _streamSub?.cancel();
     _query.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  void _stopStreaming() {
+    if (_streamSub == null) return;
+    _streamCancelled = true;
+    _streamSub?.cancel();
+    _streamSub = null;
+    if (_streamDone != null && !_streamDone!.isCompleted) {
+      _streamDone!.complete();
+    }
   }
 
   void _revealLatest() {
@@ -1165,12 +1342,27 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
           _revision = conversation['revision'] as int;
         }
         _scope = textOf(conversation, 'scope', _scope);
-        _more = data['hasMore'] == true;
         if (!older) {
-          _turns
-            ..clear()
-            ..addAll(rows);
+          // Preserve older already-loaded turns when syncing latest turns after a new question.
+          if (_turns.isEmpty) {
+            _more = data['hasMore'] == true;
+            _turns.addAll(rows);
+          } else {
+            final merged = <int, Json>{};
+            for (final row in _turns) {
+              merged[idOf(row)] = row;
+            }
+            for (final row in rows) {
+              merged[idOf(row)] = row;
+            }
+            final sorted = merged.values.toList()
+              ..sort((a, b) => idOf(a).compareTo(idOf(b)));
+            _turns
+              ..clear()
+              ..addAll(sorted);
+          }
         } else {
+          _more = data['hasMore'] == true;
           final merged = <int, Json>{};
           for (final row in rows) {
             merged[idOf(row)] = row;
@@ -1254,39 +1446,70 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
       Json? response;
       var fallback = false;
       var streamSawEvent = false;
-      try {
-        await for (final line in widget.auth.requestNdjsonStream(
-          '/api/v1/academic/assistant/stream',
-          fields: fields,
-          uploads: [?_file],
-          requestTimeout: _aiTimeout,
-        )) {
-          if (!mounted) return;
-          Object? decoded;
-          try {
-            decoded = jsonDecode(line);
-          } on FormatException {
-            continue;
-          }
-          if (decoded is! Map<String, dynamic>) continue;
-          final event = decoded;
-          streamSawEvent = true;
-          final type = event['type'];
-          if (type == 'preview' && event['text'] is String) {
-            final preview = event['text'] as String;
-            setState(() => _streamPreview = preview);
-            _revealLatest();
-          } else if (type == 'completed' && event['response'] is Json) {
-            response = objectOf(event['response']);
-          } else if (type == 'error' && event['text'] is String) {
-            throw ApiException(event['text'] as String);
-          }
-        }
-      } on ApiException catch (error) {
-        if (error.statusCode == 404 || error.statusCode == 405) {
+      _streamCancelled = false;
+      Object? streamError;
+      final done = Completer<void>();
+      _streamDone = done;
+      _streamSub = widget.auth
+          .requestNdjsonStream(
+            '/api/v1/academic/assistant/stream',
+            fields: fields,
+            uploads: [?_file],
+            requestTimeout: _aiTimeout,
+          )
+          .listen(
+            (line) {
+              if (!mounted || _streamCancelled) return;
+              Object? decoded;
+              try {
+                decoded = jsonDecode(line);
+              } on FormatException {
+                return;
+              }
+              if (decoded is! Map<String, dynamic>) return;
+              final event = decoded;
+              streamSawEvent = true;
+              final type = event['type'];
+              if (type == 'preview' && event['text'] is String) {
+                final preview = event['text'] as String;
+                setState(() => _streamPreview = preview);
+                _revealLatest();
+              } else if (type == 'completed' && event['response'] is Json) {
+                response = objectOf(event['response']);
+              } else if (type == 'error' && event['text'] is String) {
+                streamError = ApiException(event['text'] as String);
+                _streamSub?.cancel();
+                if (!done.isCompleted) done.complete();
+              }
+            },
+            onError: (Object error) {
+              streamError = error;
+              if (!done.isCompleted) done.complete();
+            },
+            onDone: () {
+              if (!done.isCompleted) done.complete();
+            },
+            cancelOnError: true,
+          );
+      await done.future;
+      _streamSub = null;
+      _streamDone = null;
+      if (_streamCancelled) {
+        if (!mounted) return;
+        setState(() {
+          _streamPreview = null;
+          _streamingQuery = null;
+        });
+        await _load();
+        return;
+      }
+      if (streamError != null) {
+        if (streamError is ApiException &&
+            ((streamError as ApiException).statusCode == 404 ||
+                (streamError as ApiException).statusCode == 405)) {
           fallback = true;
         } else {
-          rethrow;
+          throw streamError!;
         }
       }
       if (fallback || (response == null && !streamSawEvent)) {
@@ -1777,20 +2000,28 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
                                 ),
                               ),
                               const SizedBox(width: 6),
-                              IconButton.filled(
-                                tooltip: _mode == 'PROGRESS'
-                                    ? 'Xem tiến độ'
-                                    : 'Gửi câu hỏi',
-                                onPressed: _busy || _loading ? null : _ask,
-                                icon: _busy
-                                    ? const SizedBox.square(
-                                        dimension: 20,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                        ),
-                                      )
-                                    : const Icon(Icons.arrow_upward),
-                              ),
+                              if (_busy && _streamSub != null)
+                                IconButton.filledTonal(
+                                  key: const Key('ai-stop-stream-btn'),
+                                  tooltip: 'Dừng phản hồi AI',
+                                  onPressed: _stopStreaming,
+                                  icon: const Icon(Icons.stop_rounded),
+                                )
+                              else
+                                IconButton.filled(
+                                  tooltip: _mode == 'PROGRESS'
+                                      ? 'Xem tiến độ'
+                                      : 'Gửi câu hỏi',
+                                  onPressed: _busy || _loading ? null : _ask,
+                                  icon: _busy
+                                      ? const SizedBox.square(
+                                          dimension: 20,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(Icons.arrow_upward),
+                                ),
                             ],
                           ),
                         ),
@@ -1866,6 +2097,7 @@ class AiRunsScreen extends StatelessWidget {
   );
 }
 
+/// Thin compatibility wrapper delegating to the unified [StudentResultScreen].
 class PublishedResultScreen extends StatelessWidget {
   const PublishedResultScreen({
     super.key,
@@ -1875,331 +2107,7 @@ class PublishedResultScreen extends StatelessWidget {
   final AuthController auth;
   final int projectId;
 
-  static bool _isUnpublishedError(ApiException error) =>
-      error.statusCode == 404 ||
-      (error.statusCode == 403 &&
-          (error.errorCode == 'RESULT_NOT_PUBLISHED' ||
-              error.errorCode == 'STUDENT_RESULT_NOT_PUBLISHED'));
-
-  static String _formatScore(Object? value) {
-    if (value is num) return value.toStringAsFixed(2);
-    if (value is String && value.trim().isNotEmpty) return value.trim();
-    return 'Chưa có';
-  }
-
-  static String _outcomeLabel(String raw) => switch (raw.toUpperCase()) {
-    'PASS' => 'Đạt',
-    'FAIL' => 'Chưa đạt',
-    'DEFENSE_ABSENT' => 'Vắng bảo vệ (Chưa đạt)',
-    'INCOMPLETE' => 'Chưa đủ điều kiện',
-    '' => 'Chưa xác định',
-    _ => raw,
-  };
-
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Kết quả đồ án')),
-    body: RemotePage<Json>(
-      title: 'Kết quả đã công bố',
-      showHeading: false,
-      load: () async {
-        await auth.getJson('/api/v1/projects/$projectId');
-        final user = auth.user;
-        if (user != null && user.isStudent && user.id > 0) {
-          try {
-            return await auth.getJson(
-              '/api/v1/projects/$projectId/students/${user.id}/result',
-            );
-          } on ApiException catch (error) {
-            if (!_isUnpublishedError(error)) rethrow;
-          }
-        }
-        try {
-          return await auth.getJson('/api/v1/projects/$projectId/result');
-        } on ApiException catch (error) {
-          if (_isUnpublishedError(error)) return {'published': false};
-          rethrow;
-        }
-      },
-      content: (context, data, refresh) {
-        final unpublished =
-            data['published'] == false ||
-            data['isPublished'] == false ||
-            (data['publishedAt'] == null &&
-                data['outcome'] == null &&
-                data['totalScore'] == null);
-        if (unpublished) {
-          return const [
-            EmptyStateCard(
-              icon: Icons.school_outlined,
-              tone: StatusTone.info,
-              title: 'Chưa có kết quả công bố',
-              subtitle: 'Đồ án chưa có kết quả được công bố chính thức. Khi Hội đồng và Bộ môn hoàn tất phê duyệt, điểm và chi tiết thành phần sẽ hiển thị tại đây.',
-            ),
-          ];
-        }
-        final rawOutcome = textOf(data, 'outcome', '');
-        final outcomeTone = StatusBadge.toneForStatus(rawOutcome);
-        final outcomeDetail = textOf(data, 'outcomeDetail', '');
-        final version = data['version'] is int ? data['version'] as int : 1;
-        final supersedes = data['supersedesVersion'];
-        final breakdown = data['breakdown'] is Map
-            ? objectOf(data['breakdown'])
-            : null;
-        final components = breakdown != null
-            ? recordsOf(breakdown['components'] ?? const [])
-            : const <Json>[];
-        final warnings = data['warnings'] is List
-            ? (data['warnings'] as List)
-                  .whereType<String>()
-                  .where((w) => w.trim().isNotEmpty)
-                  .toList()
-            : const <String>[];
-        return [
-          if (breakdown?['isDemo'] == true)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 14),
-              child: AttentionBanner(
-                title: 'Biểu điểm thử nghiệm (DEMO)',
-                message: 'Kết quả này sử dụng biểu điểm thử nghiệm (DEMO), không phải kết quả chính thức.',
-                icon: Icons.science_outlined,
-              ),
-            ),
-          NavyHeroCard(
-            accentColor: outcomeTone == StatusTone.danger
-                ? AppColors.danger
-                : outcomeTone == StatusTone.success
-                ? AppColors.teal
-                : AppColors.attentionBorder,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    const Text(
-                      'KẾT QUẢ CHÍNH THỨC',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.9,
-                        color: AppColors.amber,
-                      ),
-                    ),
-                    StatusBadge(_outcomeLabel(rawOutcome), tone: outcomeTone),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  crossAxisAlignment: WrapCrossAlignment.end,
-                  spacing: 8,
-                  runSpacing: 4,
-                  children: [
-                    Text(
-                      _formatScore(data['totalScore']),
-                      style: const TextStyle(
-                        fontSize: 38,
-                        height: 1.05,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.8,
-                        color: AppColors.onNavy,
-                      ),
-                    ),
-                    const Padding(
-                      padding: EdgeInsets.only(bottom: 5),
-                      child: Text(
-                        'Điểm tổng kết',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          color: AppColors.onNavyMuted,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                if (outcomeDetail.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    outcomeDetail,
-                    style: const TextStyle(
-                      fontSize: 13.5,
-                      height: 1.45,
-                      color: AppColors.onNavyMuted,
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 14),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    if (data['passThreshold'] != null)
-                      HeroMetricPill(
-                        icon: Icons.flag_outlined,
-                        label: 'Ngưỡng đạt',
-                        value: _formatScore(data['passThreshold']),
-                      ),
-                    HeroMetricPill(
-                      icon: Icons.verified_outlined,
-                      label: 'Phiên bản',
-                      value: supersedes is int
-                          ? 'v$version (thay v$supersedes)'
-                          : 'v$version',
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-          InfoMetaGrid(
-            items: [
-              if (data['publishedAt'] != null)
-                InfoMetaItem(
-                  label: 'Thời điểm công bố',
-                  value: displayDate(data['publishedAt']),
-                  icon: Icons.event_available_outlined,
-                  tone: StatusTone.success,
-                ),
-              InfoMetaItem(
-                label: 'Phiên bản công bố',
-                value: supersedes is int
-                    ? 'Phiên bản $version (thay thế bản $supersedes)'
-                    : 'Phiên bản $version',
-                icon: Icons.history_edu_outlined,
-                tone: StatusTone.info,
-              ),
-            ],
-          ),
-          if (breakdown != null &&
-              (breakdown['schemeName'] is String ||
-                  breakdown['commonScore'] != null ||
-                  breakdown['majorAggregate'] != null)) ...[
-            const SizedBox(height: 14),
-            FormSectionCard(
-              title: textOf(breakdown, 'schemeName', 'Chi tiết biểu điểm'),
-              icon: Icons.analytics_outlined,
-              children: [
-                if (breakdown['commonScore'] != null)
-                  ProgressBarRow(
-                    label: 'Điểm thành phần chung',
-                    valueLabel: _formatScore(breakdown['commonScore']),
-                    progress: breakdown['commonScore'] is num
-                        ? ((breakdown['commonScore'] as num) / 10)
-                              .clamp(0.0, 1.0)
-                              .toDouble()
-                        : 0,
-                    color: AppColors.info,
-                  ),
-                if (breakdown['commonScore'] != null &&
-                    breakdown['majorAggregate'] != null)
-                  const SizedBox(height: 12),
-                if (breakdown['majorAggregate'] != null)
-                  ProgressBarRow(
-                    label: 'Điểm tổng hợp chuyên ngành',
-                    valueLabel: _formatScore(breakdown['majorAggregate']),
-                    progress: breakdown['majorAggregate'] is num
-                        ? ((breakdown['majorAggregate'] as num) / 10)
-                              .clamp(0.0, 1.0)
-                              .toDouble()
-                        : 0,
-                    color: AppColors.teal,
-                  ),
-              ],
-            ),
-          ],
-          if (components.isNotEmpty) ...[
-            const SizedBox(height: 18),
-            SectionHeader(
-              'Chi tiết điểm thành phần',
-              icon: Icons.grading_outlined,
-              trailing: StatusBadge('${components.length}'),
-            ),
-            const SizedBox(height: 10),
-            for (final comp in components)
-              Builder(
-                builder: (context) {
-                  final score = comp['score'];
-                  final belowFloor = score is num && score < 4.0;
-                  final weight = comp['weightPercent'];
-                  final stage = textOf(comp, 'stage', '');
-                  final finalized = comp['finalizedEvaluators'];
-                  final required = comp['requiredEvaluators'];
-                  final meta = [
-                    if (weight is num) 'Trọng số ${weight.toStringAsFixed(0)}%',
-                    if (stage.isNotEmpty) stage,
-                    if (finalized is int && required is int)
-                      'Giám khảo $finalized/$required',
-                  ].join(' · ');
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Surface(
-                      accentColor: belowFloor
-                          ? AppColors.danger
-                          : AppColors.success,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 6,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              Text(
-                                textOf(comp, 'name', 'Thành phần đánh giá'),
-                                style: const TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.navy,
-                                ),
-                              ),
-                              StatusBadge(
-                                _formatScore(score),
-                                tone: belowFloor
-                                    ? StatusTone.danger
-                                    : StatusTone.success,
-                              ),
-                            ],
-                          ),
-                          if (score is num) ...[
-                            const SizedBox(height: 10),
-                            ProgressBarRow(
-                              label: meta.isEmpty ? 'Thang điểm 10' : meta,
-                              valueLabel: '${_formatScore(score)}/10',
-                              progress: (score / 10).clamp(0.0, 1.0).toDouble(),
-                              color: belowFloor
-                                  ? AppColors.danger
-                                  : AppColors.teal,
-                            ),
-                          ] else if (meta.isNotEmpty) ...[
-                            const SizedBox(height: 4),
-                            Text(
-                              meta,
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ],
-                          if (belowFloor) ...[
-                            const SizedBox(height: 10),
-                            const FeedbackBanner(
-                              'Cảnh báo POL-01: điểm thành phần dưới mức điểm liệt (< 4.00).',
-                              failed: true,
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
-          ],
-          if (warnings.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Notice(warnings.map((w) => '• $w').join('\n')),
-          ],
-        ];
-      },
-    ),
-  );
+  Widget build(BuildContext context) =>
+      StudentResultScreen(auth: auth, projectId: projectId);
 }

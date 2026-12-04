@@ -4,6 +4,7 @@ import 'package:livekit_client/livekit_client.dart' as lk;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
@@ -46,14 +47,21 @@ class VideoMeetingScreen extends StatefulWidget {
     super.key,
     required this.auth,
     required this.meetingId,
+    this.projectId,
+    this.meetingTitle,
+    this.concurrencyToken,
   });
   final AuthController auth;
   final int meetingId;
+  final int? projectId;
+  final String? meetingTitle;
+  final String? concurrencyToken;
   @override
   State<VideoMeetingScreen> createState() => _VideoMeetingScreenState();
 }
 
-class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
+class _VideoMeetingScreenState extends State<VideoMeetingScreen>
+    with WidgetsBindingObserver {
   Json? _session;
   lk.Room? _room;
   lk.EventsListener<lk.RoomEvent>? _events;
@@ -62,6 +70,8 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
   bool _confirmingLeave = false;
   bool _publishAudio = false;
   bool _publishVideo = false;
+  bool _frontCamera = true;
+  bool _speakerOn = true;
   String? _error;
   Timer? _timer;
   int _sessionVersion = 0;
@@ -69,16 +79,49 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
   Json get _capabilities => _session?['capabilities'] is Json
       ? _session!['capabilities'] as Json
       : {};
+  int? get _resolvedProjectId {
+    if (widget.projectId != null && widget.projectId! > 0) {
+      return widget.projectId;
+    }
+    final top = _session?['projectId'];
+    if (top is int && top > 0) return top;
+    final inner = _session?['session'];
+    if (inner is Json && inner['projectId'] is int) {
+      final id = inner['projectId'] as int;
+      if (id > 0) return id;
+    }
+    return null;
+  }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _refresh();
+    _startPolling();
+  }
+
+  void _startPolling() {
+    _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 15), (_) {
       if (mounted && !_busy && (ModalRoute.of(context)?.isCurrent ?? false)) {
         _refresh(quiet: true);
       }
     });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _startPolling();
+      if (mounted && !_busy) {
+        unawaited(_refresh(quiet: true));
+      }
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      _timer?.cancel();
+    }
   }
 
   Future<void> _refresh({bool quiet = false}) async {
@@ -129,6 +172,10 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
       final session = objectOf(
         await widget.auth.request('$_path/start', method: 'POST'),
       );
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.meetings,
+        SyncTopic.project,
+      }, projectId: _resolvedProjectId);
       if (mounted) setState(() => _session = session);
     } catch (error) {
       if (mounted) setState(() => _error = errorText(error));
@@ -172,8 +219,17 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
       _publishAudio = credential.publishAudio;
       _publishVideo = credential.publishVideo;
       _events = room.createListener()
-        ..on<lk.RoomEvent>((event) {
-          if (mounted) setState(() {});
+        ..on<lk.RoomDisconnectedEvent>((event) {
+          if (!mounted || _room != room) return;
+          unawaited(() async {
+            await _leave();
+            if (mounted) {
+              setState(
+                () => _error = 'Kết nối phòng họp đã ngắt. Hãy cập nhật trạng thái hoặc tham gia lại.',
+              );
+              await _refresh(quiet: true);
+            }
+          }());
         });
       room.addListener(_roomChanged);
       // Credentials stay in this request/SDK session; devices start muted.
@@ -273,6 +329,10 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
         await widget.auth.request('$_path/end', method: 'POST'),
       );
       await _leave();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.meetings,
+        SyncTopic.project,
+      }, projectId: _resolvedProjectId);
       if (mounted) setState(() => _session = session);
     } catch (error) {
       if (mounted) setState(() => _error = errorText(error));
@@ -302,6 +362,56 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
       }
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _flipCamera() async {
+    final local = _room?.localParticipant;
+    if (_busy || local == null || !local.isCameraEnabled()) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final nextFront = !_frontCamera;
+      final track = local.videoTrackPublications
+          .map((pub) => pub.track)
+          .whereType<lk.LocalVideoTrack>()
+          .firstOrNull;
+      if (track != null) {
+        await track.restartTrack(
+          lk.CameraCaptureOptions(
+            cameraPosition: nextFront
+                ? lk.CameraPosition.front
+                : lk.CameraPosition.back,
+          ),
+        );
+        if (mounted) setState(() => _frontCamera = nextFront);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _error = 'Thiết bị không hỗ trợ chuyển đổi camera lúc này.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _toggleSpeaker() async {
+    final room = _room;
+    if (_busy || room == null) return;
+    final next = !_speakerOn;
+    try {
+      await lk.AudioManager.instance.setSpeakerOutputPreferred(next);
+      if (mounted) setState(() => _speakerOn = next);
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _error = 'Không thể chuyển loa ngoài trên thiết bị này.',
+        );
+      }
     }
   }
 
@@ -344,6 +454,7 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _sessionVersion++;
     _timer?.cancel();
     unawaited(_leave());
@@ -465,6 +576,9 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
                 context,
                 auth: widget.auth,
                 meetingId: widget.meetingId,
+                projectId: _resolvedProjectId,
+                meetingTitle: widget.meetingTitle,
+                concurrencyToken: widget.concurrencyToken,
               ),
               icon: const Icon(Icons.auto_awesome_outlined),
             ),
@@ -480,6 +594,10 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
                 onSelected: (value) async {
                   if (value == 'end') {
                     await _end();
+                  } else if (value == 'flip_camera') {
+                    await _flipCamera();
+                  } else if (value == 'speaker') {
+                    await _toggleSpeaker();
                   } else if (room != null) {
                     try {
                       await room.startAudio();
@@ -493,12 +611,30 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
                   }
                 },
                 itemBuilder: (_) => [
-                  if (room != null)
+                  if (room != null) ...[
                     PopupMenuItem(
                       value: 'audio',
                       enabled: connected,
                       child: const Text('Bật âm thanh'),
                     ),
+                    PopupMenuItem(
+                      value: 'speaker',
+                      enabled: connected,
+                      child: Text(
+                        _speakerOn ? 'Chuyển sang tai nghe' : 'Bật loa ngoài',
+                      ),
+                    ),
+                    if (cameraOn)
+                      PopupMenuItem(
+                        value: 'flip_camera',
+                        enabled: connected,
+                        child: Text(
+                          _frontCamera
+                              ? 'Đổi sang camera sau'
+                              : 'Đổi sang camera trước',
+                        ),
+                      ),
+                  ],
                   if (_capabilities['canEnd'] == true)
                     const PopupMenuItem(
                       value: 'end',
@@ -635,73 +771,79 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
                             ),
                           ],
                         ] else ...[
-                          Surface(
-                            padding: const EdgeInsets.all(16),
-                            accentColor: connected
-                                ? AppColors.success
-                                : AppColors.warning,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Row(
-                                  children: [
-                                    Icon(
-                                      connected
-                                          ? Icons.wifi_tethering
-                                          : Icons.sync_problem_outlined,
-                                      size: 20,
-                                      color: connected
-                                          ? AppColors.success
-                                          : AppColors.warning,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        switch (room.connectionState) {
-                                          lk.ConnectionState.connected =>
-                                            'Đã kết nối',
-                                          lk.ConnectionState.reconnecting =>
-                                            'Đang kết nối lại…',
-                                          lk.ConnectionState.connecting =>
-                                            'Đang kết nối…',
-                                          _ => 'Kết nối đã đóng',
-                                        },
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .titleMedium,
+                          Semantics(
+                            container: true,
+                            liveRegion: true,
+                            child: Surface(
+                              padding: const EdgeInsets.all(16),
+                              accentColor: connected
+                                  ? AppColors.success
+                                  : AppColors.warning,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Icon(
+                                        connected
+                                            ? Icons.wifi_tethering
+                                            : Icons.sync_problem_outlined,
+                                        size: 20,
+                                        color: connected
+                                            ? AppColors.success
+                                            : AppColors.warning,
                                       ),
-                                    ),
-                                    StatusBadge(
-                                      connected ? 'Trực tiếp' : 'Đang đồng bộ',
-                                      tone: connected
-                                          ? StatusTone.success
-                                          : StatusTone.warning,
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          switch (room.connectionState) {
+                                            lk.ConnectionState.connected =>
+                                              'Đã kết nối',
+                                            lk.ConnectionState.reconnecting =>
+                                              'Đang kết nối lại…',
+                                            lk.ConnectionState.connecting =>
+                                              'Đang kết nối…',
+                                            _ => 'Kết nối đã đóng',
+                                          },
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .titleMedium,
+                                        ),
+                                      ),
+                                      StatusBadge(
+                                        connected
+                                            ? 'Trực tiếp'
+                                            : 'Đang đồng bộ',
+                                        tone: connected
+                                            ? StatusTone.success
+                                            : StatusTone.warning,
+                                      ),
+                                    ],
+                                  ),
+                                  if (room.connectionState ==
+                                      lk.ConnectionState.reconnecting) ...[
+                                    const SizedBox(height: 12),
+                                    const LinearProgressIndicator(
+                                      semanticsLabel:
+                                          'Đang kết nối lại phòng họp',
                                     ),
                                   ],
-                                ),
-                                if (room.connectionState ==
-                                    lk.ConnectionState.reconnecting) ...[
-                                  const SizedBox(height: 12),
-                                  const LinearProgressIndicator(
-                                    semanticsLabel:
-                                        'Đang kết nối lại phòng họp',
-                                  ),
-                                ],
-                                if (!connected &&
-                                    room.connectionState !=
-                                        lk.ConnectionState.connecting) ...[
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    room.connectionState ==
-                                            lk.ConnectionState.reconnecting
-                                        ? 'Đang khôi phục kết nối. Chờ một chút để dùng mic và camera.'
-                                        : 'Rời phòng rồi tham gia lại để kết nối.',
-                                    style: const TextStyle(
-                                      color: AppColors.textSoft,
+                                  if (!connected &&
+                                      room.connectionState !=
+                                          lk.ConnectionState.connecting) ...[
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      room.connectionState ==
+                                              lk.ConnectionState.reconnecting
+                                          ? 'Đang khôi phục kết nối. Chờ một chút để dùng mic và camera.'
+                                          : 'Rời phòng rồi tham gia lại để kết nối.',
+                                      style: const TextStyle(
+                                        color: AppColors.textSoft,
+                                      ),
                                     ),
-                                  ),
+                                  ],
                                 ],
-                              ],
+                              ),
                             ),
                           ),
                           const SizedBox(height: 18),
@@ -769,7 +911,7 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
                       child: LayoutBuilder(
                         builder: (context, constraints) {
                           final stacked =
-                              constraints.maxWidth < 340 &&
+                              constraints.maxWidth < 340 ||
                               MediaQuery.textScalerOf(context).scale(13) > 20;
                           final micBtn = _dockControl(
                             label: microphoneOn ? 'Mic bật' : 'Mic tắt',
@@ -807,17 +949,15 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen> {
                               children: [micBtn, camBtn, leaveBtn],
                             );
                           }
-                          return IntrinsicHeight(
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                micBtn,
-                                const SizedBox(width: 8),
-                                camBtn,
-                                const SizedBox(width: 8),
-                                leaveBtn,
-                              ],
-                            ),
+                          return Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              micBtn,
+                              const SizedBox(width: 8),
+                              camBtn,
+                              const SizedBox(width: 8),
+                              leaveBtn,
+                            ],
                           );
                         },
                       ),
@@ -852,15 +992,26 @@ class _ParticipantView extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              alignment: WrapAlignment.spaceBetween,
               children: [
-                InitialsAvatar(name: displayName, size: 34),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    '$displayName${participant is lk.LocalParticipant ? ' · Bạn' : ''}',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    InitialsAvatar(name: displayName, size: 34),
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: Text(
+                        '$displayName${participant is lk.LocalParticipant ? ' · Bạn' : ''}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                  ],
                 ),
                 StatusBadge(
                   micOn ? 'Mic đang bật' : 'Mic đang tắt',
@@ -869,28 +1020,40 @@ class _ParticipantView extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 10),
-            if (tracks.isEmpty)
-              Container(
-                height: 112,
-                decoration: BoxDecoration(
-                  color: AppColors.navyDeep,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                alignment: Alignment.center,
-                child: InitialsAvatar(
-                  name: displayName,
-                  size: 52,
-                  highlighted: true,
-                ),
+            Semantics(
+              container: true,
+              excludeSemantics: true,
+              label: tracks.isEmpty
+                  ? 'Camera của $displayName đang tắt'
+                  : 'Đang phát video của $displayName',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (tracks.isEmpty)
+                    Container(
+                      height: 112,
+                      decoration: BoxDecoration(
+                        color: AppColors.navyDeep,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      alignment: Alignment.center,
+                      child: InitialsAvatar(
+                        name: displayName,
+                        size: 52,
+                        highlighted: true,
+                      ),
+                    ),
+                  for (final track in tracks)
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(14),
+                      child: AspectRatio(
+                        aspectRatio: 16 / 9,
+                        child: lk.VideoTrackRenderer(track),
+                      ),
+                    ),
+                ],
               ),
-            for (final track in tracks)
-              ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: AspectRatio(
-                  aspectRatio: 16 / 9,
-                  child: lk.VideoTrackRenderer(track),
-                ),
-              ),
+            ),
           ],
         ),
       );

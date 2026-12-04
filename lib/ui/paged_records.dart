@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/network/offline_cache_store.dart';
 import '../features/auth/auth_controller.dart';
 import '../features/workspace/workspace_models.dart';
+import 'keyboard_safe_sheet.dart';
 import 'mobile_components.dart';
 import 'remote_page.dart';
 
@@ -110,31 +111,34 @@ class _PagedRecordsState extends State<PagedRecords> {
   Widget build(BuildContext context) {
     final path = widget.path;
     final page = _page;
-    return RemotePage<PageData>(
-      title: widget.title,
-      showHeading: widget.showHeading,
-      scopeKey: path,
-      revision: widget.revision + _reloadTick,
-      leading: widget.leading,
-      load: () => _load(path, page),
-      content: (context, data, refresh) => [
-        if (_offlineSavedAt != null) ...[
-          OfflineCacheBanner(savedAtUtc: _offlineSavedAt!, onRetry: refresh),
-          const SizedBox(height: 12),
+    return OfflineReadOnlyScope(
+      isOffline: _offlineSavedAt != null,
+      child: RemotePage<PageData>(
+        title: widget.title,
+        showHeading: widget.showHeading,
+        scopeKey: path,
+        revision: widget.revision + _reloadTick,
+        leading: widget.leading,
+        load: () => _load(path, page),
+        content: (context, data, refresh) => [
+          if (_offlineSavedAt != null) ...[
+            OfflineCacheBanner(savedAtUtc: _offlineSavedAt!, onRetry: refresh),
+            const SizedBox(height: 12),
+          ],
+          if (data.items.isEmpty) EmptyStateCard(title: widget.emptyText),
+          for (final row in data.items) widget.item(context, row, refresh),
+          if (data.totalCount > 0) ...[
+            const SizedBox(height: 8),
+            Pagination(
+              data: data,
+              change: (nextPage) => setState(() {
+                _page = nextPage;
+                _reloadTick++;
+              }),
+            ),
+          ],
         ],
-        if (data.items.isEmpty) EmptyStateCard(title: widget.emptyText),
-        for (final row in data.items) widget.item(context, row, refresh),
-        if (data.totalCount > 0) ...[
-          const SizedBox(height: 8),
-          Pagination(
-            data: data,
-            change: (nextPage) => setState(() {
-              _page = nextPage;
-              _reloadTick++;
-            }),
-          ),
-        ],
-      ],
+      ),
     );
   }
 }

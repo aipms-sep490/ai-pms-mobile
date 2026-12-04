@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/impact_diff_sheet.dart';
 import '../../ui/mobile_components.dart';
@@ -105,6 +106,11 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
         },
       );
       widget.onChanged?.call();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.gates,
+        SyncTopic.project,
+        SyncTopic.dashboard,
+      }, projectId: widget.projectId);
       if (mounted) {
         setState(() {
           _failed = false;
@@ -181,6 +187,11 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
         },
       );
       widget.onChanged?.call();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.gates,
+        SyncTopic.project,
+        SyncTopic.dashboard,
+      }, projectId: widget.projectId);
       if (mounted) {
         setState(() {
           _failed = false;
@@ -239,9 +250,19 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
         final lockStatus = data.lockStatus;
         final status = textOf(
           lockStatus,
-          'status',
-          textOf(lockStatus, 'lockStatus', 'OPEN'),
+          'lockWorkflowStatus',
+          textOf(
+            lockStatus,
+            'status',
+            textOf(lockStatus, 'lockStatus', 'OPEN'),
+          ),
         ).toUpperCase();
+        final projectStatus = textOf(
+          lockStatus,
+          'projectStatus',
+          'ACTIVE',
+        ).toUpperCase();
+        final projectActive = projectStatus == 'ACTIVE';
         final isPendingLock = status == 'PENDING_SUPERVISOR_LOCK';
         final isLocked = status == 'LOCKED';
         final blockers = _extractBlockers(lockStatus, data.checklist);
@@ -252,12 +273,16 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
         final checklistItems = data.checklist?['items'] is List
             ? recordsOf(data.checklist!['items'])
             : const <Json>[];
+        final checklistAllowsSubmit =
+            data.checklist == null ||
+            (data.checklist!['canSubmit'] != false &&
+                data.checklist!['canRequestLock'] != false);
         final canStudentRequest =
             _isStudent &&
+            projectActive &&
             status == 'OPEN' &&
             lockStatus['canRequestLock'] != false &&
-            (data.checklist == null ||
-                data.checklist!['canRequestLock'] != false);
+            checklistAllowsSubmit;
         final canSupervisorAct =
             _isLecturer &&
             isPendingLock &&
@@ -432,18 +457,36 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
             ),
             const SizedBox(height: 10),
             for (final item in checklistItems)
-              RecordTile(
-                title: textOf(item, 'title', textOf(item, 'code', 'Hạng mục')),
-                icon: item['isMet'] == true || item['passed'] == true
-                    ? Icons.check_circle_outline
-                    : Icons.radio_button_unchecked,
-                badge: item['isMet'] == true || item['passed'] == true
-                    ? 'Đạt'
-                    : 'Chưa đạt',
-                badgeTone: item['isMet'] == true || item['passed'] == true
-                    ? StatusTone.success
-                    : StatusTone.warning,
-                subtitle: textOf(item, 'detail', textOf(item, 'message', '')),
+              Builder(
+                builder: (_) {
+                  final complete =
+                      item['isComplete'] == true ||
+                      item['isMet'] == true ||
+                      item['passed'] == true;
+                  final ver = item['selectedVersionNumber'];
+                  final detail = [
+                    if (ver != null) 'Phiên bản đã chọn: v$ver',
+                    if (textOf(item, 'detail', '').isNotEmpty)
+                      textOf(item, 'detail'),
+                    if (textOf(item, 'message', '').isNotEmpty)
+                      textOf(item, 'message'),
+                  ].join(' · ');
+                  return RecordTile(
+                    title: textOf(
+                      item,
+                      'title',
+                      textOf(item, 'code', 'Hạng mục'),
+                    ),
+                    icon: complete
+                        ? Icons.check_circle_outline
+                        : Icons.radio_button_unchecked,
+                    badge: complete ? 'Đạt' : 'Chưa đạt',
+                    badgeTone: complete
+                        ? StatusTone.success
+                        : StatusTone.warning,
+                    subtitle: detail,
+                  );
+                },
               ),
             const SizedBox(height: 12),
           ],
@@ -530,12 +573,55 @@ class _ProcessScoreSummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final gates = data['gates'] is List
-        ? recordsOf(data['gates'])
-        : data['items'] is List
-        ? recordsOf(data['items'])
-        : const <Json>[];
-    final finalized = gates.where((g) => g['isFinalized'] == true).length;
+    int totalGates = 0;
+    int finalizedGates = 0;
+    if (data['gateStatuses'] is List &&
+        (data['gateStatuses'] as List).isNotEmpty) {
+      final statuses = recordsOf(data['gateStatuses']);
+      totalGates = statuses.length;
+      finalizedGates = statuses
+          .where(
+            (g) =>
+                g['isFinalized'] == true ||
+                textOf(g, 'status', '').toUpperCase() == 'FINALIZED',
+          )
+          .length;
+    } else if (data['students'] is List &&
+        (data['students'] as List).isNotEmpty) {
+      final students = recordsOf(data['students']);
+      final gateNumbers = <int>{};
+      final finalizedGateNumbers = <int>{};
+      for (final st in students) {
+        final rows = st['gateScores'] is List
+            ? recordsOf(st['gateScores'])
+            : const <Json>[];
+        for (final row in rows) {
+          final gn = (row['gateNumber'] as num?)?.toInt();
+          if (gn != null) {
+            gateNumbers.add(gn);
+            if (textOf(row, 'status', '').toUpperCase() == 'FINALIZED') {
+              finalizedGateNumbers.add(gn);
+            }
+          }
+        }
+      }
+      totalGates = gateNumbers.length;
+      finalizedGates = finalizedGateNumbers.length;
+    } else {
+      final gates = data['gates'] is List
+          ? recordsOf(data['gates'])
+          : data['items'] is List
+          ? recordsOf(data['items'])
+          : const <Json>[];
+      totalGates = gates.length;
+      finalizedGates = gates
+          .where(
+            (g) =>
+                g['isFinalized'] == true ||
+                textOf(g, 'status', '').toUpperCase() == 'FINALIZED',
+          )
+          .length;
+    }
     return Surface(
       accentColor: AppColors.info,
       padding: const EdgeInsets.all(14),
@@ -548,9 +634,9 @@ class _ProcessScoreSummaryCard extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            gates.isEmpty
+            totalGates == 0
                 ? 'Kiểm tra và hoàn tất bảng điểm quá trình 20% trên AI-PMS web trước khi ký khóa Final.'
-                : 'Đã chốt điểm quá trình: $finalized/${gates.length} cổng kiểm duyệt.',
+                : 'Đã chốt điểm quá trình: $finalizedGates/$totalGates cổng kiểm duyệt.',
             style: const TextStyle(fontSize: 13.5, color: AppColors.textSoft),
           ),
         ],

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/api_client.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
+import '../../ui/keyboard_safe_sheet.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
@@ -214,6 +215,7 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
         .map((e) => '$e')
         .toSet();
     final selected = Set<String>.of(currentLabels);
+    const maxLabels = 10;
     final bool? saved;
     try {
       saved = await showModalBottomSheet<bool>(
@@ -221,35 +223,46 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
         useSafeArea: true,
         isScrollControlled: true,
         builder: (sheet) => StatefulBuilder(
-          builder: (context, update) => SafeArea(
-            top: false,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+          builder: (context, update) {
+            final atLimit = selected.length >= maxLabels;
+            return KeyboardSafeSheet(
+              title: 'Gắn nhãn công việc (${selected.length}/$maxLabels)',
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    'Gắn nhãn công việc',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 12),
+                  if (atLimit) ...[
+                    const FeedbackBanner(
+                      'Mỗi công việc gắn tối đa $maxLabels nhãn.',
+                      tone: StatusTone.warning,
+                    ),
+                    const SizedBox(height: 10),
+                  ],
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
                     children: [
                       for (final label in _projectLabels)
-                        FilterChip(
-                          label: Text(textOf(label, 'name')),
-                          selected: selected.contains(textOf(label, 'slug')),
-                          onSelected: (checked) => update(() {
+                        Builder(
+                          builder: (context) {
                             final slug = textOf(label, 'slug');
-                            if (checked) {
-                              selected.add(slug);
-                            } else {
-                              selected.remove(slug);
-                            }
-                          }),
+                            final isSelected = selected.contains(slug);
+                            return FilterChip(
+                              label: Text(textOf(label, 'name')),
+                              selected: isSelected,
+                              onSelected: !isSelected && atLimit
+                                  ? null
+                                  : (checked) => update(() {
+                                      if (checked) {
+                                        if (selected.length < maxLabels) {
+                                          selected.add(slug);
+                                        }
+                                      } else {
+                                        selected.remove(slug);
+                                      }
+                                    }),
+                            );
+                          },
                         ),
                     ],
                   ),
@@ -260,8 +273,8 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
                   ),
                 ],
               ),
-            ),
-          ),
+            );
+          },
         ),
       );
     } finally {
@@ -282,6 +295,10 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
         },
       );
       (widget.onTaskMetadataChanged ?? widget.onChanged)();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.tasks,
+        SyncTopic.dashboard,
+      }, projectId: widget.projectId);
       if (mounted) {
         setState(() {
           _failed = false;
@@ -316,6 +333,9 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
         ),
       );
       _commentCtrl.clear();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.tasks,
+      }, projectId: widget.projectId);
       if (mounted) {
         setState(() {
           _comments = [..._comments, created];
@@ -344,8 +364,10 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
     final criteriaItems = _criteria != null && _criteria!['items'] is List
         ? recordsOf(_criteria!['items'])
         : const <Json>[];
-    final canToggle = _criteria?['canToggle'] == true;
-    final canManage = _criteria?['canManage'] == true;
+    final offline = OfflineReadOnlyScope.isOfflineOf(context);
+    final canToggle = !offline && _criteria?['canToggle'] == true;
+    final canManage =
+        !offline && widget.canEdit && _criteria?['canManage'] == true;
     final completedCount = (_criteria?['completedCount'] as num?)?.toInt() ?? 0;
     final totalCount =
         (_criteria?['totalCount'] as num?)?.toInt() ?? criteriaItems.length;
@@ -478,14 +500,17 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
         if (canManage) ...[
           const SizedBox(height: 10),
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
                 child: TextField(
                   key: const Key('task-criterion-input'),
                   controller: _criterionCtrl,
                   enabled: !_togglingCriterion,
+                  maxLength: 500,
                   decoration: const InputDecoration(
                     hintText: 'Thêm tiêu chí hoàn thành…',
+                    counterText: '',
                   ),
                   onSubmitted: (_) => _addCriterion(),
                 ),
@@ -574,12 +599,14 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
               child: TextField(
                 key: const Key('task-comment-input'),
                 controller: _commentCtrl,
-                enabled: !_postingComment,
+                enabled: !_postingComment && !offline,
                 minLines: 1,
                 maxLines: 4,
                 maxLength: 1000,
-                decoration: const InputDecoration(
-                  hintText: 'Viết bình luận trao đổi…',
+                decoration: InputDecoration(
+                  hintText: offline
+                      ? 'Đang xem ngoại tuyến — chưa thể bình luận'
+                      : 'Viết bình luận trao đổi…',
                   counterText: '',
                 ),
               ),
@@ -587,7 +614,7 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
             const SizedBox(width: 8),
             FilledButton(
               key: const Key('task-comment-send'),
-              onPressed: _postingComment ? null : _sendComment,
+              onPressed: _postingComment || offline ? null : _sendComment,
               child: _postingComment
                   ? const SizedBox.square(
                       dimension: 18,

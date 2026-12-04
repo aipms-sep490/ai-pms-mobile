@@ -29,6 +29,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   bool _googleBusy = false;
   bool _loadingExtras = false;
   int _extrasVersion = 0;
+  int _academicRevision = 0;
   String? _error;
   String? _notice;
   String? _externalLoginsError;
@@ -97,6 +98,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  Future<void> _refreshAll() async {
+    if (mounted) setState(() => _academicRevision++);
+    await Future.wait([
+      widget.auth.refreshCurrentUser().catchError((Object _) {}),
+      _loadAccountExtras(),
+    ]);
+  }
+
   Future<void> _uploadAvatar() async {
     if (_anyBusy) return;
     setState(() {
@@ -121,8 +130,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
         throw const ApiException('Chọn ảnh định dạng PNG, JPG hoặc WebP.');
       }
       final length = await file.length();
-      if (length == null || length <= 0 || length > 3 * 1024 * 1024) {
-        throw const ApiException('Ảnh đại diện tối đa 3 MB.');
+      const maxAvatarBytes = 2621440; // 2.5 MiB matching BE policy
+      if (length == null || length <= 0 || length > maxAvatarBytes) {
+        throw const ApiException('Ảnh đại diện tối đa 2.5 MB.');
       }
       final bytes = await file.readAsBytes();
       if (bytes.isEmpty) {
@@ -275,7 +285,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         constraints: const BoxConstraints(maxWidth: 680),
         child: RefreshIndicator(
           color: AppColors.primary,
-          onRefresh: _loadAccountExtras,
+          onRefresh: _refreshAll,
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
@@ -349,7 +359,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               const SizedBox(height: 14),
               FormSectionCard(
                 title: 'Ảnh đại diện',
-                subtitle: 'Hỗ trợ PNG, JPG hoặc WebP (tối đa 3 MB)',
+                subtitle: 'Hỗ trợ PNG, JPG hoặc WebP (tối đa 2.5 MB)',
                 icon: Icons.photo_camera_outlined,
                 children: [
                   Wrap(
@@ -378,7 +388,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
               if (user?.isStudent == true) ...[
                 const SizedBox(height: 14),
-                AcademicProfileCard(auth: widget.auth),
+                AcademicProfileCard(
+                  auth: widget.auth,
+                  revision: _academicRevision,
+                ),
               ],
               const SizedBox(height: 14),
               FormSectionCard(
@@ -511,6 +524,7 @@ class _GooglePasswordDialog extends StatefulWidget {
 
 class _GooglePasswordDialogState extends State<_GooglePasswordDialog> {
   final _ctrl = TextEditingController();
+  bool _obscure = true;
   String? _error;
 
   @override
@@ -533,10 +547,22 @@ class _GooglePasswordDialogState extends State<_GooglePasswordDialog> {
     title: Text(widget.linked ? 'Hủy liên kết Google?' : 'Liên kết Google'),
     content: TextField(
       controller: _ctrl,
-      obscureText: true,
+      obscureText: _obscure,
+      autocorrect: false,
+      enableSuggestions: false,
       decoration: InputDecoration(
         labelText: 'Mật khẩu tài khoản hiện tại',
         errorText: _error,
+        suffixIcon: IconButton(
+          tooltip: _obscure ? 'Hiện mật khẩu' : 'Ẩn mật khẩu',
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          onPressed: () => setState(() => _obscure = !_obscure),
+          icon: Icon(
+            _obscure
+                ? Icons.visibility_outlined
+                : Icons.visibility_off_outlined,
+          ),
+        ),
       ),
       onSubmitted: (_) => _submit(),
     ),

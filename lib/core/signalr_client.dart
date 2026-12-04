@@ -60,6 +60,8 @@ class SignalRHubClient {
   bool _stopped = true;
   int _reconnectAttempt = 0;
   int _generation = 0;
+  int _invocationSeq = 0;
+  bool _authRefreshInFlight = false;
 
   HubConnectionStatus get status => _status;
   bool get isConnected =>
@@ -116,6 +118,7 @@ class SignalRHubClient {
     if (!isConnected || _channel == null) return;
     final frame = jsonEncode({
       'type': 1,
+      'invocationId': '${++_invocationSeq}',
       'target': target,
       'arguments': arguments,
     });
@@ -236,6 +239,14 @@ class SignalRHubClient {
       channel.sink.add(
         '${jsonEncode({'protocol': 'json', 'version': 1})}$recordSeparator',
       );
+    } on ApiException catch (error) {
+      if (error.statusCode == 401 || error.statusCode == 403) {
+        _setStatus(HubConnectionStatus.disconnected);
+        return;
+      }
+      if (!_stopped && version == _generation) {
+        _scheduleReconnect(version);
+      }
     } catch (_) {
       if (!_stopped && version == _generation) {
         _scheduleReconnect(version);
@@ -320,15 +331,46 @@ class SignalRHubClient {
         _channel?.sink.add('{"type":6}$recordSeparator');
       } catch (_) {}
     } else if (type == 7) {
-      // Close frame from server
+      // Close frame from server (ASP.NET Core sends allowReconnect=false when JWT expires
+      // under CloseOnAuthenticationExpiration=true). Try refreshing the JWT once before
+      // permanently stopping so foreground realtime self-heals seamlessly.
       final allowReconnect = decoded['allowReconnect'] != false;
       if (!allowReconnect) {
-        _stopped = true;
-        _generation++;
-        _reconnectTimer?.cancel();
-        _reconnectTimer = null;
-        unawaited(_teardownChannel());
-        _setStatus(HubConnectionStatus.disconnected);
+        if (!_stopped &&
+            forceRefreshToken != null &&
+            !_authRefreshInFlight &&
+            version == _generation) {
+          _authRefreshInFlight = true;
+          final nextVersion = ++_generation;
+          _reconnectTimer?.cancel();
+          _reconnectTimer = null;
+          _setStatus(HubConnectionStatus.reconnecting);
+          unawaited(
+            _teardownChannel()
+                .then((_) => forceRefreshToken!())
+                .then((_) {
+                  _authRefreshInFlight = false;
+                  if (!_stopped && nextVersion == _generation) {
+                    _reconnectAttempt = 0;
+                    unawaited(_connect(reconnecting: true));
+                  }
+                })
+                .catchError((Object _) {
+                  _authRefreshInFlight = false;
+                  if (nextVersion == _generation) {
+                    _stopped = true;
+                    _setStatus(HubConnectionStatus.disconnected);
+                  }
+                }),
+          );
+        } else {
+          _stopped = true;
+          _generation++;
+          _reconnectTimer?.cancel();
+          _reconnectTimer = null;
+          unawaited(_teardownChannel());
+          _setStatus(HubConnectionStatus.disconnected);
+        }
       } else {
         _handleDisconnect(version);
       }

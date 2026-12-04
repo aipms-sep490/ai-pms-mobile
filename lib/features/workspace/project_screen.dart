@@ -283,9 +283,9 @@ class _ProjectScreenState extends State<ProjectScreen> {
             ),
           ),
           const SizedBox(height: 16),
-          const SectionHeader('Công cụ đồ án', icon: Icons.apps_outlined),
-          const SizedBox(height: 10),
-          QuickActionGrid(
+          GroupedBentoSection(
+            title: 'Thực thi & Phối hợp',
+            icon: Icons.workspaces_outlined,
             items: [
               QuickActionItem(
                 label: 'Lịch họp',
@@ -327,24 +327,6 @@ class _ProjectScreenState extends State<ProjectScreen> {
                     : () => _openGroupChat(idOf(project), refresh),
               ),
               QuickActionItem(
-                label: 'Trợ lý AI',
-                subtitle: 'Gợi ý & phân tích rủi ro',
-                icon: Icons.auto_awesome_outlined,
-                tone: StatusTone.primary,
-                onTap: () async {
-                  await Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(
-                      builder: (_) => AiHomeScreen(
-                        auth: widget.auth,
-                        projectId: idOf(project),
-                      ),
-                    ),
-                  );
-                  if (mounted) await refresh();
-                },
-              ),
-              QuickActionItem(
                 label: 'Action Items',
                 subtitle: 'Việc phát sinh sau họp',
                 icon: Icons.checklist_outlined,
@@ -363,6 +345,13 @@ class _ProjectScreenState extends State<ProjectScreen> {
                   if (mounted) await refresh();
                 },
               ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          GroupedBentoSection(
+            title: 'Học vụ & Đánh giá',
+            icon: Icons.school_outlined,
+            items: [
               QuickActionItem(
                 label: 'Cổng Gate G1–G3',
                 subtitle: 'Tiến độ & nhận xét Gate',
@@ -404,7 +393,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
               QuickActionItem(
                 label: 'Kết quả & phúc khảo',
                 subtitle: 'Điểm công bố & khiếu nại',
-                icon: Icons.school_outlined,
+                icon: Icons.grading_outlined,
                 tone: StatusTone.success,
                 onTap: () async {
                   await Navigator.push(
@@ -420,6 +409,31 @@ class _ProjectScreenState extends State<ProjectScreen> {
                   if (mounted) await refresh();
                 },
               ),
+              QuickActionItem(
+                label: 'Hồ sơ & COLD',
+                subtitle: 'Sản phẩm & lịch sử điểm',
+                icon: Icons.folder_special_outlined,
+                tone: StatusTone.info,
+                onTap: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => ProjectTrackingScreen(
+                        auth: widget.auth,
+                        projectId: idOf(project),
+                      ),
+                    ),
+                  );
+                  if (mounted) await refresh();
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          GroupedBentoSection(
+            title: 'Kênh, Nhóm & Tài nguyên',
+            icon: Icons.groups_outlined,
+            items: [
               QuickActionItem(
                 label: 'Kênh thảo luận',
                 subtitle: 'Kênh dự án & phản hồi',
@@ -440,7 +454,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                 label: 'Quy ước nhóm',
                 subtitle: 'Đồng thuận thành viên',
                 icon: Icons.handshake_outlined,
-                tone: StatusTone.info,
+                tone: StatusTone.success,
                 onTap: () async {
                   await Navigator.push(
                     context,
@@ -457,8 +471,8 @@ class _ProjectScreenState extends State<ProjectScreen> {
               ),
               QuickActionItem(
                 label: 'Đánh giá chéo',
-                subtitle: 'Chấm đóng góp thành viên',
-                icon: Icons.groups_outlined,
+                subtitle: 'Chấm đồng đội 1–5 sao',
+                icon: Icons.star_half_outlined,
                 tone: StatusTone.warning,
                 onTap: () async {
                   await Navigator.push(
@@ -475,58 +489,10 @@ class _ProjectScreenState extends State<ProjectScreen> {
                 },
               ),
               QuickActionItem(
-                label: 'Hồ sơ & sức khỏe',
-                subtitle: 'COLD & lịch sử điểm',
-                icon: Icons.monitor_heart_outlined,
-                tone: StatusTone.success,
-                onTap: () async {
-                  await Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(
-                      builder: (_) => ProjectTrackingScreen(
-                        auth: widget.auth,
-                        projectId: idOf(project),
-                      ),
-                    ),
-                  );
-                  if (mounted) await refresh();
-                },
-              ),
-              QuickActionItem(
-                label: 'Luyện bảo vệ AI',
-                subtitle: 'Câu hỏi hội đồng & chấm',
-                icon: Icons.record_voice_over_outlined,
-                tone: StatusTone.primary,
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => DefenseMockScreen(
-                      auth: widget.auth,
-                      projectId: idOf(project),
-                    ),
-                  ),
-                ),
-              ),
-              QuickActionItem(
-                label: 'Đóng góp & Heatmap',
-                subtitle: 'Cân bằng thành viên',
-                icon: Icons.balance_outlined,
-                tone: StatusTone.info,
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => ContributionFairnessScreen(
-                      auth: widget.auth,
-                      projectId: idOf(project),
-                    ),
-                  ),
-                ),
-              ),
-              QuickActionItem(
                 label: 'Tài nguyên ghim',
                 subtitle: 'Figma, Drive, Repo',
                 icon: Icons.push_pin_outlined,
-                tone: StatusTone.warning,
+                tone: StatusTone.primary,
                 onTap: () => Navigator.push(
                   context,
                   MaterialPageRoute<void>(
@@ -538,6 +504,71 @@ class _ProjectScreenState extends State<ProjectScreen> {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 18),
+          Surface(
+            accentColor: AppColors.primary,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const SectionHeader(
+                  'Trợ lý & Công cụ AI đồ án',
+                  icon: Icons.auto_awesome_outlined,
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: () async {
+                        await Navigator.push(
+                          context,
+                          MaterialPageRoute<void>(
+                            builder: (_) => AiHomeScreen(
+                              auth: widget.auth,
+                              projectId: idOf(project),
+                            ),
+                          ),
+                        );
+                        if (mounted) await refresh();
+                      },
+                      icon: const Icon(Icons.auto_awesome_outlined, size: 18),
+                      label: const Text('Trợ lý AI'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => DefenseMockScreen(
+                            auth: widget.auth,
+                            projectId: idOf(project),
+                          ),
+                        ),
+                      ),
+                      icon: const Icon(
+                        Icons.record_voice_over_outlined,
+                        size: 18,
+                      ),
+                      label: const Text('Luyện bảo vệ AI'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => ContributionFairnessScreen(
+                            auth: widget.auth,
+                            projectId: idOf(project),
+                          ),
+                        ),
+                      ),
+                      icon: const Icon(Icons.balance_outlined, size: 18),
+                      label: const Text('Đóng góp & Heatmap'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 16),
           Surface(
@@ -789,6 +820,11 @@ class TeamDetailScreen extends StatelessWidget {
               builder: (context) {
                 final fullName = textOf(member, 'fullName');
                 final isLeader = member['isLeader'] == true;
+                final memberMeta = [
+                  textOf(member, 'studentCode', ''),
+                  textOf(member, 'majorCode', textOf(member, 'majorName', '')),
+                  textOf(member, 'email', ''),
+                ].where((p) => p.isNotEmpty).join(' · ');
                 return RecordTile(
                   title: fullName,
                   leadingWidget: InitialsAvatar(
@@ -798,7 +834,9 @@ class TeamDetailScreen extends StatelessWidget {
                   ),
                   badge: isLeader ? 'Trưởng nhóm' : 'Thành viên',
                   badgeTone: isLeader ? StatusTone.primary : StatusTone.neutral,
-                  subtitle: textOf(member, 'email', ''),
+                  subtitle: memberMeta.isEmpty
+                      ? (isLeader ? 'Trưởng nhóm đồ án' : 'Thành viên đồ án')
+                      : memberMeta,
                 );
               },
             ),

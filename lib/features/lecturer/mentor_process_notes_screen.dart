@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/sync/workspace_sync_bus.dart';
 import '../../core/web_app_config.dart';
-import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
@@ -10,6 +10,9 @@ import '../workspace/workspace_models.dart';
 
 /// M-12: Discipline Mentor reference notes (`PUT .../mentor-note`) + Read-only 20% process score
 /// completion summary for Primary Supervisor (strictly ZERO numeric score editing or finalize on mobile).
+///
+/// Supports both the live BE `ProjectIndividualProcessScoresDto` (`viewerRole`, `students[]`, `gateStatuses[]`)
+/// and legacy `gates[]` shapes safely.
 class MentorProcessNotesScreen extends StatefulWidget {
   const MentorProcessNotesScreen({
     super.key,
@@ -36,6 +39,89 @@ class _MentorProcessNotesScreenState extends State<MentorProcessNotesScreen> {
   Future<Json> _load() => widget.auth.getJson(
     '/api/v1/projects/${widget.projectId}/individual-process-scores',
   );
+
+  /// Normalizes BE `students[]` + `gateStatuses[]` into gate-grouped sections.
+  List<Json> _normalizeGates(Json data, bool isMentor) {
+    if (data['students'] is List && (data['students'] as List).isNotEmpty) {
+      final students = recordsOf(data['students']);
+      final statuses = data['gateStatuses'] is List
+          ? recordsOf(data['gateStatuses'])
+          : const <Json>[];
+      final statusByNumber = <int, Json>{};
+      for (final gs in statuses) {
+        final gn = (gs['gateNumber'] as num?)?.toInt();
+        if (gn != null) statusByNumber[gn] = gs;
+      }
+      final grouped = <int, List<Json>>{};
+      final gateInstanceByNumber = <int, Object?>{};
+      for (final st in students) {
+        final sid = st['studentId'] ?? st['userId'];
+        final sName = textOf(
+          st,
+          'studentName',
+          textOf(st, 'fullName', 'Sinh viên #$sid'),
+        );
+        final majorName = textOf(st, 'majorName', '');
+        final gateScores = st['gateScores'] is List
+            ? recordsOf(st['gateScores'])
+            : const <Json>[];
+        for (final gs in gateScores) {
+          final gn = (gs['gateNumber'] as num?)?.toInt() ?? 1;
+          gateInstanceByNumber[gn] ??= gs['gateInstanceId'] ?? gs['id'];
+          grouped.putIfAbsent(gn, () => []).add({
+            'studentId': sid,
+            'studentFullName': sName,
+            'majorName': majorName,
+            'gateInstanceId': gs['gateInstanceId'] ?? gs['id'],
+            'score': gs['score'],
+            'mentorReferenceNotes': gs['mentorReferenceNotes'] ?? '',
+            'status': gs['status'] ?? 'DRAFT',
+            'concurrencyToken': gs['concurrencyToken'],
+            'canEditMentorNote':
+                isMentor &&
+                textOf(gs, 'status', '').toUpperCase() != 'FINALIZED',
+          });
+        }
+      }
+      final numbers = {...grouped.keys, ...statusByNumber.keys}.toList()
+        ..sort();
+      return [
+        for (final gn in numbers)
+          {
+            'gateInstanceId':
+                statusByNumber[gn]?['gateInstanceId'] ??
+                gateInstanceByNumber[gn],
+            'gateCode': textOf(
+              statusByNumber[gn] ?? const {},
+              'gateCode',
+              'G$gn',
+            ),
+            'gateName': textOf(
+              statusByNumber[gn] ?? const {},
+              'gateName',
+              'Cổng kiểm duyệt G$gn',
+            ),
+            'isFinalized':
+                statusByNumber[gn]?['isFinalized'] == true ||
+                textOf(
+                      statusByNumber[gn] ?? const {},
+                      'status',
+                      '',
+                    ).toUpperCase() ==
+                    'FINALIZED' ||
+                ((grouped[gn]?.isNotEmpty ?? false) &&
+                    grouped[gn]!.every(
+                      (r) =>
+                          textOf(r, 'status', '').toUpperCase() == 'FINALIZED',
+                    )),
+            'scores': grouped[gn] ?? const <Json>[],
+          },
+      ];
+    }
+    if (data['gates'] is List) return recordsOf(data['gates']);
+    if (data['items'] is List) return recordsOf(data['items']);
+    return const <Json>[];
+  }
 
   Future<void> _editMentorNote({
     required Object gateInstanceId,
@@ -71,6 +157,10 @@ class _MentorProcessNotesScreenState extends State<MentorProcessNotesScreen> {
         },
       );
       widget.onChanged?.call();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.gates,
+        SyncTopic.project,
+      }, projectId: widget.projectId);
       if (mounted) {
         setState(() {
           _failed = false;
@@ -106,34 +196,16 @@ class _MentorProcessNotesScreenState extends State<MentorProcessNotesScreen> {
       revision: _revision,
       load: _load,
       content: (context, data, refresh) {
+        final viewerRole = textOf(data, 'viewerRole', '').toUpperCase();
         final isMentor =
+            viewerRole.contains('MENTOR') ||
             data['isDisciplineMentor'] == true ||
             textOf(data, 'myRole', '').toUpperCase().contains('MENTOR');
-        final gates = data['gates'] is List
-            ? recordsOf(data['gates'])
-            : data['items'] is List
-            ? recordsOf(data['items'])
-            : const <Json>[];
+        final gates = _normalizeGates(data, isMentor);
 
         return [
           if (_notice != null) ...[
-            Semantics(
-              liveRegion: true,
-              child: Surface(
-                color: _failed ? AppColors.dangerSoft : AppColors.successBg,
-                borderColor: _failed
-                    ? AppColors.dangerBorder
-                    : AppColors.successBorder,
-                padding: const EdgeInsets.all(14),
-                child: Text(
-                  _notice!,
-                  style: TextStyle(
-                    color: _failed ? AppColors.danger : AppColors.success,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ),
+            FeedbackBanner(_notice!, failed: _failed),
             const SizedBox(height: 14),
           ],
           AttentionBanner(
@@ -196,18 +268,31 @@ class _MentorProcessNotesScreenState extends State<MentorProcessNotesScreen> {
                         Builder(
                           builder: (context) {
                             final studentId = row['studentId'] ?? row['userId'];
+                            final rowGateId = row['gateInstanceId'] ?? gateId;
                             final name = textOf(
                               row,
                               'studentFullName',
-                              textOf(row, 'fullName', 'Sinh viên #$studentId'),
+                              textOf(
+                                row,
+                                'studentName',
+                                textOf(
+                                  row,
+                                  'fullName',
+                                  'Sinh viên #$studentId',
+                                ),
+                              ),
                             );
                             final mentorNote = textOf(
                               row,
                               'mentorReferenceNotes',
                               '',
                             );
+                            final rowFinalized =
+                                finalized ||
+                                textOf(row, 'status', '').toUpperCase() ==
+                                    'FINALIZED';
                             final canEditNote =
-                                !finalized &&
+                                !rowFinalized &&
                                 (row['canEditMentorNote'] == true ||
                                     (isMentor &&
                                         row['canEditMentorNote'] != false));
@@ -231,11 +316,16 @@ class _MentorProcessNotesScreenState extends State<MentorProcessNotesScreen> {
                                             ),
                                           ),
                                         ),
-                                        if (score is num)
-                                          StatusBadge(
-                                            '${score.toStringAsFixed(1)}/10',
-                                            tone: StatusTone.info,
+                                        if (score is num) ...[
+                                          const SizedBox(width: 8),
+                                          Flexible(
+                                            flex: 0,
+                                            child: StatusBadge(
+                                              '${score.toStringAsFixed(1)}/10',
+                                              tone: StatusTone.info,
+                                            ),
                                           ),
+                                        ],
                                       ],
                                     ),
                                     if (textOf(
@@ -244,13 +334,7 @@ class _MentorProcessNotesScreenState extends State<MentorProcessNotesScreen> {
                                       '',
                                     ).isNotEmpty) ...[
                                       const SizedBox(height: 4),
-                                      Text(
-                                        textOf(row, 'majorName'),
-                                        style: const TextStyle(
-                                          fontSize: 12.5,
-                                          color: AppColors.textMuted,
-                                        ),
-                                      ),
+                                      MajorTag(textOf(row, 'majorName')),
                                     ],
                                     const SizedBox(height: 8),
                                     Text(
@@ -263,19 +347,19 @@ class _MentorProcessNotesScreenState extends State<MentorProcessNotesScreen> {
                                       ),
                                     ),
                                     if (canEditNote &&
-                                        gateId != null &&
+                                        rowGateId != null &&
                                         studentId != null) ...[
                                       const SizedBox(height: 10),
                                       Align(
                                         alignment: Alignment.centerRight,
                                         child: OutlinedButton.icon(
                                           key: ValueKey(
-                                            'edit-mentor-note-$gateId-$studentId',
+                                            'edit-mentor-note-$rowGateId-$studentId',
                                           ),
                                           onPressed: _saving
                                               ? null
                                               : () => _editMentorNote(
-                                                  gateInstanceId: gateId,
+                                                  gateInstanceId: rowGateId,
                                                   studentId: studentId,
                                                   studentName: name,
                                                   initialNote: mentorNote,
@@ -327,6 +411,7 @@ class _MentorNoteEditSheetState extends State<_MentorNoteEditSheet> {
   late final TextEditingController _ctrl = TextEditingController(
     text: widget.initialNote,
   );
+  String? _validationError;
 
   @override
   void dispose() {
@@ -334,56 +419,96 @@ class _MentorNoteEditSheetState extends State<_MentorNoteEditSheet> {
     super.dispose();
   }
 
+  void _save() {
+    final text = _ctrl.text.trim();
+    if (text.isEmpty) {
+      setState(
+        () => _validationError =
+            'Vui lòng nhập nội dung nhận xét (1–2000 ký tự).',
+      );
+      return;
+    }
+    Navigator.pop(context, text);
+  }
+
   @override
   Widget build(BuildContext context) {
     final inset = MediaQuery.viewInsetsOf(context).bottom;
+    final maxH = (MediaQuery.sizeOf(context).height - inset - 48).clamp(
+      260.0,
+      MediaQuery.sizeOf(context).height * 0.9,
+    );
     return SafeArea(
       top: false,
-      child: SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(20, 8, 20, 20 + inset),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Ghi chú tham khảo của Mentor',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Sinh viên: ${widget.studentName} · GVHD Chính sẽ tham khảo khi chấm 20% quá trình trên web.',
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              key: const Key('mentor-note-field'),
-              controller: _ctrl,
-              minLines: 3,
-              maxLines: 6,
-              maxLength: 2000,
-              decoration: const InputDecoration(
-                labelText: 'Nhận xét chuyên môn tham khảo',
-                hintText: 'Đánh giá mức độ đóng góp chuyên môn của sinh viên…',
-              ),
-            ),
-            const SizedBox(height: 14),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              alignment: WrapAlignment.end,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: inset),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxH),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Semantics(
+                        header: true,
+                        child: Text(
+                          'Ghi chú tham khảo của Mentor',
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Đóng',
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.close),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Sinh viên: ${widget.studentName} · GVHD Chính sẽ tham khảo khi chấm 20% quá trình trên web.',
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+                if (_validationError != null) ...[
+                  const SizedBox(height: 10),
+                  FeedbackBanner(_validationError!, failed: true),
+                ],
+                const SizedBox(height: 12),
+                TextField(
+                  key: const Key('mentor-note-field'),
+                  controller: _ctrl,
+                  minLines: 3,
+                  maxLines: 6,
+                  maxLength: 2000,
+                  onChanged: (_) {
+                    if (_validationError != null) {
+                      setState(() => _validationError = null);
+                    }
+                  },
+                  decoration: const InputDecoration(
+                    labelText: 'Nhận xét chuyên môn tham khảo',
+                    hintText:
+                        'Đánh giá mức độ đóng góp chuyên môn của sinh viên…',
+                  ),
+                ),
+                const SizedBox(height: 14),
+                FilledButton(
+                  key: const Key('mentor-note-save-btn'),
+                  onPressed: _save,
+                  child: const Text('Lưu ghi chú'),
+                ),
+                const SizedBox(height: 8),
                 OutlinedButton(
                   onPressed: () => Navigator.pop(context),
                   child: const Text('Hủy'),
                 ),
-                FilledButton(
-                  key: const Key('mentor-note-save-btn'),
-                  onPressed: () => Navigator.pop(context, _ctrl.text.trim()),
-                  child: const Text('Lưu ghi chú'),
-                ),
               ],
             ),
-          ],
+          ),
         ),
       ),
     );

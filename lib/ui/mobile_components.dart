@@ -156,7 +156,7 @@ class StatusBadge extends StatelessWidget {
       decoration: BoxDecoration(
         color: bg,
         border: Border.all(color: border),
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(14),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -168,7 +168,7 @@ class StatusBadge extends StatelessWidget {
           Flexible(
             child: Text(
               label,
-              maxLines: 1,
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 12,
@@ -202,19 +202,24 @@ class MajorTag extends StatelessWidget {
         .toSet();
     bool hasAny(Set<String> candidates) =>
         candidates.any((c) => rawKey == c || tokens.contains(c));
+    final customBg = custom != null
+        ? Color.alphaBlend(custom.withAlpha(24), AppColors.surface)
+        : null;
     final (fg, bg) = custom != null
-        ? (_ensureAccessibleForeground(custom), custom.withAlpha(24))
+        ? (_ensureAccessibleForeground(custom, customBg!), customBg)
         : hasAny({'SE', 'IT', 'BE', 'BACKEND', 'FE', 'FRONTEND', 'SOFTWARE'})
-        ? (const Color(0xFF1D4ED8), const Color(0xFFEFF6FF))
+        ? (AppColors.tagSe, AppColors.tagSeBg)
         : hasAny({'UI', 'UX', 'UIUX', 'DESIGN', 'GD'})
-        ? (const Color(0xFF6D28D9), const Color(0xFFFAF5FF))
-        : hasAny({'AI', 'ML', 'DS', 'DATA', 'MKT', 'MARKETING'})
-        ? (const Color(0xFFA94808), const Color(0xFFFFF8F1))
+        ? (AppColors.tagUiux, AppColors.tagUiuxBg)
+        : hasAny({'MKT', 'MARKETING'})
+        ? (AppColors.tagMkt, AppColors.tagMktBg)
+        : hasAny({'AI', 'ML', 'DS', 'DATA'})
+        ? (AppColors.tagAi, AppColors.tagAiBg)
         : hasAny({'QA', 'QC', 'TEST', 'TESTING'})
-        ? (const Color(0xFF0B7B52), const Color(0xFFE8F9F1))
-        : hasAny({'IS', 'IA', 'SEC', 'SECURITY'})
-        ? (const Color(0xFF0F766E), const Color(0xFFF0FDFA))
-        : (const Color(0xFF475569), const Color(0xFFF1F5F9));
+        ? (AppColors.tagQa, AppColors.tagQaBg)
+        : hasAny({'IA', 'SEC', 'SECURITY'})
+        ? (AppColors.tagSec, AppColors.tagSecBg)
+        : (AppColors.tagIs, AppColors.tagIsBg);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
@@ -236,10 +241,22 @@ class MajorTag extends StatelessWidget {
     );
   }
 
-  static Color _ensureAccessibleForeground(Color color) {
-    final hsl = HSLColor.fromColor(color);
-    if (hsl.lightness <= 0.38) return color;
-    return hsl.withLightness(0.34).toColor();
+  static double _contrastRatio(Color a, Color b) {
+    final la = a.computeLuminance();
+    final lb = b.computeLuminance();
+    final lighter = la > lb ? la : lb;
+    final darker = la > lb ? lb : la;
+    return (lighter + 0.05) / (darker + 0.05);
+  }
+
+  static Color _ensureAccessibleForeground(Color color, Color bg) {
+    var candidate = color;
+    var hsl = HSLColor.fromColor(color);
+    while (_contrastRatio(candidate, bg) < 4.5 && hsl.lightness > 0.08) {
+      hsl = hsl.withLightness((hsl.lightness - 0.06).clamp(0.05, 1.0));
+      candidate = hsl.toColor();
+    }
+    return _contrastRatio(candidate, bg) >= 4.5 ? candidate : AppColors.navy;
   }
 
   static Color? _parseHex(String? raw) {
@@ -274,10 +291,10 @@ class NavyHeroCard extends StatelessWidget {
         stops: [0.0, 0.55, 1.0],
       ),
       borderRadius: BorderRadius.circular(22),
-      border: Border.all(color: Colors.white.withAlpha(24)),
+      border: Border.all(color: AppColors.onNavy.withAlpha(24)),
       boxShadow: const [
         BoxShadow(
-          color: Color(0x22151B27),
+          color: AppColors.heroShadow,
           blurRadius: 20,
           offset: Offset(0, 8),
         ),
@@ -329,59 +346,64 @@ class HeroMetricPill extends StatelessWidget {
   final bool highlight;
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
-    decoration: BoxDecoration(
-      color: Colors.white.withAlpha(highlight ? 26 : 16),
-      borderRadius: BorderRadius.circular(14),
-      border: Border.all(
-        color: highlight
-            ? AppColors.attentionBorder.withAlpha(190)
-            : Colors.white.withAlpha(26),
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    excludeSemantics: true,
+    label: '$label: $value',
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.onNavy.withAlpha(highlight ? 26 : 16),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: highlight
+              ? AppColors.attentionBorder.withAlpha(190)
+              : AppColors.onNavy.withAlpha(26),
+        ),
       ),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[
-              Icon(
-                icon,
-                size: 16,
-                color: highlight ? AppColors.amber : AppColors.onNavyMuted,
-              ),
-              const SizedBox(width: 6),
-            ],
-            Flexible(
-              child: Text(
-                value,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 18,
-                  height: 1.2,
-                  fontWeight: FontWeight.w800,
-                  color: highlight ? AppColors.amber : AppColors.onNavy,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[
+                Icon(
+                  icon,
+                  size: 16,
+                  color: highlight ? AppColors.amber : AppColors.onNavyMuted,
+                ),
+                const SizedBox(width: 6),
+              ],
+              Flexible(
+                child: Text(
+                  value,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 18,
+                    height: 1.2,
+                    fontWeight: FontWeight.w800,
+                    color: highlight ? AppColors.amber : AppColors.onNavy,
+                  ),
                 ),
               ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 3),
-        Text(
-          label,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            fontSize: 12,
-            height: 1.3,
-            color: AppColors.onNavyMuted,
+            ],
           ),
-        ),
-      ],
+          const SizedBox(height: 3),
+          Text(
+            label,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 12,
+              height: 1.3,
+              color: AppColors.onNavyMuted,
+            ),
+          ),
+        ],
+      ),
     ),
   );
 }
@@ -413,7 +435,7 @@ class InitialsAvatar extends StatelessWidget {
     (AppColors.success, AppColors.successBg),
     (AppColors.violet, AppColors.violetSoft),
     (AppColors.warning, AppColors.warningBg),
-    (Color(0xFF0F766E), Color(0xFFF0FDFA)),
+    (AppColors.tagSec, AppColors.tagSecBg),
   ];
 
   static String _initialsOf(String raw) {
@@ -442,7 +464,7 @@ class InitialsAvatar extends StatelessWidget {
     final borderColor = highlighted
         ? AppColors.primary
         : darkSurface
-        ? Colors.white.withAlpha(45)
+        ? AppColors.onNavy.withAlpha(45)
         : fg.withAlpha(60);
 
     if (imageBytes != null && imageBytes!.isNotEmpty) {
@@ -511,6 +533,7 @@ class QuickActionItem {
 }
 
 /// Responsive 2-column Bento grid for workspace quick actions; auto-stacks cleanly on narrow/2x textScale.
+/// Avoids `IntrinsicHeight` so layout remains O(n) and never clips at high textScale.
 class QuickActionGrid extends StatelessWidget {
   const QuickActionGrid({super.key, required this.items});
 
@@ -521,8 +544,8 @@ class QuickActionGrid extends StatelessWidget {
     if (items.isEmpty) return const SizedBox.shrink();
     return LayoutBuilder(
       builder: (context, constraints) {
-        final largeText = MediaQuery.textScalerOf(context).scale(14) > 21;
-        final singleColumn = largeText || constraints.maxWidth < 290;
+        final largeText = MediaQuery.textScalerOf(context).scale(14) > 19;
+        final singleColumn = largeText || constraints.maxWidth < 310;
         const spacing = 10.0;
         if (singleColumn) {
           return Column(
@@ -539,19 +562,17 @@ class QuickActionGrid extends StatelessWidget {
         for (var i = 0; i < items.length; i += 2) {
           final hasSecond = i + 1 < items.length;
           rows.add(
-            IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(child: _QuickActionTile(item: items[i])),
-                  const SizedBox(width: spacing),
-                  Expanded(
-                    child: hasSecond
-                        ? _QuickActionTile(item: items[i + 1])
-                        : const SizedBox.shrink(),
-                  ),
-                ],
-              ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: _QuickActionTile(item: items[i])),
+                const SizedBox(width: spacing),
+                Expanded(
+                  child: hasSecond
+                      ? _QuickActionTile(item: items[i + 1])
+                      : const SizedBox.shrink(),
+                ),
+              ],
             ),
           );
           if (i + 2 < items.length) {
@@ -591,65 +612,76 @@ class _QuickActionTile extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: item.onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              ExcludeSemantics(
-                child: Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: disabled ? AppColors.surfaceMuted : bg,
-                    borderRadius: BorderRadius.circular(11),
-                  ),
-                  alignment: Alignment.center,
-                  child: Icon(
-                    item.icon,
-                    size: 20,
-                    color: disabled ? AppColors.textMuted : fg,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      item.label,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        height: 1.3,
-                        fontWeight: FontWeight.w700,
-                        color: disabled ? AppColors.textMuted : AppColors.text,
-                      ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 74),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                ExcludeSemantics(
+                  child: Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: disabled ? AppColors.surfaceMuted : bg,
+                      borderRadius: BorderRadius.circular(11),
                     ),
-                    if (item.subtitle != null && item.subtitle!.isNotEmpty) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        item.subtitle!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 11.5,
-                          height: 1.3,
-                          color: AppColors.textMuted,
-                        ),
-                      ),
-                    ],
-                  ],
+                    alignment: Alignment.center,
+                    child: Icon(
+                      item.icon,
+                      size: 20,
+                      color: disabled ? AppColors.textMuted : fg,
+                    ),
+                  ),
                 ),
-              ),
-              if (item.badge != null) ...[
-                const SizedBox(width: 4),
-                StatusBadge(item.badge!, tone: item.tone),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            item.label,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              height: 1.3,
+                              fontWeight: FontWeight.w700,
+                              color: disabled
+                                  ? AppColors.textMuted
+                                  : AppColors.text,
+                            ),
+                          ),
+                          if (item.badge != null)
+                            StatusBadge(item.badge!, tone: item.tone),
+                        ],
+                      ),
+                      if (item.subtitle != null &&
+                          item.subtitle!.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          item.subtitle!,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            height: 1.3,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
               ],
-            ],
+            ),
           ),
         ),
       ),
@@ -768,11 +800,11 @@ class SkeletonList extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _bar(0.35, height: 11, color: Colors.white.withAlpha(32)),
+                _bar(0.35, height: 11, color: AppColors.onNavy.withAlpha(32)),
                 const SizedBox(height: 12),
-                _bar(0.75, height: 18, color: Colors.white.withAlpha(46)),
+                _bar(0.75, height: 18, color: AppColors.onNavy.withAlpha(46)),
                 const SizedBox(height: 16),
-                _bar(1.0, height: 8, color: Colors.white.withAlpha(24)),
+                _bar(1.0, height: 8, color: AppColors.onNavy.withAlpha(24)),
               ],
             ),
           ),
@@ -935,7 +967,7 @@ class ProgressBarRow extends StatelessWidget {
     required this.label,
     required this.valueLabel,
     required this.progress,
-    this.color = AppColors.teal,
+    this.color,
     this.backgroundColor = AppColors.surfaceMuted,
     this.darkSurface = false,
   });
@@ -943,49 +975,67 @@ class ProgressBarRow extends StatelessWidget {
   final String label;
   final String valueLabel;
   final double progress;
-  final Color color;
+  final Color? color;
   final Color backgroundColor;
   final bool darkSurface;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Row(
+  Widget build(BuildContext context) {
+    final resolvedColor =
+        color ?? (darkSurface ? AppColors.teal : AppColors.primary);
+    final largeText = MediaQuery.textScalerOf(context).scale(14) > 19;
+    final labelStyle = TextStyle(
+      fontSize: 12.5,
+      fontWeight: FontWeight.w600,
+      color: darkSurface ? AppColors.onNavyMuted : AppColors.textSoft,
+    );
+    final valueStyle = TextStyle(
+      fontSize: 13.5,
+      fontWeight: FontWeight.w800,
+      fontFeatures: const [FontFeature.tabularFigures()],
+      color: darkSurface ? AppColors.onNavy : AppColors.navy,
+    );
+    return MergeSemantics(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: darkSurface ? AppColors.onNavyMuted : AppColors.textSoft,
-              ),
+          if (largeText)
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                Text(label, style: labelStyle),
+                Text(valueLabel, style: valueStyle),
+              ],
+            )
+          else
+            Row(
+              children: [
+                Expanded(child: Text(label, style: labelStyle)),
+                const SizedBox(width: 8),
+                Text(valueLabel, style: valueStyle),
+              ],
             ),
-          ),
-          const SizedBox(width: 8),
-          Text(
-            valueLabel,
-            style: TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w800,
-              color: darkSurface ? AppColors.onNavy : AppColors.navy,
+          const SizedBox(height: 6),
+          ExcludeSemantics(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: LinearProgressIndicator(
+                value: progress.clamp(0.0, 1.0),
+                minHeight: 7,
+                color: resolvedColor,
+                backgroundColor: darkSurface
+                    ? AppColors.navyRaised
+                    : backgroundColor,
+              ),
             ),
           ),
         ],
       ),
-      const SizedBox(height: 6),
-      ClipRRect(
-        borderRadius: BorderRadius.circular(999),
-        child: LinearProgressIndicator(
-          value: progress.clamp(0.0, 1.0),
-          minHeight: 7,
-          color: color,
-          backgroundColor: darkSurface ? AppColors.navyRaised : backgroundColor,
-        ),
-      ),
-    ],
-  );
+    );
+  }
 }
 
 /// Semantic inline feedback banner (success / danger / info) replacing raw colored status texts.
@@ -1013,6 +1063,7 @@ class FeedbackBanner extends StatelessWidget {
       _ => Icons.check_circle_outline,
     };
     return Semantics(
+      container: true,
       liveRegion: true,
       child: Container(
         width: double.infinity,
@@ -1078,49 +1129,64 @@ class FormSectionCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              ExcludeSemantics(
-                child: Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    color: AppColors.primarySoft,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  alignment: Alignment.center,
-                  child: Icon(icon, size: 18, color: AppColors.primary),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 10,
+              runSpacing: 8,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Text(
-                      title,
-                      style: const TextStyle(
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.navy,
+                    ExcludeSemantics(
+                      child: Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: AppColors.primarySoft,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        alignment: Alignment.center,
+                        child: Icon(icon, size: 18, color: AppColors.primary),
                       ),
                     ),
-                    if (subtitle != null && subtitle!.isNotEmpty) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        subtitle!,
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          color: AppColors.textMuted,
-                        ),
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Semantics(
+                            header: true,
+                            child: Text(
+                              title,
+                              style: const TextStyle(
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.navy,
+                              ),
+                            ),
+                          ),
+                          if (subtitle != null && subtitle!.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              subtitle!,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                color: AppColors.textMuted,
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
-                    ],
+                    ),
                   ],
                 ),
-              ),
-              ?trailing,
-            ],
+                ?trailing,
+              ],
+            ),
           ),
           const SizedBox(height: 14),
           ...children,
@@ -1130,7 +1196,8 @@ class FormSectionCard extends StatelessWidget {
   );
 }
 
-/// Compact calendar day/month tile used as leading widget in schedule & calendar lists.
+/// Adaptive calendar day/month tile used as leading widget in schedule & calendar lists.
+/// Uses flexible width constraints + `FittedBox` so `Th12`/`31` never clip at 2.0x textScale.
 class DateBadge extends StatelessWidget {
   const DateBadge({
     super.key,
@@ -1145,42 +1212,50 @@ class DateBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ExcludeSemantics(
-    child: Container(
-      width: 46,
-      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-      decoration: BoxDecoration(
-        color: urgent ? AppColors.dangerSoft : AppColors.primarySoft,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: urgent
-              ? AppColors.dangerBorder
-              : AppColors.attentionBorder.withAlpha(110),
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 48, maxWidth: 68),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
+        decoration: BoxDecoration(
+          color: urgent ? AppColors.dangerSoft : AppColors.primarySoft,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: urgent
+                ? AppColors.dangerBorder
+                : AppColors.attentionBorder.withAlpha(110),
+          ),
         ),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            month,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 10.5,
-              fontWeight: FontWeight.w700,
-              color: urgent ? AppColors.danger : AppColors.primary,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                month,
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  color: urgent ? AppColors.danger : AppColors.primary,
+                ),
+              ),
             ),
-          ),
-          Text(
-            day,
-            maxLines: 1,
-            style: TextStyle(
-              fontSize: 17,
-              height: 1.15,
-              fontWeight: FontWeight.w800,
-              color: urgent ? AppColors.danger : AppColors.navy,
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                day,
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: 17,
+                  height: 1.15,
+                  fontWeight: FontWeight.w800,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  color: urgent ? AppColors.danger : AppColors.navy,
+                ),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     ),
   );
@@ -1298,6 +1373,223 @@ class SectionHeader extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// Compact live connection dot safe for narrow AppBars (320dp @ 2.0x) with accessible tooltip.
+class CompactLiveDot extends StatelessWidget {
+  const CompactLiveDot({
+    super.key,
+    required this.connected,
+    this.reconnecting = false,
+    this.onTap,
+  });
+
+  final bool connected;
+  final bool reconnecting;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = connected
+        ? AppColors.success
+        : reconnecting
+        ? AppColors.warning
+        : AppColors.textMuted;
+    final bg = connected
+        ? AppColors.successBg
+        : reconnecting
+        ? AppColors.warningBg
+        : AppColors.surfaceMuted;
+    final label = connected
+        ? 'Trực tiếp (SignalR đang kết nối)'
+        : reconnecting
+        ? 'Đang kết nối lại realtime…'
+        : 'Đồng bộ định kỳ';
+    final statusIcon = connected
+        ? Icons.wifi
+        : reconnecting
+        ? Icons.sync
+        : Icons.cloud_queue_outlined;
+    return Tooltip(
+      message: label,
+      excludeFromSemantics: true,
+      child: Semantics(
+        container: true,
+        excludeSemantics: true,
+        label: label,
+        button: onTap != null,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(999),
+          child: SizedBox(
+            width: 48,
+            height: 48,
+            child: Center(
+              child: Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: bg,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: color.withAlpha(110)),
+                ),
+                alignment: Alignment.center,
+                child: Icon(statusIcon, size: 15, color: color),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact identity strip (Project Code + Status + Major tags + optional scope pill).
+class EntityIdentityStrip extends StatelessWidget {
+  const EntityIdentityStrip({
+    super.key,
+    required this.code,
+    required this.title,
+    this.status,
+    this.scopeLabel,
+    this.majors = const [],
+  });
+
+  final String code;
+  final String title;
+  final String? status;
+  final String? scopeLabel;
+  final List<(String label, String? code, String? hex)> majors;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: AppColors.surface,
+      borderRadius: BorderRadius.circular(16),
+      border: Border.all(color: AppColors.border),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            StatusBadge(code, tone: StatusTone.primary),
+            if (status != null && status!.trim().isNotEmpty)
+              StatusBadge(status!, tone: StatusBadge.toneForStatus(status)),
+            if (scopeLabel != null && scopeLabel!.trim().isNotEmpty)
+              StatusBadge(scopeLabel!, tone: StatusTone.info),
+            for (final major in majors)
+              MajorTag(major.$1, code: major.$2, colorHex: major.$3),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          title,
+          style: const TextStyle(
+            fontSize: 16,
+            height: 1.35,
+            fontWeight: FontWeight.w800,
+            color: AppColors.navy,
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Grouped Bento section replacing long flat button walls with clear semantic grouping.
+class GroupedBentoSection extends StatelessWidget {
+  const GroupedBentoSection({
+    super.key,
+    required this.title,
+    required this.icon,
+    required this.items,
+    this.trailing,
+  });
+
+  final String title;
+  final IconData icon;
+  final List<QuickActionItem> items;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    if (items.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SectionHeader(title, icon: icon, trailing: trailing),
+        const SizedBox(height: 10),
+        QuickActionGrid(items: items),
+      ],
+    );
+  }
+}
+
+/// Lightweight branded loader matching the FAMS navy/orange visual identity and
+/// respecting `MediaQuery.disableAnimationsOf(context)`.
+class AipmsMascotLoader extends StatelessWidget {
+  const AipmsMascotLoader({
+    super.key,
+    this.message = 'Đang đồng bộ dữ liệu…',
+    this.darkSurface = false,
+  });
+
+  final String message;
+  final bool darkSurface;
+
+  @override
+  Widget build(BuildContext context) {
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final accent = darkSurface ? AppColors.amber : AppColors.primary;
+    return Semantics(
+      container: true,
+      excludeSemantics: true,
+      label: message,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 52,
+            height: 52,
+            decoration: BoxDecoration(
+              color: darkSurface ? AppColors.navyRaised : AppColors.primarySoft,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: darkSurface
+                    ? AppColors.attentionBorder.withAlpha(140)
+                    : AppColors.attentionBorder.withAlpha(110),
+              ),
+            ),
+            alignment: Alignment.center,
+            child: reducedMotion
+                ? Icon(Icons.school_outlined, size: 24, color: accent)
+                : SizedBox.square(
+                    dimension: 24,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.6,
+                      color: accent,
+                    ),
+                  ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            message,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+              color: darkSurface ? AppColors.onNavyMuted : AppColors.textMuted,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Small live status dot for realtime SignalR connection visibility.

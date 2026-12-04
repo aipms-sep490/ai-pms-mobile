@@ -15,12 +15,14 @@ class AuthUser {
     required this.email,
     required this.fullName,
     required this.roles,
+    this.mustChangePassword = false,
   });
 
   final int id;
   final String email;
   final String fullName;
   final List<String> roles;
+  final bool mustChangePassword;
 
   bool get isStudent => roles.contains('STUDENT');
   bool get isLecturer =>
@@ -29,6 +31,7 @@ class AuthUser {
   bool get isDepartmentStaff =>
       roles.contains('DEPARTMENT_STAFF') ||
       roles.contains('HEAD_OF_DEPARTMENT');
+  bool get isDualLecturerDepartment => isLecturer && isDepartmentStaff;
 
   factory AuthUser.fromJson(Object? value) {
     if (value is! Map<String, dynamic> ||
@@ -52,6 +55,7 @@ class AuthUser {
           (role) => role.trim().toUpperCase(),
         ),
       ),
+      mustChangePassword: value['mustChangePassword'] == true,
     );
   }
 }
@@ -121,6 +125,7 @@ class AuthController extends ChangeNotifier {
     required this._storage,
     GoogleIdTokenProvider? googleProvider,
     String? googleAuthOrigin,
+    this.ownsApi = false,
   }) : _googleProvider = googleProvider ?? PlatformGoogleIdTokenProvider(),
        _googleAuthOrigin =
            (googleAuthOrigin ??
@@ -131,20 +136,34 @@ class AuthController extends ChangeNotifier {
   final RefreshTokenStore _storage;
   final GoogleIdTokenProvider _googleProvider;
   final String _googleAuthOrigin;
+  final bool ownsApi;
   SessionStatus _status = SessionStatus.loading;
   _Session? _session;
   String? _savedRefreshToken;
   int _generation = 0;
+  int _tokenVersion = 0;
   int? _refreshGeneration;
   Future<String>? _refreshFlight;
   Future<void>? _restoreFlight;
   Future<void> _persistence = Future<void>.value();
   bool _disposed = false;
+  bool _hasOfflineRestorePending = false;
+  String? _pendingSignInNotice;
   final List<Future<void> Function()> _beforeSignOutHooks = [];
 
   ApiClient get api => _api;
   SessionStatus get status => _status;
   AuthUser? get user => _session?.user;
+  int get tokenVersion => _tokenVersion;
+  bool get hasOfflineRestorePending =>
+      _hasOfflineRestorePending && _savedRefreshToken != null;
+  String? get pendingSignInNotice => _pendingSignInNotice;
+
+  String? consumePendingSignInNotice() {
+    final msg = _pendingSignInNotice;
+    _pendingSignInNotice = null;
+    return msg;
+  }
 
   void addBeforeSignOutHook(Future<void> Function() hook) {
     if (!_beforeSignOutHooks.contains(hook)) _beforeSignOutHooks.add(hook);
@@ -238,6 +257,9 @@ class AuthController extends ChangeNotifier {
     }
     _session = next;
     _savedRefreshToken = next.refreshToken;
+    _hasOfflineRestorePending = false;
+    _tokenVersion++;
+    unawaited(OfflineCacheStore.instance.hydrateUser(next.user.id));
     _publish(SessionStatus.authenticated);
     return next.accessToken;
   }
@@ -311,8 +333,7 @@ class AuthController extends ChangeNotifier {
   Future<void> restore() {
     if (_status == SessionStatus.authenticated) return Future<void>.value();
     return _restoreFlight ??= _restore().whenComplete(() {
-      if (_status != SessionStatus.authenticated &&
-          _savedRefreshToken != null) {
+      if (_status != SessionStatus.authenticated) {
         _restoreFlight = null;
       }
     });
@@ -325,14 +346,51 @@ class AuthController extends ChangeNotifier {
       if (version != _generation || _disposed) return;
       _savedRefreshToken = token;
       if (token == null) {
+        _hasOfflineRestorePending = false;
         _publish(SessionStatus.anonymous);
       } else {
         await _refresh();
       }
-    } catch (_) {
+    } on ApiException catch (error) {
       // Invalid refresh tokens are cleared; transient network failures retain storage.
-      if (version == _generation) _publish(SessionStatus.anonymous);
+      if (version == _generation) {
+        _hasOfflineRestorePending =
+            error.isNetworkError && _savedRefreshToken != null;
+        _publish(SessionStatus.anonymous);
+      }
+    } catch (_) {
+      if (version == _generation) {
+        _hasOfflineRestorePending = _savedRefreshToken != null;
+        _publish(SessionStatus.anonymous);
+      }
     }
+  }
+
+  /// Refreshes `/api/v1/auth/me` for the active session without rotating tokens.
+  Future<void> refreshCurrentUser() async {
+    final version = _generation;
+    final current = _session;
+    if (current == null || _disposed) return;
+    final raw = await request('/api/v1/auth/me');
+    if (version != _generation || _disposed || _session == null) return;
+    final updated = AuthUser.fromJson(raw);
+    _session = _session!.withUser(updated);
+    notifyListeners();
+  }
+
+  /// Clears local credentials cleanly after a successful password change,
+  /// since the backend revokes all active JWT and refresh sessions.
+  Future<void> completePasswordChangeLogout([
+    String notice =
+        'Đổi mật khẩu thành công. Vui lòng đăng nhập lại bằng mật khẩu mới.',
+  ]) async {
+    _pendingSignInNotice = notice;
+    for (final hook in List<Future<void> Function()>.of(_beforeSignOutHooks)) {
+      try {
+        await hook();
+      } catch (_) {}
+    }
+    await _clear();
   }
 
   Future<void> signIn(String email, String password) async {
@@ -503,7 +561,6 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
-    final token = _session?.refreshToken ?? _savedRefreshToken;
     // Run pre-logout hooks (such as push device-token revocation) while the bearer token is still valid.
     for (final hook in List<Future<void> Function()>.of(_beforeSignOutHooks)) {
       try {
@@ -512,6 +569,8 @@ class AuthController extends ChangeNotifier {
         // Best-effort hook must never prevent local sign-out.
       }
     }
+    // Capture refresh token AFTER pre-logout hooks so any token rotated during a hook is revoked.
+    final token = _session?.refreshToken ?? _savedRefreshToken;
     try {
       await _clear();
     } finally {
@@ -581,6 +640,7 @@ class AuthController extends ChangeNotifier {
     Duration? requestTimeout,
     ApiUpload? upload,
     bool binary = false,
+    bool retryOnAuthFailure = true,
   }) async {
     final version = _generation;
     final current = _session;
@@ -614,7 +674,11 @@ class AuthController extends ChangeNotifier {
     try {
       return await send(token);
     } on ApiException catch (error) {
-      if (error.statusCode != 401 || version != _generation) rethrow;
+      if (!retryOnAuthFailure ||
+          error.statusCode != 401 ||
+          version != _generation) {
+        rethrow;
+      }
       final updated = _session;
       final replacement = updated != null && updated.accessToken != token
           ? updated.accessToken
@@ -635,6 +699,7 @@ class AuthController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _generation += 1;
+    if (ownsApi) _api.close();
     super.dispose();
   }
 }

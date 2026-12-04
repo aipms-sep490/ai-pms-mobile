@@ -7,7 +7,9 @@ import 'core/realtime_hub_manager.dart';
 import 'core/sync/workspace_sync_bus.dart';
 import 'features/ai/ai_screen.dart';
 import 'features/auth/auth_controller.dart';
+import 'features/auth/force_change_password_screen.dart';
 import 'features/auth/sign_in_screen.dart';
+import 'features/campus_map/campus_map_screen.dart';
 import 'features/chat/chat_screen.dart';
 import 'features/dashboard/dashboard_screen.dart';
 import 'features/profile/profile_screen.dart';
@@ -17,6 +19,7 @@ import 'features/workspace/project_screen.dart';
 import 'features/workspace/tasks_screen.dart';
 import 'features/workspace/workspace_models.dart';
 import 'ui/app_theme.dart';
+import 'ui/mobile_components.dart';
 
 class AiPmsApp extends StatefulWidget {
   const AiPmsApp({
@@ -53,13 +56,20 @@ class _AiPmsAppState extends State<AiPmsApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final hub = _realtime;
-    if (hub == null) return;
     if (state == AppLifecycleState.resumed) {
-      hub.setAppPaused(false);
+      hub?.setAppPaused(false);
+      if (widget.auth.status == SessionStatus.authenticated) {
+        WorkspaceSyncBus.instance.emit(const {
+          SyncTopic.dashboard,
+          SyncTopic.inbox,
+          SyncTopic.chat,
+          SyncTopic.calendar,
+        });
+      }
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
-      hub.setAppPaused(true);
+      hub?.setAppPaused(true);
     }
   }
 
@@ -88,76 +98,51 @@ class _AiPmsAppState extends State<AiPmsApp> with WidgetsBindingObserver {
           home: switch (widget.auth.status) {
             SessionStatus.loading => Scaffold(
               body: SafeArea(
-                child: Center(
-                  child: Padding(
+                child: LayoutBuilder(
+                  builder: (context, constraints) => SingleChildScrollView(
                     padding: const EdgeInsets.all(28),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 64,
-                          height: 64,
-                          decoration: BoxDecoration(
-                            color: AppColors.navy,
-                            borderRadius: BorderRadius.circular(18),
-                            boxShadow: const [
-                              BoxShadow(
-                                color: Color(0x24151B27),
-                                blurRadius: 16,
-                                offset: Offset(0, 6),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight: (constraints.maxHeight - 56).clamp(
+                          0.0,
+                          double.infinity,
+                        ),
+                      ),
+                      child: const Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'AI-PMS',
+                              style: TextStyle(
+                                fontSize: 22,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.3,
+                                color: AppColors.navy,
                               ),
-                            ],
-                          ),
-                          alignment: Alignment.center,
-                          child: const Icon(
-                            Icons.layers_outlined,
-                            size: 30,
-                            color: AppColors.amber,
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        const Text(
-                          'AI-PMS',
-                          style: TextStyle(
-                            fontSize: 22,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -0.3,
-                            color: AppColors.navy,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        const Text(
-                          'Đang mở không gian của bạn…',
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: AppColors.textMuted,
-                          ),
-                        ),
-                        const SizedBox(height: 18),
-                        const SizedBox(
-                          width: 140,
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.all(Radius.circular(99)),
-                            child: LinearProgressIndicator(
-                              minHeight: 4,
-                              color: AppColors.primary,
-                              backgroundColor: AppColors.primarySoft,
                             ),
-                          ),
+                            SizedBox(height: 14),
+                            AipmsMascotLoader(
+                              message: 'Đang mở không gian của bạn…',
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
             SessionStatus.anonymous => SignInScreen(auth: widget.auth),
-            SessionStatus.authenticated => _Workspace(
-              key: ValueKey(widget.auth.user!.id),
-              auth: widget.auth,
-              realtime: _realtime,
-              pushService: widget.pushService,
-            ),
+            SessionStatus.authenticated =>
+              widget.auth.user!.mustChangePassword
+                  ? ForceChangePasswordScreen(auth: widget.auth)
+                  : _Workspace(
+                      key: ValueKey(widget.auth.user!.id),
+                      auth: widget.auth,
+                      realtime: _realtime,
+                      pushService: widget.pushService,
+                    ),
           },
         );
       },
@@ -189,6 +174,7 @@ class _WorkspaceState extends State<_Workspace> {
   int _projectRev = 0;
   int _tasksRev = 0;
   int _inboxRev = 0;
+  bool _preferDepartmentShell = false;
   final _visited = <int>{0};
   final _pages = PageController();
   StreamSubscription<SyncEvent>? _syncSub;
@@ -198,6 +184,9 @@ class _WorkspaceState extends State<_Workspace> {
     final user = widget.auth.user;
     if (user == null) return _ShellMode.basic;
     if (user.isStudent) return _ShellMode.student;
+    if (user.isDualLecturerDepartment && _preferDepartmentShell) {
+      return _ShellMode.basic;
+    }
     if (user.isLecturer) return _ShellMode.lecturer;
     return _ShellMode.basic;
   }
@@ -215,20 +204,60 @@ class _WorkspaceState extends State<_Workspace> {
       if (!mounted) return;
       _applyTopics(event.topics);
     });
-    final push = widget.pushService;
-    if (push != null) {
-      unawaited(push.syncRegistration());
-      _pushTapSub = push.provider.notificationTaps.listen((payload) {
+    _bindPush(widget.pushService);
+  }
+
+  @override
+  void didUpdateWidget(covariant _Workspace oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.pushService != widget.pushService) {
+      _pushTapSub?.cancel();
+      _pushTapSub = null;
+      _bindPush(widget.pushService);
+    }
+  }
+
+  void _bindPush(PushNotificationService? push) {
+    if (push == null) return;
+    unawaited(push.syncRegistration());
+    _pushTapSub = push.provider.notificationTaps.listen((payload) {
+      if (!mounted) return;
+      unawaited(
+        push.handleNotificationTap(
+          context,
+          payload,
+          _changed,
+          realtime: widget.realtime,
+        ),
+      );
+    });
+    final pending = push.consumePendingTap();
+    if (pending != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         unawaited(
           push.handleNotificationTap(
             context,
-            payload,
+            pending,
             _changed,
             realtime: widget.realtime,
           ),
         );
       });
+    }
+  }
+
+  void _toggleDualRoleShell() {
+    setState(() {
+      _preferDepartmentShell = !_preferDepartmentShell;
+      _selected = 0;
+      _visited
+        ..clear()
+        ..add(0);
+      _dashboardRev++;
+    });
+    if (_pages.hasClients) {
+      _pages.jumpToPage(0);
     }
   }
 
@@ -254,6 +283,8 @@ class _WorkspaceState extends State<_Workspace> {
         SyncTopic.milestones,
         SyncTopic.meetings,
         SyncTopic.reports,
+        SyncTopic.gates,
+        SyncTopic.results,
         SyncTopic.inbox,
       }.contains,
     )) {
@@ -267,6 +298,8 @@ class _WorkspaceState extends State<_Workspace> {
             SyncTopic.milestones,
             SyncTopic.meetings,
             SyncTopic.reports,
+            SyncTopic.gates,
+            SyncTopic.results,
           }.contains,
         )) {
       proj = true;
@@ -329,12 +362,58 @@ class _WorkspaceState extends State<_Workspace> {
     return ListenableBuilder(
       listenable: hub,
       builder: (context, _) {
-        final count = hub.unreadNotificationBump;
-        return Badge(
-          isLabelVisible: count > 0,
-          backgroundColor: AppColors.primary,
-          label: Text(count > 99 ? '99+' : '$count'),
-          child: icon,
+        final count = hub.totalUnreadNotifications;
+        return Semantics(
+          label: count > 0 ? '$count thông báo chưa đọc' : null,
+          child: ExcludeSemantics(
+            excluding: count > 0,
+            child: Badge(
+              isLabelVisible: count > 0,
+              backgroundColor: AppColors.primary,
+              label: Text(count > 99 ? '99+' : '$count'),
+              child: icon,
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _chatActionButton() {
+    final hub = widget.realtime;
+    void openChat() {
+      hub?.clearChatUnread();
+      Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) =>
+              ChatInboxScreen(auth: widget.auth, realtime: widget.realtime),
+        ),
+      );
+    }
+
+    if (hub == null) {
+      return IconButton(
+        tooltip: 'Trò chuyện',
+        icon: const Icon(Icons.chat_bubble_outline),
+        onPressed: openChat,
+      );
+    }
+    return ListenableBuilder(
+      listenable: hub,
+      builder: (context, _) {
+        final unread = hub.unreadChatCount;
+        return IconButton(
+          tooltip: unread > 0 ? 'Trò chuyện ($unread chưa đọc)' : 'Trò chuyện',
+          icon: ExcludeSemantics(
+            child: Badge(
+              isLabelVisible: unread > 0,
+              backgroundColor: AppColors.primary,
+              label: Text(unread > 99 ? '99+' : '$unread'),
+              child: const Icon(Icons.chat_bubble_outline),
+            ),
+          ),
+          onPressed: openChat,
         );
       },
     );
@@ -462,6 +541,7 @@ class _WorkspaceState extends State<_Workspace> {
         _RetainedPage(
           child: DashboardScreen(
             auth: widget.auth,
+            realtime: widget.realtime,
             revision: _dashboardRev,
             showHeading: false,
             onChanged: _changed,
@@ -554,6 +634,8 @@ class _WorkspaceState extends State<_Workspace> {
       ],
     };
 
+    final isDualRole = widget.auth.user?.isDualLecturerDepartment ?? false;
+    final hub = widget.realtime;
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -562,20 +644,40 @@ class _WorkspaceState extends State<_Workspace> {
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
-          if (hasChat)
+          if (isDualRole)
             IconButton(
-              tooltip: 'Trò chuyện',
-              icon: const Icon(Icons.chat_bubble_outline),
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(
-                  builder: (_) => ChatInboxScreen(
-                    auth: widget.auth,
-                    realtime: widget.realtime,
-                  ),
-                ),
+              key: const Key('dual-role-switch-btn'),
+              tooltip: _preferDepartmentShell
+                  ? 'Chuyển sang giao diện Giảng viên'
+                  : 'Chuyển sang giao diện Bộ môn',
+              onPressed: _toggleDualRoleShell,
+              icon: Icon(
+                _preferDepartmentShell
+                    ? Icons.school_outlined
+                    : Icons.account_balance_outlined,
+                color: AppColors.navy,
               ),
             ),
+          if (hub != null)
+            ListenableBuilder(
+              listenable: hub,
+              builder: (_, _) => CompactLiveDot(
+                connected: hub.isLive,
+                reconnecting: hub.isReconnecting,
+              ),
+            ),
+          if (hasChat) _chatActionButton(),
+          IconButton(
+            key: const Key('campus-map-btn'),
+            tooltip: 'Bản đồ Campus',
+            icon: const Icon(Icons.map_outlined, color: AppColors.primary),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(
+                builder: (_) => CampusMapScreen(auth: widget.auth),
+              ),
+            ),
+          ),
           IconButton(
             tooltip: 'Trợ lý AI',
             icon: const Icon(
@@ -604,7 +706,10 @@ class _WorkspaceState extends State<_Workspace> {
             _selected = index;
             _visited.add(index);
           }),
-          children: pages,
+          children: [
+            for (var i = 0; i < pages.length; i++)
+              ExcludeFocus(excluding: i != _selected, child: pages[i]),
+          ],
         ),
       ),
       bottomNavigationBar: DecoratedBox(

@@ -46,6 +46,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String? _error;
   DateTime? _offlineSavedAt;
   bool _loading = true;
+  bool _showAllActions = false;
   int _loadVersion = 0;
 
   bool get _isStudent => widget.auth.user?.roles.contains('STUDENT') ?? false;
@@ -191,6 +192,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       MaterialPageRoute<void>(
         builder: (_) => CalendarScreen(
           auth: widget.auth,
+          realtime: widget.realtime,
           onChanged: widget.onChanged ?? () {},
         ),
       ),
@@ -246,11 +248,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
               ),
               const SizedBox(width: 4),
-              IconButton(
-                tooltip: 'Lịch tổng hợp',
-                onPressed: _openCalendar,
-                icon: const Icon(Icons.calendar_month_outlined),
-              ),
               IconButton(
                 key: const Key('refresh-dashboard-button'),
                 tooltip: 'Làm mới tổng quan',
@@ -352,8 +349,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   _nextActionsError!,
                   retry: _loading ? null : () => _load(refresh: true),
                 )
-              else
-                for (final item in _nextActions.take(5))
+              else ...[
+                for (final item
+                    in (_showAllActions ? _nextActions : _nextActions.take(5)))
                   RecordTile(
                     title: textOf(item, 'title'),
                     icon: DeepLinkRouter.iconForKind(textOf(item, 'kind', '')),
@@ -371,6 +369,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         : DeepLinkRouter.labelForKind(textOf(item, 'kind', '')),
                     onTap: () => _openNextAction(item),
                   ),
+                if (_nextActions.length > 5)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      key: const Key('toggle-next-actions-btn'),
+                      onPressed: () =>
+                          setState(() => _showAllActions = !_showAllActions),
+                      icon: Icon(
+                        _showAllActions ? Icons.expand_less : Icons.expand_more,
+                        size: 18,
+                      ),
+                      label: Text(
+                        _showAllActions
+                            ? 'Thu gọn'
+                            : 'Xem tất cả (${_nextActions.length})',
+                      ),
+                    ),
+                  ),
+              ],
             ],
             const SizedBox(height: 22),
             SectionHeader(
@@ -395,8 +412,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget _unsupportedRole() {
     final user = widget.auth.user;
     final roles = user?.roles ?? const <String>[];
-    final canSeePortfolio =
-        (user?.isAdmin ?? false) || (user?.isDepartmentStaff ?? false);
+    final isDeptStaff = user?.isDepartmentStaff ?? false;
+    final isAdmin = user?.isAdmin ?? false;
+    final isPureAdmin = isAdmin && !isDeptStaff;
+    final canSeePortfolio = isAdmin || isDeptStaff;
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
       children: [
@@ -417,9 +436,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          (user?.isAdmin ?? false)
-                              ? 'KHÔNG GIAN QUẢN TRỊ'
-                              : (user?.isDepartmentStaff ?? false)
+                          isPureAdmin
+                              ? 'KHÔNG GIAN QUẢN TRỊ HỆ THỐNG'
+                              : isDeptStaff
                               ? 'KHÔNG GIAN BỘ MÔN'
                               : 'AI-PMS MOBILE',
                           style: const TextStyle(
@@ -461,8 +480,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ],
               const SizedBox(height: 12),
               Text(
-                canSeePortfolio
-                    ? 'Theo dõi nhanh danh mục đồ án, mức rủi ro, bản tin điều hành AI hàng tuần và thông báo hệ thống ngay trên điện thoại.'
+                isPureAdmin
+                    ? 'Theo dõi nhanh tình trạng toàn bộ đồ án trên hệ thống, mức độ rủi ro và thông báo quản trị ngay trên điện thoại.'
+                    : isDeptStaff
+                    ? 'Theo dõi danh mục đồ án thuộc Bộ môn, mức rủi ro, bản tin điều hành AI hàng tuần và thông báo học vụ ngay trên điện thoại.'
                     : 'Tài khoản đã được kết nối đồng bộ. Bạn có thể theo dõi lịch, thông báo hệ thống và hỏi trợ lý AI học vụ ngay trên ứng dụng.',
                 style: const TextStyle(
                   fontSize: 13.5,
@@ -478,7 +499,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         const SizedBox(height: 10),
         QuickActionGrid(
           items: [
-            if (canSeePortfolio)
+            if (isDeptStaff)
               QuickActionItem(
                 label: 'Bản tin AI Bộ môn',
                 subtitle: 'Rủi ro & ưu tiên tuần',
@@ -511,27 +532,31 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
               ),
             ),
-            QuickActionItem(
-              label: 'Trò chuyện',
-              subtitle: 'Nhắn tin nội bộ',
-              icon: Icons.chat_bubble_outline,
-              tone: StatusTone.success,
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(
-                  builder: (_) => ChatInboxScreen(
-                    auth: widget.auth,
-                    realtime: widget.realtime,
+            if (!isPureAdmin)
+              QuickActionItem(
+                label: 'Trò chuyện',
+                subtitle: 'Nhắn tin nội bộ',
+                icon: Icons.chat_bubble_outline,
+                tone: StatusTone.success,
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => ChatInboxScreen(
+                      auth: widget.auth,
+                      realtime: widget.realtime,
+                    ),
                   ),
                 ),
               ),
-            ),
           ],
         ),
         if (canSeePortfolio)
           PortfolioOverviewSection(
             auth: widget.auth,
-            isAdmin: user?.isAdmin ?? false,
+            isAdmin: isPureAdmin,
+            revision: widget.revision,
+            realtime: widget.realtime,
+            onChanged: widget.onChanged,
           ),
         const SizedBox(height: 16),
         const AttentionBanner(
@@ -625,20 +650,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ],
                 ],
               )
-            : IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (var i = 0; i < metrics.length; i++) ...[
-                      if (i > 0)
-                        const VerticalDivider(
-                          width: 1,
-                          color: AppColors.border,
-                        ),
-                      Expanded(child: metrics[i]),
-                    ],
+            : Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (var i = 0; i < metrics.length; i++) ...[
+                    if (i > 0)
+                      Container(
+                        width: 1,
+                        height: 64,
+                        margin: const EdgeInsets.symmetric(vertical: 10),
+                        color: AppColors.border,
+                      ),
+                    Expanded(child: metrics[i]),
                   ],
-                ),
+                ],
               ),
       );
     },
@@ -647,6 +672,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget _project(StudentDashboard dashboard) {
     final project = dashboard.project;
     if (project == null) {
+      final hasTeam = dashboard.teamName != null;
       return Surface(
         accentColor: AppColors.attentionBorder,
         child: Column(
@@ -659,9 +685,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
             const SizedBox(height: 12),
             Text(
-              dashboard.teamName == null
-                  ? 'Chưa có đồ án để theo dõi'
-                  : 'Nhóm chưa có đồ án',
+              hasTeam ? 'Nhóm chưa có đồ án' : 'Chưa có đồ án để theo dõi',
               style: const TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w700,
@@ -670,10 +694,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
             const SizedBox(height: 8),
             Text(
-              dashboard.teamName == null
-                  ? 'Hoàn tất tham gia nhóm và đăng ký đồ án trên web AI-PMS. Thông tin sẽ xuất hiện tại đây sau khi được cập nhật.'
-                  : 'Bạn đang tham gia ${dashboard.teamName}. Hoàn tất đăng ký đồ án trên web để theo dõi tiến độ tại đây.',
+              hasTeam
+                  ? 'Bạn đang tham gia ${dashboard.teamName}. Hoàn tất các bước khởi động sau trên web AI-PMS để kích hoạt không gian đồ án:'
+                  : 'Hoàn tất 3 bước khởi động học kỳ để mở khóa không gian đồ án:',
               style: _body,
+            ),
+            const SizedBox(height: 12),
+            _OnboardingStepRow(
+              step: '1',
+              title: 'Xác minh hồ sơ học vụ',
+              subtitle: 'Kiểm tra MSSV và chuyên ngành trong tab Tài khoản.',
+              done: hasTeam,
+            ),
+            const SizedBox(height: 8),
+            _OnboardingStepRow(
+              step: '2',
+              title: 'Tham gia & chốt nhóm thực hiện',
+              subtitle: hasTeam
+                  ? 'Đã tham gia nhóm ${dashboard.teamName}.'
+                  : 'Chấp nhận lời mời trong Hộp thư hoặc lập nhóm trên Web.',
+              done: hasTeam,
+            ),
+            const SizedBox(height: 8),
+            const _OnboardingStepRow(
+              step: '3',
+              title: 'Đăng ký đề tài & ký Quy ước nhóm',
+              subtitle: 'Sau khi GVHD xác nhận và cả nhóm đồng thuận, đồ án sẽ tự kích hoạt.',
+              done: false,
             ),
           ],
         ),
@@ -962,5 +1009,73 @@ class _DeadlineRow extends StatelessWidget {
         ),
       ],
     ),
+  );
+}
+
+class _OnboardingStepRow extends StatelessWidget {
+  const _OnboardingStepRow({
+    required this.step,
+    required this.title,
+    required this.subtitle,
+    required this.done,
+  });
+
+  final String step;
+  final String title;
+  final String subtitle;
+  final bool done;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Container(
+        width: 26,
+        height: 26,
+        decoration: BoxDecoration(
+          color: done ? AppColors.successBg : AppColors.primarySoft,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: done ? AppColors.successBorder : AppColors.attentionBorder,
+          ),
+        ),
+        alignment: Alignment.center,
+        child: done
+            ? const Icon(Icons.check, size: 15, color: AppColors.success)
+            : Text(
+                step,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.primary,
+                ),
+              ),
+      ),
+      const SizedBox(width: 10),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: AppColors.navy,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              subtitle,
+              style: const TextStyle(
+                fontSize: 12.5,
+                height: 1.4,
+                color: AppColors.textMuted,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ],
   );
 }

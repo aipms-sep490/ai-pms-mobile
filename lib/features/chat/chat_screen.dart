@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:typed_data';
+import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,8 +10,10 @@ import '../../core/realtime_hub_manager.dart';
 import '../../core/signalr_client.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
+import '../../ui/keyboard_safe_sheet.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
+import '../../ui/safe_document_preview_sheet.dart';
 import '../auth/auth_controller.dart';
 import '../dashboard/dashboard_model.dart';
 import '../workspace/workspace_models.dart';
@@ -39,6 +41,7 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
   String _search = '';
   bool _unreadOnly = false;
   StreamSubscription<ChatHubEvent>? _hubSub;
+  Timer? _refreshDebounce;
 
   @override
   void initState() {
@@ -50,11 +53,16 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
         'MessagesChanged',
         'ConversationChanged',
         'ReadStateChanged',
+        'ReactionsChanged',
         'AccessRevoked',
       }.contains(event.type)) {
-        setState(() {
-          _cursor = null;
-          _revision++;
+        _refreshDebounce?.cancel();
+        _refreshDebounce = Timer(const Duration(milliseconds: 400), () {
+          if (!mounted) return;
+          setState(() {
+            _cursor = null;
+            _revision++;
+          });
         });
       }
     });
@@ -62,6 +70,7 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
 
   @override
   void dispose() {
+    _refreshDebounce?.cancel();
     _hubSub?.cancel();
     _searchCtrl.dispose();
     super.dispose();
@@ -69,12 +78,12 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
 
   Future<List<Json>> _load() async {
     final cursor = _cursor;
-    _cursor = null;
     final query = Uri(queryParameters: {'pageSize': '30', 'cursor': ?cursor})
         .query;
     final page = ChatPage(
       await widget.auth.request('/api/v1/chat/conversations?$query'),
     );
+    _cursor = null;
     final rows = {
       for (final row in cursor == null ? <Json>[] : _rows) chatId(row): row,
     };
@@ -85,6 +94,13 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
       ..clear()
       ..addAll(rows.values);
     _nextCursor = page.hasMore ? page.cursor : null;
+    final totalUnread = _rows.fold<int>(
+      0,
+      (sum, row) =>
+          sum +
+          (row['unreadCount'] is num ? (row['unreadCount'] as num).toInt() : 0),
+    );
+    widget.realtime?.setUnreadChatCount(totalUnread);
     return List.of(_rows);
   }
 
@@ -239,52 +255,6 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('Bạn chưa có nhóm để trò chuyện.')),
           );
-        }
-        return;
-      }
-      if (widget.auth.user?.isLecturer ?? false) {
-        final sup = await widget.auth.getJson(
-          '/api/v1/dashboards/supervisor?page=1&pageSize=20',
-        );
-        if (!mounted) return;
-        final projects = sup['projects'] is Json
-            ? PageData.fromJson(sup['projects']).items
-            : const <Json>[];
-        if (projects.isEmpty) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Bạn chưa có đồ án hướng dẫn nào để mở chat nhóm.'),
-            ),
-          );
-          return;
-        }
-        final selected = projects.length == 1
-            ? projects.first
-            : await showModalBottomSheet<Json>(
-                context: context,
-                useSafeArea: true,
-                isScrollControlled: true,
-                builder: (sheet) => SafeArea(
-                  top: false,
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (final project in projects)
-                          ListTile(
-                            leading: const Icon(Icons.folder_outlined),
-                            title: Text(textOf(project, 'title')),
-                            subtitle: Text(textOf(project, 'code')),
-                            onTap: () => Navigator.pop(sheet, project),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              );
-        if (mounted && selected != null) {
-          await _open('/api/v1/chat/projects/${idOf(selected)}/conversation');
         }
         return;
       }
@@ -526,6 +496,7 @@ class _ConversationRow extends StatelessWidget {
                     padding: const EdgeInsets.only(left: 8, top: 2),
                     child: Semantics(
                       label: '$unread tin chưa đọc',
+                      excludeSemantics: true,
                       child: Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 8,
@@ -584,7 +555,6 @@ class _ChatContactsScreenState extends State<ChatContactsScreen> {
       revision: _revision,
       load: () async {
         final cursor = _cursor;
-        _cursor = null;
         final query = Uri(
           queryParameters: {
             'search': _query,
@@ -595,6 +565,7 @@ class _ChatContactsScreenState extends State<ChatContactsScreen> {
         final page = ChatPage(
           await widget.auth.request('/api/v1/chat/recipients?$query'),
         );
+        _cursor = null;
         if (cursor == null) _rows.clear();
         final merged = {
           for (final row in _rows) chatId(row, 'userId'): row,
@@ -680,7 +651,8 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
   final _text = TextEditingController();
   final _scroll = ScrollController();
   Timer? _timer;
-  Timer? _typingClearTimer;
+  final Map<String, Timer> _typingTimers = <String, Timer>{};
+  final Set<String> _typingUsers = <String>{};
   StreamSubscription<ChatHubEvent>? _hubSub;
   bool _busy = false;
   bool _sending = false;
@@ -689,7 +661,6 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
   final _attachments = <Json>[];
   String? _pendingId;
   String? _pendingSignature;
-  bool _otherTyping = false;
   int _onlineCount = 0;
   DateTime? _lastTypingSent;
   bool _sentTypingTrue = false;
@@ -732,11 +703,14 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
       }
       if (event.type == 'AccessRevoked') {
         unawaited(hub.dropConversationWatch(widget.id));
-        _typingClearTimer?.cancel();
+        for (final timer in _typingTimers.values) {
+          timer.cancel();
+        }
+        _typingTimers.clear();
         setState(() {
           _reply = null;
           _attachments.clear();
-          _otherTyping = false;
+          _typingUsers.clear();
           _onlineCount = 0;
           _error = null;
         });
@@ -745,14 +719,20 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
       }
       if (event.type == 'TypingChanged') {
         final selfId = '${widget.auth.user?.id}';
-        if (event.userId != null && event.userId != selfId) {
-          setState(() => _otherTyping = event.isTyping == true);
-          _typingClearTimer?.cancel();
-          if (_otherTyping) {
-            _typingClearTimer = Timer(const Duration(seconds: 6), () {
-              if (mounted) setState(() => _otherTyping = false);
-            });
-          }
+        final uid = event.userId;
+        if (uid != null && uid != selfId) {
+          _typingTimers.remove(uid)?.cancel();
+          setState(() {
+            if (event.isTyping == true) {
+              _typingUsers.add(uid);
+              _typingTimers[uid] = Timer(const Duration(seconds: 6), () {
+                _typingTimers.remove(uid);
+                if (mounted) setState(() => _typingUsers.remove(uid));
+              });
+            } else {
+              _typingUsers.remove(uid);
+            }
+          });
         }
         return;
       }
@@ -823,7 +803,10 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
   @override
   void dispose() {
     _timer?.cancel();
-    _typingClearTimer?.cancel();
+    for (final timer in _typingTimers.values) {
+      timer.cancel();
+    }
+    _typingTimers.clear();
     _hubSub?.cancel();
     if (widget.realtime != null) {
       widget.realtime!.removeListener(_onHubStatusChanged);
@@ -966,21 +949,19 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
     if (mounted) setState(() => _attachments.add(attachment));
   });
 
-  Future<void> _download(
-    Json message,
-    Json attachment,
-  ) async => _action(() async {
-    final bytes = await widget.auth.request(
-      '/api/v1/chat/conversations/${widget.id}/messages/${chatId(message)}/attachments/${chatId(attachment)}/download',
-      binary: true,
-    ) as Uint8List;
-    if (!mounted) return;
-    await FilePicker.saveFile(
-      fileName: textOf(attachment, 'fileName', 'attachment'),
-      bytes: bytes,
-      mimeType: textOf(attachment, 'contentType', 'application/octet-stream'),
+  Future<void> _openAttachment(Json message, Json attachment) async {
+    final attachmentId = chatId(attachment);
+    final downloadPath =
+        '/api/v1/chat/conversations/${widget.id}/messages/${chatId(message)}/attachments/$attachmentId/download';
+    await showSafeDocumentPreviewSheet(
+      context,
+      auth: widget.auth,
+      fileName: textOf(attachment, 'fileName', 'Tệp đính kèm'),
+      contentType: attachment['contentType'] as String?,
+      scanStatus: attachment['scanStatus'] as String?,
+      binaryDownloadPath: downloadPath,
     );
-  });
+  }
 
   bool _hasMessageActions(Json message) {
     final canSend = _chat.conversation?['canSend'] == true;
@@ -992,51 +973,71 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
   Future<void> _messageMenu(Json message) async {
     final canSend = _chat.conversation?['canSend'] == true;
     if (!_hasMessageActions(message)) return;
+    const quickEmojis = ['👍', '❤️', '😂', '🎉', '👀', '🙏'];
     final choice = await showModalBottomSheet<String>(
       context: context,
       useSafeArea: true,
-      builder: (sheet) => SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (canSend)
-                ListTile(
-                  title: const Text('Trả lời'),
-                  onTap: () => Navigator.pop(sheet, 'reply'),
-                ),
-              if (message['canEdit'] == true)
-                ListTile(
-                  title: const Text('Sửa tin nhắn'),
-                  onTap: () => Navigator.pop(sheet, 'edit'),
-                ),
-              if (message['canRecall'] == true)
-                ListTile(
-                  title: const Text('Thu hồi'),
-                  onTap: () => Navigator.pop(sheet, 'recall'),
-                ),
-              if (canSend)
-                ListTile(
-                  title: const Text('Thích 👍'),
-                  onTap: () => Navigator.pop(sheet, 'react'),
-                ),
-              if (canSend &&
-                  _chat.conversation?['projectId'] is int &&
-                  (_chat.conversation!['projectId'] as int) > 0) ...[
-                ListTile(
-                  leading: const Icon(Icons.add_task_outlined),
-                  title: const Text('Chuyển thành công việc'),
-                  onTap: () => Navigator.pop(sheet, 'to_task'),
-                ),
-                ListTile(
-                  leading: const Icon(Icons.gavel_outlined),
-                  title: const Text('Lưu thành Quyết định họp'),
-                  onTap: () => Navigator.pop(sheet, 'to_decision'),
-                ),
-              ],
+      isScrollControlled: true,
+      builder: (sheet) => KeyboardSafeSheet(
+        title: 'Thao tác tin nhắn',
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (canSend) ...[
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final emoji in quickEmojis)
+                    ActionChip(
+                      tooltip: 'Thả cảm xúc $emoji',
+                      label: Text(emoji, style: const TextStyle(fontSize: 18)),
+                      onPressed: () => Navigator.pop(sheet, 'react:$emoji'),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              const Divider(),
             ],
-          ),
+            if (canSend)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.reply_outlined),
+                title: const Text('Trả lời'),
+                onTap: () => Navigator.pop(sheet, 'reply'),
+              ),
+            if (message['canEdit'] == true)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.edit_outlined),
+                title: const Text('Sửa tin nhắn'),
+                onTap: () => Navigator.pop(sheet, 'edit'),
+              ),
+            if (message['canRecall'] == true)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.undo_outlined),
+                title: const Text('Thu hồi'),
+                onTap: () => Navigator.pop(sheet, 'recall'),
+              ),
+            if (canSend &&
+                _chat.conversation?['projectId'] is int &&
+                (_chat.conversation!['projectId'] as int) > 0) ...[
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.add_task_outlined),
+                title: const Text('Chuyển thành công việc'),
+                onTap: () => Navigator.pop(sheet, 'to_task'),
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.gavel_outlined),
+                title: const Text('Lưu thành Quyết định họp'),
+                onTap: () => Navigator.pop(sheet, 'to_decision'),
+              ),
+            ],
+          ],
         ),
       ),
     );
@@ -1172,14 +1173,15 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
           );
         });
       }
-    } else {
+    } else if (choice.startsWith('react:')) {
+      final emoji = choice.substring('react:'.length);
       final reacted = recordsOf(message['reactions'] ?? [])
-          .any((r) => r['emoji'] == '👍' && r['reactedByMe'] == true);
+          .any((r) => r['emoji'] == emoji && r['reactedByMe'] == true);
       await _action(() async {
         await widget.auth.request(
-          '/api/v1/chat/conversations/${widget.id}/messages/${chatId(message)}/reactions${reacted ? '?emoji=${Uri.encodeComponent('👍')}' : ''}',
+          '/api/v1/chat/conversations/${widget.id}/messages/${chatId(message)}/reactions${reacted ? '?emoji=${Uri.encodeComponent(emoji)}' : ''}',
           method: reacted ? 'DELETE' : 'PUT',
-          body: reacted ? null : {'emoji': '👍'},
+          body: reacted ? null : {'emoji': emoji},
         );
       });
     }
@@ -1261,7 +1263,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                                   ),
                                   decoration: BoxDecoration(
                                     color: own
-                                        ? Colors.white.withAlpha(155)
+                                        ? AppColors.surface.withAlpha(155)
                                         : AppColors.surfaceMuted,
                                     borderRadius: BorderRadius.circular(10),
                                     border: const Border(
@@ -1302,19 +1304,47 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                                 for (final attachment in recordsOf(
                                   message['attachments'] ?? [],
                                 ))
-                                  TextButton.icon(
-                                    onPressed: _busy
-                                        ? null
-                                        : () => _download(message, attachment),
-                                    icon: const Icon(
-                                      Icons.attach_file,
-                                      size: 18,
-                                    ),
-                                    label: Text(
-                                      textOf(attachment, 'fileName'),
-                                      maxLines: 3,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
+                                  Builder(
+                                    builder: (context) {
+                                      final ct = textOf(
+                                        attachment,
+                                        'contentType',
+                                        '',
+                                      ).toLowerCase();
+                                      final fname = textOf(
+                                        attachment,
+                                        'fileName',
+                                      );
+                                      final isImg =
+                                          ct.startsWith('image/') ||
+                                          fname.toLowerCase().endsWith(
+                                            '.png',
+                                          ) ||
+                                          fname.toLowerCase().endsWith(
+                                            '.jpg',
+                                          ) ||
+                                          fname.toLowerCase().endsWith(
+                                            '.jpeg',
+                                          ) ||
+                                          fname.toLowerCase().endsWith('.webp');
+                                      return TextButton.icon(
+                                        onPressed: () => _openAttachment(
+                                          message,
+                                          attachment,
+                                        ),
+                                        icon: Icon(
+                                          isImg
+                                              ? Icons.image_outlined
+                                              : Icons.attach_file,
+                                          size: 18,
+                                        ),
+                                        label: Text(
+                                          fname,
+                                          maxLines: 3,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      );
+                                    },
                                   ),
                               if (!recalled && reactions.isNotEmpty) ...[
                                 const SizedBox(height: 6),
@@ -1325,7 +1355,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                                   ),
                                   decoration: BoxDecoration(
                                     color: own
-                                        ? Colors.white.withAlpha(180)
+                                        ? AppColors.surface.withAlpha(180)
                                         : AppColors.surfaceMuted,
                                     borderRadius: BorderRadius.circular(999),
                                     border: Border.all(color: AppColors.border),
@@ -1441,6 +1471,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                 builder: (_) => AiDocumentScreen(
                   auth: widget.auth,
                   title: 'Tóm tắt trò chuyện',
+                  isMutation: true,
                   load: () => widget.auth.request(
                     '/api/v1/chat/conversations/${widget.id}/ai/summary',
                     method: 'POST',
@@ -1463,7 +1494,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                   const LinearProgressIndicator(
                     semanticsLabel: 'Đang xử lý cuộc trò chuyện',
                   ),
-                if (_otherTyping || _onlineCount > 1)
+                if (_typingUsers.isNotEmpty || _onlineCount > 1)
                   Container(
                     width: double.infinity,
                     padding: const EdgeInsets.symmetric(
@@ -1472,7 +1503,9 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                     ),
                     color: AppColors.warmTint,
                     child: Text(
-                      _otherTyping
+                      _typingUsers.length > 1
+                          ? '${_typingUsers.length} người đang nhập tin nhắn…'
+                          : _typingUsers.isNotEmpty
                           ? 'Ai đó đang nhập tin nhắn…'
                           : '$_onlineCount thành viên đang xem cuộc trò chuyện',
                       style: const TextStyle(
@@ -1480,6 +1513,17 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                         fontWeight: FontWeight.w600,
                         color: AppColors.primary,
                       ),
+                    ),
+                  ),
+                if (_error != null || _chat.error != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                    child: Notice(
+                      _error ?? _chat.error!,
+                      retry: () {
+                        setState(() => _error = null);
+                        _chat.refresh();
+                      },
                     ),
                   ),
                 Expanded(
@@ -1492,21 +1536,9 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                           ScrollViewKeyboardDismissBehavior.onDrag,
                       physics: const AlwaysScrollableScrollPhysics(),
                       padding: const EdgeInsets.all(16),
-                      itemCount: _chat.messages.length + 2,
+                      itemCount: _chat.messages.length + 1,
                       itemBuilder: (context, index) {
-                        if (index == 0) {
-                          return _error != null || _chat.error != null
-                              ? Padding(
-                                  padding: const EdgeInsets.only(bottom: 12),
-                                  child: Notice(
-                                    _error ?? _chat.error!,
-                                    retry: () => _chat.refresh(),
-                                  ),
-                                )
-                              : const SizedBox.shrink();
-                        }
-                        final messageIndex = index - 1;
-                        if (messageIndex == _chat.messages.length) {
+                        if (index == _chat.messages.length) {
                           return Center(
                             child: _chat.hasMore
                                 ? TextButton(
@@ -1529,8 +1561,8 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                                   ),
                           );
                         }
-                        final message = _chat
-                            .messages[_chat.messages.length - 1 - messageIndex];
+                        final message =
+                            _chat.messages[_chat.messages.length - 1 - index];
                         return _messageBubble(message);
                       },
                     ),
@@ -1543,7 +1575,10 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                   ),
                   child: ConstrainedBox(
                     constraints: BoxConstraints(
-                      maxHeight: viewport.maxHeight * .55,
+                      maxHeight: math.min(
+                        viewport.maxHeight,
+                        math.max(76.0, viewport.maxHeight * .36),
+                      ),
                     ),
                     child: SingleChildScrollView(
                       reverse: true,
@@ -1598,6 +1633,8 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                                           overflow: TextOverflow.ellipsis,
                                         ),
                                       ),
+                                      deleteButtonTooltipMessage:
+                                          'Gỡ tệp ${textOf(attachment, 'fileName')}',
                                       onDeleted: _sending
                                           ? null
                                           : () => setState(
@@ -1695,10 +1732,21 @@ class ChatEditDialog extends StatefulWidget {
 
 class _ChatEditDialogState extends State<ChatEditDialog> {
   late final _text = TextEditingController(text: widget.initial);
+  String? _error;
+
   @override
   void dispose() {
     _text.dispose();
     super.dispose();
+  }
+
+  void _submit() {
+    final value = _text.text.trim();
+    if (value.isEmpty) {
+      setState(() => _error = 'Nhập nội dung tin nhắn.');
+      return;
+    }
+    Navigator.pop(context, value);
   }
 
   @override
@@ -1710,20 +1758,20 @@ class _ChatEditDialogState extends State<ChatEditDialog> {
       maxLength: 4000,
       minLines: 2,
       maxLines: 6,
+      onChanged: (_) {
+        if (_error != null) setState(() => _error = null);
+      },
+      decoration: InputDecoration(
+        labelText: 'Nội dung tin nhắn',
+        errorText: _error,
+      ),
     ),
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
         child: const Text('Hủy'),
       ),
-      FilledButton(
-        onPressed: () {
-          if (_text.text.trim().isNotEmpty) {
-            Navigator.pop(context, _text.text.trim());
-          }
-        },
-        child: const Text('Lưu'),
-      ),
+      FilledButton(onPressed: _submit, child: const Text('Lưu')),
     ],
   );
 }

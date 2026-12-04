@@ -67,6 +67,8 @@ String statusText(Object? value) {
     'CLOSED' => 'Đã đóng',
     'DRAFT' => 'Bản nháp',
     'READY' => 'Hợp lệ',
+    'SCANNING' => 'Đang quét bảo mật',
+    'QUARANTINED' || 'INFECTED' => 'Đang cách ly',
     'OVERDUE' => 'Quá hạn',
     'HEALTHY' || 'GREEN' => 'Ổn định',
     'WATCH' || 'YELLOW' => 'Cần theo dõi',
@@ -87,16 +89,21 @@ String statusText(Object? value) {
 
 // Mirrors the backend TaskStateMachine; the capability gate and mutation API
 // remain authoritative. Unknown states expose no mutation.
-List<String> taskTransitions(String status) =>
-    const {
-      'TODO': ['IN_PROGRESS', 'BLOCKED', 'CANCELLED'],
-      'IN_PROGRESS': ['TODO', 'BLOCKED', 'IN_REVIEW', 'DONE', 'CANCELLED'],
-      'BLOCKED': ['TODO', 'IN_PROGRESS', 'CANCELLED'],
-      'IN_REVIEW': ['IN_PROGRESS', 'DONE', 'CANCELLED'],
-      'DONE': ['IN_PROGRESS', 'CANCELLED'],
-      'CANCELLED': ['TODO'],
-    }[status] ??
-    <String>[];
+// Core gate tasks cannot transition to CANCELLED (BE RESTRICTED_DELETE).
+List<String> taskTransitions(String status, {bool isCoreGateTask = false}) {
+  final list =
+      const {
+        'TODO': ['IN_PROGRESS', 'BLOCKED', 'CANCELLED'],
+        'IN_PROGRESS': ['TODO', 'BLOCKED', 'IN_REVIEW', 'DONE', 'CANCELLED'],
+        'BLOCKED': ['TODO', 'IN_PROGRESS', 'CANCELLED'],
+        'IN_REVIEW': ['IN_PROGRESS', 'DONE', 'CANCELLED'],
+        'DONE': ['IN_PROGRESS', 'CANCELLED'],
+        'CANCELLED': ['TODO'],
+      }[status] ??
+      const <String>[];
+  if (!isCoreGateTask) return list;
+  return list.where((s) => s != 'CANCELLED').toList();
+}
 
 class PageData {
   const PageData(this.items, this.page, this.totalPages, this.totalCount);
@@ -176,7 +183,7 @@ Uri? externalUri(Object? value) {
 }
 
 String errorText(Object error) => error is ApiException
-    ? error.message
+    ? error.detailedMessage
     : 'Không thể đọc dữ liệu. Vui lòng thử lại.';
 
 class EntityTarget {
@@ -194,6 +201,7 @@ class EntityTarget {
     'MEETING',
     'MEETING_SIGN_OFF',
     'MEETING_ACTION_ITEM',
+    'ACTION_ITEM',
     'PROGRESS_REPORT',
     'PROGRESS_REVIEW',
     'PROGRESS_REPORT_REVIEW',
@@ -203,6 +211,7 @@ class EntityTarget {
     'WORKING_AGREEMENT',
     'PEER_EVALUATION',
     'PROJECT_RESULT',
+    'RESULT',
     'RESULT_APPEAL',
     'CORRECTION_REQUEST',
     'REVIEW_GATE',
@@ -214,7 +223,13 @@ class EntityTarget {
     'FINAL_LOCK_APPROVAL',
     'DEFENSE_COMMITTEE',
     'DEFENSE_SESSION',
+    'DELIVERABLE',
     'DELIVERABLE_VERSION',
+    'CHECKPOINT',
+    'CHAT',
+    'CONVERSATION',
+    'CHANNEL',
+    'VIDEO',
   };
 
   static EntityTarget? fromNotification(Json json) {
@@ -226,7 +241,13 @@ class EntityTarget {
     final rawProjectId = json['projectId'];
     final projectId = rawProjectId is int && rawProjectId > 0
         ? rawProjectId
+        : rawProjectId is String
+        ? int.tryParse(rawProjectId.trim())
         : null;
-    return EntityTarget(normalized, id, projectId: projectId);
+    return EntityTarget(
+      normalized,
+      id,
+      projectId: (projectId != null && projectId > 0) ? projectId : null,
+    );
   }
 }

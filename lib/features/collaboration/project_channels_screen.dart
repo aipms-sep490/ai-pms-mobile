@@ -1,10 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
+import '../../ui/keyboard_safe_sheet.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
+import '../chat/composer_exit_guard.dart';
 import '../workspace/workspace_models.dart';
 
 /// 3-Channel Context Chat (`GENERAL` | `IT` | `MKT`) with `Chat-to-Task` & `Chat-to-Decision`.
@@ -29,6 +32,7 @@ class ProjectChannelsScreen extends StatefulWidget {
 class _ProjectChannelsScreenState extends State<ProjectChannelsScreen> {
   late String _scope = widget.initialScope;
   final _composerCtrl = TextEditingController();
+  final _scrollCtrl = ScrollController();
   List<Json> _messages = const [];
   bool _loading = true;
   bool _sending = false;
@@ -46,7 +50,55 @@ class _ProjectChannelsScreenState extends State<ProjectChannelsScreen> {
   void dispose() {
     _loadSeq++;
     _composerCtrl.dispose();
+    _scrollCtrl.dispose();
     super.dispose();
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollCtrl.hasClients) return;
+      final max = _scrollCtrl.position.maxScrollExtent;
+      if (max <= 0) return;
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _scrollCtrl.jumpTo(max);
+      } else {
+        _scrollCtrl.animateTo(
+          max,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  Future<void> _switchScope(String nextScope) async {
+    if (_scope == nextScope || _sending) return;
+    if (_composerCtrl.text.trim().isNotEmpty) {
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          scrollable: true,
+          title: const Text('Đổi kênh thảo luận?'),
+          content: Text(
+            'Bạn đang soạn tin nhắn ở kênh $_scope. Chuyển sang kênh $nextScope sẽ xóa nội dung nháp này.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('Ở lại'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('Đổi kênh'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || proceed != true) return;
+      _composerCtrl.clear();
+    }
+    setState(() => _scope = nextScope);
+    await _load();
   }
 
   Future<void> _load() async {
@@ -69,6 +121,7 @@ class _ProjectChannelsScreenState extends State<ProjectChannelsScreen> {
         _loading = false;
         _accessDenied = false;
       });
+      _scrollToBottom();
     } catch (error) {
       if (!mounted || seq != _loadSeq) return;
       final denied =
@@ -125,19 +178,26 @@ class _ProjectChannelsScreenState extends State<ProjectChannelsScreen> {
     final choice = await showModalBottomSheet<String>(
       context: context,
       useSafeArea: true,
-      builder: (sheet) => SafeArea(
-        top: false,
+      isScrollControlled: true,
+      builder: (sheet) => KeyboardSafeSheet(
+        title: 'Thao tác tin nhắn',
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
+              contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.add_task_outlined),
               title: const Text('Chuyển thành công việc'),
+              subtitle: const Text(
+                'Tạo công việc mới từ nội dung tin nhắn này',
+              ),
               onTap: () => Navigator.pop(sheet, 'to_task'),
             ),
             ListTile(
+              contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.gavel_outlined),
               title: const Text('Lưu thành Quyết định họp'),
+              subtitle: const Text('Ghi nhận vào sổ Quyết định của đồ án'),
               onTap: () => Navigator.pop(sheet, 'to_decision'),
             ),
           ],
@@ -160,6 +220,11 @@ class _ProjectChannelsScreenState extends State<ProjectChannelsScreen> {
             },
           ),
         );
+        WorkspaceSyncBus.instance.emit(const {
+          SyncTopic.tasks,
+          SyncTopic.dashboard,
+          SyncTopic.project,
+        }, projectId: widget.projectId);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -179,6 +244,10 @@ class _ProjectChannelsScreenState extends State<ProjectChannelsScreen> {
             body: {if (bodyText.isNotEmpty) 'content': bodyText},
           ),
         );
+        WorkspaceSyncBus.instance.emit(const {
+          SyncTopic.meetings,
+          SyncTopic.project,
+        }, projectId: widget.projectId);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -204,214 +273,259 @@ class _ProjectChannelsScreenState extends State<ProjectChannelsScreen> {
   @override
   Widget build(BuildContext context) {
     final selfId = widget.auth.user?.id;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          widget.projectTitle != null && widget.projectTitle!.isNotEmpty
-              ? 'Kênh đồ án · ${widget.projectTitle}'
-              : 'Kênh thảo luận đồ án',
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Làm mới kênh',
-            onPressed: _loading ? null : _load,
-            icon: const Icon(Icons.refresh),
+    return ComposerExitGuard(
+      controller: _composerCtrl,
+      sending: _sending,
+      hasContext: false,
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(
+            widget.projectTitle != null && widget.projectTitle!.isNotEmpty
+                ? 'Kênh đồ án · ${widget.projectTitle}'
+                : 'Kênh thảo luận đồ án',
           ),
-        ],
-      ),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 680),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-                  child: HorizontalChoices(
+          actions: [
+            IconButton(
+              tooltip: 'Làm mới kênh',
+              onPressed: _loading ? null : _load,
+              icon: const Icon(Icons.refresh),
+            ),
+          ],
+        ),
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 680),
+              child: LayoutBuilder(
+                builder: (context, viewport) {
+                  final compactHeight = viewport.maxHeight < 180;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      for (final entry in const {
-                        'GENERAL': 'Chung (GENERAL)',
-                        'IT': 'Kỹ thuật (IT)',
-                        'MKT': 'Marketing (MKT)',
-                      }.entries)
-                        ChoiceChip(
-                          key: ValueKey('channel/${entry.key}'),
-                          label: Text(entry.value),
-                          selected: _scope == entry.key,
-                          onSelected: _sending
-                              ? null
-                              : (_) {
-                                  if (_scope == entry.key) return;
-                                  setState(() => _scope = entry.key);
-                                  _load();
-                                },
-                        ),
-                    ],
-                  ),
-                ),
-                const Divider(height: 1),
-                Expanded(
-                  child: _loading
-                      ? const Center(child: CircularProgressIndicator())
-                      : _accessDenied
-                      ? Padding(
-                          padding: const EdgeInsets.all(20),
-                          child: Surface(
-                            color: AppColors.dangerSoft,
-                            borderColor: AppColors.dangerBorder,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Row(
-                                  children: [
-                                    Icon(
-                                      Icons.lock_outline,
-                                      color: AppColors.danger,
-                                    ),
-                                    SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        'Kênh bị giới hạn phạm vi chuyên ngành',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          color: AppColors.danger,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  _error ??
-                                      'Bạn không thuộc phạm vi chuyên ngành của kênh $_scope.',
-                                ),
-                              ],
-                            ),
-                          ),
-                        )
-                      : RefreshIndicator(
-                          onRefresh: _load,
-                          child: ListView(
-                            padding: const EdgeInsets.all(16),
+                      if (!compactHeight) ...[
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+                          child: HorizontalChoices(
                             children: [
-                              if (_error != null) ...[
-                                Notice(_error!, retry: _load),
-                                const SizedBox(height: 12),
-                              ],
-                              if (_messages.isEmpty)
-                                Surface(
-                                  child: Text(
-                                    'Chưa có tin nhắn trong kênh $_scope. Hãy bắt đầu thảo luận hoặc chuyển tin nhắn thành công việc / quyết định.',
-                                  ),
-                                ),
-                              for (final msg in _messages)
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 10),
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(16),
-                                    onLongPress: _sending
-                                        ? null
-                                        : () => _messageActions(msg),
-                                    onTap: _sending
-                                        ? null
-                                        : () => _messageActions(msg),
-                                    child: Surface(
-                                      color: msg['senderId'] == selfId
-                                          ? AppColors.primarySoft
-                                          : AppColors.surface,
-                                      borderColor: msg['senderId'] == selfId
-                                          ? AppColors.attentionBorder
-                                          : AppColors.border,
-                                      padding: const EdgeInsets.all(14),
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Row(
-                                            children: [
-                                              Expanded(
-                                                child: Text(
-                                                  msg['senderId'] == selfId
-                                                      ? 'Bạn'
-                                                      : textOf(
-                                                          msg,
-                                                          'senderFullName',
-                                                          'Thành viên #${msg['senderId']}',
-                                                        ),
-                                                  style: const TextStyle(
-                                                    fontWeight: FontWeight.w700,
-                                                    fontSize: 13.5,
-                                                  ),
-                                                ),
-                                              ),
-                                              Text(
-                                                displayDate(msg['createdAt']),
-                                                style: const TextStyle(
-                                                  fontSize: 12,
-                                                  color: AppColors.textMuted,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                          const SizedBox(height: 6),
-                                          Text(
-                                            textOf(msg, 'body'),
-                                            style: const TextStyle(
-                                              fontSize: 15,
-                                              height: 1.45,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
+                              for (final entry in const {
+                                'GENERAL': 'Chung (GENERAL)',
+                                'IT': 'Kỹ thuật (IT)',
+                                'MKT': 'Marketing (MKT)',
+                              }.entries)
+                                ChoiceChip(
+                                  key: ValueKey('channel/${entry.key}'),
+                                  label: Text(entry.value),
+                                  selected: _scope == entry.key,
+                                  onSelected: _sending
+                                      ? null
+                                      : (_) => _switchScope(entry.key),
                                 ),
                             ],
                           ),
                         ),
-                ),
-                if (!_accessDenied) ...[
-                  const Divider(height: 1),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            key: const Key('channel-composer-input'),
-                            controller: _composerCtrl,
-                            enabled: !_sending && !_loading,
-                            minLines: 1,
-                            maxLines: 4,
-                            maxLength: 4000,
-                            decoration: InputDecoration(
-                              hintText: 'Nhắn trong kênh $_scope…',
-                              counterText: '',
+                        const Divider(height: 1),
+                      ],
+                      Expanded(
+                        child: _loading
+                            ? const Center(child: CircularProgressIndicator())
+                            : _accessDenied
+                            ? Padding(
+                                padding: const EdgeInsets.all(20),
+                                child: Surface(
+                                  color: AppColors.dangerSoft,
+                                  borderColor: AppColors.dangerBorder,
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      const Row(
+                                        children: [
+                                          Icon(
+                                            Icons.lock_outline,
+                                            color: AppColors.danger,
+                                          ),
+                                          SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              'Kênh bị giới hạn phạm vi chuyên ngành',
+                                              style: TextStyle(
+                                                fontWeight: FontWeight.w700,
+                                                color: AppColors.danger,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        _error ??
+                                            'Bạn không thuộc phạm vi chuyên ngành của kênh $_scope.',
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )
+                            : RefreshIndicator(
+                                onRefresh: _load,
+                                child: ListView(
+                                  controller: _scrollCtrl,
+                                  keyboardDismissBehavior:
+                                      ScrollViewKeyboardDismissBehavior.onDrag,
+                                  padding: const EdgeInsets.all(16),
+                                  children: [
+                                    if (_error != null) ...[
+                                      Notice(_error!, retry: _load),
+                                      const SizedBox(height: 12),
+                                    ],
+                                    if (_messages.isEmpty)
+                                      Surface(
+                                        child: Text(
+                                          'Chưa có tin nhắn trong kênh $_scope. Hãy bắt đầu thảo luận hoặc chuyển tin nhắn thành công việc / quyết định.',
+                                        ),
+                                      ),
+                                    for (final msg in _messages)
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: 10,
+                                        ),
+                                        child: InkWell(
+                                          borderRadius: BorderRadius.circular(
+                                            16,
+                                          ),
+                                          onLongPress: _sending
+                                              ? null
+                                              : () => _messageActions(msg),
+                                          onTap: _sending
+                                              ? null
+                                              : () => _messageActions(msg),
+                                          child: Surface(
+                                            color: msg['senderId'] == selfId
+                                                ? AppColors.primarySoft
+                                                : AppColors.surface,
+                                            borderColor:
+                                                msg['senderId'] == selfId
+                                                ? AppColors.attentionBorder
+                                                : AppColors.border,
+                                            padding: const EdgeInsets.all(14),
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                SizedBox(
+                                                  width: double.infinity,
+                                                  child: Wrap(
+                                                    alignment: WrapAlignment
+                                                        .spaceBetween,
+                                                    crossAxisAlignment:
+                                                        WrapCrossAlignment
+                                                            .center,
+                                                    spacing: 8,
+                                                    runSpacing: 4,
+                                                    children: [
+                                                      Text(
+                                                        msg['senderId'] ==
+                                                                selfId
+                                                            ? 'Bạn'
+                                                            : textOf(
+                                                                msg,
+                                                                'senderFullName',
+                                                                'Thành viên #${msg['senderId']}',
+                                                              ),
+                                                        style: const TextStyle(
+                                                          fontWeight:
+                                                              FontWeight.w700,
+                                                          fontSize: 13.5,
+                                                        ),
+                                                      ),
+                                                      Text(
+                                                        displayDate(
+                                                          msg['createdAt'],
+                                                        ),
+                                                        style: const TextStyle(
+                                                          fontSize: 12,
+                                                          color: AppColors
+                                                              .textMuted,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 6),
+                                                Text(
+                                                  textOf(msg, 'body'),
+                                                  style: const TextStyle(
+                                                    fontSize: 15,
+                                                    height: 1.45,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                      ),
+                      if (!_accessDenied) ...[
+                        const Divider(height: 1),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxHeight: viewport.maxHeight * 0.72,
+                          ),
+                          child: SingleChildScrollView(
+                            reverse: true,
+                            child: Padding(
+                              padding: EdgeInsets.fromLTRB(
+                                12,
+                                compactHeight ? 4 : 10,
+                                12,
+                                compactHeight ? 4 : 12,
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Expanded(
+                                    child: TextField(
+                                      key: const Key('channel-composer-input'),
+                                      controller: _composerCtrl,
+                                      enabled: !_sending && !_loading,
+                                      minLines: 1,
+                                      maxLines: compactHeight ? 2 : 4,
+                                      maxLength: 4000,
+                                      decoration: InputDecoration(
+                                        hintText: 'Nhắn trong kênh $_scope…',
+                                        counterText: '',
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  IconButton.filled(
+                                    key: const Key('channel-composer-send'),
+                                    tooltip: 'Gửi tin nhắn',
+                                    onPressed: _sending || _loading
+                                        ? null
+                                        : _send,
+                                    icon: _sending
+                                        ? const SizedBox.square(
+                                            dimension: 18,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : const Icon(Icons.send_outlined),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        IconButton.filled(
-                          key: const Key('channel-composer-send'),
-                          tooltip: 'Gửi tin nhắn',
-                          onPressed: _sending || _loading ? null : _send,
-                          icon: _sending
-                              ? const SizedBox.square(
-                                  dimension: 18,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(Icons.send_outlined),
-                        ),
                       ],
-                    ),
-                  ),
-                ],
-              ],
+                    ],
+                  );
+                },
+              ),
             ),
           ),
         ),

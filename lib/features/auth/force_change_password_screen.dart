@@ -1,0 +1,250 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/api_client.dart';
+import '../../ui/mobile_components.dart';
+import '../../ui/remote_page.dart';
+import 'auth_controller.dart';
+
+/// Mandatory first-login password change gate shown whenever
+/// `AuthUser.mustChangePassword == true`.
+class ForceChangePasswordScreen extends StatefulWidget {
+  const ForceChangePasswordScreen({super.key, required this.auth});
+
+  final AuthController auth;
+
+  @override
+  State<ForceChangePasswordScreen> createState() =>
+      _ForceChangePasswordScreenState();
+}
+
+class _ForceChangePasswordScreenState extends State<ForceChangePasswordScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _currentCtrl = TextEditingController();
+  final _newCtrl = TextEditingController();
+  final _confirmCtrl = TextEditingController();
+  bool _showCurrent = false;
+  bool _showNew = false;
+  bool _showConfirm = false;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _currentCtrl.dispose();
+    _newCtrl.dispose();
+    _confirmCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_busy || !(_formKey.currentState?.validate() ?? false)) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.auth.request(
+        '/api/v1/auth/change-password',
+        method: 'POST',
+        retryOnAuthFailure: false,
+        body: {
+          'currentPassword': _currentCtrl.text,
+          'newPassword': _newCtrl.text,
+        },
+      );
+      await widget.auth.completePasswordChangeLogout(
+        'Đã đổi mật khẩu lần đầu thành công. Vui lòng đăng nhập lại bằng mật khẩu mới.',
+      );
+    } on ApiException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _error = 'Chưa thể đổi mật khẩu lúc này. Vui lòng thử lại.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const Text('Đổi mật khẩu bắt buộc'),
+      automaticallyImplyLeading: false,
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => widget.auth.signOut(),
+          child: const Text('Đăng xuất'),
+        ),
+      ],
+    ),
+    body: SafeArea(
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 500),
+          child: ListView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+            children: [
+              const AttentionBanner(
+                title: 'Yêu cầu bảo mật tài khoản',
+                message: 'Tài khoản của bạn cần đổi mật khẩu mới trước khi truy cập không gian đồ án. Sau khi đổi xong, hệ thống sẽ yêu cầu đăng nhập lại.',
+                icon: Icons.security_outlined,
+              ),
+              const SizedBox(height: 16),
+              Surface(
+                child: Form(
+                  key: _formKey,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TextFormField(
+                        key: const Key('force-current-password'),
+                        controller: _currentCtrl,
+                        enabled: !_busy,
+                        obscureText: !_showCurrent,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        textInputAction: TextInputAction.next,
+                        decoration: InputDecoration(
+                          labelText: 'Mật khẩu hiện tại',
+                          suffixIcon: IconButton(
+                            tooltip: _showCurrent
+                                ? 'Ẩn mật khẩu hiện tại'
+                                : 'Hiện mật khẩu hiện tại',
+                            constraints: const BoxConstraints(
+                              minWidth: 48,
+                              minHeight: 48,
+                            ),
+                            onPressed: _busy
+                                ? null
+                                : () => setState(
+                                    () => _showCurrent = !_showCurrent,
+                                  ),
+                            icon: Icon(
+                              _showCurrent
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                            ),
+                          ),
+                        ),
+                        validator: (v) => (v == null || v.isEmpty)
+                            ? 'Nhập mật khẩu hiện tại.'
+                            : null,
+                      ),
+                      const SizedBox(height: 14),
+                      TextFormField(
+                        key: const Key('force-new-password'),
+                        controller: _newCtrl,
+                        enabled: !_busy,
+                        obscureText: !_showNew,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        autofillHints: const [AutofillHints.newPassword],
+                        textInputAction: TextInputAction.next,
+                        decoration: InputDecoration(
+                          labelText: 'Mật khẩu mới',
+                          helperText: 'Tối thiểu 8 ký tự, khác mật khẩu cũ.',
+                          suffixIcon: IconButton(
+                            tooltip: _showNew
+                                ? 'Ẩn mật khẩu mới'
+                                : 'Hiện mật khẩu mới',
+                            constraints: const BoxConstraints(
+                              minWidth: 48,
+                              minHeight: 48,
+                            ),
+                            onPressed: _busy
+                                ? null
+                                : () => setState(() => _showNew = !_showNew),
+                            icon: Icon(
+                              _showNew
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                            ),
+                          ),
+                        ),
+                        validator: (v) {
+                          if (v == null || v.isEmpty) {
+                            return 'Nhập mật khẩu mới.';
+                          }
+                          if (v.length < 8) {
+                            return 'Mật khẩu mới cần tối thiểu 8 ký tự.';
+                          }
+                          if (v == _currentCtrl.text) {
+                            return 'Mật khẩu mới phải khác mật khẩu hiện tại.';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 14),
+                      TextFormField(
+                        key: const Key('force-confirm-password'),
+                        controller: _confirmCtrl,
+                        enabled: !_busy,
+                        obscureText: !_showConfirm,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        textInputAction: TextInputAction.done,
+                        onFieldSubmitted: (_) => _submit(),
+                        decoration: InputDecoration(
+                          labelText: 'Nhập lại mật khẩu mới',
+                          suffixIcon: IconButton(
+                            tooltip: _showConfirm
+                                ? 'Ẩn xác nhận mật khẩu mới'
+                                : 'Hiện xác nhận mật khẩu mới',
+                            constraints: const BoxConstraints(
+                              minWidth: 48,
+                              minHeight: 48,
+                            ),
+                            onPressed: _busy
+                                ? null
+                                : () => setState(
+                                    () => _showConfirm = !_showConfirm,
+                                  ),
+                            icon: Icon(
+                              _showConfirm
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                            ),
+                          ),
+                        ),
+                        validator: (v) => v != _newCtrl.text
+                            ? 'Mật khẩu nhập lại không khớp.'
+                            : null,
+                      ),
+                      if (_error != null) ...[
+                        const SizedBox(height: 14),
+                        FeedbackBanner(_error!, failed: true),
+                      ],
+                      const SizedBox(height: 18),
+                      FilledButton.icon(
+                        key: const Key('force-change-submit'),
+                        onPressed: _busy ? null : _submit,
+                        icon: _busy
+                            ? const ExcludeSemantics(
+                                child: SizedBox.square(
+                                  dimension: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                ),
+                              )
+                            : const Icon(Icons.lock_reset_outlined),
+                        label: Text(
+                          _busy ? 'Đang cập nhật…' : 'Cập nhật mật khẩu',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}

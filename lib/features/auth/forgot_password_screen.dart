@@ -1,9 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
-import '../../ui/app_theme.dart';
+import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import 'auth_controller.dart';
+import 'reset_password_screen.dart';
 
 /// Anonymous forgot-password request flow (`POST /api/v1/auth/forgot-password`).
 class ForgotPasswordScreen extends StatefulWidget {
@@ -33,6 +34,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     FocusScope.of(context).unfocus();
     setState(() {
       _busy = true;
+      _sent = false;
       _error = null;
     });
     try {
@@ -99,27 +101,12 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                       ),
                       if (_error != null) ...[
                         const SizedBox(height: 14),
-                        Text(
-                          _error!,
-                          style: const TextStyle(
-                            color: AppColors.danger,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
+                        FeedbackBanner(_error!, failed: true),
                       ],
                       if (_sent) ...[
                         const SizedBox(height: 14),
-                        const Surface(
-                          color: AppColors.successBg,
-                          borderColor: AppColors.successBorder,
-                          padding: EdgeInsets.all(14),
-                          child: Text(
-                            'Nếu email tồn tại trong hệ thống, hướng dẫn đặt lại mật khẩu đã được gửi tới hộp thư của bạn.',
-                            style: TextStyle(
-                              color: AppColors.success,
-                              height: 1.45,
-                            ),
-                          ),
+                        const FeedbackBanner(
+                          'Nếu email tồn tại trong hệ thống, hướng dẫn đặt lại mật khẩu đã được gửi tới hộp thư của bạn.',
                         ),
                       ],
                       const SizedBox(height: 18),
@@ -129,6 +116,21 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                         child: Text(
                           _busy ? 'Đang gửi…' : 'Gửi hướng dẫn đặt lại',
                         ),
+                      ),
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        key: const Key('forgot-open-reset-btn'),
+                        onPressed: _busy
+                            ? null
+                            : () => Navigator.push(
+                                context,
+                                MaterialPageRoute<void>(
+                                  builder: (_) =>
+                                      ResetPasswordScreen(auth: widget.auth),
+                                ),
+                              ),
+                        icon: const Icon(Icons.vpn_key_outlined, size: 18),
+                        label: const Text('Đã có mã đặt lại? Nhập mã ngay'),
                       ),
                     ],
                   ),
