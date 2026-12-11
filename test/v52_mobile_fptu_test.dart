@@ -23,6 +23,7 @@ import 'package:ai_pms_mobile/ui/app_motion.dart';
 import 'package:ai_pms_mobile/ui/app_theme.dart';
 import 'package:ai_pms_mobile/ui/mobile_components.dart';
 import 'package:ai_pms_mobile/ui/motion_widgets.dart';
+import 'package:ai_pms_mobile/ui/tri_ribbon_wave_background.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -1643,6 +1644,210 @@ void main() {
         expect(hitDecommissionedEvaluator, isFalse);
         expect(find.text('Chặng 2'), findsOneWidget);
         expect(find.text('Nền tảng học tập số'), findsOneWidget);
+      },
+    );
+    test(
+      'TriRibbonWavePainter repaints only when phase or variant changes',
+      () {
+        const base = TriRibbonWavePainter(
+          phase: 0.0,
+          variant: TriRibbonVariant.auth,
+        );
+        expect(
+          base.shouldRepaint(
+            const TriRibbonWavePainter(
+              phase: 0.0,
+              variant: TriRibbonVariant.auth,
+            ),
+          ),
+          isFalse,
+        );
+        expect(
+          base.shouldRepaint(
+            const TriRibbonWavePainter(
+              phase: 1.2,
+              variant: TriRibbonVariant.auth,
+            ),
+          ),
+          isTrue,
+        );
+        expect(
+          base.shouldRepaint(
+            const TriRibbonWavePainter(
+              phase: 0.0,
+              variant: TriRibbonVariant.workspace,
+            ),
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    testWidgets(
+      'TriRibbonWaveBackground flows smoothly across phases when animate=true and freezes in Reduced Motion',
+      (tester) async {
+        // 1. Animated live wave advances phase smoothly without errors.
+        await tester.pumpWidget(
+          _themed(
+            const TriRibbonWaveBackground(
+              variant: TriRibbonVariant.splash,
+              animate: true,
+              child: Center(child: Text('AI-PMS')),
+            ),
+          ),
+        );
+        final firstPainter =
+            tester
+                    .widget<CustomPaint>(
+                      find.byKey(const Key('tri-ribbon-wave-paint')),
+                    )
+                    .painter!
+                as TriRibbonWavePainter;
+        await tester.pump(const Duration(seconds: 3));
+        final laterPainter =
+            tester
+                    .widget<CustomPaint>(
+                      find.byKey(const Key('tri-ribbon-wave-paint')),
+                    )
+                    .painter!
+                as TriRibbonWavePainter;
+        expect(laterPainter.phase, greaterThan(firstPainter.phase));
+        expect(tester.takeException(), isNull);
+
+        // 2. Reduced Motion freezes wave statically at phase 0.
+        await tester.pumpWidget(
+          _themed(
+            const TriRibbonWaveBackground(
+              key: ValueKey('reduced-wave'),
+              variant: TriRibbonVariant.auth,
+              animate: true,
+              child: Center(child: Text('AI-PMS')),
+            ),
+            disableAnimations: true,
+          ),
+        );
+        await tester.pump(const Duration(seconds: 3));
+        final reducedPainter =
+            tester
+                    .widget<CustomPaint>(
+                      find.byKey(const Key('tri-ribbon-wave-paint')),
+                    )
+                    .painter!
+                as TriRibbonWavePainter;
+        expect(reducedPainter.phase, 0.0);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'SignInScreen applies Proposal #1 Tri-Ribbon wave backdrop with trimmed copy and zero overflow at 320dp@2.0x',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        try {
+          await tester.binding.setSurfaceSize(const Size(320, 667));
+          addTearDown(() => tester.binding.setSurfaceSize(null));
+          tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+          final api = ApiClient(
+            origin: 'https://api.example.test',
+            client: MockClient((_) async => json({})),
+          );
+          final auth = AuthController(
+            api: api,
+            storage: MemoryRefreshTokenStore(),
+            ownsApi: true,
+          );
+          addTearDown(auth.dispose);
+
+          await tester.pumpWidget(_themed(SignInScreen(auth: auth)));
+          await tester.pumpAndSettle();
+
+          expect(find.byType(TriRibbonWaveBackground), findsOneWidget);
+          expect(find.text('AI-PMS'), findsOneWidget);
+          expect(find.text('Chào mừng trở lại'), findsOneWidget);
+
+          // Redundant marketing copy & badges stripped per user request.
+          expect(
+            find.textContaining('Quản lý tiến độ đồ án học phần'),
+            findsNothing,
+          );
+          expect(find.textContaining('FPTU Capstone V5.2'), findsNothing);
+          expect(find.textContaining('Theo dõi tiến độ'), findsNothing);
+          expect(find.textContaining('Đồng bộ Web'), findsNothing);
+          expect(
+            find.textContaining('Sử dụng tài khoản được trường cấp'),
+            findsNothing,
+          );
+          expect(find.textContaining('Dùng cùng tài khoản'), findsNothing);
+          expect(tester.takeException(), isNull);
+
+          // Restore phone portrait and verify Android 48dp tap target compliance.
+          await tester.binding.setSurfaceSize(const Size(360, 800));
+          tester.platformDispatcher.textScaleFactorTestValue = 1.0;
+          await tester.pumpAndSettle();
+          await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'Octo-AI and F-Froggy preserve full interactive bounce, typing dots, moods and online dot effects',
+      (tester) async {
+        final quips = <String>[];
+        var froggyCheers = 0;
+
+        await tester.pumpWidget(
+          _themed(
+            Scaffold(
+              body: TriRibbonWaveBackground(
+                variant: TriRibbonVariant.workspace,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    OctoAiMascot(
+                      key: const Key('octo-interactive-test'),
+                      variant: OctoMascotVariant.welcome,
+                      mood: OctoMascotMood.celebrate,
+                      interactive: true,
+                      onQuipChanged: quips.add,
+                    ),
+                    const SizedBox(height: 12),
+                    const OctoAiMascot(
+                      key: Key('octo-typing-test'),
+                      variant: OctoMascotVariant.typing,
+                      mood: OctoMascotMood.thinking,
+                    ),
+                    const SizedBox(height: 12),
+                    FroggyChatMascot(
+                      key: const Key('froggy-interactive-test'),
+                      variant: FroggyMascotVariant.welcome,
+                      interactive: true,
+                      online: true,
+                      onTapCheer: () => froggyCheers++,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+
+        // Step live animation frames for typing bounce & 3 FPT tri-dots.
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.tap(find.byKey(const Key('octo-interactive-test')));
+        await tester.pump(const Duration(milliseconds: 260));
+        await tester.tap(find.byKey(const Key('froggy-interactive-test')));
+        await tester.pump(const Duration(milliseconds: 260));
+        await tester.pump(const Duration(milliseconds: 400));
+
+        expect(quips.length, 1);
+        expect(quips.first, isNotEmpty);
+        expect(froggyCheers, 1);
+        expect(find.byKey(const Key('octo-typing-test')), findsOneWidget);
+        expect(tester.takeException(), isNull);
       },
     );
   });

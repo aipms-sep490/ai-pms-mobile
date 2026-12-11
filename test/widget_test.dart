@@ -186,6 +186,7 @@ void main() {
       await tester.scrollUntilVisible(
         find.byKey(const Key('email-field')),
         200,
+        scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('email-field')), findsOneWidget);

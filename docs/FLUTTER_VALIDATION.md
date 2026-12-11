@@ -270,6 +270,14 @@ Thực hiện tuần tự Phase 0 → Phase 5 theo đặc tả `docs/V5.2_BAN_03
 | Web Release Build (Staging) | **Đạt** | `flutter build web --release --dart-define-from-file=config/staging.json` → `√ Built build\web` + Wasm dry run succeeded. |
 | Backend V5.2 thật & Thiết bị vật lý / iOS | **Chưa xác minh (Ghi nhận trung thực)** | Các endpoint Backend V5.2 (`/external-result`, `/external-portals`, `/mentor-review`, `/edunext-receipt`, `/peer-evaluations/rounds/{id}/summary`, HTTP `410`) chưa triển khai trên BE thật; toàn bộ E2E & widget tests chạy trên `MockClient`. Thiết bị Android/iOS vật lý, push FCM/APNs thật, LiveKit 2 máy và bản ký phát hành store chưa kiểm chứng trong lượt này. |
 
+## Nền Sóng FPT Tri-Ribbon, Tinh gọn Màn Chào/Đăng nhập & Bảo toàn Hiệu ứng Mascot (`v1.4.1+17`) — 11/12/2026
+
+- **Hiệu ứng sóng nền FPT Tri-Ribbon (`lib/ui/tri_ribbon_wave_background.dart`):** Dựng nền sóng chảy 3 lớp sin ngược pha (`AppColors.attentionBorder` Cam · `AppColors.teal` Ngọc · `AppColors.assistantPrimary` Xanh Dương) thuần Flutter SDK (`CustomPainter` + `AnimationController` 11s + `RepaintBoundary`), chia 3 mức cường độ (`splash`, `auth`, `workspace`), tự dừng khi bật Reduced Motion (`MediaQuery.disableAnimationsOf(context)`), 0 màu cứng, 0 package ngoài. Áp dụng thống nhất lên màn Chào, toàn bộ luồng Auth (`SignIn`, `Forgot`, `Reset`, `ForceChangePassword`) và Workspace Shell.
+- **Cắt chữ dư thừa:** Bỏ hộp Navy nặng cùng các đoạn mô tả/badge thừa trên màn Đăng nhập (`Quản lý tiến độ đồ án học phần`, `Theo dõi tiến độ...`, 3 badge vai trò, tiêu đề/ghi chú lặp), màn Chào và nhãn lặp phía trên lộ trình 15 tuần.
+- **Giữ nguyên 100% hiệu ứng Octo-AI & F-Froggy (`lib/ui/mascot_widgets.dart`, `lib/features/ai/`, `lib/features/chat/`):** Bảo toàn nguyên vẹn toàn bộ tài sản ảnh, hiệu ứng chạm nhún + đổi câu cổ vũ, trạng thái đang gõ + 3 chấm FPT, 3 sắc thái halo của Octo-AI và hiệu ứng nhảy chào + chấm online của F-Froggy; bổ sung kiểm thử hoạt ảnh đầy đủ cho cả hai mascot.
+- **Kiểm chứng:** `dart format --output=none --set-exit-if-changed lib test integration_test` (**107 files, 0 diff**), `flutter analyze` (**0 issues**), `flutter test` (**162/162 PASSED**), `flutter build web --release --dart-define-from-file=config/staging.json` (**Đạt + Wasm dry run**), CI & Signed Android Release `v1.4.1` trên GitHub Actions.
+
+
 
 
 

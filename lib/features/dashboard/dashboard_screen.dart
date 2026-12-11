@@ -1412,44 +1412,30 @@ class _StudentJourneyStrip extends StatelessWidget {
     return Semantics(
       container: true,
       label: 'Lộ trình đồ án 15 tuần',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Lộ trình 15 tuần',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: AppColors.textMuted,
-            ),
-          ),
-          const SizedBox(height: 6),
-          SingleChildScrollView(
-            key: const Key('student-journey-strip'),
-            scrollDirection: Axis.horizontal,
-            physics: const BouncingScrollPhysics(),
-            child: Row(
-              children: [
-                for (var i = 0; i < _steps.length; i++) ...[
-                  if (i > 0)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 4),
-                      child: Icon(
-                        Icons.chevron_right,
-                        size: 16,
-                        color: AppColors.textMuted,
-                      ),
-                    ),
-                  _JourneyPill(
-                    label: _steps[i],
-                    done: i < activeIdx,
-                    active: i == activeIdx,
+      child: SingleChildScrollView(
+        key: const Key('student-journey-strip'),
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        child: Row(
+          children: [
+            for (var i = 0; i < _steps.length; i++) ...[
+              if (i > 0)
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 4),
+                  child: Icon(
+                    Icons.chevron_right,
+                    size: 16,
+                    color: AppColors.textMuted,
                   ),
-                ],
-              ],
-            ),
-          ),
-        ],
+                ),
+              _JourneyPill(
+                label: _steps[i],
+                done: i < activeIdx,
+                active: i == activeIdx,
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

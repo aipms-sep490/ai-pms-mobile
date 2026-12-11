@@ -22,6 +22,7 @@ import 'features/workspace/workspace_models.dart';
 import 'ui/app_theme.dart';
 import 'ui/mobile_components.dart';
 import 'ui/motion_widgets.dart';
+import 'ui/tri_ribbon_wave_background.dart';
 
 class AiPmsApp extends StatefulWidget {
   const AiPmsApp({
@@ -99,59 +100,69 @@ class _AiPmsAppState extends State<AiPmsApp> with WidgetsBindingObserver {
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
           home: switch (widget.auth.status) {
             SessionStatus.loading => Scaffold(
-              body: SafeArea(
-                child: LayoutBuilder(
-                  builder: (context, constraints) => SingleChildScrollView(
-                    padding: const EdgeInsets.all(28),
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        minHeight: (constraints.maxHeight - 56).clamp(
-                          0.0,
-                          double.infinity,
+              backgroundColor: Colors.transparent,
+              body: TriRibbonWaveBackground(
+                variant: TriRibbonVariant.splash,
+                child: SafeArea(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) => SingleChildScrollView(
+                      padding: const EdgeInsets.all(28),
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minHeight: (constraints.maxHeight - 56).clamp(
+                            0.0,
+                            double.infinity,
+                          ),
                         ),
-                      ),
-                      child: Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Container(
-                                  width: 34,
-                                  height: 34,
-                                  padding: const EdgeInsets.all(5),
-                                  decoration: BoxDecoration(
-                                    color: AppColors.surface,
-                                    borderRadius: BorderRadius.circular(10),
-                                    border: Border.all(color: AppColors.border),
+                        child: Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    width: 36,
+                                    height: 36,
+                                    padding: const EdgeInsets.all(5),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.surface,
+                                      borderRadius: BorderRadius.circular(11),
+                                      border: Border.all(
+                                        color: AppColors.border,
+                                      ),
+                                    ),
+                                    child: Image.asset(
+                                      'assets/branding/app_logo.png',
+                                      fit: BoxFit.contain,
+                                      filterQuality: FilterQuality.medium,
+                                      semanticLabel: 'Logo AI-PMS',
+                                    ),
                                   ),
-                                  child: Image.asset(
-                                    'assets/branding/app_logo.png',
-                                    fit: BoxFit.contain,
-                                    filterQuality: FilterQuality.medium,
-                                    semanticLabel: 'Logo AI-PMS',
+                                  const SizedBox(width: 10),
+                                  const Flexible(
+                                    child: Text(
+                                      'AI-PMS',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 22,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: -0.3,
+                                        color: AppColors.navy,
+                                      ),
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(width: 10),
-                                const Text(
-                                  'AI-PMS',
-                                  style: TextStyle(
-                                    fontSize: 22,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: -0.3,
-                                    color: AppColors.navy,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                            const AipmsMascotLoader(
-                              variant: FoxLoaderVariant.bootstrap,
-                              message: 'Đang khởi tạo hệ thống AI-PMS',
-                              subtitle: 'Chuẩn bị không gian quản lý đồ án học thuật…',
-                            ),
-                          ],
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              const AipmsMascotLoader(
+                                variant: FoxLoaderVariant.bootstrap,
+                                message: 'Đang tải…',
+                                subtitle: '',
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -716,40 +727,43 @@ class _WorkspaceState extends State<_Workspace> {
           const SizedBox(width: 4),
         ],
       ),
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          children: [
-            ListenableBuilder(
-              listenable: ApkUpdateService.instance,
-              builder: (context, _) {
-                final updates = ApkUpdateService.instance;
-                if (!updates.shouldShowBanner) return const SizedBox.shrink();
-                final release = updates.availableRelease!;
-                return _ApkUpdateBannerStrip(
-                  release: release,
-                  onDismiss: updates.dismissBanner,
-                );
-              },
-            ),
-            Expanded(
-              child: PageView(
-                key: const Key('workspace-pages'),
-                controller: _pages,
-                physics: MediaQuery.viewInsetsOf(context).bottom > 0
-                    ? const NeverScrollableScrollPhysics()
-                    : const PageScrollPhysics(),
-                onPageChanged: (index) => setState(() {
-                  _selected = index;
-                  _visited.add(index);
-                }),
-                children: [
-                  for (var i = 0; i < pages.length; i++)
-                    ExcludeFocus(excluding: i != _selected, child: pages[i]),
-                ],
+      body: TriRibbonWaveBackground(
+        variant: TriRibbonVariant.workspace,
+        child: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              ListenableBuilder(
+                listenable: ApkUpdateService.instance,
+                builder: (context, _) {
+                  final updates = ApkUpdateService.instance;
+                  if (!updates.shouldShowBanner) return const SizedBox.shrink();
+                  final release = updates.availableRelease!;
+                  return _ApkUpdateBannerStrip(
+                    release: release,
+                    onDismiss: updates.dismissBanner,
+                  );
+                },
               ),
-            ),
-          ],
+              Expanded(
+                child: PageView(
+                  key: const Key('workspace-pages'),
+                  controller: _pages,
+                  physics: MediaQuery.viewInsetsOf(context).bottom > 0
+                      ? const NeverScrollableScrollPhysics()
+                      : const PageScrollPhysics(),
+                  onPageChanged: (index) => setState(() {
+                    _selected = index;
+                    _visited.add(index);
+                  }),
+                  children: [
+                    for (var i = 0; i < pages.length; i++)
+                      ExcludeFocus(excluding: i != _selected, child: pages[i]),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
       bottomNavigationBar: DecoratedBox(

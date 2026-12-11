@@ -1,7 +1,7 @@
 name: ai_pms_mobile
 description: AI-PMS mobile companion app for students and lecturers.
 publish_to: none
-version: 1.4.0+16
+version: 1.4.1+17
 
 environment:
   sdk: ^3.14.0

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/api_client.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
+import '../../ui/tri_ribbon_wave_background.dart';
 import 'auth_controller.dart';
 import 'reset_password_screen.dart';
 
@@ -60,83 +61,81 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Quên mật khẩu')),
-    body: SafeArea(
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 500),
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
-            children: [
-              Surface(
-                child: Form(
-                  key: _formKey,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        'Đặt lại mật khẩu',
-                        style: Theme.of(context).textTheme.titleLarge,
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Nhập email tài khoản trường cấp để nhận hướng dẫn đặt lại mật khẩu.',
-                        style: Theme.of(context).textTheme.bodyMedium,
-                      ),
-                      const SizedBox(height: 16),
-                      TextFormField(
-                        key: const Key('forgot-email-field'),
-                        controller: _emailCtrl,
-                        enabled: !_busy,
-                        keyboardType: TextInputType.emailAddress,
-                        autocorrect: false,
-                        decoration: const InputDecoration(
-                          labelText: 'Email',
-                          hintText: 'ban@truong.edu.vn',
+    body: TriRibbonWaveBackground(
+      variant: TriRibbonVariant.auth,
+      child: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 500),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+              children: [
+                Surface(
+                  child: Form(
+                    key: _formKey,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          'Đặt lại mật khẩu',
+                          style: Theme.of(context).textTheme.titleLarge,
                         ),
-                        validator: (value) =>
-                            RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
-                                .hasMatch(value?.trim() ?? '')
-                            ? null
-                            : 'Nhập địa chỉ email hợp lệ.',
-                      ),
-                      if (_error != null) ...[
-                        const SizedBox(height: 14),
-                        FeedbackBanner(_error!, failed: true),
-                      ],
-                      if (_sent) ...[
-                        const SizedBox(height: 14),
-                        const FeedbackBanner(
-                          'Nếu email tồn tại trong hệ thống, hướng dẫn đặt lại mật khẩu đã được gửi tới hộp thư của bạn.',
+                        const SizedBox(height: 16),
+                        TextFormField(
+                          key: const Key('forgot-email-field'),
+                          controller: _emailCtrl,
+                          enabled: !_busy,
+                          keyboardType: TextInputType.emailAddress,
+                          autocorrect: false,
+                          decoration: const InputDecoration(
+                            labelText: 'Email',
+                            hintText: 'ban@truong.edu.vn',
+                          ),
+                          validator: (value) =>
+                              RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
+                                  .hasMatch(value?.trim() ?? '')
+                              ? null
+                              : 'Nhập địa chỉ email hợp lệ.',
                         ),
-                      ],
-                      const SizedBox(height: 18),
-                      FilledButton(
-                        key: const Key('forgot-submit-btn'),
-                        onPressed: _busy ? null : _submit,
-                        child: Text(
-                          _busy ? 'Đang gửi…' : 'Gửi hướng dẫn đặt lại',
+                        if (_error != null) ...[
+                          const SizedBox(height: 14),
+                          FeedbackBanner(_error!, failed: true),
+                        ],
+                        if (_sent) ...[
+                          const SizedBox(height: 14),
+                          const FeedbackBanner(
+                            'Nếu email tồn tại trong hệ thống, hướng dẫn đặt lại mật khẩu đã được gửi tới hộp thư của bạn.',
+                          ),
+                        ],
+                        const SizedBox(height: 18),
+                        FilledButton(
+                          key: const Key('forgot-submit-btn'),
+                          onPressed: _busy ? null : _submit,
+                          child: Text(
+                            _busy ? 'Đang gửi…' : 'Gửi hướng dẫn đặt lại',
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 10),
-                      OutlinedButton.icon(
-                        key: const Key('forgot-open-reset-btn'),
-                        onPressed: _busy
-                            ? null
-                            : () => Navigator.push(
-                                context,
-                                MaterialPageRoute<void>(
-                                  builder: (_) =>
-                                      ResetPasswordScreen(auth: widget.auth),
+                        const SizedBox(height: 10),
+                        OutlinedButton.icon(
+                          key: const Key('forgot-open-reset-btn'),
+                          onPressed: _busy
+                              ? null
+                              : () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute<void>(
+                                    builder: (_) =>
+                                        ResetPasswordScreen(auth: widget.auth),
+                                  ),
                                 ),
-                              ),
-                        icon: const Icon(Icons.vpn_key_outlined, size: 18),
-                        label: const Text('Đã có mã đặt lại? Nhập mã ngay'),
-                      ),
-                    ],
+                          icon: const Icon(Icons.vpn_key_outlined, size: 18),
+                          label: const Text('Đã có mã đặt lại? Nhập mã ngay'),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
