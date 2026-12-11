@@ -1,0 +1,1685 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:ai_pms_mobile/app.dart';
+import 'package:ai_pms_mobile/core/api_client.dart';
+import 'package:ai_pms_mobile/core/formatting/vietnamese_humanizer.dart';
+import 'package:ai_pms_mobile/core/network/offline_cache_store.dart';
+import 'package:ai_pms_mobile/core/refresh_token_store.dart';
+import 'package:ai_pms_mobile/core/routing/deep_link_router.dart';
+import 'package:ai_pms_mobile/features/ai/ai_screen.dart';
+import 'package:ai_pms_mobile/features/auth/auth_controller.dart';
+import 'package:ai_pms_mobile/features/auth/sign_in_screen.dart';
+import 'package:ai_pms_mobile/features/dashboard/dashboard_screen.dart';
+import 'package:ai_pms_mobile/features/gates_final/final_lock_screen.dart';
+import 'package:ai_pms_mobile/features/gates_final/gate_timeline_screen.dart';
+import 'package:ai_pms_mobile/features/lecturer/lecturer_assignments_screen.dart';
+import 'package:ai_pms_mobile/features/peer_eval/champion_box_voting_screen.dart';
+import 'package:ai_pms_mobile/features/results/student_result_screen.dart';
+import 'package:ai_pms_mobile/features/supervisor/supervisor_screens.dart';
+import 'package:ai_pms_mobile/features/workspace/workspace_models.dart';
+import 'package:ai_pms_mobile/ui/app_motion.dart';
+import 'package:ai_pms_mobile/ui/app_theme.dart';
+import 'package:ai_pms_mobile/ui/mobile_components.dart';
+import 'package:ai_pms_mobile/ui/motion_widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'support/mobile_fixtures.dart';
+
+const _studentAccount = <String, Object?>{
+  'id': 17,
+  'email': 'sv.v52@fpt.edu.vn',
+  'fullName': 'Nguyễn Minh Anh',
+  'roles': ['STUDENT'],
+  'mustChangePassword': false,
+};
+
+const _mentorMktAccount = <String, Object?>{
+  'id': 51,
+  'email': 'mentor.mkt@fpt.edu.vn',
+  'fullName': 'ThS. Phạm Lan Hương',
+  'roles': ['LECTURER'],
+  'mustChangePassword': false,
+};
+
+const _primarySupervisorAccount = <String, Object?>{
+  'id': 42,
+  'email': 'gvhd.chinh@fpt.edu.vn',
+  'fullName': 'TS. Lê Quốc Bảo',
+  'roles': ['LECTURER'],
+  'mustChangePassword': false,
+};
+
+Widget _themed(Widget home, {bool disableAnimations = false, Key? appKey}) {
+  final app = MaterialApp(key: appKey, theme: buildAppTheme(), home: home);
+  if (!disableAnimations) return app;
+  return MediaQuery(
+    data: const MediaQueryData(disableAnimations: true),
+    child: app,
+  );
+}
+
+Future<AuthController> _signedIn(
+  Future<http.Response> Function(http.Request) handler, {
+  Map<String, Object?> account = _studentAccount,
+}) async {
+  OfflineCacheStore.instance.wipeAll();
+  final api = ApiClient(
+    origin: 'https://api.example.test',
+    client: MockClient((request) async {
+      if (request.url.path == '/api/v1/auth/login') {
+        return json({
+          'accessToken': 'v52-access-token',
+          'refreshToken': 'v52-refresh-token',
+          'tokenType': 'Bearer',
+          'expiresAtUtc': DateTime.now()
+              .toUtc()
+              .add(const Duration(hours: 1))
+              .toIso8601String(),
+          'refreshTokenExpiresAtUtc': DateTime.now()
+              .toUtc()
+              .add(const Duration(days: 1))
+              .toIso8601String(),
+          'user': account,
+        });
+      }
+      if (request.url.path == '/api/v1/auth/me') return json(account);
+      if (request.url.path == '/api/v1/auth/logout') {
+        return http.Response('', 204);
+      }
+      return handler(request);
+    }),
+  );
+  final auth = AuthController(
+    api: api,
+    storage: MemoryRefreshTokenStore(),
+    ownsApi: true,
+  );
+  await auth.signIn(account['email']! as String, 'ValidPass123!');
+  return auth;
+}
+
+void main() {
+  group('V5.2 Unit — HTTP 410, Error Codes, Terminology & Motion Tokens', () {
+    test('V4ErrorMapper parses HTTP 410 and all 6 V5.2 codes safely', () {
+      Uint8List encode(Map<String, Object?> body) =>
+          Uint8List.fromList(utf8.encode(jsonEncode(body)));
+
+      final gone = V4ErrorMapper.fromResponse(
+        410,
+        encode({
+          'code': 'FEATURE_DECOMMISSIONED_V5',
+          'detail': 'System.InvalidOperationException: leak',
+        }),
+      );
+      expect(gone.errorCode, 'FEATURE_DECOMMISSIONED_V5');
+      expect(gone.message, contains('ngừng áp dụng'));
+      expect(gone.message, isNot(contains('System.InvalidOperationException')));
+
+      final goneEmpty = V4ErrorMapper.fromResponse(410, Uint8List(0));
+      expect(goneEmpty.message, isNotEmpty);
+
+      final codes = <String, int>{
+        'PEER_VOTING_REQUIRED': 409,
+        'MENTOR_MKT_REVIEW_REQUIRED': 409,
+        'BOX_VOTING_SUM_INVALID': 422,
+        'MAJOR_QUOTA_FULL': 409,
+        'DEFENSE_NOT_ELIGIBLE': 409,
+      };
+      for (final entry in codes.entries) {
+        final parsed = V4ErrorMapper.fromResponse(
+          entry.value,
+          encode({'code': entry.key}),
+        );
+        expect(parsed.errorCode, entry.key);
+        expect(parsed.message.trim(), isNotEmpty);
+        expect(parsed.message, isNot(contains(entry.key)));
+      }
+    });
+
+    test('Vietnamese humanizer & status badges normalize all V5.2 terms', () {
+      expect(humanizeStageTitle('Review Gate G1'), 'Chặng 1');
+      expect(humanizeStageTitle('Cổng kiểm duyệt G2'), 'Chặng 2');
+      expect(
+        humanizeBlockerCode('PEER_VOTING_REQUIRED'),
+        contains('Champion Box Voting'),
+      );
+      expect(
+        humanizeBlockerCode('MENTOR_MKT_REVIEW_REQUIRED'),
+        contains('Mentor MKT'),
+      );
+
+      const v52Statuses = <String>[
+        'PENDING_MENTOR_CHECK',
+        'PENDING_SUPERVISOR_LOCK',
+        'LOCKED',
+        'EXEMPT',
+        'CLOSED_BY_OVERRIDE',
+        'APPROVE_MENTOR_CHECK',
+        'ELIGIBLE',
+        'NOT_ELIGIBLE',
+        'EDUNEXT_SUBMITTED',
+        'HIGH',
+        'CRITICAL',
+      ];
+      for (final st in v52Statuses) {
+        final label = statusText(st);
+        expect(label, isNot(equals(st)));
+        expect(label.trim(), isNotEmpty);
+        expect(StatusBadge.toneForStatus(st), isNotNull);
+      }
+      expect(statusText('LOCKED'), isNot(contains('Ký khóa')));
+      expect(statusText('PENDING_SUPERVISOR_LOCK'), contains('Xác nhận'));
+    });
+
+    testWidgets('AppMotion.duration honors MediaQuery.disableAnimations', (
+      tester,
+    ) async {
+      late Duration normalDuration;
+      late Duration reducedDuration;
+
+      await tester.pumpWidget(
+        _themed(
+          Builder(
+            builder: (context) {
+              normalDuration = AppMotion.duration(context, AppMotion.standard);
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      expect(normalDuration, AppMotion.standard);
+
+      await tester.pumpWidget(
+        _themed(
+          Builder(
+            builder: (context) {
+              reducedDuration = AppMotion.duration(context, AppMotion.standard);
+              return const SizedBox.shrink();
+            },
+          ),
+          disableAnimations: true,
+        ),
+      );
+      expect(reducedDuration, Duration.zero);
+    });
+  });
+
+  group('V5.2 Motion System — SDK Widgets & Reduced Motion', () {
+    for (final reduced in [false, true]) {
+      testWidgets(
+        'All 6 motion widgets render and settle cleanly (reduced=$reduced)',
+        (tester) async {
+          var tapped = 0;
+          var shake = 0;
+          late StateSetter triggerShake;
+
+          await tester.pumpWidget(
+            _themed(
+              StatefulBuilder(
+                builder: (context, setState) {
+                  triggerShake = setState;
+                  return Scaffold(
+                    body: ListView(
+                      padding: const EdgeInsets.all(16),
+                      children: [
+                        FilledButton(
+                          key: const Key('push-app-route-btn'),
+                          onPressed: () => Navigator.push(
+                            context,
+                            AppPageRoute<void>(
+                              builder: (_) => const Scaffold(
+                                body: Center(child: Text('Màn hình đích')),
+                              ),
+                            ),
+                          ),
+                          child: const Text('Mở trang'),
+                        ),
+                        const SizedBox(height: 12),
+                        StaggeredFadeSlide(
+                          index: 0,
+                          child: PressableSurface(
+                            child: InkWell(
+                              key: const Key('pressable-test'),
+                              onTap: () => tapped++,
+                              child: const Padding(
+                                padding: EdgeInsets.all(12),
+                                child: Text('Chạm để thử'),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        ErrorShakeBox(
+                          trigger: shake,
+                          child: const Text('Hộp kiểm tra rung lỗi'),
+                        ),
+                        const SizedBox(height: 12),
+                        const ShimmerSkeleton(itemCount: 2, includeHero: true),
+                        const SizedBox(height: 12),
+                        const Center(
+                          child: CheckmarkDrawBadge(
+                            semanticLabel: 'Hoàn tất xác nhận',
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+              disableAnimations: reduced,
+            ),
+          );
+
+          await tester.pump(const Duration(milliseconds: 500));
+          await tester.tap(find.byKey(const Key('pressable-test')));
+          await tester.pump(const Duration(milliseconds: 200));
+          expect(tapped, 1);
+
+          triggerShake(() => shake++);
+          await tester.pump(const Duration(milliseconds: 400));
+
+          await tester.tap(find.byKey(const Key('push-app-route-btn')));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+          expect(find.text('Màn hình đích'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  });
+
+  group('V5.2 Features & BE-Pending Placeholders', () {
+    testWidgets(
+      'FAP Waiting Screen handles both 200 contract and 404 BE-pending placeholder',
+      (tester) async {
+        var return404 = true;
+        var hitLegacyResult = false;
+        final auth = await _signedIn((request) async {
+          if (request.url.path == '/api/v1/projects/1/external-result') {
+            if (return404) return json({'message': 'Not found'}, 404);
+            return json({
+              'provider': 'FAP',
+              'connectionStatus': 'NOT_CONNECTED',
+              'fapPortalUrl': 'https://fap.fpt.edu.vn/',
+              'message':
+                  'Điểm học phần chính thức được Trường công bố trên cổng FAP.',
+            });
+          }
+          if (request.url.path.endsWith('/result')) {
+            hitLegacyResult = true;
+            return json({'code': 'FEATURE_DECOMMISSIONED_V5'}, 410);
+          }
+          return json({}, 404);
+        });
+        addTearDown(auth.dispose);
+
+        await tester.pumpWidget(
+          _themed(StudentResultScreen(auth: auth, projectId: 1)),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('fap-waiting-card')), findsOneWidget);
+        expect(find.text('Chờ đồng bộ FAP'), findsOneWidget);
+        expect(find.byKey(const Key('open-fap-portal-btn')), findsOneWidget);
+        expect(hitLegacyResult, isFalse);
+
+        return404 = false;
+        await tester.pumpWidget(
+          _themed(
+            StudentResultScreen(
+              key: const ValueKey('v52-fap-200'),
+              auth: auth,
+              projectId: 1,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Tra cứu trên FAP'), findsOneWidget);
+        expect(hitLegacyResult, isFalse);
+      },
+    );
+
+    testWidgets(
+      'Champion Box Voting covers EXEMPT, OPEN budget/shake/equal/submit, CLOSED Student Champion & Lecturer 2-col (+404 summary)',
+      (tester) async {
+        var submitCount = 0;
+        final studentAuth = await _signedIn((request) async {
+          final p = request.url.path;
+          if (p == '/api/v1/projects/1/peer-evaluations/rounds') {
+            return json(
+              pageFixture([
+                {
+                  'id': 1,
+                  'title': 'Nhóm 1 thành viên',
+                  'status': 'EXEMPT',
+                  'canSubmit': false,
+                },
+                {
+                  'id': 2,
+                  'title': 'Box Voting Mốc 4',
+                  'status': 'OPEN',
+                  'canSubmit': true,
+                  'roster': [
+                    {'userId': 17, 'fullName': 'Nguyễn Minh Anh'},
+                    {
+                      'userId': 18,
+                      'fullName': 'Trần Quốc Huy',
+                      'majorCode': 'SE',
+                    },
+                    {
+                      'userId': 19,
+                      'fullName': 'Lê Thảo Vy',
+                      'majorCode': 'MKT',
+                    },
+                  ],
+                },
+                {
+                  'id': 3,
+                  'title': 'Vòng Mốc 4 đã chốt',
+                  'status': 'CLOSED',
+                  'canSubmit': false,
+                },
+              ]),
+            );
+          }
+          if (p == '/api/v1/projects/1/peer-evaluations/mine') {
+            return json({
+              'status': 'DRAFT',
+              'submission': {'concurrencyToken': 'tok-1', 'items': []},
+            });
+          }
+          if (p == '/api/v1/projects/1/peer-evaluations/rounds/2/mine' &&
+              request.method == 'PUT') {
+            return json({'concurrencyToken': 'tok-2', 'status': 'DRAFT'});
+          }
+          if (p == '/api/v1/projects/1/peer-evaluations/rounds/2/mine/submit' &&
+              request.method == 'POST') {
+            submitCount++;
+            return json({'status': 'SUBMITTED'});
+          }
+          if (p == '/api/v1/projects/1/peer-evaluations/rounds/3/summary') {
+            return json({
+              'status': 'CLOSED',
+              'submittedCount': 3,
+              'activeMemberCount': 3,
+              'championUserIds': [18],
+              'members': [
+                {'userId': 18, 'fullName': 'Trần Quốc Huy'},
+                {'userId': 19, 'fullName': 'Lê Thảo Vy'},
+              ],
+            });
+          }
+          return json({}, 404);
+        });
+        addTearDown(studentAuth.dispose);
+
+        await tester.pumpWidget(
+          _themed(
+            PeerEvaluationScreen(
+              auth: studentAuth,
+              projectId: 1,
+              onChanged: () {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. EXEMPT card renders with CTA to Final Handover.
+        expect(find.byKey(const Key('box-voting-exempt-card')), findsOneWidget);
+        expect(
+          find.byKey(const Key('box-exempt-goto-final-btn')),
+          findsOneWidget,
+        );
+
+        // 2. OPEN round: decrease points -> sum != 100 blocks submit, Chia đều restores 100, Champion + Submit succeeds.
+        await tester.tap(find.text('Box Voting Mốc 4'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('box-dec-18')));
+        await tester.pumpAndSettle();
+        expect(find.text('Đã chia 95/100 điểm'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('peer-eval-submit-btn')));
+        await tester.pumpAndSettle();
+        expect(submitCount, 0);
+        expect(find.textContaining('đúng 100 điểm'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('box-voting-equal-btn')));
+        await tester.pumpAndSettle();
+        expect(find.text('Đã chia 100/100 điểm'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('box-champion-18')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('peer-eval-submit-btn')));
+        await tester.pumpAndSettle();
+        expect(submitCount, 1);
+        expect(
+          find.byKey(const Key('box-voting-submitted-card')),
+          findsOneWidget,
+        );
+        expect(find.byType(CheckmarkDrawBadge), findsOneWidget);
+
+        // Pop back to round list and open CLOSED round -> Student sees anonymous Champion celebration.
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.text('Vòng Mốc 4 đã chốt'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(find.text('Vòng Mốc 4 đã chốt'));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('champion-celebration-card')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Trần Quốc Huy'), findsOneWidget);
+
+        // 3. Lecturer view: 2-column System vs Box Voting + 404 BE-pending fallback.
+        var summary404 = false;
+        final lecturerAuth = await _signedIn((request) async {
+          if (request.url.path ==
+              '/api/v1/projects/1/peer-evaluations/rounds') {
+            return json(
+              pageFixture([
+                {'id': 3, 'title': 'Vòng Mốc 4 đã chốt', 'status': 'CLOSED'},
+              ]),
+            );
+          }
+          if (request.url.path ==
+              '/api/v1/projects/1/peer-evaluations/rounds/3/summary') {
+            if (summary404) return json({'message': 'Not found'}, 404);
+            return json({
+              'status': 'CLOSED',
+              'submittedCount': 3,
+              'activeMemberCount': 3,
+              'championUserIds': [18],
+              'members': [
+                {
+                  'userId': 18,
+                  'fullName': 'Trần Quốc Huy',
+                  'majorCode': 'SE',
+                  'systemMetrics': {
+                    'tasksDone': 14,
+                    'tasksTotal': 15,
+                    'evidenceCount': 12,
+                    'meetingAttendancePercent': 95,
+                  },
+                  'boxVoting': {
+                    'avgAllocationPoints': 58.0,
+                    'championVotesReceived': 2,
+                    'avgScheduleScore': 4.8,
+                    'avgQualityScore': 4.9,
+                    'avgCollabScore': 4.7,
+                    'anomalyFlags': ['HIGH_DISCREPANCY'],
+                  },
+                },
+              ],
+            });
+          }
+          return json({}, 404);
+        }, account: _primarySupervisorAccount);
+        addTearDown(lecturerAuth.dispose);
+
+        await tester.pumpWidget(
+          _themed(
+            PeerEvaluationScreen(
+              key: const ValueKey('lecturer-box-voting'),
+              auth: lecturerAuth,
+              projectId: 1,
+              onChanged: () {},
+            ),
+            appKey: const ValueKey('lecturer-box-voting-app'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Vòng Mốc 4 đã chốt'));
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('box-compare-18')),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.byKey(const Key('box-compare-18')), findsOneWidget);
+        expect(find.text('Số liệu hệ thống'), findsOneWidget);
+        expect(find.text('Box Voting (Ẩn danh)'), findsOneWidget);
+        expect(find.text('Lệch pha (1)'), findsOneWidget);
+
+        // 404 BE-pending summary renders clean waiting copy without crash.
+        summary404 = true;
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Vòng Mốc 4 đã chốt'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Backend V5.2'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'FinalLockScreen enforces Box Voting gate, Mentor MKT check (200 & 404), Primary lock guard, and EduNext receipt (200 & 404)',
+      (tester) async {
+        // A. Student OPEN with incomplete Box Voting -> blocked with Box Voting CTA.
+        final studentOpenAuth = await _signedIn((request) async {
+          if (request.url.path.endsWith('/final-submission/lock-status')) {
+            return json({
+              'lockWorkflowStatus': 'OPEN',
+              'projectStatus': 'ACTIVE',
+              'boxVotingStatus': 'OPEN',
+              'canRequestLock': true,
+              'draftItems': [],
+            });
+          }
+          return json({'items': []});
+        });
+        addTearDown(studentOpenAuth.dispose);
+
+        await tester.pumpWidget(
+          _themed(FinalLockScreen(auth: studentOpenAuth, projectId: 1)),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('box-voting-gate-card')), findsOneWidget);
+        expect(find.byKey(const Key('goto-box-voting-btn')), findsOneWidget);
+        expect(find.byKey(const Key('student-request-lock-btn')), findsNothing);
+
+        // B. Mentor MKT on PENDING_MENTOR_CHECK -> 404 pending BE notice, then 200 approve!
+        var mentorReturn404 = true;
+        String? mentorDecisionSent;
+        final mentorAuth = await _signedIn((request) async {
+          if (request.url.path.endsWith('/final-submission/lock-status')) {
+            return json({
+              'lockWorkflowStatus': 'PENDING_MENTOR_CHECK',
+              'projectStatus': 'ACTIVE',
+              'canMentorReview': true,
+              'isDisciplineMentor': true,
+              'isPrimarySupervisor': false,
+              'concurrencyToken': 'm-tok-1',
+              'mentorReviews': [
+                {
+                  'reviewerUserId': 51,
+                  'reviewerName': 'ThS. Phạm Lan Hương',
+                  'majorCode': 'MKT',
+                  'decision': 'PENDING',
+                  'concurrencyToken': 'rev-1',
+                },
+              ],
+              'draftItems': [],
+            });
+          }
+          if (request.url.path.endsWith('/final-submission/mentor-review') &&
+              request.method == 'POST') {
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            mentorDecisionSent = body['decision'] as String?;
+            if (mentorReturn404) return json({'message': 'Not found'}, 404);
+            return json({'status': 'PENDING_SUPERVISOR_LOCK'});
+          }
+          return json({}, 404);
+        }, account: _mentorMktAccount);
+        addTearDown(mentorAuth.dispose);
+
+        await tester.pumpWidget(
+          _themed(
+            FinalLockScreen(
+              key: const ValueKey('mentor-mkt'),
+              auth: mentorAuth,
+              projectId: 1,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('mentor-mkt-action-card')), findsOneWidget);
+        await tester.ensureVisible(
+          find.byKey(const Key('mentor-approve-mkt-btn')),
+        );
+        await tester.tap(find.byKey(const Key('mentor-approve-mkt-btn')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('impact-diff-confirm-btn')));
+        await tester.pumpAndSettle();
+        expect(mentorDecisionSent, 'APPROVE_MENTOR_CHECK');
+        expect(find.textContaining('chờ Backend V5.2'), findsOneWidget);
+
+        mentorReturn404 = false;
+        await tester.ensureVisible(
+          find.byKey(const Key('mentor-approve-mkt-btn')),
+        );
+        await tester.tap(find.byKey(const Key('mentor-approve-mkt-btn')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('impact-diff-confirm-btn')));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Đã xác nhận phần MKT đạt'), findsOneWidget);
+
+        // C. Primary Supervisor on PENDING_MENTOR_CHECK (disabled lock, active return) vs PENDING_SUPERVISOR_LOCK (active lock).
+        var workflowStatus = 'PENDING_MENTOR_CHECK';
+        String? supervisorDecision;
+        final supAuth = await _signedIn((request) async {
+          if (request.url.path.endsWith('/final-submission/lock-status')) {
+            return json({
+              'lockWorkflowStatus': workflowStatus,
+              'projectStatus': 'ACTIVE',
+              'isPrimarySupervisor': true,
+              'canSupervisorLock': workflowStatus == 'PENDING_SUPERVISOR_LOCK',
+              'concurrencyToken': 'sup-tok-1',
+              'mentorReviews': [
+                {
+                  'reviewerUserId': 51,
+                  'reviewerName': 'ThS. Phạm Lan Hương',
+                  'majorCode': 'MKT',
+                  'decision': workflowStatus == 'PENDING_MENTOR_CHECK'
+                      ? 'PENDING'
+                      : 'APPROVE_MENTOR_CHECK',
+                },
+              ],
+              'draftItems': [],
+            });
+          }
+          if (request.url.path.endsWith('/final-submission/supervisor-lock') &&
+              request.method == 'POST') {
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            supervisorDecision = body['decision'] as String?;
+            workflowStatus = 'LOCKED';
+            return json({'status': 'LOCKED'});
+          }
+          return json({}, 404);
+        }, account: _primarySupervisorAccount);
+        addTearDown(supAuth.dispose);
+
+        await tester.pumpWidget(
+          _themed(
+            FinalLockScreen(
+              key: const ValueKey('primary-blocked'),
+              auth: supAuth,
+              projectId: 1,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final blockedBtn = tester.widget<FilledButton>(
+          find.byKey(const Key('supervisor-lock-final-btn')),
+        );
+        expect(blockedBtn.onPressed, isNull);
+        final returnBtn = tester.widget<OutlinedButton>(
+          find.byKey(const Key('supervisor-return-open-btn')),
+        );
+        expect(returnBtn.onPressed, isNotNull);
+
+        workflowStatus = 'PENDING_SUPERVISOR_LOCK';
+        await tester.pumpWidget(
+          _themed(
+            FinalLockScreen(
+              key: const ValueKey('primary-ready'),
+              auth: supAuth,
+              projectId: 1,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.byKey(const Key('supervisor-lock-final-btn')),
+        );
+        await tester.tap(find.byKey(const Key('supervisor-lock-final-btn')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('impact-diff-confirm-btn')));
+        await tester.pumpAndSettle();
+        expect(supervisorDecision, 'LOCK');
+
+        // D. Student LOCKED -> CheckmarkDrawBadge + EduNext CTA + PATCH /edunext-receipt (404 & 200).
+        var receipt404 = true;
+        Map<String, dynamic>? receiptPayload;
+        final studentLockedAuth = await _signedIn((request) async {
+          if (request.url.path.endsWith('/final-submission/lock-status')) {
+            return json({
+              'lockWorkflowStatus': 'LOCKED',
+              'projectStatus': 'FINAL_SUBMISSION',
+              'manifestSha256': 'sha256-v52-demo-abcdef',
+              'externalPortals': {
+                'eduNextUrl': 'https://fu-edunext.fpt.edu.vn/course/se28',
+              },
+              'draftItems': [],
+            });
+          }
+          if (request.url.path.endsWith('/final-submission/edunext-receipt') &&
+              request.method == 'PATCH') {
+            receiptPayload = jsonDecode(request.body) as Map<String, dynamic>;
+            if (receipt404) return json({'message': 'Not found'}, 404);
+            return json({'saved': true});
+          }
+          return json({'items': []});
+        });
+        addTearDown(studentLockedAuth.dispose);
+
+        await tester.pumpWidget(
+          _themed(
+            FinalLockScreen(
+              key: const ValueKey('student-locked'),
+              auth: studentLockedAuth,
+              projectId: 1,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('final-confirmed-edunext-card')),
+          findsOneWidget,
+        );
+        expect(find.byType(CheckmarkDrawBadge), findsOneWidget);
+        expect(find.byKey(const Key('open-edunext-btn')), findsOneWidget);
+
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('save-edunext-receipt-btn')),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.enterText(
+          find.byKey(const Key('edunext-receipt-code-field')),
+          'EDUNEXT-2026-SE28',
+        );
+        await tester.tap(find.byKey(const Key('save-edunext-receipt-btn')));
+        await tester.pumpAndSettle();
+        expect(receiptPayload?['receiptCode'], 'EDUNEXT-2026-SE28');
+        expect(find.textContaining('chờ Backend V5.2'), findsOneWidget);
+
+        receipt404 = false;
+        await tester.tap(find.byKey(const Key('save-edunext-receipt-btn')));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('Đã lưu biên nhận nộp bài EduNext'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'GateTimelineScreen renders FLM portal (+404 safe), Online/Offline review sessions & LecturerAssignmentsScreen skips /evaluation-assignments/my',
+      (tester) async {
+        var flm404 = false;
+        final auth = await _signedIn((request) async {
+          if (request.url.path == '/api/v1/projects/1/external-portals') {
+            if (flm404) return json({'message': 'Not found'}, 404);
+            return json({'flmUrl': 'https://flm.fpt.edu.vn/syllabus/sep490'});
+          }
+          if (request.url.path == '/api/v1/students/me/review-gates/timeline') {
+            return json({
+              'gates': [
+                {
+                  'gateCode': 'G1',
+                  'gateName': 'Review Gate G1 - Đề cương',
+                  'status': 'PASSED',
+                  'reviewSession': {
+                    'mode': 'ONLINE',
+                    'meetingUrl': 'https://meet.google.com/abc-defg-hij',
+                    'scheduledStartAt': '2026-10-15T02:00:00Z',
+                  },
+                },
+                {
+                  'gateCode': 'G2',
+                  'gateName': 'Cổng kiểm duyệt G2 - Kiến trúc',
+                  'status': 'UNDER_REVIEW',
+                  'reviewSession': {
+                    'mode': 'OFFLINE',
+                    'roomCode': 'AL-301',
+                    'scheduledStartAt': '2026-11-20T02:00:00Z',
+                  },
+                },
+              ],
+            });
+          }
+          return json({}, 404);
+        });
+        addTearDown(auth.dispose);
+
+        await tester.pumpWidget(
+          _themed(GateTimelineScreen(auth: auth, projectId: 1)),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('open-flm-portal-btn')), findsOneWidget);
+        expect(find.textContaining('Chặng 1'), findsWidgets);
+        expect(find.textContaining('AL-301'), findsOneWidget);
+        expect(find.textContaining('Review Gate'), findsNothing);
+        expect(find.textContaining('Cổng kiểm duyệt'), findsNothing);
+
+        // 404 on /external-portals omits FLM button gracefully without error.
+        flm404 = true;
+        await tester.pumpWidget(
+          _themed(
+            GateTimelineScreen(
+              key: const ValueKey('flm-404'),
+              auth: auth,
+              projectId: 1,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('open-flm-portal-btn')), findsNothing);
+        expect(find.textContaining('Chặng 1'), findsWidgets);
+
+        // LecturerAssignmentsScreen calls only /reviewers/me/gate-assignments and survives 410.
+        var hitDecommissionedEvaluator = false;
+        var return410 = false;
+        final lecAuth = await _signedIn((request) async {
+          if (request.url.path.contains('/evaluation-assignments/my')) {
+            hitDecommissionedEvaluator = true;
+            return json({'code': 'FEATURE_DECOMMISSIONED_V5'}, 410);
+          }
+          if (request.url.path == '/api/v1/reviewers/me/gate-assignments') {
+            if (return410) {
+              return json({'code': 'FEATURE_DECOMMISSIONED_V5'}, 410);
+            }
+            return json({
+              'items': [
+                {
+                  'id': 7,
+                  'projectId': 1,
+                  'projectCode': 'SE28',
+                  'projectName': 'AI-PMS Liên ngành IT-MKT',
+                  'gateCode': 'G2',
+                  'status': 'ASSIGNED',
+                },
+              ],
+            });
+          }
+          return json({}, 404);
+        }, account: _primarySupervisorAccount);
+        addTearDown(lecAuth.dispose);
+
+        await tester.pumpWidget(
+          _themed(LecturerAssignmentsScreen(auth: lecAuth)),
+        );
+        await tester.pumpAndSettle();
+        expect(hitDecommissionedEvaluator, isFalse);
+        expect(find.text('Phản biện Chặng'), findsOneWidget);
+        expect(find.text('Chặng 2'), findsOneWidget);
+        expect(find.text('AI-PMS Liên ngành IT-MKT'), findsOneWidget);
+
+        return410 = true;
+        await tester.pumpWidget(
+          _themed(
+            LecturerAssignmentsScreen(
+              key: const ValueKey('stage-review-410'),
+              auth: lecAuth,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Chưa có phân công'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Student Dashboard Journey Strip, Actionable Risk Banner (Dashboard + AI 0-403), Supervisor 6 Chips & DeepLinkRouter V5.2',
+      (tester) async {
+        var hitForbiddenDigest = false;
+        final studentAuth = await _signedIn((request) async {
+          if (request.url.path == '/api/v1/dashboards/student') {
+            return json({
+              'asOfUtc': '2026-12-10T08:00:00Z',
+              'context': {
+                'selectedSemester': {'name': 'FA26'},
+                'currentTeam': {'name': 'Nhóm SE28', 'isLeader': true},
+              },
+              'project': {
+                'id': 1,
+                'code': 'SE28',
+                'title': 'Đồ án liên ngành IT-MKT',
+                'status': 'FINAL_SUBMISSION',
+                'edunextSubmitted': false,
+                'supervisor': {'name': 'TS. Lê Quốc Bảo'},
+                'analysis': {
+                  'dataStatus': 'SUFFICIENT',
+                  'riskLevel': 'HIGH',
+                  'riskSummary': 'Có 2 công việc chậm tiến độ trước Mốc 4.',
+                  'progressSummary': {'progressPercentage': 84},
+                },
+              },
+              'unreadNotifications': 1,
+              'assignedOpenTasks': 2,
+              'assignedOverdueTasks': 2,
+              'taskDeadlines': [],
+              'milestoneDeadlines': [],
+            });
+          }
+          if (request.url.path == '/api/v1/students/me/next-actions') {
+            return json({'items': []});
+          }
+          if (request.url.path.contains('/ai/digest')) {
+            hitForbiddenDigest = true;
+            return json({'code': 'FORBIDDEN'}, 403);
+          }
+          return json({}, 404);
+        });
+        addTearDown(studentAuth.dispose);
+
+        await tester.pumpWidget(
+          _themed(Scaffold(body: DashboardScreen(auth: studentAuth))),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('student-journey-strip')), findsOneWidget);
+        expect(
+          find.byKey(const Key('student-risk-action-btn')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('student-edunext-reminder-card')),
+          findsOneWidget,
+        );
+
+        await tester.pumpWidget(_themed(AiHomeScreen(auth: studentAuth)));
+        await tester.pumpAndSettle();
+        expect(hitForbiddenDigest, isFalse);
+        expect(find.byKey(const Key('ai-student-risk-banner')), findsOneWidget);
+
+        // Supervisor 6 1-tap triage filter chips.
+        final lecAuth = await _signedIn((request) async {
+          if (request.url.path == '/api/v1/dashboards/supervisor') {
+            return json({
+              'asOfUtc': '2026-12-10T08:00:00Z',
+              'workload': {
+                'hasProfile': true,
+                'isAvailable': true,
+                'assignedProjects': 2,
+                'profileMaxActiveProjects': 5,
+              },
+              'pendingProgressReviews': 1,
+              'overdueTasks': 1,
+              'projects': pageFixture([
+                {
+                  'id': 1,
+                  'code': 'SE28',
+                  'title': 'Đồ án liên ngành IT-MKT',
+                  'status': 'ACTIVE',
+                  'supervisorRole': 'DISCIPLINE_MENTOR',
+                },
+              ]),
+            });
+          }
+          if (request.url.path == '/api/v1/supervisors/me/triage-queue') {
+            return json({
+              'totalCount': 2,
+              'items': [
+                {
+                  'id': 10,
+                  'projectId': 1,
+                  'kind': 'FINAL_MENTOR_CHECK',
+                  'title': 'Kiểm tra phần MKT nhóm SE28',
+                  'status': 'PENDING_MENTOR_CHECK',
+                },
+                {
+                  'id': 11,
+                  'projectId': 1,
+                  'kind': 'PROJECT_RISK_ALERT',
+                  'title': 'Cảnh báo chậm tiến độ AI',
+                  'severity': 'HIGH',
+                  'status': 'OPEN',
+                },
+              ],
+            });
+          }
+          return json({}, 404);
+        }, account: _mentorMktAccount);
+        addTearDown(lecAuth.dispose);
+
+        await tester.pumpWidget(
+          _themed(
+            Scaffold(
+              body: SupervisorDashboardScreen(
+                auth: lecAuth,
+                onChanged: () {},
+                onOpenProjects: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey('lecturer-role/MENTOR_MKT')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('lecturer-role/FINAL_CONFIRM')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('lecturer-role/RISK')),
+          findsOneWidget,
+        );
+
+        await tester.tap(
+          find.byKey(const ValueKey('lecturer-role/MENTOR_MKT')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Kiểm tra phần MKT nhóm SE28'), findsOneWidget);
+        expect(find.text('Cảnh báo chậm tiến độ AI'), findsNothing);
+
+        // DeepLinkRouter V5.2 notification types resolve without throwing.
+        expect(
+          DeepLinkRouter.labelForKind('FINAL_MENTOR_CHECK'),
+          contains('Check MKT'),
+        );
+        expect(
+          DeepLinkRouter.labelForKind('EDUNEXT_SUBMISSION_REMINDER'),
+          contains('EduNext'),
+        );
+        expect(
+          DeepLinkRouter.labelForKind('PROJECT_RISK_ALERT'),
+          contains('rủi ro'),
+        );
+      },
+    );
+  });
+
+  group('V5.2 Responsive (360×800@1.3x & 320×667@2.0x) & A11y Tap Targets', () {
+    testWidgets(
+      'Core V5.2 screens pass zero-overflow at 360×800@1.3x and 320×667@2.0x + WCAG 48dp tap targets',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        try {
+          final auth = await _signedIn((request) async {
+            final p = request.url.path;
+            if (p == '/api/v1/projects/1/external-result') {
+              return json({
+                'provider': 'FAP',
+                'connectionStatus': 'NOT_CONNECTED',
+                'fapPortalUrl': 'https://fap.fpt.edu.vn/',
+                'message': 'Điểm học phần chính thức được Trường công bố trên cổng FAP.',
+              });
+            }
+            if (p == '/api/v1/projects/1/peer-evaluations/rounds') {
+              return json(
+                pageFixture([
+                  {
+                    'id': 2,
+                    'title': 'Box Voting Mốc 4',
+                    'status': 'OPEN',
+                    'canSubmit': true,
+                    'roster': [
+                      {'userId': 17, 'fullName': 'Nguyễn Minh Anh'},
+                      {
+                        'userId': 18,
+                        'fullName': 'Trần Quốc Huy',
+                        'majorCode': 'SE',
+                      },
+                      {
+                        'userId': 19,
+                        'fullName': 'Lê Thảo Vy',
+                        'majorCode': 'MKT',
+                      },
+                    ],
+                  },
+                ]),
+              );
+            }
+            if (p == '/api/v1/projects/1/peer-evaluations/mine') {
+              return json({
+                'status': 'DRAFT',
+                'submission': {'concurrencyToken': 'tok-1', 'items': []},
+              });
+            }
+            if (p == '/api/v1/projects/1/final-submission/lock-status') {
+              return json({
+                'lockWorkflowStatus': 'LOCKED',
+                'projectStatus': 'FINAL_SUBMISSION',
+                'manifestSha256': 'sha256-responsive-check',
+                'externalPortals': {
+                  'eduNextUrl': 'https://fu-edunext.fpt.edu.vn/',
+                },
+                'draftItems': [],
+              });
+            }
+            return json({'items': []});
+          });
+          addTearDown(auth.dispose);
+
+          // 1. 360x800 @ 1.3x + Android 48dp tap target check on StudentResultScreen & FinalLockScreen & Champion Box Voting.
+          await tester.binding.setSurfaceSize(const Size(360, 800));
+          addTearDown(() => tester.binding.setSurfaceSize(null));
+          tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+          await tester.pumpWidget(
+            _themed(StudentResultScreen(auth: auth, projectId: 1)),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+
+          await tester.pumpWidget(
+            _themed(FinalLockScreen(auth: auth, projectId: 1)),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+
+          await tester.pumpWidget(
+            _themed(
+              PeerEvaluationScreen(auth: auth, projectId: 1, onChanged: () {}),
+            ),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Box Voting Mốc 4'));
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+
+          // 2. Extreme small screen 320x667 @ 2.0x + Reduced Motion -> zero overflow!
+          await tester.binding.setSurfaceSize(const Size(320, 667));
+          tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+          await tester.pumpWidget(
+            _themed(
+              FinalLockScreen(
+                key: const ValueKey('small-320'),
+                auth: auth,
+                projectId: 1,
+              ),
+              disableAnimations: true,
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+  });
+
+  group('V5.2 End-to-End (E2E) Full App Journeys', () {
+    testWidgets(
+      'E2E-V52-Student: Login -> Risk Dashboard & Journey Strip -> Box Voting -> Final Handover EduNext -> FAP -> Logout',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(390, 844));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        OfflineCacheStore.instance.wipeAll();
+        var boxSubmitted = false;
+        var receiptSaved = false;
+        var loggedOut = false;
+
+        final api = ApiClient(
+          origin: 'https://api.example.test',
+          client: MockClient((request) async {
+            final p = request.url.path;
+            if (p == '/api/v1/auth/login') {
+              return json({
+                'accessToken': 'e2e-stu-access',
+                'refreshToken': 'e2e-stu-refresh',
+                'tokenType': 'Bearer',
+                'expiresAtUtc': DateTime.now()
+                    .toUtc()
+                    .add(const Duration(hours: 1))
+                    .toIso8601String(),
+                'refreshTokenExpiresAtUtc': DateTime.now()
+                    .toUtc()
+                    .add(const Duration(days: 1))
+                    .toIso8601String(),
+                'user': _studentAccount,
+              });
+            }
+            if (p == '/api/v1/auth/me') return json(_studentAccount);
+            if (p == '/api/v1/auth/logout') {
+              loggedOut = true;
+              return http.Response('', 204);
+            }
+            if (p == '/api/v1/dashboards/student') {
+              return json({
+                'asOfUtc': '2026-12-10T08:00:00Z',
+                'context': {
+                  'selectedSemester': {'name': 'FA26'},
+                  'currentTeam': {'name': 'Nhóm SE28', 'isLeader': true},
+                },
+                'project': {
+                  'id': 1,
+                  'code': 'SE28',
+                  'title': 'AI-PMS V5.2 FPTU',
+                  'status': 'ACTIVE',
+                  'boxVotingStatus': boxSubmitted ? 'CLOSED' : 'OPEN',
+                  'supervisor': {'name': 'TS. Lê Quốc Bảo'},
+                  'analysis': {
+                    'dataStatus': 'SUFFICIENT',
+                    'riskLevel': 'HIGH',
+                    'progressSummary': {'progressPercentage': 80},
+                  },
+                },
+                'unreadNotifications': 0,
+                'assignedOpenTasks': 2,
+                'assignedOverdueTasks': 1,
+                'taskDeadlines': [],
+                'milestoneDeadlines': [],
+              });
+            }
+            if (p == '/api/v1/projects/1/peer-evaluations/rounds') {
+              return json(
+                pageFixture([
+                  {
+                    'id': 2,
+                    'title': 'Champion Box Voting Mốc 4',
+                    'status': 'OPEN',
+                    'canSubmit': true,
+                    'roster': [
+                      {'userId': 17, 'fullName': 'Nguyễn Minh Anh'},
+                      {'userId': 18, 'fullName': 'Trần Quốc Huy'},
+                      {'userId': 19, 'fullName': 'Lê Thảo Vy'},
+                    ],
+                  },
+                ]),
+              );
+            }
+            if (p == '/api/v1/projects/1/peer-evaluations/mine') {
+              return json({
+                'status': boxSubmitted ? 'SUBMITTED' : 'DRAFT',
+                'submission': {'concurrencyToken': 'tok-1', 'items': []},
+              });
+            }
+            if (p == '/api/v1/projects/1/peer-evaluations/rounds/2/mine' &&
+                request.method == 'PUT') {
+              return json({'concurrencyToken': 'tok-2', 'status': 'DRAFT'});
+            }
+            if (p ==
+                    '/api/v1/projects/1/peer-evaluations/rounds/2/mine/submit' &&
+                request.method == 'POST') {
+              boxSubmitted = true;
+              return json({'status': 'SUBMITTED'});
+            }
+            if (p == '/api/v1/projects/1') {
+              return json({
+                'id': 1,
+                'code': 'SE28',
+                'title': 'AI-PMS V5.2 FPTU',
+                'status': 'FINAL_SUBMISSION',
+              });
+            }
+            if (p == '/api/v1/milestones/project/1' ||
+                p == '/api/v1/milestones/project/1/progress') {
+              return json([]);
+            }
+            if (p == '/api/v1/projects/1/final-submission/lock-status') {
+              return json({
+                'lockWorkflowStatus': 'LOCKED',
+                'projectStatus': 'FINAL_SUBMISSION',
+                'manifestSha256': 'sha256-e2e-final',
+                'externalPortals': {
+                  'eduNextUrl': 'https://fu-edunext.fpt.edu.vn/se28',
+                },
+                'draftItems': [],
+              });
+            }
+            if (p == '/api/v1/projects/1/final-submission/edunext-receipt' &&
+                request.method == 'PATCH') {
+              receiptSaved = true;
+              return json({'saved': true});
+            }
+            if (p == '/api/v1/projects/1/external-result') {
+              return json({
+                'provider': 'FAP',
+                'connectionStatus': 'NOT_CONNECTED',
+                'fapPortalUrl': 'https://fap.fpt.edu.vn/',
+                'message': 'Tra cứu điểm chính thức trên cổng FAP.',
+              });
+            }
+            return json({'items': [], 'totalCount': 0});
+          }),
+        );
+        final auth = AuthController(
+          api: api,
+          storage: MemoryRefreshTokenStore(),
+          ownsApi: true,
+        );
+        addTearDown(auth.dispose);
+        await auth.restore();
+
+        await tester.pumpWidget(AiPmsApp(auth: auth));
+        await tester.pumpAndSettle();
+
+        // 1. Login.
+        await tester.enterText(
+          find.byKey(const Key('email-field')),
+          'sv.v52@fpt.edu.vn',
+        );
+        await tester.enterText(
+          find.byKey(const Key('password-field')),
+          'ValidPass123!',
+        );
+        await tester.ensureVisible(find.byKey(const Key('sign-in-button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('sign-in-button')));
+        await tester.pumpAndSettle();
+
+        // 2. Dashboard shows Journey Strip, High Risk Banner, and Box Voting Priority CTA.
+        expect(find.byKey(const Key('student-journey-strip')), findsOneWidget);
+        expect(
+          find.byKey(const Key('student-risk-action-btn')),
+          findsOneWidget,
+        );
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('student-box-voting-priority-btn')),
+          200,
+          scrollable: find
+              .byWidgetPredicate(
+                (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+              )
+              .first,
+        );
+        await tester.ensureVisible(
+          find.byKey(const Key('student-box-voting-priority-btn')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('student-box-voting-priority-btn')),
+        );
+        await tester.pumpAndSettle();
+
+        // 3. Complete Champion Box Voting end-to-end.
+        await tester.tap(find.text('Champion Box Voting Mốc 4'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('box-champion-18')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('peer-eval-submit-btn')));
+        await tester.pumpAndSettle();
+        expect(boxSubmitted, isTrue);
+        expect(
+          find.byKey(const Key('box-voting-submitted-card')),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+
+        // 4. Open Project tab -> Bàn giao cuối kỳ -> save EduNext receipt -> back -> Kết quả (FAP).
+        await tester.tap(find.text('Đồ án'));
+        await tester.pumpAndSettle();
+        final verticalScroll = find
+            .byWidgetPredicate(
+              (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+            )
+            .last;
+        await tester.scrollUntilVisible(
+          find.text('Bàn giao cuối kỳ'),
+          200,
+          scrollable: verticalScroll,
+        );
+        await tester.ensureVisible(find.text('Bàn giao cuối kỳ'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Bàn giao cuối kỳ'));
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('save-edunext-receipt-btn')),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.ensureVisible(
+          find.byKey(const Key('edunext-receipt-code-field')),
+        );
+        await tester.enterText(
+          find.byKey(const Key('edunext-receipt-code-field')),
+          'EDUNEXT-E2E-01',
+        );
+        await tester.ensureVisible(
+          find.byKey(const Key('save-edunext-receipt-btn')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('save-edunext-receipt-btn')));
+        await tester.pumpAndSettle();
+        expect(receiptSaved, isTrue);
+
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+
+        await tester.scrollUntilVisible(
+          find.text('Kết quả đồ án (FAP)'),
+          200,
+          scrollable: verticalScroll,
+        );
+        await tester.ensureVisible(find.text('Kết quả đồ án (FAP)'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Kết quả đồ án (FAP)'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('fap-waiting-card')), findsOneWidget);
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+
+        // 5. Logout cleanly.
+        await tester.tap(find.text('Tài khoản'));
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('sign-out-button')),
+          200,
+          scrollable: find.byType(Scrollable).last,
+        );
+        await tester.ensureVisible(find.byKey(const Key('sign-out-button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('sign-out-button')));
+        await tester.pumpAndSettle();
+        expect(loggedOut, isTrue);
+        expect(find.byType(SignInScreen), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'E2E-V52-Lecturer: Interdisciplinary IT_MKT Triage -> Mentor MKT Check -> Phản biện Chặng (0 /evaluation-assignments/my)',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(390, 844));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        OfflineCacheStore.instance.wipeAll();
+        var mentorApproved = false;
+        var hitDecommissionedEvaluator = false;
+
+        final api = ApiClient(
+          origin: 'https://api.example.test',
+          client: MockClient((request) async {
+            final p = request.url.path;
+            if (p == '/api/v1/auth/login') {
+              return json({
+                'accessToken': 'e2e-lec-access',
+                'refreshToken': 'e2e-lec-refresh',
+                'tokenType': 'Bearer',
+                'expiresAtUtc': DateTime.now()
+                    .toUtc()
+                    .add(const Duration(hours: 1))
+                    .toIso8601String(),
+                'refreshTokenExpiresAtUtc': DateTime.now()
+                    .toUtc()
+                    .add(const Duration(days: 1))
+                    .toIso8601String(),
+                'user': _mentorMktAccount,
+              });
+            }
+            if (p == '/api/v1/auth/me') return json(_mentorMktAccount);
+            if (p == '/api/v1/auth/logout') return http.Response('', 204);
+            if (p.contains('/evaluation-assignments/my')) {
+              hitDecommissionedEvaluator = true;
+              return json({'code': 'FEATURE_DECOMMISSIONED_V5'}, 410);
+            }
+            if (p == '/api/v1/dashboards/supervisor') {
+              return json({
+                'asOfUtc': '2026-12-10T08:00:00Z',
+                'workload': {
+                  'hasProfile': true,
+                  'isAvailable': true,
+                  'assignedProjects': 1,
+                  'profileMaxActiveProjects': 5,
+                },
+                'pendingProgressReviews': 0,
+                'overdueTasks': 0,
+                'projects': pageFixture([
+                  {
+                    'id': 1,
+                    'code': 'SE28',
+                    'title': 'AI-PMS Liên ngành IT-MKT',
+                    'status': 'ACTIVE',
+                    'supervisorRole': 'DISCIPLINE_MENTOR',
+                  },
+                ]),
+              });
+            }
+            if (p == '/api/v1/supervisors/me/triage-queue') {
+              return json({
+                'totalCount': 1,
+                'items': [
+                  {
+                    'id': 10,
+                    'projectId': 1,
+                    'kind': 'FINAL_MENTOR_CHECK',
+                    'title': 'Kiểm tra phần MKT nhóm SE28',
+                    'status': 'PENDING_MENTOR_CHECK',
+                  },
+                ],
+              });
+            }
+            if (p == '/api/v1/projects/1/final-submission/lock-status') {
+              return json({
+                'lockWorkflowStatus': mentorApproved
+                    ? 'PENDING_SUPERVISOR_LOCK'
+                    : 'PENDING_MENTOR_CHECK',
+                'projectStatus': 'ACTIVE',
+                'canMentorReview': !mentorApproved,
+                'isDisciplineMentor': true,
+                'isPrimarySupervisor': false,
+                'concurrencyToken': 'mkt-tok-1',
+                'mentorReviews': [
+                  {
+                    'reviewerUserId': 51,
+                    'reviewerName': 'ThS. Phạm Lan Hương',
+                    'majorCode': 'MKT',
+                    'decision': mentorApproved
+                        ? 'APPROVE_MENTOR_CHECK'
+                        : 'PENDING',
+                    'concurrencyToken': 'rev-mkt-1',
+                  },
+                ],
+                'draftItems': [],
+              });
+            }
+            if (p == '/api/v1/projects/1/final-submission/mentor-review' &&
+                request.method == 'POST') {
+              mentorApproved = true;
+              return json({'status': 'PENDING_SUPERVISOR_LOCK'});
+            }
+            if (p == '/api/v1/reviewers/me/gate-assignments') {
+              return json({
+                'items': [
+                  {
+                    'id': 8,
+                    'projectId': 2,
+                    'projectCode': 'SE30',
+                    'projectName': 'Nền tảng học tập số',
+                    'gateCode': 'G2',
+                    'status': 'ASSIGNED',
+                  },
+                ],
+              });
+            }
+            return json({'items': [], 'totalCount': 0});
+          }),
+        );
+        final auth = AuthController(
+          api: api,
+          storage: MemoryRefreshTokenStore(),
+          ownsApi: true,
+        );
+        addTearDown(auth.dispose);
+        await auth.restore();
+
+        await tester.pumpWidget(AiPmsApp(auth: auth));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('email-field')),
+          'mentor.mkt@fpt.edu.vn',
+        );
+        await tester.enterText(
+          find.byKey(const Key('password-field')),
+          'LecturerPass123!',
+        );
+        await tester.ensureVisible(find.byKey(const Key('sign-in-button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('sign-in-button')));
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const ValueKey('lecturer-role/MENTOR_MKT')),
+        );
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.text('Kiểm tra phần MKT nhóm SE28'),
+          200,
+          scrollable: find
+              .byWidgetPredicate(
+                (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+              )
+              .last,
+        );
+        await tester.ensureVisible(find.text('Kiểm tra phần MKT nhóm SE28'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Kiểm tra phần MKT nhóm SE28'));
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(
+          find.byKey(const Key('mentor-approve-mkt-btn')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('mentor-approve-mkt-btn')));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.byKey(const Key('impact-diff-confirm-btn')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('impact-diff-confirm-btn')));
+        await tester.pumpAndSettle();
+        expect(mentorApproved, isTrue);
+
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.byKey(const Key('open-lecturer-assignments-chip')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('open-lecturer-assignments-chip')),
+        );
+        await tester.pumpAndSettle();
+        expect(hitDecommissionedEvaluator, isFalse);
+        expect(find.text('Chặng 2'), findsOneWidget);
+        expect(find.text('Nền tảng học tập số'), findsOneWidget);
+      },
+    );
+  });
+
+  group('V5.2 Static Source Hygiene Guards', () {
+    test('lib/ has ZERO decommissioned V4 APIs, ZERO legacy V4 Vietnamese terms, and ZERO flutter/material.dart imports', () {
+      final libDir = Directory('lib');
+      expect(libDir.existsSync(), isTrue);
+
+      const forbiddenPatterns = <String>[
+        'package:flutter/material.dart',
+        '/campus-map',
+        '/evaluation-assignments/my',
+        '/cold/progress',
+        '/result/history',
+        '/defense-sessions',
+        '/mentor-notes',
+        '/appeals',
+        'Chấm nguội',
+        'Ký khóa',
+        'Cổng kiểm duyệt',
+        'Review Gate',
+        'Bản đồ 3D Campus',
+        'Phúc khảo',
+      ];
+
+      final violations = <String>[];
+      for (final entity in libDir.listSync(recursive: true)) {
+        if (entity is! File || !entity.path.endsWith('.dart')) continue;
+        final content = entity.readAsStringSync();
+        for (final pattern in forbiddenPatterns) {
+          if (content.contains(pattern)) {
+            violations.add('${entity.path}: contains "$pattern"');
+          }
+        }
+      }
+      expect(violations, isEmpty, reason: violations.join('\n'));
+    });
+  });
+}

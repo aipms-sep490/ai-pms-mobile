@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/realtime_hub_manager.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
+import '../../ui/motion_widgets.dart';
 import '../../ui/remote_page.dart';
 import '../ai/ai_screen.dart';
 import '../ai/ai_suite_screens.dart';
@@ -349,12 +350,12 @@ class _ProjectScreenState extends State<ProjectScreen> {
           ),
           const SizedBox(height: 18),
           GroupedBentoSection(
-            title: 'Học vụ & Đánh giá',
+            title: 'Chặng & Bàn giao cuối',
             icon: Icons.school_outlined,
             items: [
               QuickActionItem(
-                label: 'Cổng Gate G1–G3',
-                subtitle: 'Tiến độ & nhận xét Gate',
+                label: 'Tiến trình Chặng 1–3',
+                subtitle: 'Minh chứng & nhận xét',
                 icon: Icons.flag_circle_outlined,
                 tone: StatusTone.primary,
                 onTap: () async {
@@ -372,9 +373,9 @@ class _ProjectScreenState extends State<ProjectScreen> {
                 },
               ),
               QuickActionItem(
-                label: 'Khóa Final',
-                subtitle: 'Bàn giao & ký khóa 2 bước',
-                icon: Icons.lock_outline,
+                label: 'Bàn giao cuối kỳ',
+                subtitle: 'Xác nhận & nộp EduNext',
+                icon: Icons.verified_user_outlined,
                 tone: StatusTone.warning,
                 onTap: () async {
                   await Navigator.push(
@@ -391,9 +392,9 @@ class _ProjectScreenState extends State<ProjectScreen> {
                 },
               ),
               QuickActionItem(
-                label: 'Kết quả & phúc khảo',
-                subtitle: 'Điểm công bố & khiếu nại',
-                icon: Icons.grading_outlined,
+                label: 'Kết quả đồ án (FAP)',
+                subtitle: 'Tra cứu trên cổng FAP',
+                icon: Icons.school_outlined,
                 tone: StatusTone.success,
                 onTap: () async {
                   await Navigator.push(
@@ -410,8 +411,8 @@ class _ProjectScreenState extends State<ProjectScreen> {
                 },
               ),
               QuickActionItem(
-                label: 'Hồ sơ & Chấm độc lập',
-                subtitle: 'Sản phẩm & lịch sử nộp',
+                label: 'Kho sản phẩm & Tài liệu',
+                subtitle: 'Tệp đồ án & tham khảo',
                 icon: Icons.folder_special_outlined,
                 tone: StatusTone.info,
                 onTap: () async {
@@ -471,13 +472,13 @@ class _ProjectScreenState extends State<ProjectScreen> {
               ),
               QuickActionItem(
                 label: 'Đánh giá chéo',
-                subtitle: 'Chấm đồng đội 1–5 sao',
+                subtitle: 'Champion Box Voting 100đ',
                 icon: Icons.star_half_outlined,
                 tone: StatusTone.warning,
                 onTap: () async {
                   await Navigator.push(
                     context,
-                    MaterialPageRoute<void>(
+                    AppPageRoute<void>(
                       builder: (_) => PeerEvaluationScreen(
                         auth: widget.auth,
                         projectId: idOf(project),

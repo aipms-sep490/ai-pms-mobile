@@ -10,7 +10,6 @@ import 'package:ai_pms_mobile/features/dashboard/dashboard_screen.dart';
 import 'package:ai_pms_mobile/features/gates_final/final_lock_screen.dart';
 import 'package:ai_pms_mobile/features/lecturer/lecturer_assignments_screen.dart';
 import 'package:ai_pms_mobile/features/lecturer/lecturer_health_heatmap_screen.dart';
-import 'package:ai_pms_mobile/features/lecturer/mentor_process_notes_screen.dart';
 import 'package:ai_pms_mobile/features/workspace/activity_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -53,7 +52,6 @@ void main() {
 
       final calledPaths = <String>[];
       Map<String, dynamic>? lastSupervisorLockBody;
-      Map<String, dynamic>? lastMentorNoteBody;
       var meetingLocked = false;
 
       final lecturerUser = {
@@ -137,36 +135,6 @@ void main() {
               request.method == 'POST') {
             meetingLocked = true;
             return json({'locked': true});
-          }
-          if (p == '/api/v1/projects/1/individual-process-scores') {
-            return json({
-              'isDisciplineMentor': true,
-              'gates': [
-                {
-                  'gateInstanceId': 10,
-                  'gateCode': 'G1',
-                  'gateName': 'Gate 1',
-                  'isFinalized': false,
-                  'scores': [
-                    {
-                      'studentId': 17,
-                      'studentFullName': 'Sinh viên SE',
-                      'majorName': 'SE',
-                      'mentorReferenceNotes': '',
-                      'canEditMentorNote': true,
-                      'concurrencyToken': 'ct-1',
-                    },
-                  ],
-                },
-              ],
-            });
-          }
-          if (p ==
-                  '/api/v1/projects/1/gates/10/individual-process-scores/17/mentor-note' &&
-              request.method == 'PUT') {
-            lastMentorNoteBody =
-                jsonDecode(request.body) as Map<String, dynamic>;
-            return json({'ok': true});
           }
           if (p == '/api/v1/projects/1/final-submission/lock-status') {
             return json({
@@ -265,35 +233,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(meetingLocked, isTrue);
 
-      // M-12 Mentor Reference Note (zero numeric score inputs)
-      await tester.pumpWidget(
-        MaterialApp(home: MentorProcessNotesScreen(auth: auth, projectId: 1)),
-      );
-      await tester.pumpAndSettle();
-      final editNoteBtn = find.byKey(const Key('edit-mentor-note-10-17'));
-      await tester.scrollUntilVisible(
-        editNoteBtn,
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(editNoteBtn);
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const Key('mentor-note-field')),
-        'Đóng góp tốt phần kiến trúc API.',
-      );
-      final saveMentorBtn = find.byKey(const Key('mentor-note-save-btn'));
-      await tester.ensureVisible(saveMentorBtn);
-      await tester.pumpAndSettle();
-      await tester.tap(saveMentorBtn);
-      await tester.pumpAndSettle();
-      expect(
-        lastMentorNoteBody?['mentorReferenceNotes'],
-        'Đóng góp tốt phần kiến trúc API.',
-      );
-
-      // M-13 Primary Supervisor RETURN_TO_OPEN via /supervisor-lock (NEVER calls /checklist or /reopen)
+      // M-13 Primary Supervisor RETURN_TO_OPEN via /supervisor-lock (NEVER calls /checklist, /reopen or /individual-process-scores)
       await tester.pumpWidget(
         MaterialApp(home: FinalLockScreen(auth: auth, projectId: 1)),
       );
@@ -326,21 +266,22 @@ void main() {
         isNot(contains('POST /api/v1/projects/1/final-submission/reopen')),
       );
 
-      // M-14 Assignments REVOKED lock + POL-06 label at 320dp 2.0x textScale
+      // M-14 V5.2 Stage Review Assignments (REVOKED lock, ZERO /evaluation-assignments/my calls)
       await tester.pumpWidget(
         MaterialApp(home: LecturerAssignmentsScreen(auth: auth)),
       );
       await tester.pumpAndSettle();
+      expect(find.text('Phản biện Chặng'), findsOneWidget);
       expect(find.textContaining('đã bị thu hồi'), findsOneWidget);
-      final evalTab = find.byKey(const Key('assignments-tab-eval'));
-      await tester.drag(
-        find.byType(SingleChildScrollView).first,
-        const Offset(-300, 0),
+      expect(find.byKey(const Key('assignments-tab-eval')), findsNothing);
+      expect(
+        calledPaths,
+        isNot(contains('GET /api/v1/evaluation-assignments/my')),
       );
-      await tester.pumpAndSettle();
-      await tester.tap(evalTab);
-      await tester.pumpAndSettle();
-      expect(find.text('POL-06 · Hội đồng bảo vệ'), findsOneWidget);
+      expect(
+        calledPaths,
+        isNot(contains('GET /api/v1/projects/1/individual-process-scores')),
+      );
       expect(tester.takeException(), isNull);
     },
   );

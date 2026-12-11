@@ -7,12 +7,12 @@ final RegExp _rawUpperSnakeRe = RegExp(
 );
 
 /// Translates any backend blocker code (including `CODE:suffix` forms) into
-/// natural, actionable Vietnamese.
+/// natural, actionable FPTU V5.2 Vietnamese.
 String humanizeBlockerCode(String raw) {
   final trimmed = raw.trim();
   if (trimmed.isEmpty) return '';
 
-  // Split optional suffix like `REQUIRED_DELIVERABLE_MISSING:42` or `COLD_REPORT_REQUIRED:12`.
+  // Split optional suffix like `REQUIRED_DELIVERABLE_MISSING:42`.
   final colonIdx = trimmed.indexOf(':');
   final baseCode = (colonIdx > 0 ? trimmed.substring(0, colonIdx) : trimmed)
       .trim()
@@ -29,7 +29,7 @@ String humanizeBlockerCode(String raw) {
 
   // Fallback for unknown UPPER_SNAKE_CASE codes so raw tokens never appear.
   if (_rawUpperSnakeRe.hasMatch(trimmed)) {
-    return 'Còn điều kiện nghiệp vụ chưa đáp ứng. Vui lòng kiểm tra danh mục hồ sơ và trạng thái cổng kiểm duyệt.';
+    return 'Còn điều kiện nghiệp vụ chưa đáp ứng. Vui lòng kiểm tra danh mục hồ sơ và trạng thái các Chặng.';
   }
 
   // Already a descriptive message — sanitize any embedded raw technical codes.
@@ -43,17 +43,26 @@ bool _isHumanReadableSuffix(String suffix) {
 }
 
 const Map<String, String> _blockerCodeDictionary = {
-  // Final submission & 2-step Pre-Defense Lock rules
-  'GATE_3_NOT_PASSED':
-      'Đồ án chưa vượt qua Cổng kiểm duyệt Gate 3 (cần đạt trạng thái Đạt).',
-  'REVIEW_GATE_3_NOT_PASSED':
-      'Đồ án chưa vượt qua Cổng kiểm duyệt Gate 3 (cần đạt trạng thái Đạt).',
+  // V5.2 FPTU Edition blockers
+  'FEATURE_DECOMMISSIONED_V5':
+      'Tính năng này đã ngừng áp dụng theo quy chế FPTU V5.2.',
+  'PEER_VOTING_REQUIRED': 'Cần hoàn tất Đánh giá chéo (Champion Box Voting) sau Mốc 4 trước khi gửi gói cuối kỳ.',
+  'MENTOR_MKT_REVIEW_REQUIRED': 'Cần Mentor MKT xác nhận phần MKT đạt trước khi GVHD Chính xác nhận phiên bản cuối.',
+  'BOX_VOTING_SUM_INVALID':
+      'Tổng phân bổ quỹ phải tròn 100 điểm và bầu đúng 1 thành viên Champion.',
+  'MAJOR_QUOTA_FULL': 'Chuyên ngành này đã đủ số lượng thành viên cho phép.',
+  'DEFENSE_NOT_ELIGIBLE': 'Đồ án chưa đủ điều kiện bảo vệ sau Chặng 3.',
+
+  // Final submission & confirmation rules
+  'GATE_3_NOT_PASSED': 'Đồ án chưa đạt Chặng 3 (cần trạng thái Đạt).',
+  'REVIEW_GATE_3_NOT_PASSED': 'Đồ án chưa đạt Chặng 3 (cần trạng thái Đạt).',
   'FINAL_SUBMISSION_PERIOD_REQUIRED': 'Học kỳ hiện chưa mở đợt nộp hồ sơ cuối kỳ. Vui lòng chờ Bộ môn mở cửa sổ nộp.',
-  'DRAFT_REQUIRED': 'Nhóm chưa tạo bản nháp gói hồ sơ nộp cuối kỳ (Final).',
+  'DRAFT_REQUIRED': 'Nhóm chưa tạo bản nháp gói bàn giao cuối kỳ.',
   'REQUIREMENTS_NOT_CONFIGURED':
       'Đợt đồ án chưa được Bộ môn cấu hình danh mục yêu cầu hồ sơ nộp cuối kỳ.',
-  'EMPTY_PACKAGE': 'Gói hồ sơ bàn giao hiện đang trống. Cần đính kèm ít nhất một sản phẩm bàn giao hợp lệ.',
-  'LEADER_REQUIRED': 'Chỉ Trưởng nhóm mới có quyền thực hiện thao tác gửi duyệt hoặc nộp hồ sơ này.',
+  'EMPTY_PACKAGE': 'Gói hồ sơ bàn giao hiện đang trống. Cần đính kèm ít nhất một sản phẩm hợp lệ.',
+  'LEADER_REQUIRED':
+      'Chỉ Trưởng nhóm mới có quyền gửi duyệt hoặc nộp hồ sơ này.',
   'PROJECT_NOT_ACTIVE': 'Đồ án chưa ở trạng thái Đang thực hiện nên tạm khóa các thao tác nộp bài.',
   'ACADEMIC_SCOPE_INACTIVE':
       'Phạm vi học kỳ hoặc đợt đồ án hiện không còn hoạt động.',
@@ -74,37 +83,14 @@ const Map<String, String> _blockerCodeDictionary = {
   'REQUIRED_DELIVERABLE_MISSING':
       'Còn sản phẩm bàn giao bắt buộc chưa được tải lên hoặc gắn vào gói nộp.',
   'FINAL_LOCK_PENDING':
-      'Hồ sơ bàn giao Final đang chờ Giảng viên hướng dẫn chính ký khóa.',
-  'LEGACY_ONE_STEP_FINAL_LOCK_DISABLED': 'Hệ thống áp dụng quy trình khóa Final 2 bước (Trưởng nhóm gửi duyệt → GVHD chính ký khóa).',
+      'Gói bàn giao cuối kỳ đang chờ Giảng viên hướng dẫn chính xác nhận.',
+  'LEGACY_ONE_STEP_FINAL_LOCK_DISABLED': 'Hệ thống áp dụng quy trình xác nhận cuối kỳ theo từng bước (Nhóm gửi → Mentor MKT kiểm tra nếu có → GVHD Chính xác nhận).',
   'FINAL_PACKAGE_REQUIRED':
       'Cần hoàn tất gói hồ sơ bàn giao cuối kỳ trước khi thực hiện bước này.',
-
-  // Cold submission & grading readiness blockers
-  'COLD_REPORT_REQUIRED':
-      'Thiếu báo cáo bắt buộc trong danh mục hồ sơ chấm độc lập.',
-  'COLD_REPORT_NOT_SUBMITTED':
-      'Còn báo cáo trong danh mục hồ sơ chấm độc lập chưa được nộp.',
-  'COLD_PACKAGE_LOCKED':
-      'Gói hồ sơ chấm độc lập đã được niêm phong và không thể chỉnh sửa.',
-  'COLD_PACKAGE_REQUIRED':
-      'Cần niêm phong gói hồ sơ chấm độc lập trước khi phân công chấm.',
-  'COLD_PACKAGE_INCOMPLETE':
-      'Gói hồ sơ chấm độc lập chưa đủ các minh chứng bắt buộc.',
-  'COLD_SCHEME_REQUIRED': 'Học kỳ chưa thiết lập cấu trúc điểm chấm độc lập.',
-  'COLD_COMPONENT_REQUIRED':
-      'Chưa cấu hình đầy đủ thành phần điểm chấm độc lập.',
-  'COLD_COMMITTEE_INVALID':
-      'Phân công giảng viên chấm độc lập chưa hợp lệ hoặc chưa xác nhận.',
-  'COLD_EVIDENCE_CHANGED':
-      'Minh chứng hồ sơ đã thay đổi sau lần chấm trước, cần rà soát lại.',
-  'COLD_GRADING_PENDING': 'Vẫn còn phiếu chấm độc lập chưa hoàn tất.',
-  'COLD_PROJECT_NOT_READY':
-      'Đồ án chưa đủ điều kiện mở quy trình chấm độc lập.',
-  'COLD_WINDOW_NOT_COMPLETED': 'Thời gian chấm hồ sơ độc lập chưa kết thúc.',
   'PROJECT_READ_ONLY':
       'Đồ án đang ở chế độ chỉ đọc nên không thể thay đổi hồ sơ.',
 
-  // Gate & Review blockers
+  // Stage & Review blockers
   'UNRESOLVED_CRITICAL_COMMENTS':
       'Vẫn còn nhận xét mức Nghiêm trọng chưa được xử lý dứt điểm.',
   'INTEGRATION_DELIVERABLE_REQUIRED':
@@ -112,7 +98,7 @@ const Map<String, String> _blockerCodeDictionary = {
   'ATTRIBUTION_LIMITS_REQUIRED':
       'Đồ án Marketing cần khai báo đầy đủ giới hạn quy kết dữ liệu.',
   'DEFENSE_COMMITTEE_REQUIRED':
-      'Cần xác nhận Hội đồng bảo vệ trước khi thực hiện bước này.',
+      'Cần hoàn tất đề xuất Hội đồng bảo vệ trước khi thực hiện bước này.',
   'COUNCIL_QUORUM_UNMET':
       'Chưa đủ số lượng thành viên Hội đồng tối thiểu theo quy chế.',
   'TASK_APPROVAL_MANAGER_REQUIRED': 'Chỉ Trưởng nhóm hoặc GVHD chính mới được chốt Hoàn thành. Vui lòng chuyển sang Chờ nghiệm thu.',
@@ -154,23 +140,20 @@ String humanizeDefenseCategory(String raw) {
 
 /// Sanitizes technical enum tokens, backend status tags, and LLM field names
 /// inside descriptive Vietnamese strings (Pre-flight, Defense weaknesses,
-/// Notifications) while preserving readability and real domain identifiers.
+/// Notifications) while preserving readability and V5.2 terminology.
 String humanizeDisplayText(String raw) {
   var text = raw.trim();
   if (text.isEmpty) return text;
 
-  // 1. Replace parenthetical raw codes like `(GATE_3_NOT_PASSED)`, `(hasDraft)`,
-  // `(requiredCount)`, `(POL-05 / INTEGRATION)`, `(IN_REVIEW)`, `(DONE)`.
+  // 1. Replace parenthetical raw codes cleanly.
   text = text
       .replaceAll(RegExp(r'\s*\(GATE_3_NOT_PASSED\)'), '')
-      .replaceAll(RegExp(r'\s*\(COLD_PACKAGE_INCOMPLETE\)'), '')
       .replaceAll(RegExp(r'\s*\(POL-05\s*/\s*INTEGRATION\)'), ' (liên ngành)')
       .replaceAll(RegExp(r'\s*\(requiredCount\)'), '')
       .replaceAll(RegExp(r'\s*\(hasDraft\)'), '')
       .replaceAll(RegExp(r'\s*\(hasDraft\s*=\s*false\)'), '')
       .replaceAll(RegExp(r'\s*\(hasDraft\s*=\s*true\)'), '')
       .replaceAll(RegExp(r'\s*\(Pre-Defense Lock\)', caseSensitive: false), '')
-      .replaceAll(RegExp(r'\s*\(COLD\)'), ' (chấm độc lập)')
       .replaceAll(RegExp(r'\s*\(IN_REVIEW\)'), '')
       .replaceAll(RegExp(r'\s*\(DONE\)'), '')
       .replaceAll(RegExp(r'\s*\(PASSED\)'), '')
@@ -186,10 +169,9 @@ String humanizeDisplayText(String raw) {
       .replaceAll(RegExp(r'\brequiredCount\b'), 'yêu cầu bắt buộc')
       .replaceAll(RegExp(r'\bhasDraft\s*=\s*false\b'), 'chưa có bản nháp')
       .replaceAll(RegExp(r'\bhasDraft\s*=\s*true\b'), 'đã có bản nháp')
-      .replaceAll(RegExp(r'\bFINAL_SUBMISSION\b'), 'hồ sơ cuối kỳ')
+      .replaceAll(RegExp(r'\bFINAL_SUBMISSION\b'), 'bàn giao cuối kỳ')
       .replaceAll(RegExp(r'\bINTEGRATION\b'), 'tích hợp liên ngành')
-      .replaceAll(RegExp(r'\bColdManifestSha256\b'), 'mã niêm phong hồ sơ')
-      .replaceAll(RegExp(r'\bScanStatus\s*=\s*READY\b'), 'đã quét an toàn')
+      .replaceAll(RegExp(r'\bScanStatus\s*=\s*READY\b'), 'hợp lệ')
       .replaceAll(RegExp(r'\bWAIVED_WITHDRAWN\b'), 'được miễn / đã rút')
       .replaceAll(
         RegExp(r'\bUNRESOLVED_CRITICAL_COMMENTS\b'),
@@ -208,7 +190,16 @@ String humanizeDisplayText(String raw) {
     'IN_PROGRESS': 'Đang thực hiện',
     'TODO': 'Chưa làm',
     'OPEN': 'Đang mở',
-    'LOCKED': 'Đã khóa',
+    'LOCKED': 'Đã xác nhận',
+    'PENDING_MENTOR_CHECK': 'Chờ Mentor MKT kiểm tra',
+    'PENDING_SUPERVISOR_LOCK': 'Chờ GVHD Xác nhận',
+    'ELIGIBLE': 'Đủ điều kiện bảo vệ',
+    'NOT_ELIGIBLE': 'Chưa đủ điều kiện',
+    'SECOND_DEFENSE': 'Bảo vệ lần 2',
+    'EXEMPT': 'Miễn đánh giá chéo',
+    'COMPLETE_SECTION': 'Đầy đủ mục',
+    'NEEDS_REVIEW': 'Cần rà soát thêm',
+    'NOT_FOUND': 'Chưa thấy',
     'ACTIVE': 'Đang hoạt động',
     'DONE': 'Hoàn thành',
     'CRITICAL': 'Nghiêm trọng',
@@ -224,6 +215,25 @@ String humanizeDisplayText(String raw) {
       .replaceAllMapped(RegExp(r'\s+([.,;:])'), (m) => m.group(1)!)
       .trim();
   return text;
+}
+
+/// Normalizes legacy stage titles from V4 backends into V5.2 FPTU `Chặng` terminology.
+String humanizeStageTitle(String raw) {
+  final cleaned = raw
+      .replaceAll(
+        RegExp(
+          'C\u1ed5ng ki\u1ec3m duy\u1ec7t|Review\\s+Gate',
+          caseSensitive: false,
+        ),
+        'Chặng',
+      )
+      .replaceAllMapped(
+        RegExp(r'Chặng\s+G(\d+)', caseSensitive: false),
+        (m) => 'Chặng ${m.group(1)}',
+      )
+      .replaceAll(RegExp(r'\s{2,}'), ' ')
+      .trim();
+  return cleaned;
 }
 
 /// Cleans notification titles and snippets (removing raw status codes and

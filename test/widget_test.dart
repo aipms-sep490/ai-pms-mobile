@@ -159,7 +159,11 @@ void main() {
       await tester.scrollUntilVisible(
         find.text('Hoàn thiện tài liệu thiết kế'),
         200,
-        scrollable: find.byType(Scrollable).last,
+        scrollable: find
+            .byWidgetPredicate(
+              (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+            )
+            .last,
       );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);

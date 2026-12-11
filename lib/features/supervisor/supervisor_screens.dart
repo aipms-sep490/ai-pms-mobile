@@ -5,16 +5,15 @@ import '../../core/network/offline_cache_store.dart';
 import '../../core/realtime_hub_manager.dart';
 import '../../core/routing/deep_link_router.dart';
 import '../../core/sync/workspace_sync_bus.dart';
-import '../../core/web_app_config.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
+import '../../ui/motion_widgets.dart';
 import '../../ui/paged_records.dart';
 import '../../ui/remote_page.dart';
 import '../ai/ai_screen.dart';
 import '../ai/ai_suite_screens.dart';
 import '../auth/auth_controller.dart';
 import '../calendar/calendar_screen.dart';
-import '../campus_map/campus_map_screen.dart';
 import '../chat/chat_controller.dart';
 import '../chat/chat_screen.dart';
 import '../collaboration/project_channels_screen.dart';
@@ -23,7 +22,6 @@ import '../gates_final/final_lock_screen.dart';
 import '../gates_final/gate_timeline_screen.dart';
 import '../lecturer/lecturer_assignments_screen.dart';
 import '../lecturer/lecturer_health_heatmap_screen.dart';
-import '../lecturer/mentor_process_notes_screen.dart';
 import '../workspace/activity_screen.dart';
 import '../workspace/inbox_screen.dart';
 import '../workspace/pinned_resources_screen.dart';
@@ -129,43 +127,49 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
     if (_roleFilter == 'ALL') return true;
     final kind = textOf(item, 'kind', '').toUpperCase();
     final role = textOf(item, 'role', '').toUpperCase();
+    final severity = textOf(item, 'severity', '').toUpperCase();
     return switch (_roleFilter) {
-      'PRIMARY' =>
-        const {
-              'PROGRESS_REVIEW',
-              'SUPERVISOR_REQUEST',
-              'MEETING_SIGN_OFF',
-              'TASK_BLOCKED_48H',
-              'FINAL_LOCK_APPROVAL',
-            }.contains(kind) ||
-            role.contains('PRIMARY') ||
-            role.contains('SUPERVISOR'),
-      'MENTOR' =>
-        role.contains('MENTOR') ||
-            kind == 'PROGRESS_REVIEW' ||
-            kind == 'MEETING_SIGN_OFF' ||
-            kind == 'TASK_BLOCKED_48H',
-      'REVIEWER' => const {
-        'GATE_REVIEW_ASSIGNMENT',
-        'EVALUATION_ASSIGNMENT',
-        'DEFENSE_COMMITTEE',
-      }.contains(kind),
+      'MENTOR_MKT' => kind == 'FINAL_MENTOR_CHECK' || role.contains('MENTOR'),
+      'FINAL_CONFIRM' =>
+        kind == 'FINAL_LOCK_APPROVAL' ||
+            kind == 'FINAL_SUBMISSION' ||
+            kind.contains('FINAL_LOCK'),
+      'REPORT' =>
+        kind == 'PROGRESS_REVIEW' ||
+            kind == 'PROGRESS_REPORT_REVIEW' ||
+            kind == 'PROGRESS_REPORT' ||
+            kind == 'MEETING_SIGN_OFF',
+      'STAGE_REVIEW' => kind == 'GATE_REVIEW_ASSIGNMENT',
+      'RISK' =>
+        kind == 'PROJECT_RISK_ALERT' ||
+            kind == 'TASK_BLOCKED_48H' ||
+            severity == 'HIGH' ||
+            severity == 'CRITICAL',
       _ => true,
     };
   }
 
   bool _matchesProjectRole(Json project) {
-    if (_roleFilter == 'ALL' || _roleFilter == 'REVIEWER') return true;
+    if (_roleFilter == 'ALL' ||
+        _roleFilter == 'STAGE_REVIEW' ||
+        _roleFilter == 'REPORT') {
+      return true;
+    }
     final role = textOf(
       project,
       'supervisorRole',
       textOf(project, 'myRole', textOf(project, 'role', '')),
     ).toUpperCase();
-    if (role.isEmpty) return true;
-    if (_roleFilter == 'PRIMARY') {
-      return role.contains('PRIMARY') || !role.contains('MENTOR');
+    if (_roleFilter == 'MENTOR_MKT') {
+      return role.isEmpty || role.contains('MENTOR');
     }
-    if (_roleFilter == 'MENTOR') return role.contains('MENTOR');
+    if (_roleFilter == 'RISK') {
+      final analysis = project['analysis'] is Json
+          ? project['analysis'] as Json
+          : const <String, dynamic>{};
+      final risk = textOf(analysis, 'riskLevel', '').toUpperCase();
+      return risk == 'HIGH' || risk == 'CRITICAL';
+    }
     return true;
   }
 
@@ -208,187 +212,185 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
           ),
           const SizedBox(height: 14),
         ],
-        NavyHeroCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  const Text(
-                    'KHÔNG GIAN GIẢNG VIÊN',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.6,
-                      color: AppColors.amber,
+        StaggeredFadeSlide(
+          index: 0,
+          child: NavyHeroCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const Text(
+                      'KHÔNG GIAN GIẢNG VIÊN',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.6,
+                        color: AppColors.amber,
+                      ),
                     ),
-                  ),
-                  StatusBadge(
-                    workload['hasProfile'] == false
-                        ? 'Chưa cấu hình hồ sơ GVHD'
-                        : workload['isAvailable'] == true
-                        ? 'Đang nhận nhóm'
-                        : 'Đã đủ định mức',
-                    tone: workload['hasProfile'] == false
-                        ? StatusTone.warning
-                        : workload['isAvailable'] == true
-                        ? StatusTone.success
-                        : StatusTone.neutral,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Xin chào, ${widget.auth.user?.fullName ?? ''}',
-                style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.onNavy,
+                    StatusBadge(
+                      workload['hasProfile'] == false
+                          ? 'Chưa cấu hình hồ sơ GVHD'
+                          : workload['isAvailable'] == true
+                          ? 'Đang nhận nhóm'
+                          : 'Đã đủ định mức',
+                      tone: workload['hasProfile'] == false
+                          ? StatusTone.warning
+                          : workload['isAvailable'] == true
+                          ? StatusTone.success
+                          : StatusTone.neutral,
+                    ),
+                  ],
                 ),
-              ),
-              const SizedBox(height: 16),
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                children: [
-                  HeroMetricPill(
-                    label: 'Đồ án hướng dẫn',
-                    value: maxProjects == null
-                        ? '$assigned'
-                        : '$assigned/$maxProjects',
-                    icon: Icons.folder_outlined,
+                const SizedBox(height: 8),
+                Text(
+                  'Xin chào, ${widget.auth.user?.fullName ?? ''}',
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.onNavy,
                   ),
-                  HeroMetricPill(
-                    label: 'Báo cáo chờ nhận xét',
-                    value: '$pendingReviews',
-                    icon: Icons.fact_check_outlined,
-                    highlight: pendingReviews > 0,
-                  ),
-                  HeroMetricPill(
-                    label: 'Việc quá hạn',
-                    value: '$overdueTasks',
-                    icon: Icons.schedule_outlined,
-                    highlight: overdueTasks > 0,
-                  ),
-                ],
-              ),
+                ),
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    HeroMetricPill(
+                      label: 'Đồ án hướng dẫn',
+                      value: maxProjects == null
+                          ? '$assigned'
+                          : '$assigned/$maxProjects',
+                      icon: Icons.folder_outlined,
+                    ),
+                    HeroMetricPill(
+                      label: 'Báo cáo chờ nhận xét',
+                      value: '$pendingReviews',
+                      icon: Icons.fact_check_outlined,
+                      highlight: pendingReviews > 0,
+                    ),
+                    HeroMetricPill(
+                      label: 'Việc quá hạn',
+                      value: '$overdueTasks',
+                      icon: Icons.schedule_outlined,
+                      highlight: overdueTasks > 0,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        StaggeredFadeSlide(
+          index: 1,
+          child: HorizontalChoices(
+            children: [
+              for (final entry in const {
+                'ALL': 'Tất cả',
+                'MENTOR_MKT': 'Check MKT',
+                'FINAL_CONFIRM': 'Xác nhận cuối',
+                'REPORT': 'Báo cáo tuần',
+                'STAGE_REVIEW': 'Phản biện Chặng',
+                'RISK': 'Rủi ro AI',
+              }.entries)
+                ChoiceChip(
+                  key: ValueKey('lecturer-role/${entry.key}'),
+                  label: Text(entry.value),
+                  selected: _roleFilter == entry.key,
+                  onSelected: (_) => setState(() => _roleFilter = entry.key),
+                ),
             ],
           ),
         ),
         const SizedBox(height: 14),
-        HorizontalChoices(
-          children: [
-            for (final entry in const {
-              'ALL': 'Tất cả vai trò',
-              'PRIMARY': 'GVHD Chính',
-              'MENTOR': 'Mentor chuyên môn',
-              'REVIEWER': 'Phản biện & Hội đồng',
-            }.entries)
-              ChoiceChip(
-                key: ValueKey('lecturer-role/${entry.key}'),
-                label: Text(entry.value),
-                selected: _roleFilter == entry.key,
-                onSelected: (_) => setState(() => _roleFilter = entry.key),
-              ),
-          ],
-        ),
-        const SizedBox(height: 14),
         const SectionHeader('Truy cập nhanh', icon: Icons.bolt_outlined),
         const SizedBox(height: 10),
-        QuickActionGrid(
-          items: [
-            QuickActionItem(
-              label: 'Yêu cầu hướng dẫn',
-              subtitle: 'Duyệt nhóm đăng ký',
-              icon: Icons.assignment_ind_outlined,
-              tone: StatusTone.primary,
-              onTap: () async {
-                await Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => SupervisorRequestsScreen(
-                      auth: widget.auth,
-                      onChanged: widget.onChanged,
-                    ),
-                  ),
-                );
-                if (mounted) await refresh();
-              },
-            ),
-            QuickActionItem(
-              key: const Key('open-lecturer-assignments-chip'),
-              label: 'Phản biện & Hội đồng',
-              subtitle: 'Phân công Gate & bảo vệ',
-              icon: Icons.gavel_outlined,
-              tone: StatusTone.warning,
-              onTap: () async {
-                await Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => LecturerAssignmentsScreen(
-                      auth: widget.auth,
-                      onChanged: widget.onChanged,
-                    ),
-                  ),
-                );
-                if (mounted) await refresh();
-              },
-            ),
-            QuickActionItem(
-              label: 'Lịch tổng hợp',
-              subtitle: 'Lịch họp & mốc sắp tới',
-              icon: Icons.calendar_month_outlined,
-              tone: StatusTone.info,
-              onTap: () async {
-                await Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => CalendarScreen(
-                      auth: widget.auth,
-                      realtime: widget.realtime,
-                      onChanged: widget.onChanged,
-                    ),
-                  ),
-                );
-                if (mounted) await refresh();
-              },
-            ),
-            QuickActionItem(
-              label: 'Tất cả đồ án',
-              subtitle: 'Danh sách đang phụ trách',
-              icon: Icons.folder_outlined,
-              tone: StatusTone.success,
-              onTap: widget.onOpenProjects,
-            ),
-            if (enableCampusMap)
+        StaggeredFadeSlide(
+          index: 2,
+          child: QuickActionGrid(
+            items: [
               QuickActionItem(
-                label: 'Bản đồ 3D Campus',
-                subtitle: 'Phòng chấm & điểm danh',
-                icon: Icons.map_outlined,
+                label: 'Yêu cầu hướng dẫn',
+                subtitle: 'Duyệt nhóm đăng ký',
+                icon: Icons.assignment_ind_outlined,
+                tone: StatusTone.primary,
+                onTap: () async {
+                  await Navigator.push(
+                    context,
+                    AppPageRoute<void>(
+                      builder: (_) => SupervisorRequestsScreen(
+                        auth: widget.auth,
+                        onChanged: widget.onChanged,
+                      ),
+                    ),
+                  );
+                  if (mounted) await refresh();
+                },
+              ),
+              QuickActionItem(
+                key: const Key('open-lecturer-assignments-chip'),
+                label: 'Phản biện Chặng',
+                subtitle: 'Nhóm được phân công',
+                icon: Icons.rate_review_outlined,
                 tone: StatusTone.warning,
+                onTap: () async {
+                  await Navigator.push(
+                    context,
+                    AppPageRoute<void>(
+                      builder: (_) => LecturerAssignmentsScreen(
+                        auth: widget.auth,
+                        onChanged: widget.onChanged,
+                      ),
+                    ),
+                  );
+                  if (mounted) await refresh();
+                },
+              ),
+              QuickActionItem(
+                label: 'Lịch tổng hợp',
+                subtitle: 'Lịch họp & mốc sắp tới',
+                icon: Icons.calendar_month_outlined,
+                tone: StatusTone.info,
+                onTap: () async {
+                  await Navigator.push(
+                    context,
+                    AppPageRoute<void>(
+                      builder: (_) => CalendarScreen(
+                        auth: widget.auth,
+                        realtime: widget.realtime,
+                        onChanged: widget.onChanged,
+                      ),
+                    ),
+                  );
+                  if (mounted) await refresh();
+                },
+              ),
+              QuickActionItem(
+                label: 'Tất cả đồ án',
+                subtitle: 'Danh sách đang phụ trách',
+                icon: Icons.folder_outlined,
+                tone: StatusTone.success,
+                onTap: widget.onOpenProjects,
+              ),
+              QuickActionItem(
+                label: 'Trợ lý Octo-AI',
+                subtitle: 'Tra cứu & phân tích đồ án',
+                icon: Icons.auto_awesome_outlined,
+                tone: StatusTone.primary,
                 onTap: () => Navigator.push(
                   context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => CampusMapScreen(auth: widget.auth),
+                  AppPageRoute<void>(
+                    builder: (_) => AiHomeScreen(auth: widget.auth),
                   ),
                 ),
               ),
-            QuickActionItem(
-              label: 'Trợ lý Octo-AI',
-              subtitle: 'Tra cứu & phân tích đồ án',
-              icon: Icons.auto_awesome_outlined,
-              tone: StatusTone.primary,
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(
-                  builder: (_) => AiHomeScreen(auth: widget.auth),
-                ),
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
         const SizedBox(height: 22),
         SectionHeader(
@@ -1026,12 +1028,12 @@ class _SupervisorProjectDetailScreenState
               ),
               const SizedBox(height: 18),
               GroupedBentoSection(
-                title: 'Cổng đánh giá & Bàn giao',
+                title: 'Chặng & Bàn giao cuối',
                 icon: Icons.school_outlined,
                 items: [
                   QuickActionItem(
-                    label: 'Cổng Gate G1–G3',
-                    subtitle: 'Tiến độ & nhận xét Gate',
+                    label: 'Tiến trình Chặng 1–3',
+                    subtitle: 'Minh chứng & nhận xét',
                     icon: Icons.flag_circle_outlined,
                     tone: StatusTone.primary,
                     onTap: () async {
@@ -1049,9 +1051,9 @@ class _SupervisorProjectDetailScreenState
                     },
                   ),
                   QuickActionItem(
-                    label: 'Khóa hồ sơ Final',
-                    subtitle: 'Ký khóa bàn giao 2 bước',
-                    icon: Icons.lock_clock_outlined,
+                    label: 'Bàn giao cuối kỳ',
+                    subtitle: 'Check MKT & Xác nhận',
+                    icon: Icons.verified_user_outlined,
                     tone: StatusTone.warning,
                     onTap: () async {
                       await Navigator.push(
@@ -1068,15 +1070,15 @@ class _SupervisorProjectDetailScreenState
                     },
                   ),
                   QuickActionItem(
-                    label: 'Ghi chú 20% & Mentor',
-                    subtitle: 'Điểm quá trình & ghi chú',
-                    icon: Icons.edit_note_outlined,
+                    label: 'Đánh giá chéo',
+                    subtitle: 'Đối chiếu Box Voting',
+                    icon: Icons.stars_outlined,
                     tone: StatusTone.info,
                     onTap: () async {
                       await Navigator.push(
                         context,
                         MaterialPageRoute<void>(
-                          builder: (_) => MentorProcessNotesScreen(
+                          builder: (_) => PeerEvaluationScreen(
                             auth: widget.auth,
                             projectId: widget.projectId,
                             onChanged: widget.onChanged,
@@ -1087,8 +1089,8 @@ class _SupervisorProjectDetailScreenState
                     },
                   ),
                   QuickActionItem(
-                    label: 'Kết quả & Chấm độc lập',
-                    subtitle: 'Hồ sơ & điểm công bố',
+                    label: 'Kho sản phẩm & Tài liệu',
+                    subtitle: 'Tệp đồ án & tham khảo',
                     icon: Icons.folder_special_outlined,
                     tone: StatusTone.success,
                     onTap: () async {

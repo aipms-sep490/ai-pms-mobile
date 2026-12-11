@@ -101,6 +101,7 @@ const _parsedErrorStatuses = <int>{
   403,
   404,
   409,
+  410,
   413,
   415,
   422,
@@ -181,6 +182,17 @@ ParsedApiError parseV4ApiError(int statusCode, Uint8List bodyBytes) {
 }
 
 String? mapV4ErrorCode(String? code) => switch (code) {
+  // V5.2 FPTU Edition workflow codes
+  'FEATURE_DECOMMISSIONED_V5' =>
+    'Tính năng này đã ngừng áp dụng theo quy chế FPTU V5.2.',
+  'PEER_VOTING_REQUIRED' => 'Cần hoàn tất Đánh giá chéo (Champion Box Voting) sau Mốc 4 trước khi gửi gói cuối kỳ.',
+  'MENTOR_MKT_REVIEW_REQUIRED' => 'Cần Mentor MKT xác nhận phần MKT đạt trước khi GVHD Chính xác nhận phiên bản cuối.',
+  'BOX_VOTING_SUM_INVALID' =>
+    'Tổng phân bổ quỹ phải đúng 100 điểm và chọn đúng 1 thành viên Champion.',
+  'MAJOR_QUOTA_FULL' =>
+    'Chuyên ngành này trong nhóm đã đủ số lượng thành viên cho phép.',
+  'DEFENSE_NOT_ELIGIBLE' => 'Đồ án chưa đủ điều kiện bảo vệ sau Chặng 3.',
+
   // Auth & Security
   'INVALID_CURRENT_PASSWORD' => 'Mật khẩu hiện tại không đúng.',
   'UNAUTHORIZED' =>
@@ -253,20 +265,19 @@ String? mapV4ErrorCode(String? code) => switch (code) {
   // Peer Evaluation & Working Agreement
   'PEER_EVAL_REASON_TOO_SHORT' ||
   'PEER_EVALUATION_COMMENT_REQUIRED' ||
-  'LOW_RATING_COMMENT_REQUIRED' => 'Mức đánh giá thấp (≤ 2 sao) cần ghi giải trình rõ ràng tối thiểu 30 ký tự.',
+  'LOW_RATING_COMMENT_REQUIRED' => 'Mức phân bổ thấp (< 70% mức trung bình) cần ghi giải trình rõ ràng tối thiểu 30 ký tự.',
   'SELF_EVALUATION_FORBIDDEN' => 'Bạn không thể tự đánh giá chính mình.',
   'PEER_EVALUATION_LOCKED' ||
   'PEER_ROUND_CLOSED' ||
   'PEER_ROUND_NOT_OPEN' ||
-  'PEER_PROJECT_READ_ONLY' =>
-    'Đợt đánh giá đồng đẳng đã khóa hoặc đã kết thúc.',
-  'PEER_SUBMITTED' => 'Bạn đã nộp chính thức đợt đánh giá đồng đẳng này.',
+  'PEER_PROJECT_READ_ONLY' => 'Đợt đánh giá chéo đã đóng hoặc không còn mở.',
+  'PEER_SUBMITTED' => 'Bạn đã gửi phiếu kín đánh giá chéo này.',
   'PEER_INCOMPLETE' =>
-    'Cần đánh giá đầy đủ tất cả thành viên còn lại trong nhóm trước khi nộp.',
-  'PEER_STALE' => 'Dữ liệu đánh giá đồng đẳng đã thay đổi. Vui lòng tải lại.',
+    'Cần phân bổ đầy đủ cho tất cả đồng đội còn lại trong nhóm trước khi gửi.',
+  'PEER_STALE' => 'Dữ liệu đánh giá chéo đã thay đổi. Vui lòng tải lại.',
   'PEER_ROSTER_CHANGED' =>
     'Danh sách thành viên nhóm đã thay đổi. Vui lòng tải lại đợt đánh giá.',
-  'PEER_ROUND_EXISTS' => 'Đã tồn tại đợt đánh giá đồng đẳng đang mở.',
+  'PEER_ROUND_EXISTS' => 'Đã tồn tại đợt đánh giá chéo đang mở.',
   'WORKING_AGREEMENT_READ_ONLY' => 'Quy ước làm việc hiện ở chế độ chỉ đọc.',
   'WORKING_AGREEMENT_STALE' =>
     'Quy ước làm việc đã được cập nhật mới. Vui lòng tải lại.',
@@ -274,15 +285,13 @@ String? mapV4ErrorCode(String? code) => switch (code) {
 
   // V4 Academic Policy, Teams, Supervision, Scope & Concurrency Codes
   'RESULT_NOT_PUBLISHED' || 'STUDENT_RESULT_NOT_PUBLISHED' =>
-    'Kết quả học phần chưa được công bố chính thức.',
-  'RESULT_REVISION_STALE' => 'Phiên bản kết quả đã thay đổi. Vui lòng tải lại.',
-  'INTERDISCIPLINARY_DEFENSE_COMMON_BELOW_FLOOR' =>
-    'Lưu ý: Điểm Bảo vệ phần Chung dưới 4.00 (cảnh báo mềm theo QD-05).',
+    'Kết quả học phần được công bố trực tiếp trên cổng FAP của Trường.',
+  'RESULT_REVISION_STALE' => 'Dữ liệu kết quả đã thay đổi. Vui lòng tải lại.',
   'ASSIGNMENT_REVOKED' =>
     'Phân công của bạn đối với đồ án hoặc phiên này đã bị thu hồi.',
   'SCOPE_ACCESS_DENIED' || 'PROJECT_ACCESS_DENIED' || 'ACADEMIC_SCOPE_DENIED' =>
     'Bạn không thuộc phạm vi chuyên ngành hoặc quyền truy cập nội dung này.',
-  'EVALUATOR_ROLE_CONFLICT' => 'Xung đột vai trò học vụ (GVHD không thể chấm phản biện hoặc hội đồng cho cùng đồ án).',
+  'EVALUATOR_ROLE_CONFLICT' => 'Xung đột vai trò học vụ (GVHD hoặc Mentor không thể phản biện Chặng hay ngồi Hội đồng cho cùng đồ án).',
   'SUPERVISOR_ROLE_CONFLICT' =>
     'Giảng viên đã có vai trò học vụ xung đột với đồ án này (quy tắc COI D17).',
   'SUPERVISOR_CAPACITY_FULL' =>
@@ -292,7 +301,7 @@ String? mapV4ErrorCode(String? code) => switch (code) {
   'SUPERVISOR_REQUIRED' || 'PRIMARY_SUPERVISOR_REQUIRED' =>
     'Thao tác này yêu cầu Giảng viên hướng dẫn chính.',
   'INDIVIDUAL_PROCESS_MANAGED_BY_SUPERVISOR' =>
-    'Điểm quá trình 20% do Giảng viên hướng dẫn chính trực tiếp quản lý.',
+    'Tính năng chấm điểm nội bộ đã ngừng áp dụng theo quy chế FPTU V5.2.',
   'REGISTRATION_WINDOW_CLOSED' => 'Cổng đăng ký của học kỳ hiện đã đóng.',
   'STUDENT_ALREADY_IN_TEAM' =>
     'Sinh viên đã tham gia một nhóm khác trong đợt này.',
@@ -304,11 +313,11 @@ String? mapV4ErrorCode(String? code) => switch (code) {
     'Phiên bản đã xuất bản là bất biến, không thể sửa đổi.',
   'IDEMPOTENCY_CONFLICT' => 'Yêu cầu trùng lặp đã được xử lý trước đó.',
 
-  // Gates, Blueprint, Checklists, Cold & Final Lock
+  // Stages, Blueprint, Checklists & Final Confirmation
   'GATE_3_NOT_PASSED' || 'REVIEW_GATE_3_NOT_PASSED' =>
-    'Đồ án cần đạt cổng kiểm duyệt Gate 3 trước khi khóa hồ sơ bàn giao Final.',
+    'Đồ án cần đạt Chặng 3 trước khi gửi xác nhận phiên bản cuối.',
   'FINAL_SUBMISSION_PERIOD_REQUIRED' => 'Học kỳ hiện chưa mở đợt nộp hồ sơ cuối kỳ. Vui lòng chờ Bộ môn mở cửa sổ nộp.',
-  'DRAFT_REQUIRED' => 'Nhóm chưa tạo bản nháp gói hồ sơ nộp cuối kỳ (Final).',
+  'DRAFT_REQUIRED' => 'Nhóm chưa tạo bản nháp gói bàn giao cuối kỳ.',
   'REQUIREMENTS_NOT_CONFIGURED' =>
     'Đợt đồ án chưa cấu hình danh mục yêu cầu hồ sơ nộp cuối kỳ.',
   'EMPTY_PACKAGE' => 'Gói hồ sơ bàn giao hiện đang trống. Cần đính kèm ít nhất một sản phẩm hợp lệ.',
@@ -330,68 +339,51 @@ String? mapV4ErrorCode(String? code) => switch (code) {
     'Có phiên bản tệp đính kèm không thuộc đồ án hiện tại.',
   'DUPLICATE_DELIVERABLE_VERSION' =>
     'Gói hồ sơ đang chứa phiên bản sản phẩm bàn giao bị trùng lặp.',
-  'COLD_REPORT_REQUIRED' =>
-    'Thiếu báo cáo bắt buộc trong danh mục hồ sơ chấm độc lập.',
-  'COLD_REPORT_NOT_SUBMITTED' =>
-    'Còn báo cáo trong danh mục hồ sơ chấm độc lập chưa được nộp.',
-  'COLD_PACKAGE_LOCKED' =>
-    'Gói hồ sơ chấm độc lập đã được niêm phong và không thể chỉnh sửa.',
   'TASK_APPROVAL_MANAGER_REQUIRED' => 'Chỉ Trưởng nhóm hoặc Giảng viên hướng dẫn chính mới có quyền xác nhận hoàn thành công việc. Vui lòng chuyển sang Chờ nghiệm thu.',
   'TASK_CRITERIA_INCOMPLETE' => 'Công việc vẫn còn tiêu chí nghiệm thu chưa hoàn tất. Cần đánh dấu đủ trước khi chốt Hoàn thành.',
   'LEADER_REPLACEMENT_REQUIRED' => 'Thành viên rút học đang là Trưởng nhóm. Vui lòng chỉ định Trưởng nhóm kế nhiệm trước khi xác nhận.',
-  'RESULT_ALREADY_EXISTS' => 'Không thể mở khóa điểm quá trình 20% vì đồ án đã có kết quả tổng hợp hoặc đã công bố điểm.',
-  'GATE_NOT_PASSED' => 'Cổng kiểm duyệt trước đó chưa đạt yêu cầu.',
+  'GATE_NOT_PASSED' => 'Chặng trước đó chưa đạt yêu cầu.',
   'GATE_IMMUTABLE_LOCKED' =>
-    'Cổng kiểm duyệt này đã được khóa cố định và không thể chỉnh sửa.',
-  'GATE_WINDOW_CLOSED' =>
-    'Cửa sổ nộp minh chứng cho cổng kiểm duyệt này hiện đã đóng.',
-  'GATE_ALREADY_SUBMITTED' => 'Cổng kiểm duyệt này đã được nộp thẩm định.',
-  'GATE_NOT_IN_REVIEW' => 'Cổng kiểm duyệt không ở trạng thái đang thẩm định.',
+    'Chặng này đã chốt trạng thái bất biến và không thể chỉnh sửa.',
+  'GATE_WINDOW_CLOSED' => 'Cửa sổ nộp minh chứng cho Chặng này hiện đã đóng.',
+  'GATE_ALREADY_SUBMITTED' => 'Chặng này đã được nộp thẩm định.',
+  'GATE_NOT_IN_REVIEW' => 'Chặng không ở trạng thái đang thẩm định.',
   'GATE_DEADLINE_CHANGE_CLOSED' =>
-    'Đã hết hạn gửi yêu cầu điều chỉnh hạn nộp cổng kiểm duyệt.',
+    'Đã hết hạn gửi yêu cầu điều chỉnh hạn nộp Chặng.',
   'DUPLICATE_PENDING_DEADLINE_REQUEST' =>
-    'Đã có yêu cầu điều chỉnh hạn nộp đang chờ duyệt cho cổng này.',
+    'Đã có yêu cầu điều chỉnh hạn nộp đang chờ duyệt cho Chặng này.',
   'STALE_REVIEW_ROUND' => 'Vòng thẩm định đã thay đổi. Vui lòng tải lại.',
   'STALE_EVIDENCE_VERSION' => 'Phiên bản minh chứng đã cũ. Vui lòng tải lại.',
   'UNRESOLVED_CRITICAL_COMMENTS' =>
-    'Còn nhận xét mức Nghiêm trọng (CRITICAL) chưa được giải quyết.',
+    'Còn nhận xét mức Nghiêm trọng chưa được giải quyết.',
   'BLUEPRINT_NOT_PUBLISHED' =>
-    'Học kỳ chưa có bản kế hoạch học vụ (Blueprint) đã công bố cho track này.',
+    'Học kỳ chưa có bản kế hoạch học vụ đã công bố cho đợt này.',
   'PERIOD_CALENDAR_NOT_CONFIGURED' =>
-    'Đợt đồ án chưa cấu hình lịch ngày làm việc & ngày lễ (Period Calendar).',
+    'Đợt đồ án chưa cấu hình lịch ngày làm việc và ngày lễ.',
   'TEMPLATE_IN_USE' =>
-    'Biểu mẫu đang được sử dụng trong đồ án nên không thể xóa.',
+    'Tài liệu gợi ý tham khảo đang được sử dụng trong đồ án nên không thể xóa.',
   'INVALID_RUBRIC_CRITERION' =>
     'Tiêu chí rubric không hợp lệ hoặc không thuộc bảng rubric đã công bố.',
   'INVALID_TEMPLATE_DOCUMENT' =>
-    'Tài liệu biểu mẫu chưa được công bố hoặc không thuộc đơn vị.',
+    'Tài liệu gợi ý tham khảo chưa được công bố hoặc không thuộc đơn vị.',
   'INTEGRATION_DELIVERABLE_REQUIRED' => 'Đồ án liên ngành IT_MKT bắt buộc khai báo tối thiểu 1 đầu ra tích hợp (INT-*).',
   'ATTRIBUTION_LIMITS_REQUIRED' =>
-    'Đồ án Marketing cần khai báo rõ Giới hạn quy kết (POL-04).',
-  'ACADEMIC_PROFILE_LOCKED' => 'Hồ sơ học vụ đã được xác minh và khóa cố định.',
+    'Đồ án Marketing cần khai báo rõ giới hạn quy kết dữ liệu.',
+  'ACADEMIC_PROFILE_LOCKED' => 'Hồ sơ học vụ đã được xác minh và cố định.',
   'INVALID_SPECIALIZATION_FOR_SCOPE' =>
     'Chuyên ngành hẹp không thuộc phạm vi ngành hoặc bộ môn của bạn.',
   'PROJECT_ARCHIVED' => 'Đồ án thuộc học kỳ đã lưu trữ (chỉ đọc).',
   'RESTRICTED_DELETE' => 'Dữ liệu đang được liên kết trong tiến trình học vụ nên không thể xóa hoặc hủy.',
-  'INCOMPLETE_SCORES' =>
-    'Chưa hoàn tất đủ điểm quá trình 20% bắt buộc cho các thành viên.',
   'FINAL_LOCK_PENDING' =>
-    'Hồ sơ bàn giao Final đang chờ Giảng viên hướng dẫn chính ký khóa.',
-  'LEGACY_ONE_STEP_FINAL_LOCK_DISABLED' => 'Hệ thống áp dụng quy trình khóa Final 2 bước (Nhóm yêu cầu → GVHD ký khóa).',
-  'INVALID_LOCK_DECISION' => 'Quyết định khóa hồ sơ không hợp lệ.',
-  'COLD_PACKAGE_REQUIRED' =>
-    'Cần khóa gói hồ sơ kiểm tra (Cold Package) trước khi phân công chấm.',
-  'COLD_PACKAGE_INCOMPLETE' =>
-    'Gói hồ sơ kiểm tra (Cold) chưa đủ các minh chứng bắt buộc.',
+    'Gói bàn giao cuối kỳ đang chờ Giảng viên hướng dẫn chính xác nhận.',
+  'LEGACY_ONE_STEP_FINAL_LOCK_DISABLED' => 'Hệ thống áp dụng quy trình xác nhận cuối kỳ theo từng bước (Nhóm gửi → Mentor MKT kiểm tra nếu có → GVHD Chính xác nhận).',
+  'INVALID_LOCK_DECISION' => 'Quyết định xác nhận hồ sơ không hợp lệ.',
   'FINAL_PACKAGE_REQUIRED' =>
-    'Cần hoàn tất gói hồ sơ bàn giao Final trước khi thực hiện bước này.',
+    'Cần hoàn tất gói hồ sơ bàn giao cuối kỳ trước khi thực hiện bước này.',
   'DEFENSE_COMMITTEE_REQUIRED' =>
-    'Cần xác nhận Hội đồng bảo vệ trước khi phân công chấm.',
-  'DEFENSE_ROOM_SCHEDULING_DISABLED' =>
-    'Chức năng chia phòng bảo vệ không được bật cho học kỳ này (POL-06).',
+    'Cần hoàn tất đề xuất Hội đồng bảo vệ trước khi thực hiện bước này.',
   'CHANGE_REQUEST_WINDOW_EXPIRED' =>
-    'Đã hết thời hạn gửi yêu cầu thay đổi lịch bảo vệ.',
-  'COLD_WINDOW_NOT_COMPLETED' => 'Cửa sổ chấm Cold chưa kết thúc.',
+    'Đã hết thời hạn gửi yêu cầu thay đổi lịch.',
   'COUNCIL_QUORUM_UNMET' => 'Chưa đủ số lượng thành viên Hội đồng tối thiểu.',
   'SCHEDULE_CONFLICT' => 'Xung đột lịch trình. Vui lòng chọn khung giờ khác.',
 
@@ -409,24 +401,12 @@ String? mapV4ErrorCode(String? code) => switch (code) {
   'INVALID_SOURCE_TYPE' || 'SOURCE_REQUIRED' =>
     'Mục hành động cần gắn với một cuộc họp hoặc báo cáo tiến độ hợp lệ.',
 
-  // Appeals & Evaluations
-  'APPEAL_WINDOW_CLOSED' ||
-  'APPEAL_CLOSED' => 'Cửa sổ gửi hoặc rút yêu cầu phúc khảo hiện đã đóng.',
-  'APPEAL_NOT_PENDING' => 'Yêu cầu phúc khảo không còn ở trạng thái chờ xử lý.',
-  'APPEAL_DUPLICATE' => 'Đã tồn tại yêu cầu phúc khảo cho nội dung này.',
-  'APPEAL_STALE' => 'Yêu cầu phúc khảo đã thay đổi. Vui lòng tải lại.',
-  'APPEAL_POLICY_REQUIRED' => 'Học kỳ này chưa cấu hình chính sách phúc khảo.',
-  'APPEAL_PROCESS_20_NO_EXTERNAL_REVIEWER' => 'Phúc khảo điểm quá trình 20% do GVHD chính rà soát, không phân phản biện ngoài.',
-  'DEFENSE_ABSENCE_NOT_FOUND' => 'Không tìm thấy bản ghi vắng mặt bảo vệ.',
-  'DEFENSE_ABSENCE_ALREADY_RECORDED' =>
-    'Sinh viên đã được ghi nhận vắng bảo vệ trước đó.',
-  'EVALUATION_ALREADY_STARTED' =>
-    'Phiên chấm đánh giá đã bắt đầu nên không thể thay đổi.',
-  'EVALUATION_WINDOW_CLOSED' => 'Cửa sổ chấm điểm hiện đã đóng.',
+  // Stage Review & Rubric references
   'PUBLISHED_RUBRIC_REQUIRED' =>
-    'Chưa có bảng rubric đã công bố cho phiên chấm.',
-  'EVALUATOR_INELIGIBLE' => 'Giảng viên không đủ điều kiện chấm đồ án này.',
-  'FINALIZED_ASSIGNMENT' => 'Phân công chấm điểm này đã được chốt cuối.',
+    'Chưa có bảng rubric đã công bố cho Chặng này.',
+  'EVALUATOR_INELIGIBLE' =>
+    'Giảng viên không đủ điều kiện phản biện đồ án này.',
+  'FINALIZED_ASSIGNMENT' => 'Phân công phản biện này đã được chốt cuối.',
 
   // Files, Upload & Preview
   'UPLOAD_TOO_LARGE' || 'FILE_TOO_LARGE' => 'Tệp vượt quá dung lượng cho phép.',
@@ -481,6 +461,7 @@ String statusFallbackMessage(int status) => switch (status) {
   403 => 'Tài khoản không được phép thực hiện thao tác này.',
   404 => 'Không tìm thấy dữ liệu được yêu cầu.',
   409 => 'Dữ liệu đã thay đổi. Vui lòng tải lại trước khi tiếp tục.',
+  410 => 'Tính năng này đã ngừng áp dụng theo quy chế FPTU V5.2.',
   413 => 'Tệp vượt quá dung lượng cho phép.',
   415 => 'Định dạng tệp không được hỗ trợ.',
   422 => 'Thao tác chưa đáp ứng điều kiện của hệ thống.',

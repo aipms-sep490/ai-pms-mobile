@@ -1,14 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../features/ai/ai_screen.dart';
 import '../../features/auth/auth_controller.dart';
-import '../../features/campus_map/campus_map_screen.dart';
 import '../../features/chat/chat_screen.dart';
 import '../../features/collaboration/project_channels_screen.dart';
 import '../../features/gates_final/final_lock_screen.dart';
 import '../../features/gates_final/gate_timeline_screen.dart';
 import '../../features/lecturer/lecturer_assignments_screen.dart';
 import '../../features/meetings/video_meeting_screen.dart';
-import '../../features/results/appeals_tracking_screen.dart';
 import '../../features/results/student_result_screen.dart';
 import '../../features/supervisor/supervisor_screens.dart';
 import '../../features/workspace/activity_screen.dart';
@@ -19,8 +18,8 @@ import '../../features/workspace/tasks_screen.dart';
 import '../../features/workspace/workspace_models.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
+import '../../ui/motion_widgets.dart';
 import '../realtime_hub_manager.dart';
-import '../web_app_config.dart';
 
 /// Unified, role-aware V4 navigation router for Inbox notifications, Supervisor
 /// Triage Queue, Student Next Actions, Calendar items, AI evidence, and Push taps.
@@ -84,14 +83,15 @@ abstract final class DeepLinkRouter {
     if (kind.contains('EVALUATION') || kind.contains('DEFENSE')) {
       return Icons.gavel_outlined;
     }
-    if (kind.contains('LOCK') ||
+    if (kind.contains('RISK')) return Icons.warning_amber_rounded;
+    if (kind.contains('EDUNEXT') ||
+        kind.contains('MENTOR_CHECK') ||
+        kind.contains('LOCK') ||
         kind.contains('FINAL') ||
         kind.contains('DELIVERABLE')) {
-      return Icons.lock_clock_outlined;
+      return Icons.verified_user_outlined;
     }
-    if (kind.contains('RESULT') ||
-        kind.contains('APPEAL') ||
-        kind.contains('CORRECTION')) {
+    if (kind.contains('RESULT')) {
       return Icons.workspace_premium_outlined;
     }
     if (kind.contains('AGREEMENT')) return Icons.handshake_outlined;
@@ -114,18 +114,19 @@ abstract final class DeepLinkRouter {
       'MILESTONE' => 'Mốc tiến độ',
       'REVIEW_GATE' ||
       'PROJECT_GATE' ||
-      'GATE_REVIEW_ASSIGNMENT' => 'Thẩm định mốc Gate',
+      'GATE_REVIEW_ASSIGNMENT' => 'Phản biện Chặng',
       'CHECKPOINT' => 'Mốc kiểm tra',
-      'EVALUATION_ASSIGNMENT' => 'Phân công chấm điểm',
+      'FINAL_MENTOR_CHECK' => 'Check MKT bản cuối',
+      'EDUNEXT_SUBMISSION_REMINDER' => 'Nộp bản cuối lên EduNext',
       'FINAL_LOCK_APPROVAL' ||
       'FINAL_SUBMISSION' ||
-      'FINAL_LOCK' => 'Khóa hồ sơ nộp cuối',
-      'DEFENSE_COMMITTEE' || 'DEFENSE_SESSION' => 'Hội đồng bảo vệ',
+      'FINAL_SUBMISSION_CONFIRMED' ||
+      'FINAL_LOCK' => 'Bàn giao cuối kỳ',
+      'PROJECT_RISK_ALERT' => 'Cảnh báo rủi ro AI',
       'DELIVERABLE' || 'DELIVERABLE_VERSION' => 'Sản phẩm bàn giao',
       'WORKING_AGREEMENT' => 'Quy ước nhóm',
-      'PEER_EVALUATION' => 'Đánh giá chéo',
-      'PROJECT_RESULT' || 'RESULT' => 'Kết quả đồ án',
-      'RESULT_APPEAL' || 'CORRECTION_REQUEST' => 'Phúc khảo kết quả',
+      'PEER_EVALUATION' => 'Đánh giá chéo (Box Voting)',
+      'PROJECT_RESULT' || 'RESULT' => 'Kết quả đồ án (FAP)',
       'TEAM_INVITATION' => 'Lời mời nhóm',
       'TEAM' => 'Nhóm thực hiện',
       'CHAT' || 'CONVERSATION' => 'Trò chuyện',
@@ -290,13 +291,22 @@ abstract final class DeepLinkRouter {
             onChanged: onChanged,
           );
         }
+      case 'FINAL_MENTOR_CHECK':
       case 'FINAL_LOCK_APPROVAL':
       case 'FINAL_SUBMISSION':
+      case 'FINAL_SUBMISSION_CONFIRMED':
+      case 'EDUNEXT_SUBMISSION_REMINDER':
       case 'FINAL_LOCK':
         final pid = await _resolveProjectId(
           auth,
           explicitProjectId ??
-              (type == 'FINAL_LOCK_APPROVAL' ? target.id : null),
+              ((type == 'FINAL_LOCK_APPROVAL' ||
+                          type == 'FINAL_MENTOR_CHECK' ||
+                          type == 'FINAL_SUBMISSION_CONFIRMED' ||
+                          type == 'EDUNEXT_SUBMISSION_REMINDER') &&
+                      target.id > 0
+                  ? target.id
+                  : null),
         );
         if (pid != null && pid > 0) {
           screen = FinalLockScreen(
@@ -304,6 +314,14 @@ abstract final class DeepLinkRouter {
             projectId: pid,
             onChanged: onChanged,
           );
+        }
+      case 'PROJECT_RISK_ALERT':
+        final pid = await _resolveProjectId(
+          auth,
+          explicitProjectId ?? (target.id > 0 ? target.id : null),
+        );
+        if (pid != null && pid > 0) {
+          screen = AiHomeScreen(auth: auth, projectId: pid);
         }
       case 'PROJECT_RESULT':
       case 'RESULT':
@@ -315,32 +333,16 @@ abstract final class DeepLinkRouter {
             onChanged: onChanged,
           );
         }
-      case 'RESULT_APPEAL':
-      case 'CORRECTION_REQUEST':
-        final pid = await _resolveProjectId(auth, explicitProjectId);
-        if (pid != null && pid > 0) {
-          screen = AppealsTrackingScreen(
-            auth: auth,
-            projectId: pid,
-            onChanged: onChanged,
-          );
-        }
       case 'GATE_REVIEW_ASSIGNMENT':
-      case 'EVALUATION_ASSIGNMENT':
-      case 'DEFENSE_COMMITTEE':
         if (isLecturer) {
-          screen = LecturerAssignmentsScreen(
-            auth: auth,
-            onChanged: onChanged,
-            initialTab: type == 'GATE_REVIEW_ASSIGNMENT' ? 'gate' : 'eval',
-          );
+          screen = LecturerAssignmentsScreen(auth: auth, onChanged: onChanged);
         } else {
           final pid = await _resolveProjectId(auth, explicitProjectId);
           if (pid != null && pid > 0 && context.mounted) {
             return openEntity(
               context,
               auth,
-              EntityTarget('PROJECT', pid),
+              EntityTarget('REVIEW_GATE', pid, projectId: pid),
               onChanged,
               realtime: realtime,
             );
@@ -359,34 +361,6 @@ abstract final class DeepLinkRouter {
             kind: type,
           );
         }
-      case 'CAMPUS_MAP':
-        screen = enableCampusMap
-            ? CampusMapScreen(auth: auth)
-            : _WebWorkflowGuidanceScreen(
-                title: 'Bản đồ Campus',
-                subtitle: target.label,
-                kind: type,
-              );
-      case 'DEFENSE_SESSION':
-        final pid = await _resolveProjectId(auth, explicitProjectId);
-        screen = _WebWorkflowGuidanceScreen(
-          title: labelForKind(type),
-          subtitle: target.label,
-          kind: type,
-          projectId: pid,
-          openCampusMapBuilder: enableCampusMap
-              ? () => CampusMapScreen(auth: auth)
-              : null,
-          openProjectBuilder: pid != null && pid > 0
-              ? () => _projectScreen(
-                  auth: auth,
-                  projectId: pid,
-                  isLecturerOnly: isLecturerOnly,
-                  onChanged: onChanged,
-                  realtime: realtime,
-                )
-              : null,
-        );
       default:
         screen = null;
     }
@@ -403,10 +377,7 @@ abstract final class DeepLinkRouter {
     }
 
     if (!context.mounted) return;
-    await Navigator.push(
-      context,
-      MaterialPageRoute<void>(builder: (_) => screen!),
-    );
+    await Navigator.push(context, AppPageRoute<void>(builder: (_) => screen!));
   }
 
   /// Routes any of the 8 backend `/supervisors/me/triage-queue` kinds safely.
@@ -474,13 +445,17 @@ abstract final class DeepLinkRouter {
         return;
       }
     }
-    if (kind == 'FINAL_LOCK_APPROVAL' || kind.contains('FINAL_LOCK')) {
+    if (kind == 'FINAL_MENTOR_CHECK' ||
+        kind == 'FINAL_LOCK_APPROVAL' ||
+        kind.contains('FINAL_LOCK') ||
+        kind == 'FINAL_SUBMISSION_CONFIRMED' ||
+        kind == 'EDUNEXT_SUBMISSION_REMINDER') {
       final pid = projectId ?? (id > 0 ? id : null);
       if (pid != null && pid > 0) {
         await openEntity(
           context,
           auth,
-          EntityTarget('FINAL_LOCK_APPROVAL', pid, projectId: pid),
+          EntityTarget(kind, pid, projectId: pid),
           onChanged,
           realtime: realtime,
           projectId: pid,
@@ -488,9 +463,21 @@ abstract final class DeepLinkRouter {
         return;
       }
     }
-    if (kind == 'GATE_REVIEW_ASSIGNMENT' ||
-        kind == 'EVALUATION_ASSIGNMENT' ||
-        kind == 'DEFENSE_COMMITTEE') {
+    if (kind == 'PROJECT_RISK_ALERT') {
+      final pid = projectId ?? (id > 0 ? id : null);
+      if (pid != null && pid > 0) {
+        await openEntity(
+          context,
+          auth,
+          EntityTarget('PROJECT_RISK_ALERT', pid, projectId: pid),
+          onChanged,
+          realtime: realtime,
+          projectId: pid,
+        );
+        return;
+      }
+    }
+    if (kind == 'GATE_REVIEW_ASSIGNMENT') {
       await openEntity(
         context,
         auth,
@@ -554,10 +541,12 @@ abstract final class DeepLinkRouter {
       targetType = 'PEER_EVALUATION';
     } else if (kind.contains('GATE')) {
       targetType = 'REVIEW_GATE';
-    } else if (kind.contains('FINAL') || kind.contains('LOCK')) {
+    } else if (kind.contains('EDUNEXT') ||
+        kind.contains('FINAL') ||
+        kind.contains('LOCK')) {
       targetType = 'FINAL_SUBMISSION';
-    } else if (kind.contains('APPEAL') || kind.contains('CORRECTION')) {
-      targetType = 'RESULT_APPEAL';
+    } else if (kind.contains('RISK')) {
+      targetType = 'PROJECT_RISK_ALERT';
     } else if (kind.contains('RESULT')) {
       targetType = 'PROJECT_RESULT';
     } else if (kind.contains('DELIVERABLE')) {
@@ -626,22 +615,15 @@ class _WebWorkflowGuidanceScreen extends StatelessWidget {
     required this.title,
     required this.kind,
     this.subtitle,
-    this.projectId,
-    this.openProjectBuilder,
-    this.openCampusMapBuilder,
   });
 
   final String title;
   final String kind;
   final String? subtitle;
-  final int? projectId;
-  final Widget Function()? openProjectBuilder;
-  final Widget Function()? openCampusMapBuilder;
 
   @override
   Widget build(BuildContext context) {
     final description = switch (kind) {
-      'DEFENSE_SESSION' => 'Phiếu chấm rubric và biên bản hội đồng bảo vệ được tối ưu thao tác trên AI-PMS web.',
       'DELIVERABLE_VERSION' || 'DELIVERABLE' => 'Quản lý phiên bản sản phẩm bàn giao và tệp đính kèm lớn được hỗ trợ đầy đủ trên AI-PMS web.',
       _ => 'Thao tác nghiệp vụ này được hỗ trợ đầy đủ trên AI-PMS web.',
     };
@@ -679,44 +661,18 @@ class _WebWorkflowGuidanceScreen extends StatelessWidget {
                 ],
               ),
             ),
-            if (openCampusMapBuilder != null) ...[
-              const SizedBox(height: 16),
-              FilledButton.icon(
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => openCampusMapBuilder!(),
-                  ),
-                ),
-                icon: const Icon(Icons.map_outlined),
-                label: const Text('Xem phòng & Chỉ đường FPT'),
-              ),
-            ],
-            if (openProjectBuilder != null) ...[
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                onPressed: () => Navigator.pushReplacement(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => openProjectBuilder!(),
-                  ),
-                ),
-                icon: const Icon(Icons.folder_outlined),
-                label: const Text('Mở đồ án liên quan'),
-              ),
-            ],
             const SizedBox(height: 14),
             const InfoMetaGrid(
               items: [
                 InfoMetaItem(
                   label: 'Thực hiện trên AI-PMS Web',
-                  value: 'Đăng nhập cùng tài khoản trên trình duyệt để hoàn tất biểu mẫu, ký duyệt hoặc chấm rubric.',
+                  value: 'Đăng nhập cùng tài khoản trên trình duyệt để hoàn tất biểu mẫu, phản biện Chặng hoặc tải gói hồ sơ lớn.',
                   icon: Icons.laptop_mac_outlined,
                   tone: StatusTone.info,
                 ),
                 InfoMetaItem(
                   label: 'Phạm vi ứng dụng di động',
-                  value: 'Theo dõi tiến độ, nhận xét báo cáo, quản lý công việc, chat nhóm, họp video và hỏi trợ lý AI.',
+                  value: 'Theo dõi tiến độ, nhận xét báo cáo, quản lý công việc, chat nhóm, họp video, Box Voting và hỏi trợ lý AI.',
                   icon: Icons.smartphone_outlined,
                   tone: StatusTone.primary,
                 ),

@@ -8,7 +8,6 @@ import 'package:ai_pms_mobile/features/collaboration/project_channels_screen.dar
 import 'package:ai_pms_mobile/features/gates_final/final_lock_screen.dart';
 import 'package:ai_pms_mobile/features/gates_final/gate_timeline_screen.dart';
 import 'package:ai_pms_mobile/features/profile/academic_profile_sheet.dart';
-import 'package:ai_pms_mobile/features/results/appeals_tracking_screen.dart';
 import 'package:ai_pms_mobile/features/results/student_result_screen.dart';
 import 'package:ai_pms_mobile/features/workspace/tasks_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -269,10 +268,8 @@ void main() {
   );
 
   testWidgets(
-    'M-08, M-09 & M-10: Gate timeline, POL-01 unpublished/published + floor <4.00, Appeal withdraw, and Final Lock blockers',
+    'M-08, M-09 & M-10 (V5.2): Stage timeline, FAP waiting state, and Final Handover blockers',
     (tester) async {
-      var published = false;
-      var withdrawCalls = 0;
       var requestLockCalls = 0;
 
       final api = ApiClient(
@@ -288,52 +285,22 @@ void main() {
                 {
                   'gateInstanceId': '10',
                   'gateCode': 'G1',
-                  'gateName': 'Cổng Khởi tạo',
+                  'gateName': 'Khởi tạo',
                   'status': 'PASSED',
                   'isRequired': true,
                 },
               ],
             });
           }
-          if (p == '/api/v1/projects/1/students/17/result') {
-            if (!published) {
-              return json({'code': 'RESULT_NOT_PUBLISHED'}, 403);
-            }
+          if (p == '/api/v1/projects/1/external-result') {
             return json({
-              'outcome': 'FAIL',
-              'finalScore': 6.2,
-              'passThreshold': 5.0,
-              'processScore': 8.0,
-              'coldScore': 3.5,
-              'defenseScore': 6.8,
-              'version': 2,
-              'publishedAt': '2026-12-01T12:00:00Z',
+              'projectId': 1,
+              'provider': 'FAP',
+              'connectionStatus': 'NOT_CONNECTED',
+              'fapPortalUrl': 'https://fap.fpt.edu.vn',
+              'lastSyncedAt': null,
+              'message': 'Điểm học phần chính thức được công bố trực tiếp trên cổng FAP.',
             });
-          }
-          if (p == '/api/v1/projects/1/students/17/result/history') {
-            return json(pageFixture([]));
-          }
-          if (p == '/api/v1/projects/1/result/appeal-windows') {
-            return json(pageFixture([]));
-          }
-          if (p == '/api/v1/projects/1/result/correction-requests') {
-            return json(
-              pageFixture([
-                {
-                  'id': 31,
-                  'category': 'COLD_SCORE',
-                  'status': withdrawCalls > 0 ? 'WITHDRAWN' : 'PENDING',
-                  'reason': 'Đề nghị phúc khảo điểm Cold',
-                  'concurrencyToken': 'tok-31',
-                  'createdAt': '2026-12-01T13:00:00Z',
-                },
-              ]),
-            );
-          }
-          if (p ==
-              '/api/v1/projects/1/result/correction-requests/31/withdraw') {
-            withdrawCalls++;
-            return json({'status': 'WITHDRAWN'});
           }
           if (p == '/api/v1/projects/1/final-submission/lock-status') {
             return json({
@@ -351,7 +318,7 @@ void main() {
             return json({
               'code': 'GATE_3_NOT_PASSED',
               'blockingRequirements': [
-                {'code': 'GATE_3_NOT_PASSED', 'message': 'Cần đạt Gate 3'},
+                {'code': 'GATE_3_NOT_PASSED', 'message': 'Cần đạt Chặng 3'},
               ],
             }, 409);
           }
@@ -363,48 +330,22 @@ void main() {
       addTearDown(api.close);
       await auth.signIn('student@example.test', 'secret');
 
-      // M-08 Gate Timeline with string IDs
+      // M-08 Stage Timeline with V5.2 Chặng label
       await tester.pumpWidget(
         MaterialApp(home: GateTimelineScreen(auth: auth, projectId: 1)),
       );
       await tester.pumpAndSettle();
-      expect(find.text('G1 · Cổng Khởi tạo'), findsOneWidget);
+      expect(find.text('Chặng 1 · Khởi tạo'), findsOneWidget);
 
-      // M-09 Unpublished 403 -> zero scores leaked
+      // M-09 V5.2 FAP Waiting State (zero internal scores / appeals)
       await tester.pumpWidget(
         MaterialApp(home: StudentResultScreen(auth: auth, projectId: 1)),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Chưa công bố kết quả chính thức'), findsOneWidget);
-      expect(find.text('3.50'), findsNothing);
+      expect(find.text('Kết quả đồ án (FAP)'), findsWidgets);
+      expect(find.byKey(const Key('open-fap-portal-btn')), findsOneWidget);
 
-      // M-09 Published with Cold < 4.00 red floor warning
-      published = true;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: StudentResultScreen(
-            key: const ValueKey('pub'),
-            auth: auth,
-            projectId: 1,
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Dưới điểm liệt 4.00'), findsOneWidget);
-      expect(find.text('3.50'), findsOneWidget);
-
-      // M-09 Withdraw PENDING appeal
-      await tester.pumpWidget(
-        MaterialApp(home: AppealsTrackingScreen(auth: auth, projectId: 1)),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('withdraw-appeal-31')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('impact-diff-confirm-btn')));
-      await tester.pumpAndSettle();
-      expect(withdrawCalls, 1);
-
-      // M-10 Final Lock request rejected with GATE_3_NOT_PASSED blocker
+      // M-10 Final Handover request rejected with GATE_3_NOT_PASSED blocker
       await tester.pumpWidget(
         MaterialApp(home: FinalLockScreen(auth: auth, projectId: 1)),
       );
@@ -414,7 +355,7 @@ void main() {
       await tester.tap(find.byKey(const Key('impact-diff-confirm-btn')));
       await tester.pumpAndSettle();
       expect(requestLockCalls, 1);
-      expect(find.textContaining('Gate 3'), findsWidgets);
+      expect(find.textContaining('Chặng 3'), findsWidgets);
     },
   );
 }

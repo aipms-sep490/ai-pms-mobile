@@ -73,6 +73,10 @@ class DashboardProject {
     required this.status,
     required this.supervisorName,
     required this.progressPercentage,
+    this.riskLevel,
+    this.riskSummary,
+    this.edunextSubmitted = false,
+    this.boxVotingOpen = false,
   });
 
   final int id;
@@ -81,12 +85,32 @@ class DashboardProject {
   final String status;
   final String? supervisorName;
   final double? progressPercentage;
+  final String? riskLevel;
+  final String? riskSummary;
+  final bool edunextSubmitted;
+  final bool boxVotingOpen;
+
+  bool get isHighRisk {
+    final level = riskLevel?.trim().toUpperCase();
+    return level == 'HIGH' || level == 'CRITICAL';
+  }
 
   factory DashboardProject.fromJson(Map<String, dynamic> json) {
     final supervisor = json['supervisor'];
     final analysisValue = json['analysis'];
     double? progress;
+    String? riskLevel;
+    String? riskSummary;
     if (analysisValue is Map<String, dynamic>) {
+      final rawRisk = analysisValue['riskLevel'];
+      if (rawRisk is String && rawRisk.trim().isNotEmpty) {
+        riskLevel = rawRisk.trim().toUpperCase();
+      }
+      final rawSummary =
+          analysisValue['riskSummary'] ?? analysisValue['summary'];
+      if (rawSummary is String && rawSummary.trim().isNotEmpty) {
+        riskSummary = rawSummary.trim();
+      }
       if (analysisValue['dataStatus'] == 'SUFFICIENT' &&
           analysisValue['progressSummary'] is Map<String, dynamic>) {
         final summary =
@@ -97,6 +121,14 @@ class DashboardProject {
         }
       }
     }
+    final edunextReceipt = json['edunextReceipt'];
+    final edunextSubmitted =
+        json['edunextSubmittedAt'] != null ||
+        (edunextReceipt is Map<String, dynamic> &&
+            edunextReceipt['submittedAt'] != null);
+    final boxVotingStatus = (json['boxVotingStatus'] as String?)
+        ?.trim()
+        .toUpperCase();
     return DashboardProject(
       id: _count(json['id']),
       code: _string(json['code']),
@@ -106,6 +138,10 @@ class DashboardProject {
           ? null
           : _string(_object(supervisor)['name']),
       progressPercentage: progress,
+      riskLevel: riskLevel,
+      riskSummary: riskSummary,
+      edunextSubmitted: edunextSubmitted,
+      boxVotingOpen: boxVotingStatus == 'OPEN',
     );
   }
 }

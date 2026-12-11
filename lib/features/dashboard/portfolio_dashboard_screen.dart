@@ -174,11 +174,6 @@ class _DepartmentExecutiveBriefScreenState
                                 label: 'Nhóm ít họp',
                                 value: '${brief['silentTeamCount'] ?? 0}',
                               ),
-                              HeroMetricPill(
-                                icon: Icons.gavel_outlined,
-                                label: 'Phúc khảo chờ',
-                                value: '${brief['pendingAppealsCount'] ?? 0}',
-                              ),
                             ],
                           ),
                         ],

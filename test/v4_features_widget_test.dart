@@ -168,7 +168,7 @@ void main() {
   );
 
   testWidgets(
-    'PeerEvaluationScreen enforces >=30-char justification when score < 50%',
+    'PeerEvaluationScreen enforces Champion Box Voting >=30-char justification when points < (70 / N_other).floor()',
     (tester) async {
       var savedCount = 0;
       var submitted = false;
@@ -179,17 +179,18 @@ void main() {
               {
                 'id': 3,
                 'projectId': 1,
-                'title': 'Vòng giữa kỳ',
+                'title': 'Champion Box Voting Mốc 4',
                 'status': 'OPEN',
                 'opensAt': '2026-11-20T00:00:00Z',
                 'closesAt': '2026-11-28T00:00:00Z',
                 'concurrencyToken': 'pr-v1',
-                'memberCount': 2,
+                'memberCount': 3,
                 'canManage': false,
                 'canSubmit': true,
                 'reasons': [],
                 'roster': [
                   {'userId': 22, 'majorId': 1, 'fullName': 'Nguyễn Văn B'},
+                  {'userId': 23, 'majorId': 2, 'fullName': 'Trần Thị C'},
                 ],
               },
             ]),
@@ -206,7 +207,24 @@ void main() {
               'status': 'DRAFT',
               'concurrencyToken': 'pe-v1',
               'items': [
-                {'targetUserId': 22, 'rating': 40, 'comment': ''},
+                {
+                  'targetUserId': 22,
+                  'allocationPoints': 20,
+                  'isChampionVote': false,
+                  'scheduleScore': 2,
+                  'qualityScore': 3,
+                  'collabScore': 2,
+                  'comment': '',
+                },
+                {
+                  'targetUserId': 23,
+                  'allocationPoints': 80,
+                  'isChampionVote': true,
+                  'scheduleScore': 5,
+                  'qualityScore': 5,
+                  'collabScore': 5,
+                  'comment': '',
+                },
               ],
             },
           });
@@ -241,19 +259,20 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Vòng giữa kỳ'));
+      await tester.tap(find.text('Champion Box Voting Mốc 4'));
       await tester.pumpAndSettle();
 
-      // Score is 40% (< 50%) with empty comment -> blocked client-side before API call
+      // Allocation 20pt (< floor(70/2) = 35pt) with empty comment -> blocked client-side before API call.
       await tester.tap(find.byKey(const Key('peer-eval-submit-btn')));
       await tester.pumpAndSettle();
       expect(savedCount, 0);
-      expect(find.textContaining('hiện có 0/30'), findsOneWidget);
+      expect(find.textContaining('0/30'), findsWidgets);
 
       await tester.enterText(
-        find.byType(TextField),
+        find.byKey(const Key('box-reason-22')),
         'Thành viên bỏ lỡ hai buổi họp và chưa hoàn thành phần giao việc đúng hạn.',
       );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('peer-eval-submit-btn')));
       await tester.pumpAndSettle();
       expect(savedCount, 1);

@@ -171,7 +171,7 @@ void main() {
           ),
         );
         expect(notPublished.errorCode, 'RESULT_NOT_PUBLISHED');
-        expect(notPublished.message, contains('chưa được công bố'));
+        expect(notPublished.message, contains('cổng FAP'));
         expect(notPublished.message, isNot(contains('System.Exception')));
 
         final reopen = V4ErrorMapper.fromResponse(

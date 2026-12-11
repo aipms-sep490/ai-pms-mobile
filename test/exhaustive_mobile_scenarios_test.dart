@@ -5,13 +5,11 @@ import 'package:ai_pms_mobile/app.dart';
 import 'package:ai_pms_mobile/core/api_client.dart';
 import 'package:ai_pms_mobile/core/refresh_token_store.dart';
 import 'package:ai_pms_mobile/core/sync/workspace_sync_bus.dart';
-import 'package:ai_pms_mobile/core/web_app_config.dart';
 import 'package:ai_pms_mobile/features/ai/ai_screen.dart';
 import 'package:ai_pms_mobile/features/ai/ai_suite_screens.dart';
 import 'package:ai_pms_mobile/features/auth/auth_controller.dart';
 import 'package:ai_pms_mobile/features/auth/forgot_password_screen.dart';
 import 'package:ai_pms_mobile/features/auth/reset_password_screen.dart';
-import 'package:ai_pms_mobile/features/campus_map/campus_map_screen.dart';
 import 'package:ai_pms_mobile/features/chat/chat_controller.dart';
 import 'package:ai_pms_mobile/features/chat/chat_screen.dart';
 import 'package:ai_pms_mobile/features/collaboration/project_channels_screen.dart';
@@ -1008,33 +1006,19 @@ void main() {
     );
 
     testWidgets(
-      'TC-MAP-01: enableCampusMap defaults true showing AppBar 3D map button & CampusMapScreen handles 404 gracefully',
+      'TC-V52-SHELL: Clean V5.2 AppBar omits decommissioned 3D Campus Map button',
       (tester) async {
-        expect(enableCampusMap, isTrue);
-
         final auth = await _authed(_studentUser, (request) async {
           if (request.url.path == '/api/v1/dashboards/student') {
             return json(dashboard());
-          }
-          if (request.url.path.startsWith('/api/v1/campus-map/')) {
-            return json({'status': 404, 'title': 'Not Found'}, 404);
           }
           return json({}, 404);
         });
         addTearDown(auth.dispose);
 
-        // 1. Default staging/production build now exposes campus-map-btn because BE 3D map is live.
         await tester.pumpWidget(AiPmsApp(auth: auth));
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('campus-map-btn')), findsOneWidget);
-
-        // 2. Direct CampusMapScreen mount still shows clean Vietnamese sync notice on 404.
-        await tester.pumpWidget(_app(CampusMapScreen(auth: auth)));
-        await tester.pumpAndSettle();
-        expect(
-          find.textContaining('Tính năng Bản đồ Campus đang được đồng bộ'),
-          findsOneWidget,
-        );
+        expect(find.byKey(const Key('campus-map-btn')), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );

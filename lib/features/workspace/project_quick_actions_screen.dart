@@ -4,19 +4,17 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/api_client.dart';
-import '../../core/formatting/vietnamese_humanizer.dart';
 import '../../core/sync/sync_bus_mixin.dart';
 import '../../core/sync/workspace_sync_bus.dart';
-import '../../core/web_app_config.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/paged_records.dart';
 import '../../ui/remote_page.dart';
 import '../../ui/safe_document_preview_sheet.dart';
 import '../auth/auth_controller.dart';
-import '../campus_map/campus_map_screen.dart';
-import '../results/student_result_screen.dart';
 import 'workspace_models.dart';
+
+export '../peer_eval/champion_box_voting_screen.dart' show PeerEvaluationScreen;
 
 /// 1-tap team Working Agreement view and member consent screen.
 class WorkingAgreementScreen extends StatefulWidget {
@@ -256,513 +254,6 @@ class _WorkingAgreementScreenState extends State<WorkingAgreementScreen> {
           ];
         },
       ),
-    ),
-  );
-}
-
-/// Private versioned peer evaluation screen enforcing >= 30 chars reason when rating < 50%.
-class PeerEvaluationScreen extends StatefulWidget {
-  const PeerEvaluationScreen({
-    super.key,
-    required this.auth,
-    required this.projectId,
-    required this.onChanged,
-  });
-
-  final AuthController auth;
-  final int projectId;
-  final VoidCallback onChanged;
-
-  @override
-  State<PeerEvaluationScreen> createState() => _PeerEvaluationScreenState();
-}
-
-class _PeerEvaluationScreenState extends State<PeerEvaluationScreen> {
-  int _revision = 0;
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Đánh giá chéo nhóm')),
-    body: PagedRecords(
-      auth: widget.auth,
-      title: 'Vòng đánh giá chéo',
-      showHeading: false,
-      revision: _revision,
-      path: '/api/v1/projects/${widget.projectId}/peer-evaluations/rounds',
-      emptyText: 'Chưa có vòng đánh giá chéo nào trong đồ án này.',
-      item: (context, round, refresh) {
-        final canSubmit = round['canSubmit'] == true;
-        return RecordTile(
-          title: textOf(round, 'title'),
-          icon: Icons.groups_outlined,
-          badge: statusText(round['status']),
-          badgeTone: StatusBadge.toneForStatus(round['status'] as String?),
-          subtitle:
-              'Mở: ${displayDate(round['opensAt'])}\nĐóng: ${displayDate(round['closesAt'])}${canSubmit ? '\nCó thể chấm điểm' : ''}',
-          onTap: () async {
-            await Navigator.push(
-              context,
-              MaterialPageRoute<void>(
-                builder: (_) => _PeerRoundFormScreen(
-                  auth: widget.auth,
-                  projectId: widget.projectId,
-                  round: round,
-                  onChanged: widget.onChanged,
-                ),
-              ),
-            );
-            if (mounted) setState(() => _revision++);
-          },
-        );
-      },
-    ),
-  );
-}
-
-class _PeerRoundFormScreen extends StatefulWidget {
-  const _PeerRoundFormScreen({
-    required this.auth,
-    required this.projectId,
-    required this.round,
-    required this.onChanged,
-  });
-
-  final AuthController auth;
-  final int projectId;
-  final Json round;
-  final VoidCallback onChanged;
-
-  @override
-  State<_PeerRoundFormScreen> createState() => _PeerRoundFormScreenState();
-}
-
-class _PeerRoundFormScreenState extends State<_PeerRoundFormScreen> {
-  final _ratings = <int, int>{};
-  final _comments = <int, TextEditingController>{};
-  String? _concurrencyToken;
-  String _submissionStatus = 'DRAFT';
-  bool _loading = true;
-  bool _loadFailed = false;
-  bool _saving = false;
-  bool _dirty = false;
-  String? _error;
-  String? _notice;
-
-  int get _roundId => idOf(widget.round);
-  bool get _readOnly =>
-      widget.round['canSubmit'] != true ||
-      _submissionStatus == 'SUBMITTED' ||
-      _loadFailed ||
-      _roster.isEmpty;
-
-  /// BE forbids self-evaluation (`SELF_EVALUATION_FORBIDDEN`): exclude current actor.
-  List<Json> get _roster {
-    final all = widget.round['roster'] is List
-        ? recordsOf(widget.round['roster'])
-        : const <Json>[];
-    final selfId = widget.auth.user?.id;
-    if (selfId == null || selfId <= 0) return all;
-    return all.where((m) => idOf(m, 'userId') != selfId).toList();
-  }
-
-  static int _normalizePeerRating(Object? raw) {
-    if (raw is num) {
-      final value = raw.round();
-      if (value >= 1 && value <= 5) return value;
-      // Gracefully map any legacy 0..100 values onto the canonical BE 1..5 scale.
-      if (value > 5) return (value / 20).round().clamp(1, 5);
-    }
-    return 4;
-  }
-
-  static String _ratingLabel(int rating) => switch (rating) {
-    1 => '1/5 · Rất thấp',
-    2 => '2/5 · Chưa đạt',
-    3 => '3/5 · Đạt yêu cầu',
-    4 => '4/5 · Tốt',
-    5 => '5/5 · Xuất sắc',
-    _ => '$rating/5',
-  };
-
-  @override
-  void initState() {
-    super.initState();
-    for (final member in _roster) {
-      final uid = idOf(member, 'userId');
-      _ratings[uid] = 4;
-      _comments[uid] = TextEditingController();
-    }
-    _loadMine();
-  }
-
-  @override
-  void dispose() {
-    for (final ctrl in _comments.values) {
-      ctrl.dispose();
-    }
-    super.dispose();
-  }
-
-  Future<void> _loadMine() async {
-    setState(() {
-      _loading = true;
-      _loadFailed = false;
-      _error = null;
-    });
-    try {
-      final data = await widget.auth.getJson(
-        '/api/v1/projects/${widget.projectId}/peer-evaluations/mine?roundId=$_roundId',
-      );
-      if (!mounted) return;
-      final submission = data['submission'] is Json
-          ? data['submission'] as Json
-          : null;
-      setState(() {
-        _submissionStatus = textOf(data, 'status', 'DRAFT');
-        _concurrencyToken = submission?['concurrencyToken'] as String?;
-        if (submission != null && submission['items'] is List) {
-          for (final row in recordsOf(submission['items'])) {
-            final uid = idOf(row, 'targetUserId');
-            _ratings[uid] = _normalizePeerRating(row['rating']);
-            _comments.putIfAbsent(uid, TextEditingController.new).text = textOf(
-              row,
-              'comment',
-              '',
-            );
-          }
-        }
-        _dirty = false;
-        _loadFailed = false;
-        _loading = false;
-      });
-    } catch (error) {
-      if (mounted) {
-        setState(() {
-          _error = errorText(error);
-          _loadFailed = true;
-          _loading = false;
-        });
-      }
-    }
-  }
-
-  String? _validateLowRatings() {
-    for (final member in _roster) {
-      final uid = idOf(member, 'userId');
-      final score = _ratings[uid] ?? 4;
-      final note = _comments[uid]?.text.trim() ?? '';
-      if (score <= 2 && note.length < 30) {
-        return 'Đánh giá mức $score/5 (≤ 2/5) cho ${textOf(member, 'fullName')} cần giải trình khách quan tối thiểu 30 ký tự (hiện có ${note.length}/30).';
-      }
-    }
-    return null;
-  }
-
-  Future<void> _save({required bool submit}) async {
-    if (_saving || _readOnly) return;
-    final validation = _validateLowRatings();
-    if (validation != null) {
-      setState(() => _error = validation);
-      return;
-    }
-    setState(() {
-      _saving = true;
-      _error = null;
-      _notice = null;
-    });
-    var draftSaved = false;
-    try {
-      final saved = objectOf(
-        await widget.auth.request(
-          '/api/v1/projects/${widget.projectId}/peer-evaluations/rounds/$_roundId/mine',
-          method: 'PUT',
-          body: {
-            'concurrencyToken': _concurrencyToken,
-            'items': [
-              for (final member in _roster)
-                {
-                  'targetUserId': idOf(member, 'userId'),
-                  'rating': (_ratings[idOf(member, 'userId')] ?? 4).clamp(1, 5),
-                  'comment':
-                      (_comments[idOf(member, 'userId')]?.text.trim().isEmpty ??
-                          true)
-                      ? null
-                      : _comments[idOf(member, 'userId')]!.text.trim(),
-                },
-            ],
-          },
-        ),
-      );
-      draftSaved = true;
-      _concurrencyToken = saved['concurrencyToken'] as String?;
-      if (submit) {
-        final submitted = objectOf(
-          await widget.auth.request(
-            '/api/v1/projects/${widget.projectId}/peer-evaluations/rounds/$_roundId/mine/submit',
-            method: 'POST',
-            body: {'concurrencyToken': _concurrencyToken ?? ''},
-          ),
-        );
-        _submissionStatus = textOf(submitted, 'status', 'SUBMITTED');
-      }
-      widget.onChanged();
-      WorkspaceSyncBus.instance.emit(const {
-        SyncTopic.project,
-        SyncTopic.dashboard,
-      }, projectId: widget.projectId);
-      if (mounted) {
-        setState(() {
-          _dirty = false;
-          _notice = submit
-              ? 'Đã nộp đánh giá chéo thành công.'
-              : 'Đã lưu bản nháp đánh giá chéo.';
-        });
-      }
-    } catch (error) {
-      if (draftSaved) {
-        widget.onChanged();
-        WorkspaceSyncBus.instance.emit(const {
-          SyncTopic.project,
-          SyncTopic.dashboard,
-        }, projectId: widget.projectId);
-      }
-      if (mounted) {
-        setState(() {
-          if (draftSaved) _dirty = false;
-          _error = draftSaved
-              ? 'Bản nháp đã lưu nhưng chưa nộp được: ${errorText(error)}'
-              : errorText(error);
-        });
-      }
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  Future<void> _confirmDiscard(bool didPop) async {
-    if (didPop || _saving) return;
-    final discard = await showDialog<bool>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        title: const Text('Bỏ thay đổi chưa lưu?'),
-        content: const Text('Điểm đánh giá và nhận xét chưa lưu sẽ bị bỏ.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialog, false),
-            child: const Text('Tiếp tục'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialog, true),
-            child: const Text('Bỏ thay đổi'),
-          ),
-        ],
-      ),
-    );
-    if (discard == true && mounted) {
-      setState(() => _dirty = false);
-      Navigator.pop(context);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: !_saving && !_dirty,
-    onPopInvokedWithResult: (didPop, _) => _confirmDiscard(didPop),
-    child: Scaffold(
-      appBar: AppBar(
-        title: Text(textOf(widget.round, 'title')),
-        automaticallyImplyLeading: !_saving,
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : SafeArea(
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 680),
-                  child: ListView(
-                    keyboardDismissBehavior:
-                        ScrollViewKeyboardDismissBehavior.onDrag,
-                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
-                    children: [
-                      const AttentionBanner(
-                        title: 'Quy tắc đánh giá chéo (Thang 1 – 5 sao)',
-                        message: 'Đánh giá đồng đội từ 1 đến 5 sao (không tự chấm bản thân). Nếu chấm từ 2/5 trở xuống, bắt buộc nhập giải trình khách quan tối thiểu 30 ký tự.',
-                        icon: Icons.rule_outlined,
-                      ),
-                      const SizedBox(height: 14),
-                      if (_error != null) ...[
-                        Notice(
-                          _error!,
-                          retry: _loadFailed && !_loading ? _loadMine : null,
-                        ),
-                        const SizedBox(height: 14),
-                      ],
-                      if (_notice != null) ...[
-                        FeedbackBanner(_notice!),
-                        const SizedBox(height: 14),
-                      ],
-                      if (_loadFailed)
-                        const EmptyStateCard(
-                          icon: Icons.cloud_off_outlined,
-                          tone: StatusTone.warning,
-                          title: 'Chưa tải được bản đánh giá hiện tại từ máy chủ. Hãy bấm Thử lại để tránh ghi đè dữ liệu cũ.',
-                        )
-                      else if (_roster.isEmpty)
-                        const EmptyStateCard(
-                          icon: Icons.groups_outlined,
-                          title: 'Chưa có thành viên nào cần đánh giá trong vòng này.',
-                        )
-                      else
-                        for (final member in _roster) ...[
-                          Builder(
-                            builder: (context) {
-                              final uid = idOf(member, 'userId');
-                              final fullName = textOf(member, 'fullName');
-                              final score = (_ratings[uid] ?? 4).clamp(1, 5);
-                              final lowScore = score <= 2;
-                              return Padding(
-                                padding: const EdgeInsets.only(bottom: 12),
-                                child: Surface(
-                                  accentColor: lowScore
-                                      ? AppColors.danger
-                                      : AppColors.teal,
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      SizedBox(
-                                        width: double.infinity,
-                                        child: Wrap(
-                                          alignment: WrapAlignment.spaceBetween,
-                                          crossAxisAlignment:
-                                              WrapCrossAlignment.center,
-                                          spacing: 8,
-                                          runSpacing: 6,
-                                          children: [
-                                            Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                InitialsAvatar(
-                                                  name: fullName,
-                                                  size: 36,
-                                                ),
-                                                const SizedBox(width: 10),
-                                                Flexible(
-                                                  child: Text(
-                                                    fullName,
-                                                    style: Theme.of(context)
-                                                        .textTheme
-                                                        .titleMedium,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                            StatusBadge(
-                                              _ratingLabel(score),
-                                              tone: lowScore
-                                                  ? StatusTone.danger
-                                                  : StatusTone.success,
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      const SizedBox(height: 12),
-                                      Wrap(
-                                        spacing: 8,
-                                        runSpacing: 8,
-                                        children: [
-                                          for (var star = 1; star <= 5; star++)
-                                            ChoiceChip(
-                                              key: Key(
-                                                'peer-rating-$uid-$star',
-                                              ),
-                                              label: Text('$star ★'),
-                                              selected: score == star,
-                                              onSelected: _readOnly || _saving
-                                                  ? null
-                                                  : (_) => setState(() {
-                                                      _ratings[uid] = star;
-                                                      _dirty = true;
-                                                    }),
-                                            ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 10),
-                                      TextField(
-                                        controller: _comments[uid],
-                                        enabled: !_readOnly && !_saving,
-                                        minLines: 2,
-                                        maxLines: 4,
-                                        maxLength: 2000,
-                                        onChanged: (_) {
-                                          if (!_dirty) {
-                                            setState(() => _dirty = true);
-                                          }
-                                        },
-                                        decoration: InputDecoration(
-                                          labelText: lowScore
-                                              ? 'Giải trình bắt buộc (≥ 30 ký tự)'
-                                              : 'Nhận xét (không bắt buộc)',
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                        ],
-                    ],
-                  ),
-                ),
-              ),
-            ),
-      bottomNavigationBar: _readOnly || _loading
-          ? null
-          : SafeArea(
-              top: false,
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                decoration: const BoxDecoration(
-                  color: AppColors.surface,
-                  border: Border(top: BorderSide(color: AppColors.border)),
-                ),
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final compact =
-                        constraints.maxWidth < 340 ||
-                        MediaQuery.textScalerOf(context).scale(14) > 20;
-                    final saveDraftBtn = OutlinedButton(
-                      onPressed: _saving ? null : () => _save(submit: false),
-                      child: const Text('Lưu nháp'),
-                    );
-                    final submitBtn = FilledButton(
-                      key: const Key('peer-eval-submit-btn'),
-                      onPressed: _saving ? null : () => _save(submit: true),
-                      child: Text(_saving ? 'Đang gửi…' : 'Nộp đánh giá'),
-                    );
-                    if (compact) {
-                      return Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          saveDraftBtn,
-                          const SizedBox(height: 8),
-                          submitBtn,
-                        ],
-                      );
-                    }
-                    return Row(
-                      children: [
-                        Expanded(child: saveDraftBtn),
-                        const SizedBox(width: 12),
-                        Expanded(child: submitBtn),
-                      ],
-                    );
-                  },
-                ),
-              ),
-            ),
     ),
   );
 }
@@ -1251,7 +742,7 @@ class _CreateActionItemDialogState extends State<_CreateActionItemDialog> {
   );
 }
 
-/// Read-only hub tracking: Health Pulse (lecturer), Pinned Resources, Deliverables/COLD, Result History.
+/// Read-only hub tracking: Health Pulse (lecturer), Pinned Resources, Deliverables & Reference Documents.
 class ProjectTrackingScreen extends StatefulWidget {
   const ProjectTrackingScreen({
     super.key,
@@ -1300,7 +791,9 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
       } catch (error) {
         if (silent ||
             (error is ApiException &&
-                (error.statusCode == 404 || error.statusCode == 403))) {
+                (error.statusCode == 404 ||
+                    error.statusCode == 403 ||
+                    error.statusCode == 410))) {
           return null;
         }
         errors[key] = errorText(error);
@@ -1323,19 +816,9 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
         'deliverables',
         '/api/v1/projects/${widget.projectId}/deliverables',
       ),
-      safeGet('cold', '/api/v1/projects/${widget.projectId}/cold/progress'),
-      safeGet(
-        'resultHistory',
-        '/api/v1/projects/${widget.projectId}/result/history',
-      ),
       safeGet(
         'projectFiles',
         '/api/v1/projects/${widget.projectId}/files?page=1&pageSize=20',
-        silent: true,
-      ),
-      safeGet(
-        'defenseSessions',
-        '/api/v1/projects/${widget.projectId}/defense-sessions',
         silent: true,
       ),
       safeGet(
@@ -1346,7 +829,7 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
     ]);
 
     List<Json> deptDocs = const <Json>[];
-    final projectDetail = results[7] is Json ? results[7] as Json : null;
+    final projectDetail = results[4] is Json ? results[4] as Json : null;
     int? majorId;
     if (projectDetail != null) {
       if (projectDetail['majors'] is List) {
@@ -1381,10 +864,7 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
       'pulse': results[0],
       'pins': results[1],
       'deliverables': results[2],
-      'cold': results[3],
-      'resultHistory': results[4],
-      'projectFiles': results[5],
-      'defenseSessions': results[6],
+      'projectFiles': results[3],
       'departmentDocuments': deptDocs,
       'errors': errors,
     };
@@ -1437,8 +917,7 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
               'hub': _canViewHealthPulse
                   ? 'Sức khỏe & ghim'
                   : 'Tài nguyên ghim',
-              'deliverables': 'Sản phẩm & hồ sơ',
-              'results': 'Lịch sử kết quả',
+              'deliverables': 'Sản phẩm & Tài liệu',
             }.entries)
               ChoiceChip(
                 label: Text(entry.value),
@@ -1534,333 +1013,139 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
                 ),
           ];
         }
-        if (_tab == 'deliverables') {
-          final rawDeliverables = data['deliverables'];
-          final deliverables = rawDeliverables is List
-              ? recordsOf(rawDeliverables)
-              : rawDeliverables is Json && rawDeliverables['items'] is List
-              ? recordsOf(rawDeliverables['items'])
-              : const <Json>[];
-          final cold = data['cold'] is Json ? data['cold'] as Json : null;
-          final tabError = errors['deliverables'] ?? errors['cold'];
-          final submittedReports =
-              (cold?['submittedReports'] as num?)?.toInt() ??
-              (cold?['submittedRequiredCount'] as num?)?.toInt() ??
-              (cold?['completedCount'] as num?)?.toInt() ??
-              0;
-          final visibleReports =
-              (cold?['visibleReports'] as num?)?.toInt() ??
-              (cold?['totalRequiredCount'] as num?)?.toInt() ??
-              (cold?['totalCount'] as num?)?.toInt() ??
-              0;
-          final lockedReports = (cold?['lockedReports'] as num?)?.toInt() ?? 0;
-          final packageStatus = cold == null
-              ? null
-              : textOf(cold, 'packageStatus', '');
-          final blockers = cold != null && cold['blockers'] is List
-              ? (cold['blockers'] as List)
-                    .map((e) => '$e'.trim())
-                    .where((e) => e.isNotEmpty)
-                    .toList()
-              : const <String>[];
-          return [
-            if (tabError != null) ...[
-              Notice(tabError, retry: refresh),
-              const SizedBox(height: 14),
-            ],
-            if (cold != null) ...[
-              Surface(
-                accentColor: cold['ready'] == true
-                    ? AppColors.success
-                    : AppColors.info,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(
-                      width: double.infinity,
-                      child: Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 8,
-                        runSpacing: 6,
-                        children: [
-                          const Text(
-                            'Tiến độ hồ sơ chấm độc lập',
-                            style: TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                          if (packageStatus != null && packageStatus.isNotEmpty)
-                            StatusBadge(
-                              statusText(packageStatus),
-                              tone: StatusBadge.toneForStatus(packageStatus),
-                            ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    ProgressBarRow(
-                      label:
-                          'Đã nộp: $submittedReports/$visibleReports báo cáo · Đã khóa: $lockedReports',
-                      valueLabel: visibleReports > 0
-                          ? '${((submittedReports / visibleReports) * 100).round()}%'
-                          : '0%',
-                      progress: visibleReports > 0
-                          ? submittedReports / visibleReports
-                          : 0.0,
-                      color: cold['ready'] == true
-                          ? AppColors.success
-                          : AppColors.info,
-                    ),
-                    if (blockers.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      for (final b in blockers)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 4),
-                          child: Text(
-                            '• ${humanizeBlockerCode(b)}',
-                            style: const TextStyle(
-                              color: AppColors.danger,
-                              fontSize: 13,
-                              height: 1.4,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-            ],
-            const SectionHeader(
-              'Danh mục sản phẩm (chế độ đọc)',
-              icon: Icons.inventory_2_outlined,
-            ),
-            const SizedBox(height: 10),
-            if (deliverables.isEmpty)
-              const EmptyStateCard(
-                icon: Icons.inventory_2_outlined,
-                title: 'Chưa có sản phẩm nào. Tải lên gói hồ sơ dung lượng lớn được thực hiện trên web.',
-              )
-            else
-              for (final item in deliverables)
-                RecordTile(
-                  title: textOf(item, 'title', textOf(item, 'name')),
-                  icon: Icons.inventory_2_outlined,
-                  badge: statusText(item['status']),
-                  badgeTone: StatusBadge.toneForStatus(
-                    item['status'] as String?,
-                  ),
-                  subtitle:
-                      'Hạn: ${displayDate(item['dueAt'] ?? item['dueDate'])}',
-                ),
-            ...() {
-              final rawFiles = data['projectFiles'];
-              final files = rawFiles is Json && rawFiles['items'] is List
-                  ? recordsOf(rawFiles['items'])
-                  : rawFiles is List
-                  ? recordsOf(rawFiles)
-                  : const <Json>[];
-              final deptDocs = data['departmentDocuments'] is List
-                  ? recordsOf(data['departmentDocuments'])
-                  : const <Json>[];
-              return <Widget>[
-                if (files.isNotEmpty) ...[
-                  const SizedBox(height: 18),
-                  SectionHeader(
-                    'Tệp hồ sơ & minh chứng (Xem trước an toàn)',
-                    icon: Icons.description_outlined,
-                    trailing: StatusBadge('${files.length} tệp'),
-                  ),
-                  const SizedBox(height: 10),
-                  for (final file in files)
-                    Builder(
-                      builder: (context) {
-                        final fId = idOf(file);
-                        final fName = textOf(
-                          file,
-                          'fileName',
-                          textOf(file, 'name', 'Tệp #$fId'),
-                        );
-                        final scanStatus = file['scanStatus'] as String?;
-                        return RecordTile(
-                          title: fName,
-                          icon: Icons.visibility_outlined,
-                          subtitle: [
-                            if (textOf(file, 'contentType', '').isNotEmpty)
-                              textOf(file, 'contentType'),
-                            if (file['uploadedAt'] != null ||
-                                file['createdAt'] != null)
-                              'Tải lên: ${displayDate(file['uploadedAt'] ?? file['createdAt'])}',
-                          ].join(' · '),
-                          footer: scanStatus != null && scanStatus.isNotEmpty
-                              ? ScanStatusBadge(scanStatus)
-                              : null,
-                          onTap: () => showSafeDocumentPreviewSheet(
-                            context,
-                            auth: widget.auth,
-                            fileName: fName,
-                            contentType: file['contentType'] as String?,
-                            scanStatus: scanStatus,
-                            safePreviewPath: '/api/v1/files/$fId/safe-preview',
-                            binaryDownloadPath: '/api/v1/files/$fId/download',
-                          ),
-                        );
-                      },
-                    ),
-                ],
-                if (deptDocs.isNotEmpty) ...[
-                  const SizedBox(height: 18),
-                  SectionHeader(
-                    'Tài liệu mẫu & biểu mẫu Bộ môn',
-                    icon: Icons.menu_book_outlined,
-                    trailing: StatusBadge('${deptDocs.length}'),
-                  ),
-                  const SizedBox(height: 10),
-                  for (final doc in deptDocs)
-                    Builder(
-                      builder: (context) {
-                        final docId = idOf(doc);
-                        final docTitle = textOf(
-                          doc,
-                          'title',
-                          textOf(doc, 'fileName', 'Tài liệu #$docId'),
-                        );
-                        final fName = textOf(doc, 'fileName', docTitle);
-                        return RecordTile(
-                          title: docTitle,
-                          icon: Icons.article_outlined,
-                          badge: 'v${doc['version'] ?? 1}',
-                          badgeTone: StatusTone.primary,
-                          subtitle: [
-                            if (textOf(doc, 'code', '').isNotEmpty)
-                              textOf(doc, 'code'),
-                            fName,
-                          ].join(' · '),
-                          onTap: () => showSafeDocumentPreviewSheet(
-                            context,
-                            auth: widget.auth,
-                            fileName: fName,
-                            contentType: doc['contentType'] as String?,
-                            scanStatus: 'READY',
-                            safePreviewPath:
-                                '/api/v1/academic/department-documents/$docId/safe-preview',
-                            binaryDownloadPath:
-                                '/api/v1/academic/department-documents/$docId/download',
-                          ),
-                        );
-                      },
-                    ),
-                ],
-              ];
-            }(),
-          ];
-        }
-        final rawHistory = data['resultHistory'];
-        final versions = rawHistory is List
-            ? recordsOf(rawHistory)
-            : rawHistory is Json && rawHistory['items'] is List
-            ? recordsOf(rawHistory['items'])
+        final rawDeliverables = data['deliverables'];
+        final deliverables = rawDeliverables is List
+            ? recordsOf(rawDeliverables)
+            : rawDeliverables is Json && rawDeliverables['items'] is List
+            ? recordsOf(rawDeliverables['items'])
             : const <Json>[];
-        final rawDefense = data['defenseSessions'];
-        final defenseSessions = rawDefense is List
-            ? recordsOf(rawDefense)
-            : rawDefense is Json && rawDefense['items'] is List
-            ? recordsOf(rawDefense['items'])
-            : const <Json>[];
-        final tabError = errors['resultHistory'];
+        final tabError = errors['deliverables'];
         return [
           if (tabError != null) ...[
             Notice(tabError, retry: refresh),
             const SizedBox(height: 14),
           ],
-          if (defenseSessions.isNotEmpty) ...[
-            const SectionHeader(
-              'Lịch hội đồng bảo vệ (POL-06)',
-              icon: Icons.meeting_room_outlined,
-            ),
-            const SizedBox(height: 10),
-            for (final session in defenseSessions)
-              Builder(
-                builder: (context) {
-                  final room = textOf(session, 'room', '');
-                  return RecordTile(
-                    title: textOf(
-                      session,
-                      'committeeName',
-                      'Phòng ${room.isNotEmpty ? room : 'Chưa xếp phòng'}',
-                    ),
-                    icon: Icons.event_seat_outlined,
-                    badge: statusText(session['status']),
-                    badgeTone: StatusBadge.toneForStatus(
-                      session['status'] as String?,
-                    ),
-                    subtitle: [
-                      if (room.isNotEmpty)
-                        enableCampusMap
-                            ? 'Phòng: $room · Chạm để xem chỉ đường FPT'
-                            : 'Phòng: $room',
-                      'Thời gian: ${displayDate(session['startAt'])}',
-                    ].join('\n'),
-                    onTap: !enableCampusMap || room.isEmpty
-                        ? null
-                        : () => Navigator.push<void>(
-                            context,
-                            MaterialPageRoute<void>(
-                              builder: (_) => CampusMapScreen(
-                                auth: widget.auth,
-                                initialRoomCode: room,
-                                autoNavigate: true,
-                              ),
-                            ),
-                          ),
-                  );
-                },
-              ),
-            const SizedBox(height: 16),
-          ],
           const SectionHeader(
-            'Lịch sử phiên bản kết quả',
-            icon: Icons.history_edu_outlined,
+            'Danh mục sản phẩm (chế độ đọc)',
+            icon: Icons.inventory_2_outlined,
           ),
           const SizedBox(height: 10),
-          if (versions.isEmpty)
+          if (deliverables.isEmpty)
             const EmptyStateCard(
-              icon: Icons.history_edu_outlined,
-              title: 'Chưa có lịch sử phiên bản kết quả công bố.',
+              icon: Icons.inventory_2_outlined,
+              title: 'Chưa có sản phẩm nào.',
+              subtitle: 'Tải lên gói hồ sơ dung lượng lớn được thực hiện trên web AI-PMS.',
             )
           else
-            for (final v in versions)
-              Builder(
-                builder: (context) {
-                  final rawOutcome =
-                      v['outcome'] as String? ?? v['status'] as String?;
-                  final score = v['totalScore'] is num
-                      ? (v['totalScore'] as num).toStringAsFixed(2)
-                      : null;
-                  final publisher = textOf(v, 'publishedByName', '');
-                  final parts = <String>[
-                    if (score != null) 'Tổng điểm: $score',
-                    'Cập nhật: ${displayDate(v['publishedAt'] ?? v['createdAt'])}',
-                    if (publisher.isNotEmpty) 'Công bố bởi: $publisher',
-                  ];
-                  return RecordTile(
-                    title:
-                        'Phiên bản v${v['version'] ?? v['versionNumber'] ?? 1}',
-                    icon: Icons.history_edu_outlined,
-                    badge: rawOutcome == null ? null : statusText(rawOutcome),
-                    badgeTone: StatusBadge.toneForStatus(rawOutcome),
-                    subtitle: parts.join('\n'),
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute<void>(
-                        builder: (_) => StudentResultScreen(
-                          auth: widget.auth,
-                          projectId: widget.projectId,
-                        ),
-                      ),
-                    ),
-                  );
-                },
+            for (final item in deliverables)
+              RecordTile(
+                title: textOf(item, 'title', textOf(item, 'name')),
+                icon: Icons.inventory_2_outlined,
+                badge: statusText(item['status']),
+                badgeTone: StatusBadge.toneForStatus(item['status'] as String?),
+                subtitle:
+                    'Hạn: ${displayDate(item['dueAt'] ?? item['dueDate'])}',
               ),
+          ...() {
+            final rawFiles = data['projectFiles'];
+            final files = rawFiles is Json && rawFiles['items'] is List
+                ? recordsOf(rawFiles['items'])
+                : rawFiles is List
+                ? recordsOf(rawFiles)
+                : const <Json>[];
+            final deptDocs = data['departmentDocuments'] is List
+                ? recordsOf(data['departmentDocuments'])
+                : const <Json>[];
+            return <Widget>[
+              if (files.isNotEmpty) ...[
+                const SizedBox(height: 18),
+                SectionHeader(
+                  'Tệp hồ sơ & minh chứng (Xem trước an toàn)',
+                  icon: Icons.description_outlined,
+                  trailing: StatusBadge('${files.length} tệp'),
+                ),
+                const SizedBox(height: 10),
+                for (final file in files)
+                  Builder(
+                    builder: (context) {
+                      final fId = idOf(file);
+                      final fName = textOf(
+                        file,
+                        'fileName',
+                        textOf(file, 'name', 'Tệp #$fId'),
+                      );
+                      final scanStatus = file['scanStatus'] as String?;
+                      return RecordTile(
+                        title: fName,
+                        icon: Icons.visibility_outlined,
+                        subtitle: [
+                          if (textOf(file, 'contentType', '').isNotEmpty)
+                            textOf(file, 'contentType'),
+                          if (file['uploadedAt'] != null ||
+                              file['createdAt'] != null)
+                            'Tải lên: ${displayDate(file['uploadedAt'] ?? file['createdAt'])}',
+                        ].join(' · '),
+                        footer: scanStatus != null && scanStatus.isNotEmpty
+                            ? ScanStatusBadge(scanStatus)
+                            : null,
+                        onTap: () => showSafeDocumentPreviewSheet(
+                          context,
+                          auth: widget.auth,
+                          fileName: fName,
+                          contentType: file['contentType'] as String?,
+                          scanStatus: scanStatus,
+                          safePreviewPath: '/api/v1/files/$fId/safe-preview',
+                          binaryDownloadPath: '/api/v1/files/$fId/download',
+                        ),
+                      );
+                    },
+                  ),
+              ],
+              if (deptDocs.isNotEmpty) ...[
+                const SizedBox(height: 18),
+                SectionHeader(
+                  'Tài liệu gợi ý tham khảo',
+                  icon: Icons.menu_book_outlined,
+                  trailing: StatusBadge('${deptDocs.length}'),
+                ),
+                const SizedBox(height: 10),
+                for (final doc in deptDocs)
+                  Builder(
+                    builder: (context) {
+                      final docId = idOf(doc);
+                      final docTitle = textOf(
+                        doc,
+                        'title',
+                        textOf(doc, 'fileName', 'Tài liệu #$docId'),
+                      );
+                      final fName = textOf(doc, 'fileName', docTitle);
+                      return RecordTile(
+                        title: docTitle,
+                        icon: Icons.article_outlined,
+                        badge: 'v${doc['version'] ?? 1}',
+                        badgeTone: StatusTone.primary,
+                        subtitle: [
+                          if (textOf(doc, 'code', '').isNotEmpty)
+                            textOf(doc, 'code'),
+                          fName,
+                        ].join(' · '),
+                        onTap: () => showSafeDocumentPreviewSheet(
+                          context,
+                          auth: widget.auth,
+                          fileName: fName,
+                          contentType: doc['contentType'] as String?,
+                          scanStatus: 'READY',
+                          safePreviewPath:
+                              '/api/v1/academic/department-documents/$docId/safe-preview',
+                          binaryDownloadPath:
+                              '/api/v1/academic/department-documents/$docId/download',
+                        ),
+                      );
+                    },
+                  ),
+              ],
+            ];
+          }(),
         ];
       },
     ),

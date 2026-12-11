@@ -99,20 +99,6 @@ abstract final class AppColors {
   static const chatSubtle = Color(0xFFE8F9F1);
   static const chatBorder = Color(0xFFA7E7C7);
 
-  // Native 3D Campus Map Isometric & Status Tokens
-  static const mapCanvasTop = Color(0xFFF0F4FA);
-  static const mapCanvasBottom = Color(0xFFE7EEF7);
-  static const mapDropShadow = Color(0x160F172A);
-  static const mapSlabLeft = Color(0xFFCBD5E1);
-  static const mapSlabRight = Color(0xFF94A3B8);
-  static const mapAtrium = Color(0xFFE2E8F0);
-  static const mapMine = Color(0xFF2563EB);
-  static const mapMineStrong = Color(0xFF1D4ED8);
-  static const mapAvailable = Color(0xFF10B981);
-  static const mapInUse = Color(0xFFEF4444);
-  static const mapUpcoming = Color(0xFFF97316);
-  static const mapMaintenance = Color(0xFF64748B);
-
   static const cardShadow = Color(0x10222836);
   static const heroShadow = Color(0x221A1F2B);
   static const primaryShadow = Color(0x30C2410C);

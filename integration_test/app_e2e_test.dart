@@ -228,7 +228,12 @@ void main() {
             if (p == '/api/v1/auth/external-logins') {
               return _json([]);
             }
-            return _json({'items': [], 'totalCount': 0});
+            return _json({
+              'page': 1,
+              'totalPages': 1,
+              'items': [],
+              'totalCount': 0,
+            });
           }),
         );
         final auth = AuthController(
@@ -466,7 +471,12 @@ void main() {
             if (p == '/api/v1/auth/logout') {
               return http.Response('', 204);
             }
-            return _json({'items': [], 'totalCount': 0});
+            return _json({
+              'page': 1,
+              'totalPages': 1,
+              'items': [],
+              'totalCount': 0,
+            });
           }),
         );
         final auth = AuthController(
@@ -509,10 +519,11 @@ void main() {
     );
 
     testWidgets(
-      'E2E-04: v1.3.0 Pure Admin 0-403 Dashboard -> 3D Campus Map (3D/Exploded/2D) -> Octo-AI Botchat',
+      'E2E-04: Pure Admin 0-403 Dashboard -> Campus Map Decommissioned -> Octo-AI Botchat',
       (tester) async {
         OfflineCacheStore.instance.wipeAll();
         var forbiddenAdminDashboardCalls = 0;
+        var decommissionedCampusMapCalls = 0;
 
         final api = ApiClient(
           origin: 'https://api-staging.khaidz.com',
@@ -535,8 +546,12 @@ void main() {
                     'Quản trị viên hệ thống không thực hiện nghiệp vụ học vụ.',
               }, 403);
             }
+            if (p.contains('/campus-map')) {
+              decommissionedCampusMapCalls++;
+              return _json({'code': 'FEATURE_DECOMMISSIONED_V5'}, 410);
+            }
             if (p == '/api/v1/system') {
-              return _json({'status': 'Healthy', 'version': '4.2.0'});
+              return _json({'status': 'Healthy', 'version': '5.2.0'});
             }
             if (p == '/api/v1/dashboards/me') {
               return _json({'activeUsersCount': 128});
@@ -571,69 +586,12 @@ void main() {
                 'totalCount': 1,
               });
             }
-            if (p == '/api/v1/campus-map/buildings') {
-              return _json([
-                {
-                  'id': 'bldg-alpha',
-                  'code': 'ALPHA',
-                  'name': 'Tòa nhà Alpha',
-                  'description': 'Tòa Alpha 13 tầng',
-                  'designFloorCount': 13,
-                  'totalRooms': 72,
-                  'myAssignedRoomCount': 0,
-                  'conflictRoomCount': 0,
-                },
-              ]);
-            }
-            if (p == '/api/v1/campus-map/buildings/bldg-alpha/floors') {
-              return _json([
-                {
-                  'id': 'floor-alpha-03',
-                  'buildingId': 'bldg-alpha',
-                  'buildingCode': 'ALPHA',
-                  'floorNumber': 3,
-                  'name': 'Tầng 3 — Hội đồng Bảo vệ',
-                  'slabW': 30.0,
-                  'slabD': 29.0,
-                  'hasAtrium': true,
-                  'roomCount': 1,
-                  'myAssignedCount': 0,
-                },
-              ]);
-            }
-            if (p == '/api/v1/campus-map/floors/floor-alpha-03/rooms') {
-              return _json([
-                {
-                  'id': 'db-1',
-                  'code': 'AL-301',
-                  'name': 'Phòng IT (AL-301)',
-                  'floorId': 'floor-alpha-03',
-                  'buildingId': 'bldg-alpha',
-                  'buildingCode': 'ALPHA',
-                  'floorNumber': 3,
-                  'roomType': 'defense_room',
-                  'capacity': 25,
-                  'position': [-10.8, 0.0, -5.2],
-                  'dimensions': [5.4, 3.1, 5.8],
-                  'status': {
-                    'operationalState': 'ACTIVE',
-                    'scheduleState': 'AVAILABLE',
-                    'assignmentState': 'NONE',
-                    'hasConflict': false,
-                    'conflictCount': 0,
-                    'activeScheduleCount': 0,
-                  },
-                },
-              ]);
-            }
-            if (p == '/api/v1/campus-map/my-assignments') {
-              return _json({
-                'userState': 'NO_ASSIGNED_ROOM',
-                'roomSchedulingEnabled': false,
-                'assignments': [],
-              });
-            }
-            return _json({'items': [], 'totalCount': 0});
+            return _json({
+              'page': 1,
+              'totalPages': 1,
+              'items': [],
+              'totalCount': 0,
+            });
           }),
         );
         final auth = AuthController(
@@ -660,37 +618,422 @@ void main() {
           find.byKey(const Key('sign-in-button')),
         );
 
-        // 1. Admin Platform Overview loaded with ZERO 403 /dashboards/admin calls.
+        // 1. Admin Platform Overview loaded with ZERO 403 /dashboards/admin and ZERO /campus-map calls.
         expect(forbiddenAdminDashboardCalls, 0);
+        expect(decommissionedCampusMapCalls, 0);
+        expect(find.byKey(const Key('campus-map-btn')), findsNothing);
         expect(find.text('Trạng thái nền tảng'), findsOneWidget);
         expect(find.text('128 người dùng'), findsOneWidget);
 
-        // 2. Open 3D Campus Map and toggle 3D -> Exploded 3D -> 2D cleanly.
-        await tester.tap(find.byKey(const Key('campus-map-btn')));
+        // 2. Open Octo-AI Assistant cleanly.
+        await tester.tap(find.byTooltip('Trợ lý Octo-AI'));
         await tester.pumpAndSettle();
-        expect(find.text('Bản đồ 3D Campus FPT'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
-        final explodedBtn = find.byKey(const Key('campus-view-exploded'));
-        await tester.ensureVisible(explodedBtn);
-        await tester.tap(explodedBtn);
+    testWidgets(
+      'E2E-05: V5.2 Student Journey -> 15-Week Journey Strip & Risk Banner -> Champion Box Voting -> Final Handover EduNext -> FAP Waiting',
+      (tester) async {
+        OfflineCacheStore.instance.wipeAll();
+        var boxSubmitted = false;
+        var receiptSaved = false;
+
+        final api = ApiClient(
+          origin: 'https://api-staging.khaidz.com',
+          client: MockClient((request) async {
+            final p = request.url.path;
+            if (p == '/api/v1/auth/login') {
+              return _json(_loginPayload(_studentUser));
+            }
+            if (p == '/api/v1/auth/me') return _json(_studentUser);
+            if (p == '/api/v1/auth/logout') return http.Response('', 204);
+            if (p == '/api/v1/dashboards/student') {
+              return _json({
+                'asOfUtc': DateTime.now().toUtc().toIso8601String(),
+                'context': {
+                  'selectedSemester': {'name': 'Học kỳ FA26'},
+                  'currentTeam': {'name': 'Nhóm SE28', 'isLeader': true},
+                },
+                'project': {
+                  'id': 1,
+                  'code': 'SE28',
+                  'title': 'AI-PMS V5.2 FPTU',
+                  'status': 'ACTIVE',
+                  'boxVotingStatus': boxSubmitted ? 'CLOSED' : 'OPEN',
+                  'supervisor': {'name': 'TS. Lê Quốc Bảo'},
+                  'analysis': {
+                    'dataStatus': 'SUFFICIENT',
+                    'riskLevel': 'HIGH',
+                    'progressSummary': {'progressPercentage': 82},
+                  },
+                },
+                'unreadNotifications': 0,
+                'assignedOpenTasks': 2,
+                'assignedOverdueTasks': 1,
+                'taskDeadlines': [],
+                'milestoneDeadlines': [],
+              });
+            }
+            if (p == '/api/v1/projects/1') {
+              return _json({
+                'id': 1,
+                'code': 'SE28',
+                'title': 'AI-PMS V5.2 FPTU',
+                'status': 'FINAL_SUBMISSION',
+              });
+            }
+            if (p == '/api/v1/milestones/project/1' ||
+                p == '/api/v1/milestones/project/1/progress') {
+              return _json([]);
+            }
+            if (p == '/api/v1/projects/1/peer-evaluations/rounds') {
+              return _json({
+                'page': 1,
+                'totalPages': 1,
+                'items': [
+                  {
+                    'id': 2,
+                    'title': 'Champion Box Voting Mốc 4',
+                    'status': 'OPEN',
+                    'canSubmit': true,
+                    'roster': [
+                      {'userId': 17, 'fullName': 'Nguyễn Minh Anh'},
+                      {'userId': 18, 'fullName': 'Trần Quốc Huy'},
+                      {'userId': 19, 'fullName': 'Lê Thảo Vy'},
+                    ],
+                  },
+                ],
+                'totalCount': 1,
+              });
+            }
+            if (p == '/api/v1/projects/1/peer-evaluations/mine') {
+              return _json({
+                'status': boxSubmitted ? 'SUBMITTED' : 'DRAFT',
+                'submission': {'concurrencyToken': 'tok-1', 'items': []},
+              });
+            }
+            if (p == '/api/v1/projects/1/peer-evaluations/rounds/2/mine' &&
+                request.method == 'PUT') {
+              return _json({'concurrencyToken': 'tok-2', 'status': 'DRAFT'});
+            }
+            if (p ==
+                    '/api/v1/projects/1/peer-evaluations/rounds/2/mine/submit' &&
+                request.method == 'POST') {
+              boxSubmitted = true;
+              return _json({'status': 'SUBMITTED'});
+            }
+            if (p == '/api/v1/projects/1/final-submission/lock-status') {
+              return _json({
+                'lockWorkflowStatus': 'LOCKED',
+                'projectStatus': 'FINAL_SUBMISSION',
+                'manifestSha256': 'sha256-e2e-v52',
+                'externalPortals': {
+                  'eduNextUrl': 'https://fu-edunext.fpt.edu.vn/se28',
+                },
+                'draftItems': [],
+              });
+            }
+            if (p == '/api/v1/projects/1/final-submission/edunext-receipt' &&
+                request.method == 'PATCH') {
+              receiptSaved = true;
+              return _json({'saved': true});
+            }
+            if (p == '/api/v1/projects/1/external-result') {
+              return _json({
+                'provider': 'FAP',
+                'connectionStatus': 'NOT_CONNECTED',
+                'fapPortalUrl': 'https://fap.fpt.edu.vn/',
+                'message': 'Điểm học phần chính thức tra cứu trên cổng FAP.',
+              });
+            }
+            return _json({
+              'page': 1,
+              'totalPages': 1,
+              'items': [],
+              'totalCount': 0,
+            });
+          }),
+        );
+        final auth = AuthController(
+          api: api,
+          storage: MemoryRefreshTokenStore(),
+          ownsApi: true,
+        );
+        addTearDown(auth.dispose);
+        await auth.restore();
+
+        await tester.pumpWidget(AiPmsApp(auth: auth));
         await tester.pumpAndSettle();
 
-        final view2dBtn = find.byKey(const Key('campus-view-2d'));
-        await tester.ensureVisible(view2dBtn);
-        await tester.tap(view2dBtn);
+        await tester.enterText(
+          find.byKey(const Key('email-field')),
+          'sv.e2e@aipms.edu.vn',
+        );
+        await tester.enterText(
+          find.byKey(const Key('password-field')),
+          'ValidPass123!',
+        );
+        await _dismissKeyboardAndTap(
+          tester,
+          find.byKey(const Key('sign-in-button')),
+        );
+
+        expect(find.byKey(const Key('student-journey-strip')), findsOneWidget);
+        expect(
+          find.byKey(const Key('student-risk-action-btn')),
+          findsOneWidget,
+        );
+
+        await _dismissKeyboardAndTap(
+          tester,
+          find.byKey(const Key('student-box-voting-priority-btn')),
+        );
+        await tester.tap(find.text('Champion Box Voting Mốc 4'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('box-champion-18')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('peer-eval-submit-btn')));
+        await tester.pumpAndSettle();
+        expect(boxSubmitted, isTrue);
+
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byType(BackButton));
         await tester.pumpAndSettle();
 
-        final view3dBtn = find.byKey(const Key('campus-view-3d'));
-        await tester.ensureVisible(view3dBtn);
-        await tester.tap(view3dBtn);
+        await tester.tap(find.text('Đồ án'));
         await tester.pumpAndSettle();
+        final projectScroll = find
+            .byWidgetPredicate(
+              (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+            )
+            .last;
+        await tester.scrollUntilVisible(
+          find.text('Bàn giao cuối kỳ'),
+          200,
+          scrollable: projectScroll,
+        );
+        await tester.ensureVisible(find.text('Bàn giao cuối kỳ'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Bàn giao cuối kỳ'));
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('save-edunext-receipt-btn')),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await _enterTextClean(
+          tester,
+          find.byKey(const Key('edunext-receipt-code-field')),
+          'EDUNEXT-2026-E2E',
+        );
+        await _dismissKeyboardAndTap(
+          tester,
+          find.byKey(const Key('save-edunext-receipt-btn')),
+        );
+        expect(receiptSaved, isTrue);
+
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.text('Kết quả đồ án (FAP)'),
+          200,
+          scrollable: projectScroll,
+        );
+        await tester.ensureVisible(find.text('Kết quả đồ án (FAP)'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Kết quả đồ án (FAP)'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('fap-waiting-card')), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'E2E-06: V5.2 Interdisciplinary IT_MKT Lecturer -> 6 Triage Chips -> Mentor MKT Check -> Phản biện Chặng (0 /evaluation-assignments/my)',
+      (tester) async {
+        OfflineCacheStore.instance.wipeAll();
+        var mentorApproved = false;
+        var hitDecommissionedEvaluator = false;
+
+        final api = ApiClient(
+          origin: 'https://api-staging.khaidz.com',
+          client: MockClient((request) async {
+            final p = request.url.path;
+            if (p == '/api/v1/auth/login') {
+              return _json(_loginPayload(_dualRoleUser));
+            }
+            if (p == '/api/v1/auth/me') return _json(_dualRoleUser);
+            if (p == '/api/v1/auth/logout') return http.Response('', 204);
+            if (p.contains('/evaluation-assignments/my')) {
+              hitDecommissionedEvaluator = true;
+              return _json({'code': 'FEATURE_DECOMMISSIONED_V5'}, 410);
+            }
+            if (p == '/api/v1/dashboards/supervisor') {
+              return _json({
+                'asOfUtc': DateTime.now().toUtc().toIso8601String(),
+                'workload': {
+                  'hasProfile': true,
+                  'isAvailable': true,
+                  'assignedProjects': 1,
+                  'profileMaxActiveProjects': 5,
+                },
+                'pendingProgressReviews': 0,
+                'overdueTasks': 0,
+                'projects': {
+                  'page': 1,
+                  'totalPages': 1,
+                  'items': [
+                    {
+                      'id': 1,
+                      'code': 'SE28',
+                      'title': 'AI-PMS Liên ngành IT-MKT',
+                      'status': 'ACTIVE',
+                      'supervisorRole': 'DISCIPLINE_MENTOR',
+                    },
+                  ],
+                  'totalCount': 1,
+                },
+              });
+            }
+            if (p == '/api/v1/supervisors/me/triage-queue') {
+              return _json({
+                'totalCount': 1,
+                'items': [
+                  {
+                    'id': 10,
+                    'projectId': 1,
+                    'kind': 'FINAL_MENTOR_CHECK',
+                    'title': 'Kiểm tra phần MKT nhóm SE28',
+                    'status': 'PENDING_MENTOR_CHECK',
+                  },
+                ],
+              });
+            }
+            if (p == '/api/v1/projects/1/final-submission/lock-status') {
+              return _json({
+                'lockWorkflowStatus': mentorApproved
+                    ? 'PENDING_SUPERVISOR_LOCK'
+                    : 'PENDING_MENTOR_CHECK',
+                'projectStatus': 'ACTIVE',
+                'canMentorReview': !mentorApproved,
+                'isDisciplineMentor': true,
+                'isPrimarySupervisor': false,
+                'concurrencyToken': 'mkt-e2e-1',
+                'mentorReviews': [
+                  {
+                    'reviewerUserId': 42,
+                    'reviewerName': 'TS. Lê Quốc Bảo',
+                    'majorCode': 'MKT',
+                    'decision': mentorApproved
+                        ? 'APPROVE_MENTOR_CHECK'
+                        : 'PENDING',
+                    'concurrencyToken': 'rev-e2e-1',
+                  },
+                ],
+                'draftItems': [],
+              });
+            }
+            if (p == '/api/v1/projects/1/final-submission/mentor-review' &&
+                request.method == 'POST') {
+              mentorApproved = true;
+              return _json({'status': 'PENDING_SUPERVISOR_LOCK'});
+            }
+            if (p == '/api/v1/reviewers/me/gate-assignments') {
+              return _json({
+                'items': [
+                  {
+                    'id': 8,
+                    'projectId': 2,
+                    'projectCode': 'SE30',
+                    'projectName': 'Nền tảng học tập số',
+                    'gateCode': 'G2',
+                    'status': 'ASSIGNED',
+                  },
+                ],
+              });
+            }
+            return _json({
+              'page': 1,
+              'totalPages': 1,
+              'items': [],
+              'totalCount': 0,
+            });
+          }),
+        );
+        final auth = AuthController(
+          api: api,
+          storage: MemoryRefreshTokenStore(),
+          ownsApi: true,
+        );
+        addTearDown(auth.dispose);
+        await auth.restore();
+
+        await tester.pumpWidget(AiPmsApp(auth: auth));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('email-field')),
+          'gv.bomon@aipms.edu.vn',
+        );
+        await tester.enterText(
+          find.byKey(const Key('password-field')),
+          'LecturerPass123!',
+        );
+        await _dismissKeyboardAndTap(
+          tester,
+          find.byKey(const Key('sign-in-button')),
+        );
+
+        // 1. Filter by Check MKT chip and open Mentor MKT review.
+        await tester.tap(
+          find.byKey(const ValueKey('lecturer-role/MENTOR_MKT')),
+        );
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.text('Kiểm tra phần MKT nhóm SE28'),
+          200,
+          scrollable: find
+              .byWidgetPredicate(
+                (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+              )
+              .last,
+        );
+        await tester.ensureVisible(find.text('Kiểm tra phần MKT nhóm SE28'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Kiểm tra phần MKT nhóm SE28'));
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(
+          find.byKey(const Key('mentor-approve-mkt-btn')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('mentor-approve-mkt-btn')));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.byKey(const Key('impact-diff-confirm-btn')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('impact-diff-confirm-btn')));
+        await tester.pumpAndSettle();
+        expect(mentorApproved, isTrue);
 
         await tester.tap(find.byType(BackButton));
         await tester.pumpAndSettle();
 
-        // 3. Open Octo-AI Assistant cleanly.
-        await tester.tap(find.byTooltip('Trợ lý Octo-AI'));
+        // 2. Open Phản biện Chặng and confirm 0 /evaluation-assignments/my calls.
+        await tester.ensureVisible(
+          find.byKey(const Key('open-lecturer-assignments-chip')),
+        );
         await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('open-lecturer-assignments-chip')),
+        );
+        await tester.pumpAndSettle();
+        expect(hitDecommissionedEvaluator, isFalse);
+        expect(find.text('Chặng 2'), findsOneWidget);
+        expect(find.text('Nền tảng học tập số'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

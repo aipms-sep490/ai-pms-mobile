@@ -393,36 +393,36 @@ void main() {
   );
 
   testWidgets(
-    'ProjectTrackingScreen skips student /hub/health-pulse and renders ColdProgress + ResultHistory DTOs',
+    'ProjectTrackingScreen skips student /hub/health-pulse and decommissioned V4 endpoints in V5.2',
     (tester) async {
       var hitHealthPulse = false;
+      var hitDecommissioned = false;
       final auth = await _signedIn((request) async {
         if (request.url.path.endsWith('/hub/health-pulse')) {
           hitHealthPulse = true;
           return json({'code': 'FORBIDDEN'}, 403);
         }
+        if (request.url.path.endsWith('/cold/progress') ||
+            request.url.path.endsWith('/result/history') ||
+            request.url.path.endsWith('/defense-sessions')) {
+          hitDecommissioned = true;
+          return json({'code': 'FEATURE_DECOMMISSIONED_V5'}, 410);
+        }
         if (request.url.path.endsWith('/hub/pinned-resources')) {
-          return json([]);
-        }
-        if (request.url.path.endsWith('/deliverables')) {
-          return json([]);
-        }
-        if (request.url.path.endsWith('/cold/progress')) {
-          return json({
-            'packageStatus': 'IN_PROGRESS',
-            'submittedReports': 3,
-            'visibleReports': 4,
-            'lockedReports': 1,
-            'blockers': ['Thiếu xác nhận của giảng viên'],
-          });
-        }
-        if (request.url.path.endsWith('/result/history')) {
           return json([
             {
-              'version': 2,
-              'outcome': 'PASS',
-              'totalScore': 8.45,
-              'publishedAt': '2026-12-01T10:00:00Z',
+              'id': 1,
+              'title': 'Biểu mẫu FLM Chặng 2',
+              'url': 'https://flm.fpt.edu.vn/template',
+            },
+          ]);
+        }
+        if (request.url.path.endsWith('/deliverables')) {
+          return json([
+            {
+              'id': 2,
+              'title': 'Báo cáo kiến trúc hệ thống',
+              'status': 'SUBMITTED',
             },
           ]);
         }
@@ -436,18 +436,16 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(hitHealthPulse, isFalse);
+      expect(hitDecommissioned, isFalse);
+      expect(find.text('Tài nguyên ghim'), findsOneWidget);
+      expect(find.text('Lịch sử kết quả'), findsNothing);
+      expect(find.text('Biểu mẫu FLM Chặng 2'), findsOneWidget);
 
-      await tester.ensureVisible(find.text('Sản phẩm & hồ sơ'));
-      await tester.tap(find.text('Sản phẩm & hồ sơ'));
+      await tester.ensureVisible(find.text('Sản phẩm & Tài liệu'));
+      await tester.tap(find.text('Sản phẩm & Tài liệu'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('3/4'), findsOneWidget);
-      expect(find.textContaining('Thiếu xác nhận'), findsOneWidget);
-
-      await tester.ensureVisible(find.text('Lịch sử kết quả'));
-      await tester.tap(find.text('Lịch sử kết quả'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('8.45'), findsOneWidget);
-      expect(find.textContaining('Đạt'), findsOneWidget);
+      expect(find.text('Báo cáo kiến trúc hệ thống'), findsOneWidget);
+      expect(hitDecommissioned, isFalse);
     },
   );
 
@@ -466,6 +464,10 @@ void main() {
                 'canSubmit': true,
                 'opensAt': '2026-11-01T00:00:00Z',
                 'closesAt': '2026-12-20T00:00:00Z',
+                'roster': [
+                  {'userId': 17, 'fullName': 'Nguyễn Văn A'},
+                  {'userId': 22, 'fullName': 'Trần Thị B'},
+                ],
               },
             ]),
           );
@@ -497,7 +499,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.textContaining('Chưa tải được bản đánh giá hiện tại'),
+        find.textContaining('Chưa tải được phiếu hiện tại'),
         findsOneWidget,
       );
       expect(find.text('Thử lại'), findsOneWidget);
@@ -560,89 +562,60 @@ void main() {
   );
 
   testWidgets(
-    'PublishedResultScreen handles 403 RESULT_NOT_PUBLISHED and renders Student POL-01 breakdown',
+    'PublishedResultScreen renders V5.2 FAP Waiting State cleanly and never hits V4 /result endpoints',
     (tester) async {
-      var published = false;
+      var hitLegacyResult = false;
+      var syncConnected = false;
       final auth = await _signedIn((request) async {
-        if (request.url.path == '/api/v1/projects/1') {
-          return json({'id': 1, 'title': 'AI-PMS', 'status': 'ACTIVE'});
-        }
-        if (request.url.path == '/api/v1/projects/1/students/17/result') {
-          if (!published) {
-            return json({'code': 'RESULT_NOT_PUBLISHED'}, 403);
+        if (request.url.path == '/api/v1/projects/1/external-result') {
+          if (!syncConnected) {
+            return json({
+              'provider': 'FAP',
+              'connectionStatus': 'NOT_CONNECTED',
+              'fapPortalUrl': 'https://fap.fpt.edu.vn/',
+              'message': 'Điểm bảo vệ và kết quả cuối kỳ chính thức được công bố trên cổng FAP FPTU.',
+            });
           }
           return json({
-            'id': 501,
-            'projectId': 1,
-            'studentId': 17,
-            'totalScore': 6.8,
-            'passThreshold': 5.0,
-            'outcome': 'FAIL',
-            'publishedAt': '2026-12-02T10:00:00Z',
-            'version': 2,
-            'supersedesVersion': 1,
-            'breakdown': {
-              'schemeName': 'Biểu điểm KLTN 2026',
-              'isDemo': false,
-              'commonScore': 7.5,
-              'majorAggregate': 6.2,
-              'components': [
-                {
-                  'componentId': 1,
-                  'name': 'Hướng dẫn',
-                  'weightPercent': 40,
-                  'score': 8.0,
-                  'stage': 'GUIDE',
-                  'finalizedEvaluators': 1,
-                  'requiredEvaluators': 1,
-                },
-                {
-                  'componentId': 2,
-                  'name': 'Bảo vệ Hội đồng',
-                  'weightPercent': 60,
-                  'score': 3.5,
-                  'stage': 'DEFENSE',
-                  'finalizedEvaluators': 3,
-                  'requiredEvaluators': 3,
-                },
-              ],
-            },
+            'provider': 'FAP',
+            'connectionStatus': 'CONNECTED',
+            'fapPortalUrl': 'https://fap.fpt.edu.vn/',
+            'message': 'Đã đồng bộ kết quả chính thức từ cổng FAP.',
           });
         }
-        if (request.url.path == '/api/v1/projects/1/result') {
-          return json({'code': 'RESULT_NOT_PUBLISHED'}, 403);
+        if (request.url.path.endsWith('/result')) {
+          hitLegacyResult = true;
+          return json({'code': 'FEATURE_DECOMMISSIONED_V5'}, 410);
         }
         return json({}, 404);
       });
       addTearDown(auth.dispose);
 
-      // 1. Unpublished 403 RESULT_NOT_PUBLISHED renders friendly notice (not error!).
+      // 1. V5.2 FAP NOT_CONNECTED waiting card renders cleanly with FAP CTA.
       await tester.pumpWidget(
         MaterialApp(home: PublishedResultScreen(auth: auth, projectId: 1)),
       );
       await tester.pumpAndSettle();
-      expect(
-        find.textContaining('chưa có kết quả được công bố'),
-        findsOneWidget,
-      );
+      expect(hitLegacyResult, isFalse);
+      expect(find.byKey(const Key('fap-waiting-card')), findsOneWidget);
+      expect(find.text('Tra cứu trên FAP'), findsOneWidget);
+      expect(find.byKey(const Key('open-fap-portal-btn')), findsOneWidget);
       expect(find.text('null'), findsNothing);
 
-      // 2. Published Student POL-01 result renders breakdown and < 4.00 floor warning.
-      published = true;
+      // 2. Connected state also renders cleanly without internal score breakdown.
+      syncConnected = true;
       await tester.pumpWidget(
         MaterialApp(
           home: PublishedResultScreen(
-            key: const ValueKey('published'),
+            key: const ValueKey('synced'),
             auth: auth,
             projectId: 1,
           ),
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Chưa đạt'), findsOneWidget);
-      expect(find.text('6.80'), findsOneWidget);
-      expect(find.text('Biểu điểm KLTN 2026'), findsOneWidget);
-      expect(find.textContaining('Cảnh báo POL-01'), findsOneWidget);
+      expect(hitLegacyResult, isFalse);
+      expect(find.text('Đã kết nối FAP'), findsOneWidget);
       expect(find.text('null'), findsNothing);
     },
   );

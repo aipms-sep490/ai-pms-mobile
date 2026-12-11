@@ -5,7 +5,6 @@ import 'package:ai_pms_mobile/core/refresh_token_store.dart';
 import 'package:ai_pms_mobile/features/ai/ai_screen.dart';
 import 'package:ai_pms_mobile/features/ai/ai_suite_screens.dart';
 import 'package:ai_pms_mobile/features/auth/auth_controller.dart';
-import 'package:ai_pms_mobile/features/campus_map/campus_map_screen.dart';
 import 'package:ai_pms_mobile/features/dashboard/dashboard_screen.dart';
 import 'package:ai_pms_mobile/features/workspace/tasks_screen.dart';
 import 'package:ai_pms_mobile/ui/app_theme.dart';
@@ -180,7 +179,7 @@ void main() {
         expect(find.text('Trạng thái nền tảng'), findsOneWidget);
         expect(find.text('48 người dùng'), findsOneWidget);
         expect(find.text('5 vai trò'), findsOneWidget);
-        expect(find.text('Bản đồ 3D Campus'), findsOneWidget);
+        expect(find.text('Bản đồ 3D Campus'), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );
@@ -345,7 +344,7 @@ void main() {
         // Overlapping task #501 renders ONCE (not duplicated into Hạn cần theo dõi)
         expect(find.text('Thiết kế Tracking INT-01'), findsOneWidget);
         expect(find.text('Mốc 2: Triển khai cốt lõi'), findsOneWidget);
-        expect(find.text('Bản đồ 3D Campus'), findsOneWidget);
+        expect(find.text('Bản đồ 3D Campus'), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );
@@ -432,7 +431,7 @@ void main() {
     );
 
     testWidgets(
-      'TC-V130-07: Tri-Mascot widgets & 3D CampusMap view modes render cleanly with zero exceptions',
+      'TC-V130-07: Tri-Mascot widgets render cleanly with zero exceptions under Reduced Motion',
       (tester) async {
         String? lastQuip;
         var froggyTapped = false;
@@ -470,77 +469,6 @@ void main() {
         await tester.pumpAndSettle();
         expect(lastQuip, isNotNull);
         expect(froggyTapped, isTrue);
-
-        // Verify CampusMapScreen 3D Nổi khối / Tách tầng 3D / Sơ đồ 2D switching
-        final auth = await _authed(_student, (req) async {
-          if (req.url.path == '/api/v1/campus-map/buildings') {
-            return json([
-              {
-                'id': 'bldg-alpha',
-                'code': 'ALPHA',
-                'name': 'Tòa nhà Alpha',
-                'designFloorCount': 5,
-                'totalRooms': 10,
-                'myAssignedRoomCount': 1,
-              },
-            ]);
-          }
-          if (req.url.path ==
-              '/api/v1/campus-map/buildings/bldg-alpha/floors') {
-            return json([
-              {
-                'id': 'floor-alpha-03',
-                'buildingId': 'bldg-alpha',
-                'buildingCode': 'ALPHA',
-                'floorNumber': 3,
-                'name': 'Tầng 3',
-                'slabW': 30.0,
-                'slabD': 29.0,
-                'hasAtrium': true,
-                'roomCount': 1,
-                'myAssignedCount': 1,
-              },
-            ]);
-          }
-          if (req.url.path ==
-              '/api/v1/campus-map/floors/floor-alpha-03/rooms') {
-            return json([
-              {
-                'id': 'r1',
-                'code': 'AL-301',
-                'name': 'Phòng AL-301',
-                'floorId': 'floor-alpha-03',
-                'buildingId': 'bldg-alpha',
-                'buildingCode': 'ALPHA',
-                'floorNumber': 3,
-                'roomType': 'defense_room',
-                'capacity': 25,
-                'position': [-8.0, 0.0, -4.0],
-                'dimensions': [5.4, 3.1, 5.8],
-                'status': {
-                  'operationalState': 'ACTIVE',
-                  'scheduleState': 'UPCOMING',
-                  'assignmentState': 'ASSIGNED_TO_ME',
-                },
-              },
-            ]);
-          }
-          if (req.url.path == '/api/v1/campus-map/my-assignments') {
-            return json({'userState': 'NO_ASSIGNED_ROOM', 'assignments': []});
-          }
-          return json({}, 404);
-        });
-        addTearDown(auth.dispose);
-
-        await tester.pumpWidget(_app(CampusMapScreen(auth: auth)));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Sơ đồ & Phòng'));
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('campus-view-3d')), findsOneWidget);
-        await tester.tap(find.byKey(const Key('campus-view-exploded')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('campus-view-2d')));
-        await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
       },
     );

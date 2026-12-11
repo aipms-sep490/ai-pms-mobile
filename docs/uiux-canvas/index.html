@@ -1,0 +1,908 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI-PMS Mobile V5.2 — Interactive UI/UX & Motion Canvas (M1–M5)</title>
+  <style>
+    :root {
+      --canvas: #F8F9FB;
+      --surface: #FFFFFF;
+      --subtle: #F1F5F9;
+      --hairline: #E4E7EC;
+      --line-strong: #CED3DC;
+      --primary: #C2410C;
+      --primary-hover: #9A3412;
+      --primary-soft: #FFF3EB;
+      --attention-bg: #FFF4EA;
+      --attention-border: #F37021;
+      --navy: #222836;
+      --navy-raised: #303747;
+      --navy-deep: #1A1F2B;
+      --on-navy: #FFFFFF;
+      --on-navy-muted: #C4CBD6;
+      --ink: #222836;
+      --ink-soft: #3C4757;
+      --ink-muted: #647083;
+      --success: #0B7B52;
+      --success-bg: #E8F9F1;
+      --success-border: #A7E7C7;
+      --warning: #A94808;
+      --warning-bg: #FFF8F1;
+      --warning-border: #FED7B4;
+      --danger: #BE2638;
+      --danger-bg: #FFF1F2;
+      --danger-border: #F8B9C0;
+      --info: #1D4ED8;
+      --info-bg: #EFF6FF;
+      --info-border: #BFDBFE;
+      --ai-blue: #0066B3;
+      --chat-green: #0B7B52;
+      --amber: #F7AE70;
+      --teal: #39C58F;
+      --t-quick: 140ms;
+      --t-std: 260ms;
+      --t-slow: 420ms;
+      --curve-std: cubic-bezier(0.2, 0, 0, 1);
+      --curve-enter: cubic-bezier(0.05, 0.7, 0.1, 1);
+      --curve-exit: cubic-bezier(0.3, 0, 1, 1);
+      --curve-celebrate: cubic-bezier(0.34, 1.56, 0.64, 1);
+      --phone-w: 390px;
+      --phone-h: 844px;
+      --text-scale: 1;
+    }
+
+    body.compact { --phone-w: 360px; --phone-h: 800px; }
+    body.large-text { --text-scale: 1.3; }
+    body.reduced-motion * {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #0F172A;
+      color: #F8FAFC;
+      min-height: 100vh;
+    }
+
+    /* Top Studio Toolbar */
+    .studio-bar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(15, 23, 42, 0.94);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid rgba(255,255,255,0.1);
+      padding: 12px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-dot {
+      width: 32px; height: 32px; border-radius: 9px;
+      background: linear-gradient(135deg, var(--primary), #F37021);
+      display: grid; place-items: center; font-weight: 800; font-size: 14px;
+    }
+    .brand h1 { margin: 0; font-size: 15px; font-weight: 800; letter-spacing: -0.02em; }
+    .brand span { font-size: 12px; color: #94A3B8; display: block; }
+
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .tab-group { display: flex; flex-wrap: wrap; gap: 6px; background: rgba(255,255,255,0.06); padding: 4px; border-radius: 12px; }
+    .ctrl-btn {
+      border: 1px solid rgba(255,255,255,0.12);
+      background: transparent;
+      color: #CBD5E1;
+      padding: 7px 12px;
+      border-radius: 9px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all var(--t-quick) var(--curve-std);
+    }
+    .ctrl-btn:hover { background: rgba(255,255,255,0.1); color: #FFF; }
+    .ctrl-btn.active { background: var(--primary); border-color: var(--primary); color: #FFF; }
+
+    /* Workspace Layout */
+    .stage {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 28px 20px 64px;
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 32px;
+      align-items: start;
+    }
+    @media (max-width: 920px) { .stage { grid-template-columns: 1fr; justify-items: center; } }
+
+    /* Phone Frame */
+    .phone-wrap { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+    .phone-meta { font-size: 12px; color: #94A3B8; display: flex; gap: 10px; }
+    .phone {
+      width: var(--phone-w);
+      height: var(--phone-h);
+      background: var(--canvas);
+      color: var(--ink);
+      border-radius: 38px;
+      border: 10px solid #1E293B;
+      box-shadow: 0 32px 80px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.08);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      font-size: calc(14px * var(--text-scale));
+      transition: width var(--t-std) var(--curve-std), height var(--t-std) var(--curve-std);
+    }
+
+    /* Mobile AppBar */
+    .m-appbar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--hairline);
+      padding: 12px 14px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .m-title { font-size: 1.25em; font-weight: 800; color: var(--navy); letter-spacing: -0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .m-actions { display: flex; align-items: center; gap: 4px; }
+    .icon-btn {
+      min-width: 44px; min-height: 44px; border-radius: 12px; border: none;
+      background: transparent; display: grid; place-items: center; cursor: pointer;
+      position: relative; transition: transform var(--t-quick) var(--curve-std);
+    }
+    .icon-btn:active { transform: scale(0.94); }
+    .live-dot { width: 26px; height: 26px; border-radius: 999px; background: var(--success-bg); border: 1px solid var(--success-border); color: var(--success); display: grid; place-items: center; font-size: 12px; }
+    .mascot-pill { width: 30px; height: 30px; border-radius: 10px; display: grid; place-items: center; font-size: 14px; font-weight: 800; color: #fff; }
+    .mascot-chat { background: var(--chat-green); }
+    .mascot-ai { background: var(--ai-blue); }
+    .dot-badge {
+      position: absolute; top: 6px; right: 5px; min-width: 16px; height: 16px;
+      border-radius: 999px; background: var(--primary); color: #fff;
+      font-size: 10px; font-weight: 800; display: grid; place-items: center; padding: 0 4px;
+      animation: popIn var(--t-std) var(--curve-celebrate);
+    }
+
+    /* Scrollable Phone Body */
+    .m-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px 16px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .m-body::-webkit-scrollbar { width: 4px; }
+    .m-body::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 99px; }
+
+    /* Bottom NavigationBar */
+    .m-nav {
+      background: var(--surface);
+      border-top: 1px solid var(--hairline);
+      padding: 8px 6px 12px;
+      display: flex;
+      justify-content: space-around;
+      flex-shrink: 0;
+    }
+    .m-nav-item {
+      border: none; background: transparent; cursor: pointer;
+      display: flex; flex-direction: column; align-items: center; gap: 3px;
+      min-width: 56px; padding: 4px 6px; color: var(--ink-muted);
+      font-size: 11px; font-weight: 600;
+    }
+    .m-nav-pill {
+      width: 48px; height: 28px; border-radius: 12px; display: grid; place-items: center;
+      transition: background var(--t-std) var(--curve-std), transform var(--t-quick) var(--curve-std);
+      font-size: 15px; position: relative;
+    }
+    .m-nav-item.active { color: var(--primary); font-weight: 700; }
+    .m-nav-item.active .m-nav-pill { background: var(--primary-soft); transform: scale(1.04); }
+
+    /* Mobile Cards & Primitives */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: 16px;
+      padding: 14px;
+      box-shadow: 0 2px 8px rgba(34,40,54,0.04);
+      animation: staggerIn var(--t-std) var(--curve-enter) both;
+    }
+    .card.pressable { cursor: pointer; transition: transform 120ms var(--curve-std); }
+    .card.pressable:active { transform: scale(0.97); }
+    .navy-card {
+      background: linear-gradient(135deg, var(--navy-raised), var(--navy), var(--navy-deep));
+      color: var(--on-navy);
+      border-radius: 20px;
+      padding: 16px;
+      border-top: 3.5px solid var(--attention-border);
+      box-shadow: 0 10px 24px rgba(26,31,43,0.2);
+      animation: staggerIn var(--t-std) var(--curve-enter) both;
+    }
+    .badge {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 3px 9px; border-radius: 999px; font-size: 0.78em; font-weight: 700;
+      border: 1px solid transparent;
+    }
+    .b-primary { background: var(--primary-soft); color: var(--primary); border-color: var(--attention-border); }
+    .b-success { background: var(--success-bg); color: var(--success); border-color: var(--success-border); }
+    .b-warning { background: var(--warning-bg); color: var(--warning); border-color: var(--warning-border); }
+    .b-danger { background: var(--danger-bg); color: var(--danger); border-color: var(--danger-border); }
+    .b-info { background: var(--info-bg); color: var(--info); border-color: var(--info-border); }
+    .b-neutral { background: var(--subtle); color: var(--ink-soft); border-color: var(--hairline); }
+
+    .btn-primary {
+      width: 100%; min-height: 48px; border: none; border-radius: 14px;
+      background: var(--primary); color: #FFF; font-weight: 700; font-size: 0.95em;
+      cursor: pointer; padding: 10px 14px; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      transition: transform 120ms var(--curve-std), background var(--t-quick);
+    }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-primary:active { transform: scale(0.97); }
+    .btn-primary:disabled { opacity: 0.48; cursor: not-allowed; }
+    .btn-outline {
+      width: 100%; min-height: 48px; border: 1.2px solid var(--line-strong); border-radius: 14px;
+      background: var(--surface); color: var(--ink); font-weight: 600; font-size: 0.92em;
+      cursor: pointer; padding: 10px 14px; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      transition: transform 120ms var(--curve-std);
+    }
+    .btn-outline:active { transform: scale(0.97); }
+    .btn-danger-outline { color: var(--danger); border-color: var(--danger-border); background: var(--danger-bg); }
+
+    .h-scroll { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+    .h-scroll::-webkit-scrollbar { height: 0; }
+    .pill {
+      white-space: nowrap; min-height: 40px; padding: 0 12px; border-radius: 999px;
+      border: 1px solid var(--hairline); background: var(--surface); color: var(--ink-soft);
+      font-size: 0.82em; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+    }
+    .pill.done { background: var(--success-bg); border-color: var(--success-border); color: var(--success); }
+    .pill.current { background: var(--primary); border-color: var(--primary); color: #FFF; }
+
+    .kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .kpi { background: var(--surface); border: 1px solid var(--hairline); border-radius: 14px; padding: 10px; text-align: center; }
+    .kpi-num { font-size: 1.45em; font-weight: 800; color: var(--navy); font-variant-numeric: tabular-nums; }
+    .kpi-lbl { font-size: 0.75em; color: var(--ink-muted); font-weight: 600; margin-top: 2px; }
+
+    /* Timeline (M3) */
+    .tl-item { display: flex; gap: 12px; }
+    .tl-rail { display: flex; flex-direction: column; align-items: center; width: 22px; flex-shrink: 0; }
+    .tl-dot { width: 16px; height: 16px; border-radius: 999px; border: 3px solid var(--surface); box-shadow: 0 0 0 2px currentColor; margin-top: 14px; }
+    .tl-line { width: 2.5px; flex: 1; background: var(--hairline); margin: 4px 0; border-radius: 2px; }
+
+    /* Box Voting (M4) */
+    .sticky-budget {
+      position: sticky; top: -14px; z-index: 10;
+      background: var(--surface); border: 1.5px solid var(--hairline); border-radius: 16px;
+      padding: 12px; box-shadow: 0 6px 16px rgba(34,40,54,0.08);
+      transition: border-color var(--t-std), background var(--t-std);
+    }
+    .sticky-budget.exact { border-color: var(--success-border); background: var(--success-bg); animation: gentlePulse var(--t-std) var(--curve-celebrate); }
+    .bar-track { height: 8px; border-radius: 999px; background: var(--subtle); overflow: hidden; margin-top: 8px; }
+    .bar-fill { height: 100%; background: var(--primary); transition: width var(--t-std) var(--curve-std), background var(--t-std); }
+    .sticky-budget.exact .bar-fill { background: var(--success); }
+
+    .step-btn {
+      width: 48px; height: 48px; border-radius: 12px; border: 1px solid var(--line-strong);
+      background: var(--surface); font-size: 18px; font-weight: 800; color: var(--navy); cursor: pointer;
+    }
+    .step-btn:active { transform: scale(0.94); }
+    .champ-btn {
+      min-height: 40px; padding: 6px 12px; border-radius: 12px;
+      border: 1.2px solid var(--hairline); background: var(--subtle); color: var(--ink-soft);
+      font-weight: 700; font-size: 0.82em; cursor: pointer;
+      transition: all var(--t-std) var(--curve-celebrate);
+    }
+    .champ-btn.selected {
+      background: #FEF3C7; border-color: #F59E0B; color: #92400E;
+      transform: scale(1.06) rotate(-1deg);
+    }
+    .axis-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 6px; }
+    .axis-pills { display: flex; gap: 4px; }
+    .ax-btn {
+      width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--hairline);
+      background: var(--surface); color: var(--ink-soft); font-size: 12px; font-weight: 700; cursor: pointer;
+    }
+    .ax-btn.on { background: var(--primary-soft); border-color: var(--primary); color: var(--primary); }
+
+    /* Spec Panel (Right Column) */
+    .spec-panel {
+      background: #1E293B;
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 20px;
+      padding: 22px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .spec-panel h2 { margin: 0; font-size: 18px; color: #FFF; }
+    .spec-panel p { margin: 0; font-size: 13.5px; color: #CBD5E1; line-height: 1.55; }
+    .spec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+    .spec-box { background: rgba(15,23,42,0.6); border: 1px solid rgba(255,255,255,0.08); border-radius: 14px; padding: 14px; }
+    .spec-box h4 { margin: 0 0 6px; font-size: 12.5px; color: var(--amber); text-transform: uppercase; letter-spacing: 0.04em; }
+    .spec-box ul { margin: 0; padding-left: 16px; color: #E2E8F0; font-size: 13px; line-height: 1.55; }
+
+    /* Motion Demos */
+    @keyframes staggerIn {
+      from { opacity: 0; transform: translateY(14px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes popIn {
+      0% { transform: scale(0.5); opacity: 0; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    @keyframes gentlePulse {
+      0% { transform: scale(1); }
+      50% { transform: scale(1.018); }
+      100% { transform: scale(1); }
+    }
+    @keyframes shakeX {
+      0%, 100% { transform: translateX(0); }
+      20% { transform: translateX(-8px); }
+      40% { transform: translateX(8px); }
+      60% { transform: translateX(-6px); }
+      80% { transform: translateX(6px); }
+    }
+    .shaking { animation: shakeX 320ms ease-in-out !important; border-color: var(--danger) !important; }
+    .shimmer {
+      background: linear-gradient(90deg, #E2E8F0 25%, #F8FAFC 50%, #E2E8F0 75%);
+      background-size: 200% 100%;
+      animation: shimmerWave 1200ms ease-in-out infinite;
+      border-radius: 8px;
+    }
+    @keyframes shimmerWave {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+    .check-svg path {
+      stroke-dasharray: 48;
+      stroke-dashoffset: 48;
+      animation: drawCheck 340ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    @keyframes drawCheck { to { stroke-dashoffset: 0; } }
+  </style>
+</head>
+<body>
+  <header class="studio-bar">
+    <div class="brand">
+      <div class="brand-dot">V5</div>
+      <div>
+        <h1>AI-PMS Mobile V5.2 — UI/UX & Motion Canvas</h1>
+        <span>Flutter 3.50.0 · material_ui · FPTU Edition (M1–M5 + Motion Lab)</span>
+      </div>
+    </div>
+    <div class="controls">
+      <div class="tab-group" id="canvasTabs">
+        <button class="ctrl-btn active" data-canvas="m1">M1 · App Shell</button>
+        <button class="ctrl-btn" data-canvas="m2">M2 · Dashboard</button>
+        <button class="ctrl-btn" data-canvas="m3">M3 · Chặng 1–3</button>
+        <button class="ctrl-btn" data-canvas="m4">M4 · Box Voting</button>
+        <button class="ctrl-btn" data-canvas="m5">M5 · Final & FAP</button>
+        <button class="ctrl-btn" data-canvas="motion">Motion Lab</button>
+      </div>
+      <button class="ctrl-btn" id="toggleSize">390×844</button>
+      <button class="ctrl-btn" id="toggleScale">Text 1.0x</button>
+      <button class="ctrl-btn" id="toggleMotion">Motion: ON</button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <section class="phone-wrap">
+      <div class="phone-meta">
+        <span id="metaViewport">Viewport: 390×844dp</span>
+        <span>·</span>
+        <span id="metaScale">textScale: 1.0x</span>
+        <span>·</span>
+        <span>Touch ≥ 48dp</span>
+      </div>
+      <div class="phone" id="phoneFrame"></div>
+    </section>
+
+    <aside class="spec-panel" id="specPanel"></aside>
+  </main>
+
+  <script>
+    const state = {
+      canvas: 'm1',
+      m1Role: 'student',
+      m2Role: 'student',
+      m2NextAction: 'risk',
+      m4View: 'open', // open | exempt | closed | supervisor
+      m4Points: [35, 35, 30],
+      m4Champion: 0,
+      m4Axes: [[4,4,5],[4,4,4],[3,4,4]],
+      m4Reason: '',
+      m4Submitted: false,
+      m5View: 'student_locked', // student_pending | mentor | supervisor_blocked | supervisor_ready | student_locked | fap
+      m5Confirmed: false,
+    };
+
+    const teammates = [
+      { name: 'Trần Minh Quân', major: 'SE' },
+      { name: 'Lê Ngọc Anh', major: 'MKT' },
+      { name: 'Phạm Hoàng Nam', major: 'SE' },
+    ];
+
+    function renderAppBar(title, hasChat = true) {
+      return `
+        <div class="m-appbar">
+          <div class="m-title">${title}</div>
+          <div class="m-actions">
+            <div class="icon-btn" title="SignalR Trực tiếp"><div class="live-dot">●</div></div>
+            ${hasChat ? `<div class="icon-btn" title="Trò chuyện F-Froggy"><div class="mascot-pill mascot-chat">💬</div><span class="dot-badge">2</span></div>` : ''}
+            <div class="icon-btn" title="Trợ lý Octo-AI"><div class="mascot-pill mascot-ai">✦</div></div>
+          </div>
+        </div>`;
+    }
+
+    function renderBottomNav(role = 'student', activeIdx = 0) {
+      const items = role === 'student'
+        ? [['⊞','Tổng quan'],['📁','Đồ án'],['☑','Công việc'],['📥','Hộp thư',3],['👤','Tài khoản']]
+        : [['⊞','Tổng quan'],['📁','Đồ án'],['📥','Hộp thư',5],['👤','Tài khoản']];
+      return `<nav class="m-nav">${items.map((it, i) => `
+        <button class="m-nav-item ${i===activeIdx?'active':''}">
+          <span class="m-nav-pill">${it[0]}${it[2]?`<span class="dot-badge" style="top:-4px;right:-2px">${it[2]}</span>`:''}</span>
+          <span>${it[1]}</span>
+        </button>`).join('')}</nav>`;
+    }
+
+    function renderM1() {
+      const isStu = state.m1Role === 'student';
+      return {
+        phone: `
+          ${renderAppBar('Tổng quan')}
+          <div class="m-body">
+            <div class="h-scroll">
+              <button class="pill ${isStu?'current':''}" onclick="state.m1Role='student';render()">Sinh viên (5 tab)</button>
+              <button class="pill ${!isStu?'current':''}" onclick="state.m1Role='lecturer';render()">Giảng viên (4 tab)</button>
+            </div>
+            <div class="navy-card">
+              <span class="badge b-primary">APP SHELL V5.2</span>
+              <div style="font-size:1.15em;font-weight:800;margin-top:8px">AppBar thoáng · 0 nút Bản đồ 3D</div>
+              <div style="font-size:0.86em;color:var(--on-navy-muted);margin-top:6px">
+                Giữ đúng: Tiêu đề ≤ 4 từ · Chấm Realtime · Chat F-Froggy · Octo-AI.
+              </div>
+            </div>
+            <div class="card pressable">
+              <div style="font-weight:700;margin-bottom:6px">Chuẩn cắt chữ Mobile</div>
+              <div style="font-size:0.85em;color:var(--ink-muted)">
+                • Tiêu đề thẻ ≤ 5 từ · Phụ đề ≤ 2 dòng<br>
+                • Tối đa 1 Primary CTA đặt tại vùng ngón cái<br>
+                • 0 mã kỹ thuật BE · 100% tiếng Việt FPTU
+              </div>
+            </div>
+            <div style="margin-top:auto">
+              <button class="btn-primary">Primary CTA (Thumb Zone · 48dp)</button>
+            </div>
+          </div>
+          ${renderBottomNav(state.m1Role, 0)}`,
+        spec: `
+          <h2>Canvas M1 — App Shell, Clean AppBar & Bottom Navigation</h2>
+          <p>Rút gọn AppBar bằng cách loại bỏ hoàn toàn nút Bản đồ 3D Campus (<code>410 Gone</code>). Tối ưu thao tác 1 tay với thanh điều hướng dưới mượt mà và 1 Primary CTA nằm trong vùng ngón cái.</p>
+          <div class="spec-grid">
+            <div class="spec-box"><h4>AppBar Tokens</h4><ul><li>Title: <code>maxLines: 1</code>, ≤ 4 từ</li><li>Realtime: <code>CompactLiveDot</code> 48dp</li><li>Chat: F-Froggy badge xanh lá</li><li>AI: Octo-AI badge xanh dương</li></ul></div>
+            <div class="spec-box"><h4>NavigationBar</h4><ul><li>Student: 5 tab (Tổng quan · Đồ án · Công việc · Hộp thư · Tài khoản)</li><li>Lecturer: 4 tab (ẩn Công việc)</li><li>Badge số thông báo pop nhẹ (<code>easeOutBack</code>)</li></ul></div>
+          </div>`
+      };
+    }
+
+    function renderM2() {
+      const isStu = state.m2Role === 'student';
+      const nextCard = state.m2NextAction === 'risk'
+        ? `<div class="card pressable" style="border-left:4px solid var(--danger);background:var(--danger-bg)">
+             <div style="display:flex;justify-content:space-between;align-items:center"><span class="badge b-danger">Rủi ro CAO</span><span style="font-size:0.78em;color:var(--danger);font-weight:700">AI Risk Alert</span></div>
+             <div style="font-weight:800;margin-top:8px;color:var(--ink)">3 việc trễ hạn & 2 việc bị chặn >48h</div>
+             <div style="font-size:0.84em;color:var(--ink-soft);margin:4px 0 10px">Cập nhật minh chứng và gỡ vướng mắc để kịp Chặng 3.</div>
+             <button class="btn-primary">Xem việc cần gỡ ngay</button>
+           </div>`
+        : state.m2NextAction === 'vote'
+        ? `<div class="card pressable" style="border-left:4px solid var(--attention-border);background:var(--attention-bg)">
+             <span class="badge b-warning">Mốc 4 · Bắt buộc</span>
+             <div style="font-weight:800;margin-top:8px">Bỏ phiếu Champion Box Voting</div>
+             <div style="font-size:0.84em;color:var(--ink-soft);margin:4px 0 10px">Chia 100 điểm và bầu 1 Champion để mở bước nộp cuối kỳ.</div>
+             <button class="btn-primary" onclick="state.canvas='m4';render()">Bỏ phiếu ngay</button>
+           </div>`
+        : `<div class="card pressable" style="border-left:4px solid var(--success);background:var(--success-bg)">
+             <span class="badge b-success">GVHD đã Xác nhận</span>
+             <div style="font-weight:800;margin-top:8px">Nộp bản cuối lên EduNext ngay</div>
+             <div style="font-size:0.84em;color:var(--ink-soft);margin:4px 0 10px">Dán mã biên nhận sau khi nộp trên EduNext để hoàn tất.</div>
+             <button class="btn-primary" onclick="state.canvas='m5';render()">Mở EduNext & dán biên nhận ↗</button>
+           </div>`;
+
+      return {
+        phone: `
+          ${renderAppBar('Tổng quan')}
+          <div class="m-body">
+            <div class="h-scroll">
+              <button class="pill ${isStu?'current':''}" onclick="state.m2Role='student';render()">Dashboard Sinh viên</button>
+              <button class="pill ${!isStu?'current':''}" onclick="state.m2Role='lecturer';render()">Dashboard Giảng viên</button>
+            </div>
+            ${isStu ? `
+              <div style="font-size:0.8em;font-weight:700;color:var(--ink-muted)">LỘ TRÌNH 15 TUẦN</div>
+              <div class="h-scroll">
+                <span class="pill done">✓ Đề cương</span>
+                <span class="pill done">✓ Chặng 1–3</span>
+                <span class="pill current">● Mốc 4 & Voting</span>
+                <span class="pill">Xác nhận</span>
+                <span class="pill">EduNext</span>
+              </div>
+              <div class="h-scroll">
+                <button class="ctrl-btn ${state.m2NextAction==='risk'?'active':''}" style="color:var(--ink);border-color:var(--hairline)" onclick="state.m2NextAction='risk';render()">Risk Alert</button>
+                <button class="ctrl-btn ${state.m2NextAction==='vote'?'active':''}" style="color:var(--ink);border-color:var(--hairline)" onclick="state.m2NextAction='vote';render()">Box Voting</button>
+                <button class="ctrl-btn ${state.m2NextAction==='edunext'?'active':''}" style="color:var(--ink);border-color:var(--hairline)" onclick="state.m2NextAction='edunext';render()">Nhắc EduNext</button>
+              </div>
+              ${nextCard}
+              <div class="kpi-grid">
+                <div class="kpi"><div class="kpi-num">4</div><div class="kpi-lbl">Việc mở</div><span class="badge b-info" style="margin-top:4px">Đang chạy</span></div>
+                <div class="kpi"><div class="kpi-num" style="color:var(--danger)">1</div><div class="kpi-lbl">Quá hạn</div><span class="badge b-danger" style="margin-top:4px">Cần xử lý</span></div>
+                <div class="kpi"><div class="kpi-num">2</div><div class="kpi-lbl">Thông báo</div><span class="badge b-primary" style="margin-top:4px">Chưa đọc</span></div>
+              </div>
+            ` : `
+              <div class="navy-card">
+                <span class="badge b-success">ĐANG NHẬN NHÓM</span>
+                <div style="font-size:1.15em;font-weight:800;margin-top:6px">Xin chào, TS. Lê Quốc Bảo</div>
+                <div style="display:flex;gap:8px;margin-top:10px;font-size:0.82em">
+                  <div style="flex:1;background:rgba(255,255,255,0.08);padding:8px;border-radius:10px"><b>4/5</b><br><span style="color:var(--on-navy-muted)">Đồ án</span></div>
+                  <div style="flex:1;background:rgba(255,255,255,0.08);padding:8px;border-radius:10px"><b style="color:var(--amber)">3</b><br><span style="color:var(--on-navy-muted)">Chờ xử lý</span></div>
+                </div>
+              </div>
+              <div class="h-scroll">
+                <span class="pill current">Tất cả</span>
+                <span class="pill">Check MKT</span>
+                <span class="pill">Xác nhận cuối</span>
+                <span class="pill">Báo cáo tuần</span>
+                <span class="pill">Phản biện Chặng</span>
+                <span class="pill">Rủi ro AI</span>
+              </div>
+              <div class="card pressable">
+                <div style="display:flex;justify-content:space-between;align-items:center"><span class="badge b-warning">Check MKT</span><span style="font-size:0.78em;color:var(--ink-muted)">Hôm nay</span></div>
+                <div style="font-weight:700;margin-top:6px">SE28 · Kiểm tra phần MKT bản cuối</div>
+                <div style="font-size:0.82em;color:var(--ink-muted);margin-top:3px">Nhóm liên ngành IT–MKT chờ xác nhận</div>
+              </div>
+              <div class="card pressable">
+                <div style="display:flex;justify-content:space-between;align-items:center"><span class="badge b-primary">Xác nhận cuối</span><span style="font-size:0.78em;color:var(--ink-muted)">Còn 18h</span></div>
+                <div style="font-weight:700;margin-top:6px">SE14 · Xác nhận phiên bản cuối</div>
+                <div style="font-size:0.82em;color:var(--ink-muted);margin-top:3px">Đủ Box Voting · Sẵn sàng xuất bản EduNext</div>
+              </div>
+            `}
+          </div>
+          ${renderBottomNav(state.m2Role, 0)}`,
+        spec: `
+          <h2>Canvas M2 — Dashboard Thông minh (SV & GV)</h2>
+          <p>Sinh viên quét được ngay vị trí hiện tại trong lộ trình 15 tuần + <b>1 Next Action Card</b> ưu tiên tự đổi theo ngữ cảnh (Risk HIGH/CRITICAL → Box Voting → Nộp EduNext). Giảng viên lọc 1 chạm bằng 5 chip thực tế, bỏ hoàn toàn Evaluator/Cold.</p>
+          <div class="spec-grid">
+            <div class="spec-box"><h4>Student Journey Strip</h4><ul><li>Cuộn ngang mượt 5 giai đoạn</li><li>Xanh: Đã xong · Cam đậm: Hiện tại · Xám: Chưa mở</li><li>StaggeredFadeSlide cho 5 thẻ đầu (&lt; 380ms)</li></ul></div>
+            <div class="spec-box"><h4>Lecturer Triage Chips</h4><ul><li>Check MKT · Xác nhận cuối · Báo cáo tuần · Phản biện Chặng · Rủi ro AI</li><li>0 mục chấm điểm / chấm nguội / phúc khảo</li></ul></div>
+          </div>`
+      };
+    }
+
+    function renderM3() {
+      const stages = [
+        { code:'Chặng 1', name:'Khởi tạo & Đề cương chi tiết', st:'Đạt', cls:'b-success', dot:'var(--success)', note:'Đã duyệt · 0 nhận xét nghiêm trọng' },
+        { code:'Chặng 2', name:'Triển khai cốt lõi & Tích hợp', st:'Đang thẩm định', cls:'b-warning', dot:'var(--warning)', note:'Lịch Review: 14:00 · 18/12 · Online', meet:'https://meet.google.com' },
+        { code:'Chặng 3', name:'Hoàn thiện sản phẩm & Kiểm thử', st:'Cần sửa', cls:'b-danger', dot:'var(--danger)', note:'Phòng AL-301 (Offline) · 1 góp ý cần sửa' },
+        { code:'Mốc 4', name:'Box Voting & Bàn giao cuối kỳ', st:'Chưa mở', cls:'b-neutral', dot:'var(--ink-muted)', note:'Tự mở ngay sau khi Chặng 3 Đạt' },
+      ];
+      return {
+        phone: `
+          ${renderAppBar('Tiến trình các Chặng', false)}
+          <div class="m-body">
+            <button class="btn-outline" style="border-color:var(--info-border);background:var(--info-bg);color:var(--info)">📄 Tải biểu mẫu chuẩn FLM ↗</button>
+            ${stages.map((s, i) => `
+              <div class="tl-item">
+                <div class="tl-rail">
+                  <div class="tl-dot" style="color:${s.dot};background:${s.dot}"></div>
+                  ${i < stages.length - 1 ? '<div class="tl-line"></div>' : ''}
+                </div>
+                <div class="card pressable" style="flex:1;margin-bottom:2px">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                    <span style="font-size:0.8em;font-weight:800;color:var(--primary)">${s.code}</span>
+                    <span class="badge ${s.cls}">${s.st}</span>
+                  </div>
+                  <div style="font-weight:700;margin-top:4px">${s.name}</div>
+                  <div style="font-size:0.82em;color:var(--ink-muted);margin-top:4px">${s.note}</div>
+                  ${s.meet ? `<button class="btn-outline" style="min-height:40px;margin-top:8px;font-size:0.82em;color:var(--info);border-color:var(--info-border)">🎥 Mở phòng Meet / Teams ↗</button>` : ''}
+                </div>
+              </div>
+            `).join('')}
+          </div>`,
+        spec: `
+          <h2>Canvas M3 — Tiến trình các Chặng & Lịch Review</h2>
+          <p>Chuẩn hóa 100% từ <code>Review Gate / Cổng kiểm duyệt</code> sang <b>Chặng</b>. Nút <b>Tải biểu mẫu FLM ↗</b> gắn gọn đầu trang (tự ẩn an toàn khi BE chưa trả <code>external-portals</code>). Thẻ lịch báo cáo Chặng 1–3 hỗ trợ mở 1 chạm Online Meet/Teams hoặc hiển thị mã phòng Offline.</p>`
+      };
+    }
+
+    function renderM4() {
+      const total = state.m4Points.reduce((a,b)=>a+b, 0);
+      const rem = 100 - total;
+      const threshold = Math.floor(70 / teammates.length);
+      const needsReason = state.m4Points.some(p => p < threshold);
+      const valid = total === 100 && state.m4Champion !== null && (!needsReason || state.m4Reason.trim().length >= 30);
+
+      let inner = '';
+      if (state.m4View === 'exempt') {
+        inner = `
+          <div class="card" style="text-align:center;padding:24px 16px">
+            <div style="font-size:36px">🛡️</div>
+            <div style="font-weight:800;font-size:1.1em;margin-top:8px">Miễn đánh giá chéo (EXEMPT)</div>
+            <div style="font-size:0.86em;color:var(--ink-muted);margin:6px 0 16px">Nhóm hiện có dưới 2 thành viên hoạt động nên được miễn bước Box Voting.</div>
+            <button class="btn-primary" onclick="state.canvas='m5';render()">Sang Bàn giao cuối kỳ</button>
+          </div>`;
+      } else if (state.m4View === 'closed') {
+        inner = `
+          <div class="navy-card" style="text-align:center">
+            <div style="font-size:36px">🏆</div>
+            <span class="badge b-warning" style="margin-top:4px">CHAMPION MỐC 4</span>
+            <div style="font-size:1.2em;font-weight:800;margin-top:8px">Trần Minh Quân (SE)</div>
+            <div style="font-size:0.84em;color:var(--on-navy-muted);margin-top:4px">Kết quả phiếu kín đã tổng hợp ẩn danh · Đã mở khóa bước Bàn giao cuối</div>
+          </div>`;
+      } else if (state.m4View === 'supervisor') {
+        inner = `
+          <div class="card">
+            <div style="font-weight:800;margin-bottom:8px">Đối chiếu 2 cột (GVHD / Mentor MKT)</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:0.82em">
+              <div style="background:var(--subtle);padding:10px;border-radius:12px">
+                <div style="font-weight:700;color:var(--ink-muted)">Số liệu Hệ thống</div>
+                <div style="margin-top:6px"><b>Minh Quân:</b> 14/15 task · 95% họp</div>
+                <div style="margin-top:4px"><b>Ngọc Anh:</b> 11/12 task · 100% họp</div>
+              </div>
+              <div style="background:var(--primary-soft);padding:10px;border-radius:12px">
+                <div style="font-weight:700;color:var(--primary)">Box Voting (Ẩn danh)</div>
+                <div style="margin-top:6px"><b>Minh Quân:</b> TB 38đ · 🏆 2 phiếu</div>
+                <div style="margin-top:4px"><b>Ngọc Anh:</b> TB 34đ · 1 phiếu</div>
+              </div>
+            </div>
+            <span class="badge b-success" style="margin-top:10px">✓ Đồng nhất dữ liệu · 0 lệch pha</span>
+          </div>`;
+      } else if (state.m4Submitted) {
+        inner = `
+          <div class="card" style="text-align:center;padding:24px 16px;border-color:var(--success-border);background:var(--success-bg)">
+            <svg class="check-svg" width="54" height="54" viewBox="0 0 54 54" style="margin:0 auto">
+              <circle cx="27" cy="27" r="24" fill="#0B7B52"/>
+              <path d="M16 27.5L23.5 35L38 20" fill="none" stroke="#FFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <div style="font-weight:800;font-size:1.1em;color:var(--success);margin-top:10px">Đã gửi phiếu kín thành công!</div>
+            <div style="font-size:0.84em;color:var(--ink-soft);margin:6px 0 14px">Phiếu bầu của bạn được bảo mật và không thể thay đổi.</div>
+            <button class="btn-outline" onclick="state.m4Submitted=false;render()">Xem lại demo form</button>
+          </div>`;
+      } else {
+        inner = `
+          <div class="sticky-budget ${total===100?'exact':''}" id="budgetBox">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+              <div>
+                <div style="font-weight:800;font-size:0.95em;color:${total===100?'var(--success)':'var(--navy)'}">Đã chia ${total}/100 điểm</div>
+                <div style="font-size:0.78em;color:var(--ink-muted)">${rem===0?'Tròn quỹ 100 điểm · Sẵn sàng gửi':rem>0?`Còn lại ${rem} điểm cần chia`:`Vượt quá ${Math.abs(rem)} điểm`}</div>
+              </div>
+              <button class="pill" onclick="state.m4Points=[34,33,33];render()">Chia đều</button>
+            </div>
+            <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100,total)}%"></div></div>
+          </div>
+          ${teammates.map((m, idx) => {
+            const pts = state.m4Points[idx];
+            const low = pts < threshold;
+            return `
+              <div class="card" style="${low?'border-color:var(--attention-border)':''}">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                  <div>
+                    <div style="font-weight:700">${m.name}</div>
+                    <span class="badge ${m.major==='SE'?'b-info':'b-warning'}" style="margin-top:3px">${m.major}</span>
+                  </div>
+                  <button class="champ-btn ${state.m4Champion===idx?'selected':''}" onclick="state.m4Champion=${idx};render()">★ ${state.m4Champion===idx?'Champion':'Bầu Champion'}</button>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;margin-top:10px">
+                  <button class="step-btn" onclick="adjPts(${idx},-5)">−</button>
+                  <input type="range" min="0" max="100" value="${pts}" oninput="setPts(${idx},this.value)" style="flex:1;accent-color:var(--primary)">
+                  <button class="step-btn" onclick="adjPts(${idx},5)">+</button>
+                  <b style="min-width:34px;text-align:right;font-variant-numeric:tabular-nums">${pts}đ</b>
+                </div>
+                ${['Đúng hạn','Chất lượng','Phối hợp'].map((lbl, a) => `
+                  <div class="axis-row">
+                    <span style="font-size:0.8em;color:var(--ink-soft)">${lbl}</span>
+                    <div class="axis-pills">
+                      ${[1,2,3,4,5].map(v => `<button class="ax-btn ${state.m4Axes[idx][a]===v?'on':''}" onclick="state.m4Axes[${idx}][${a}]=${v};render()">${v}</button>`).join('')}
+                    </div>
+                  </div>`).join('')}
+                ${low ? `
+                  <div style="margin-top:10px;padding:10px;border-radius:12px;background:var(--warning-bg);border:1px solid var(--attention-border)">
+                    <div style="font-size:0.78em;font-weight:700;color:var(--warning);display:flex;justify-content:space-between">
+                      <span>Giải trình bắt buộc (&lt; ${threshold}đ)</span>
+                      <span>${state.m4Reason.trim().length}/30</span>
+                    </div>
+                    <textarea rows="2" placeholder="Nêu rõ lý do phân bổ thấp (≥ 30 ký tự)..." oninput="state.m4Reason=this.value;render()" style="width:100%;margin-top:6px;border-radius:8px;border:1px solid var(--warning-border);padding:6px;font-family:inherit;font-size:0.84em">${state.m4Reason}</textarea>
+                  </div>` : ''}
+              </div>`;
+          }).join('')}
+          <button class="btn-primary" onclick="submitVote(${valid})">Gửi phiếu kín (100đ · 1 Champion)</button>`;
+      }
+
+      return {
+        phone: `
+          ${renderAppBar('Champion Box Voting', false)}
+          <div class="m-body">
+            <div class="h-scroll">
+              <button class="pill ${state.m4View==='open'?'current':''}" onclick="state.m4View='open';state.m4Submitted=false;render()">Bỏ phiếu</button>
+              <button class="pill ${state.m4View==='exempt'?'current':''}" onclick="state.m4View='exempt';render()">EXEMPT</button>
+              <button class="pill ${state.m4View==='closed'?'current':''}" onclick="state.m4View='closed';render()">Vinh danh 🏆</button>
+              <button class="pill ${state.m4View==='supervisor'?'current':''}" onclick="state.m4View='supervisor';render()">GV đối chiếu</button>
+            </div>
+            ${inner}
+          </div>`,
+        spec: `
+          <h2>Canvas M4 — Champion Box Voting (Interactive Prototype)</h2>
+          <p>Thử bấm <b>− / +</b>, kéo slider, bấm <b>Chia đều</b>, đổi <b>★ Bầu Champion</b>, hoặc kéo điểm xuống dưới ngưỡng <code>&lt; 23đ</code> để thấy ô giải trình tự mở kèm đếm <code>x/30</code>! Thử bấm <b>Gửi phiếu kín</b> khi tổng ≠ 100 để xem <code>ErrorShakeBox</code>.</p>
+          <div class="spec-grid">
+            <div class="spec-box"><h4>Business Rules (V5.2)</h4><ul><li>Ẩn bản thân (<code>SELF_EVALUATION_FORBIDDEN</code>)</li><li>Tổng đúng <code>100</code> điểm & đúng <code>1</code> Champion</li><li><code>&lt; floor(70 / N_other)</code> bắt buộc giải trình ≥ 30 ký tự</li><li>Đủ 5 state: <code>NO_OPEN_ROUND · EXEMPT · OPEN · SUBMITTED · CLOSED</code></li></ul></div>
+            <div class="spec-box"><h4>Motion & Haptics</h4><ul><li><code>−/+</code>: <code>selectionClick</code></li><li><code>★ Champion</code>: <code>easeOutBack</code> pop + <code>mediumImpact</code></li><li>Lỗi validate: <code>ErrorShakeBox ±8px</code> + <code>heavyImpact</code></li><li>Thành công: <code>CheckmarkDrawBadge</code></li></ul></div>
+          </div>`
+      };
+    }
+
+    function renderM5() {
+      const v = state.m5View;
+      const isFap = v === 'fap';
+      return {
+        phone: `
+          ${renderAppBar(isFap ? 'Kết quả đồ án (FAP)' : 'Bàn giao cuối kỳ', false)}
+          <div class="m-body">
+            <div class="h-scroll">
+              <button class="pill ${v==='mentor'?'current':''}" onclick="state.m5View='mentor';render()">Mentor MKT</button>
+              <button class="pill ${v==='supervisor_blocked'?'current':''}" onclick="state.m5View='supervisor_blocked';render()">GVHD (Chờ MKT)</button>
+              <button class="pill ${v==='supervisor_ready'?'current':''}" onclick="state.m5View='supervisor_ready';render()">GVHD (Xác nhận)</button>
+              <button class="pill ${v==='student_locked'?'current':''}" onclick="state.m5View='student_locked';render()">SV · EduNext</button>
+              <button class="pill ${v==='fap'?'current':''}" onclick="state.m5View='fap';render()">Vùng chờ FAP</button>
+            </div>
+            ${isFap ? `
+              <div class="card" style="text-align:center;padding:28px 18px;margin-top:16px">
+                <div style="width:56px;height:56px;border-radius:16px;background:var(--info-bg);color:var(--info);display:grid;place-items:center;font-size:26px;margin:0 auto">🎓</div>
+                <div style="font-size:1.15em;font-weight:800;margin-top:12px">Kết quả đồ án (FAP)</div>
+                <div style="font-size:0.86em;color:var(--ink-muted);margin:8px 0 18px">Điểm chính thức được Trường công bố trực tiếp trên cổng FAP sau kỳ bảo vệ.</div>
+                <button class="btn-primary">Mở cổng FAP ↗</button>
+              </div>
+            ` : `
+              <div class="navy-card">
+                <span class="badge b-primary">BÀN GIAO CUỐI KỲ V5.2</span>
+                <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;font-size:0.86em">
+                  <div>✓ <b>Bước 1:</b> Hoàn tất Box Voting Mốc 4 & Gửi gói</div>
+                  <div>${v==='mentor'||v==='supervisor_blocked'?'●':'✓'} <b>Bước 2:</b> Mentor MKT kiểm tra phần MKT</div>
+                  <div>${v==='student_locked'?'✓':v==='supervisor_ready'?'●':'○'} <b>Bước 3:</b> GVHD Chính Xác nhận phiên bản cuối</div>
+                </div>
+              </div>
+              ${v === 'mentor' ? `
+                <div class="card">
+                  <span class="badge b-warning">Chờ Mentor MKT kiểm tra</span>
+                  <div style="font-weight:700;margin-top:8px">Tài liệu phần Chung & MKT (2 mục)</div>
+                  <div style="font-size:0.82em;color:var(--ink-muted);margin:4px 0 12px">Báo cáo Chiến lược Marketing v3 · Kế hoạch Truyền thông v2</div>
+                  <button class="btn-primary">Xác nhận phần MKT đạt</button>
+                  <button class="btn-outline btn-danger-outline" style="margin-top:8px">Trả về sửa</button>
+                </div>` : ''}
+              ${v === 'supervisor_blocked' ? `
+                <div class="card">
+                  <span class="badge b-warning">Đang chờ Mentor MKT</span>
+                  <div style="font-size:0.86em;color:var(--ink-soft);margin:8px 0 12px">Cần Mentor MKT xác nhận phần MKT trước khi GVHD Chính bấm Xác nhận phiên bản cuối.</div>
+                  <button class="btn-primary" disabled>Xác nhận phiên bản cuối</button>
+                  <button class="btn-outline btn-danger-outline" style="margin-top:8px">Trả về sửa</button>
+                </div>` : ''}
+              ${v === 'supervisor_ready' ? `
+                <div class="card">
+                  <span class="badge b-success">Mentor MKT đã duyệt</span>
+                  <div style="font-weight:700;margin-top:8px">Sẵn sàng Xác nhận phiên bản cuối</div>
+                  <div style="font-size:0.84em;color:var(--ink-muted);margin:4px 0 12px">Hệ thống tạo mã SHA-256 và gửi link EduNext cho nhóm ngay sau khi xác nhận.</div>
+                  <button class="btn-primary" onclick="state.m5View='student_locked';render()">Xác nhận phiên bản cuối</button>
+                  <button class="btn-outline btn-danger-outline" style="margin-top:8px">Trả về sửa</button>
+                </div>` : ''}
+              ${v === 'student_locked' ? `
+                <div class="card" style="border-color:var(--success-border);background:var(--success-bg);text-align:center">
+                  <svg class="check-svg" width="46" height="46" viewBox="0 0 54 54" style="margin:0 auto">
+                    <circle cx="27" cy="27" r="24" fill="#0B7B52"/>
+                    <path d="M16 27.5L23.5 35L38 20" fill="none" stroke="#FFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                  <div style="font-weight:800;color:var(--success);margin-top:8px">Đã xác nhận phiên bản cuối</div>
+                  <div style="font-size:0.78em;color:var(--ink-soft);margin:4px 0 12px">SHA-256: 9f8a…41bc · Hãy nộp bản này lên EduNext</div>
+                  <button class="btn-primary">Mở EduNext nộp bài chính thức ↗</button>
+                </div>
+                <div class="card">
+                  <div style="font-weight:700;margin-bottom:8px">Biên nhận đã nộp EduNext</div>
+                  <input placeholder="Mã biên nhận hoặc đường dẫn EduNext..." style="width:100%;min-height:44px;border-radius:10px;border:1px solid var(--line-strong);padding:0 12px;font-family:inherit">
+                  <button class="btn-outline" style="margin-top:8px">Lưu biên nhận EduNext</button>
+                </div>` : ''}
+            `}
+          </div>`,
+        spec: `
+          <h2>Canvas M5 — Bàn giao Cuối kỳ (Xác nhận + Mentor MKT + EduNext) & Vùng chờ FAP</h2>
+          <p>Thay hoàn toàn nhãn cũ <code>Ký khóa Final & Cold</code> bằng <b>Xác nhận phiên bản cuối</b>. Bổ sung Stepper 3 bước rõ ràng cho đồ án liên ngành <code>IT_MKT</code> và vùng chờ FAP tối giản thay màn điểm 20/30/50 + Phúc khảo.</p>`
+      };
+    }
+
+    function renderMotionLab() {
+      return {
+        phone: `
+          ${renderAppBar('Motion Lab (SDK)', false)}
+          <div class="m-body">
+            <div class="card">
+              <div style="font-weight:800">1. PressableSurface</div>
+              <div style="font-size:0.8em;color:var(--ink-muted);margin:4px 0 8px">Giữ nhẹ nút để xem scale 0.97 (120ms)</div>
+              <button class="btn-primary">Nhấn thử cảm giác chạm</button>
+            </div>
+            <div class="card" id="shakeDemo">
+              <div style="font-weight:800">2. ErrorShakeBox (±8px · 320ms)</div>
+              <button class="btn-outline btn-danger-outline" style="margin-top:8px" onclick="triggerShake('shakeDemo')">Kích hoạt rung báo lỗi</button>
+            </div>
+            <div class="card">
+              <div style="font-weight:800;margin-bottom:8px">3. ShimmerSkeleton (1200ms)</div>
+              <div class="shimmer" style="height:14px;width:65%;margin-bottom:8px"></div>
+              <div class="shimmer" style="height:11px;width:90%;margin-bottom:6px"></div>
+              <div class="shimmer" style="height:11px;width:45%"></div>
+            </div>
+            <div class="card" style="text-align:center">
+              <div style="font-weight:800;margin-bottom:8px">4. CheckmarkDrawBadge (320ms)</div>
+              <svg class="check-svg" width="44" height="44" viewBox="0 0 54 54" style="margin:0 auto">
+                <circle cx="27" cy="27" r="24" fill="#0B7B52"/>
+                <path d="M16 27.5L23.5 35L38 20" fill="none" stroke="#FFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </div>
+          </div>`,
+        spec: `
+          <h2>Brand Motion Identity (100% Flutter SDK)</h2>
+          <p>Không cài thư viện bên ngoài. Mọi animation đi qua <code>AppMotion.duration(context, base)</code> để tự động về <code>Duration.zero</code> khi thiết bị bật <b>Reduced Motion</b> (thử bấm nút <b>Motion: ON/OFF</b> trên thanh trên).</p>
+          <div class="spec-grid">
+            <div class="spec-box"><h4>Duration Tokens</h4><ul><li><code>quick = 140ms</code></li><li><code>standard = 260ms</code></li><li><code>slow = 420ms</code></li></ul></div>
+            <div class="spec-box"><h4>Curves</h4><ul><li><code>standard</code>: <code>Cubic(0.2, 0.0, 0.0, 1.0)</code></li><li><code>enter</code>: <code>Cubic(0.05, 0.7, 0.1, 1.0)</code></li><li><code>exit</code>: <code>Cubic(0.3, 0.0, 1.0, 1.0)</code></li><li><code>celebrate</code>: <code>Curves.easeOutBack</code></li></ul></div>
+          </div>`
+      };
+    }
+
+    window.adjPts = (idx, d) => { state.m4Points[idx] = Math.max(0, Math.min(100, state.m4Points[idx] + d)); render(); };
+    window.setPts = (idx, v) => { state.m4Points[idx] = Number(v); render(); };
+    window.triggerShake = (id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.classList.remove('shaking');
+      void el.offsetWidth;
+      el.classList.add('shaking');
+    };
+    window.submitVote = (valid) => {
+      if (!valid) { triggerShake('budgetBox'); return; }
+      state.m4Submitted = true;
+      render();
+    };
+
+    function render() {
+      const map = { m1: renderM1, m2: renderM2, m3: renderM3, m4: renderM4, m5: renderM5, motion: renderMotionLab };
+      const out = map[state.canvas]();
+      document.getElementById('phoneFrame').innerHTML = out.phone;
+      document.getElementById('specPanel').innerHTML = out.spec;
+      document.querySelectorAll('#canvasTabs .ctrl-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.canvas === state.canvas);
+      });
+    }
+
+    document.querySelectorAll('#canvasTabs .ctrl-btn').forEach(btn => {
+      btn.addEventListener('click', () => { state.canvas = btn.dataset.canvas; render(); });
+    });
+    document.getElementById('toggleSize').addEventListener('click', (e) => {
+      const compact = document.body.classList.toggle('compact');
+      e.target.textContent = compact ? '360×800' : '390×844';
+      document.getElementById('metaViewport').textContent = `Viewport: ${compact ? '360×800dp' : '390×844dp'}`;
+    });
+    document.getElementById('toggleScale').addEventListener('click', (e) => {
+      const lg = document.body.classList.toggle('large-text');
+      e.target.textContent = lg ? 'Text 1.3x' : 'Text 1.0x';
+      document.getElementById('metaScale').textContent = `textScale: ${lg ? '1.3x' : '1.0x'}`;
+    });
+    document.getElementById('toggleMotion').addEventListener('click', (e) => {
+      const off = document.body.classList.toggle('reduced-motion');
+      e.target.textContent = off ? 'Motion: REDUCED' : 'Motion: ON';
+      e.target.classList.toggle('active', off);
+    });
+
+    render();
+  </script>
+</body>
+</html>

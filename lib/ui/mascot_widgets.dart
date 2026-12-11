@@ -417,7 +417,7 @@ class OctoAiMascot extends StatefulWidget {
     'Sẵn sàng đa nhiệm cùng bạn!',
     'Gửi PDF hay ảnh mình đọc giúp nhé!',
     'Gõ / để mở lệnh nhanh cực tiện!',
-    'Cùng về đích Review Gate nào!',
+    'Cùng về đích các Chặng nào!',
   ];
 
   @override

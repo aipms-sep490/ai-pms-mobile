@@ -380,7 +380,7 @@ void main() {
     );
 
     testWidgets(
-      'PeerEvaluationScreen excludes self, enforces 1..5 stars and >=30 chars for <=2 stars',
+      'PeerEvaluationScreen excludes self, requires 100pt budget + 1 Champion, and sends V5.2 Box Voting contract',
       (tester) async {
         Map<String, dynamic>? submittedBody;
         final auth = await _signedIn(
@@ -397,29 +397,18 @@ void main() {
                 pageFixture([
                   {
                     'id': 33,
-                    'title': 'Đợt đánh giá giữa kỳ',
+                    'title': 'Champion Box Voting Mốc 4',
                     'status': 'OPEN',
                     'canSubmit': true,
                     'closesAt': '2026-12-20T10:00:00Z',
                     'roster': [
                       {'userId': 17, 'fullName': 'Nguyễn Văn A'},
                       {'userId': 18, 'fullName': 'Trần Thị B'},
+                      {'userId': 19, 'fullName': 'Lê Văn C'},
                     ],
                   },
                 ]),
               );
-            }
-            if (request.url.path == '/api/v1/projects/5') {
-              return json({'id': 5, 'teamId': 12, 'status': 'ACTIVE'});
-            }
-            if (request.url.path == '/api/v1/teams/12') {
-              return json({
-                'id': 12,
-                'members': [
-                  {'userId': 17, 'fullName': 'Nguyễn Văn A'},
-                  {'userId': 18, 'fullName': 'Trần Thị B'},
-                ],
-              });
             }
             if (request.url.path ==
                 '/api/v1/projects/5/peer-evaluations/mine') {
@@ -450,34 +439,60 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Đợt đánh giá giữa kỳ'));
+        await tester.tap(find.text('Champion Box Voting Mốc 4'));
         await tester.pumpAndSettle();
 
-        // Self is excluded; teammate is shown.
+        // Self is excluded; 2 teammates are shown with equal 50/50 split.
+        final listScroll = find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first;
         expect(find.text('Nguyễn Văn A'), findsNothing);
         expect(find.text('Trần Thị B'), findsOneWidget);
+        expect(find.text('Đã chia 100/100 điểm'), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.text('Lê Văn C'),
+          200,
+          scrollable: listScroll,
+        );
+        expect(find.text('Lê Văn C'), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('box-champion-18')),
+          -200,
+          scrollable: listScroll,
+        );
 
-        // Pick 2 stars with short comment -> blocked client-side before PUT.
-        await tester.tap(find.text('2 ★'));
-        await tester.pumpAndSettle();
+        // Missing Champion -> blocked client-side before PUT.
         await tester.tap(find.byKey(const Key('peer-eval-submit-btn')));
         await tester.pumpAndSettle();
         expect(submittedBody, isNull);
-        expect(find.textContaining('30 ký tự'), findsWidgets);
+        expect(find.textContaining('Champion'), findsWidgets);
 
-        // Provide >= 30 chars justification -> submits rating: 2 cleanly.
-        await tester.enterText(
-          find.byType(TextField).first,
-          'Thành viên chưa hoàn thành các task tuần 5 và vắng 2 buổi họp nhóm.',
+        // Elect user 18 as Champion and adjust scheduleScore to 5.
+        await tester.ensureVisible(find.byKey(const Key('box-champion-18')));
+        await tester.tap(find.byKey(const Key('box-champion-18')));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.byKey(const Key('box-axis-18-schedule-5')),
         );
+        await tester.tap(find.byKey(const Key('box-axis-18-schedule-5')));
+        await tester.pumpAndSettle();
+
         await tester.tap(find.byKey(const Key('peer-eval-submit-btn')));
         await tester.pumpAndSettle();
 
         expect(submittedBody, isNotNull);
         final items = submittedBody!['items'] as List;
-        expect(items.length, 1);
-        expect((items.first as Map)['targetUserId'], 18);
-        expect((items.first as Map)['rating'], 2);
+        expect(items.length, 2);
+        final first =
+            items.firstWhere((e) => (e as Map)['targetUserId'] == 18) as Map;
+        expect(first['allocationPoints'], 50);
+        expect(first['isChampionVote'], isTrue);
+        expect(first['scheduleScore'], 5);
+        expect(first['qualityScore'], 4);
+        expect(first['collabScore'], 4);
       },
     );
 
@@ -817,8 +832,9 @@ void main() {
       );
 
       testWidgets(
-        'ProjectTrackingScreen renders Department Docs (CL-05), Project Files (CL-06) and Defense Sessions (POL-06)',
+        'ProjectTrackingScreen renders Department Docs (CL-05) and Project Files (CL-06) without V4 Cold/Defense endpoints',
         (tester) async {
+          var hitLegacyEndpoint = false;
           final auth = await _signedIn(
             {
               'id': 17,
@@ -832,14 +848,12 @@ void main() {
                 return json([]);
               }
               if (path == '/api/v1/projects/1/deliverables') return json([]);
-              if (path == '/api/v1/projects/1/cold/progress') {
-                return json({
-                  'ready': false,
-                  'submittedReports': 0,
-                  'visibleReports': 2,
-                });
+              if (path == '/api/v1/projects/1/cold/progress' ||
+                  path == '/api/v1/projects/1/result/history' ||
+                  path == '/api/v1/projects/1/defense-sessions') {
+                hitLegacyEndpoint = true;
+                return json({'code': 'FEATURE_DECOMMISSIONED_V5'}, 410);
               }
-              if (path == '/api/v1/projects/1/result/history') return json([]);
               if (path == '/api/v1/projects/1/files') {
                 return json(
                   pageFixture([
@@ -875,18 +889,6 @@ void main() {
                   },
                 ]);
               }
-              if (path == '/api/v1/projects/1/defense-sessions') {
-                return json([
-                  {
-                    'id': 701,
-                    'projectId': 1,
-                    'committeeName': 'Hội đồng SE-01',
-                    'room': 'P.405',
-                    'status': 'SCHEDULED',
-                    'startAt': '2026-12-20T01:30:00Z',
-                  },
-                ]);
-              }
               return json({}, 404);
             },
           );
@@ -898,16 +900,15 @@ void main() {
           await tester.pumpAndSettle();
 
           // Deliverables tab shows both Project Files and Department Documents.
-          await tester.tap(find.text('Sản phẩm & hồ sơ'));
+          await tester.tap(find.text('Sản phẩm & Tài liệu'));
           await tester.pumpAndSettle();
           expect(find.text('Final_Report.pdf'), findsOneWidget);
           expect(find.text('Đã quét an toàn'), findsOneWidget);
           expect(find.text('Biểu mẫu đặc tả SRS 2026'), findsOneWidget);
 
-          // Results tab shows POL-06 Defense Sessions.
-          await tester.tap(find.text('Lịch sử kết quả'));
-          await tester.pumpAndSettle();
-          expect(find.text('Hội đồng SE-01'), findsOneWidget);
+          // V5.2 removes Cold Grading & Result History tab completely.
+          expect(find.text('Lịch sử kết quả'), findsNothing);
+          expect(hitLegacyEndpoint, isFalse);
         },
       );
 

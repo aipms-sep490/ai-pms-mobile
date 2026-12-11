@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/api_client.dart';
+import '../../core/formatting/vietnamese_humanizer.dart';
 import '../../core/sync/sync_bus_mixin.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
@@ -12,11 +14,15 @@ import '../auth/auth_controller.dart';
 import '../workspace/workspace_models.dart';
 import 'anchored_comments_sheet.dart';
 
-typedef _GateDetailData = ({Json? gate, Json? checklist, List<Json> comments});
+typedef _StageDetailData = ({
+  Json? gate,
+  Json? checklist,
+  List<Json> comments,
+  String? flmUrl,
+});
 
-/// Detailed Review Gate screen showing evidence requirements (from timeline),
-/// optional tailored rubric checklist (gracefully handles 404 when untailored),
-/// blockers, and anchored comments.
+/// Detailed Stage screen (`Chi tiết Chặng`) showing evidence requirements,
+/// optional rubric checklist, FLM link, review session schedule, and anchored comments.
 class GateDetailScreen extends StatefulWidget {
   const GateDetailScreen({
     super.key,
@@ -25,6 +31,7 @@ class GateDetailScreen extends StatefulWidget {
     required this.gateCode,
     this.gateTitle,
     this.initialGate,
+    this.flmUrl,
     this.onChanged,
   });
 
@@ -33,6 +40,7 @@ class GateDetailScreen extends StatefulWidget {
   final String gateCode;
   final String? gateTitle;
   final Json? initialGate;
+  final String? flmUrl;
   final VoidCallback? onChanged;
 
   @override
@@ -54,7 +62,29 @@ class _GateDetailScreenState extends State<GateDetailScreen>
     if (mounted) setState(() => _revision++);
   }
 
-  Future<_GateDetailData> _load() async {
+  String get _stageDisplayCode {
+    final normalized = widget.gateCode.trim().toUpperCase();
+    final match = RegExp(r'^G(\d+)$').firstMatch(normalized);
+    return match != null ? 'Chặng ${match.group(1)}' : widget.gateCode;
+  }
+
+  Future<String?> _loadFlmUrl() async {
+    if (widget.flmUrl != null && externalUri(widget.flmUrl) != null) {
+      return widget.flmUrl;
+    }
+    try {
+      final raw = await widget.auth.request(
+        '/api/v1/projects/${widget.projectId}/external-portals',
+      );
+      if (raw is Json) {
+        final url = textOf(raw, 'flmUrl', '');
+        if (externalUri(url) != null) return url;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<_StageDetailData> _load() async {
     Future<Json?> loadChecklist() async {
       try {
         final raw = await widget.auth.request(
@@ -62,8 +92,7 @@ class _GateDetailScreenState extends State<GateDetailScreen>
         );
         return raw is Json ? raw : null;
       } on ApiException catch (e) {
-        // Untailored gates return 404 on `/checklist` — valid state, use timeline requirements.
-        if (e.statusCode == 404) return null;
+        if (e.statusCode == 404 || e.statusCode == 410) return null;
         rethrow;
       }
     }
@@ -104,6 +133,7 @@ class _GateDetailScreenState extends State<GateDetailScreen>
             '/api/v1/projects/${widget.projectId}/hub/gates/${widget.gateCode}/anchored-comments',
           )
           .catchError((_) => const <dynamic>[]),
+      _loadFlmUrl(),
     ]);
     final rawComments = results[2];
     final comments = rawComments is List
@@ -115,16 +145,34 @@ class _GateDetailScreenState extends State<GateDetailScreen>
       gate: results[0] is Json ? results[0] as Json : widget.initialGate,
       checklist: results[1] is Json ? results[1] as Json : null,
       comments: comments,
+      flmUrl: results[3] as String?,
     );
+  }
+
+  Future<void> _openUrl(String rawUrl) async {
+    final uri = externalUri(rawUrl);
+    if (uri == null) return;
+    try {
+      final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!ok && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Không thể mở liên kết trên thiết bị.')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Không thể mở liên kết trên thiết bị.')),
+        );
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Text(widget.gateTitle ?? 'Cổng kiểm duyệt ${widget.gateCode}'),
-    ),
-    body: RemotePage<_GateDetailData>(
-      title: 'Cổng ${widget.gateCode}',
+    appBar: AppBar(title: Text(widget.gateTitle ?? _stageDisplayCode)),
+    body: RemotePage<_StageDetailData>(
+      title: _stageDisplayCode,
       showHeading: false,
       revision: _revision,
       load: _load,
@@ -180,6 +228,21 @@ class _GateDetailScreenState extends State<GateDetailScreen>
             gate['submissionCloseAt'];
         final revisionDueAt = gate['revisionDueAt'];
         final roundNo = gate['latestRoundNumber'] ?? gate['roundNumber'];
+        final session = gate['reviewSession'] is Json
+            ? gate['reviewSession'] as Json
+            : null;
+        final meetingUrl = textOf(
+          session ?? gate,
+          'meetingUrl',
+          textOf(gate, 'reviewMeetingUrl', ''),
+        );
+        final roomCode = textOf(
+          session ?? gate,
+          'roomCode',
+          textOf(session ?? gate, 'roomName', ''),
+        );
+        final sessionStart =
+            session?['scheduledStartAt'] ?? gate['reviewScheduledStartAt'];
 
         return [
           NavyHeroCard(
@@ -192,9 +255,9 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(
-                      widget.gateCode,
+                      _stageDisplayCode.toUpperCase(),
                       style: const TextStyle(
-                        fontSize: 13,
+                        fontSize: 12.5,
                         fontWeight: FontWeight.w800,
                         color: AppColors.amber,
                       ),
@@ -209,13 +272,15 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  textOf(
-                    gate,
-                    'gateName',
+                  humanizeStageTitle(
                     textOf(
-                      checklist,
+                      gate,
                       'gateName',
-                      widget.gateTitle ?? 'Cổng kiểm duyệt ${widget.gateCode}',
+                      textOf(
+                        checklist,
+                        'gateName',
+                        widget.gateTitle ?? _stageDisplayCode,
+                      ),
                     ),
                   ),
                   style: const TextStyle(
@@ -238,16 +303,83 @@ class _GateDetailScreenState extends State<GateDetailScreen>
             ),
           ),
           const SizedBox(height: 14),
+          if (data.flmUrl != null) ...[
+            OutlinedButton.icon(
+              key: const Key('stage-detail-flm-btn'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.info,
+                backgroundColor: AppColors.infoBg,
+                side: const BorderSide(color: AppColors.infoBorder),
+              ),
+              onPressed: () => _openUrl(data.flmUrl!),
+              icon: const Icon(Icons.description_outlined, size: 18),
+              label: const Text('Tải biểu mẫu FLM ↗'),
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (meetingUrl.isNotEmpty ||
+              roomCode.isNotEmpty ||
+              sessionStart != null) ...[
+            Surface(
+              accentColor: AppColors.info,
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      const Text(
+                        'Lịch báo cáo Chặng',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14.5,
+                          color: AppColors.navy,
+                        ),
+                      ),
+                      if (roomCode.isNotEmpty)
+                        StatusBadge(
+                          'Phòng $roomCode',
+                          tone: StatusTone.primary,
+                        ),
+                    ],
+                  ),
+                  if (sessionStart != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      'Thời gian: ${displayDate(sessionStart)}',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: AppColors.textSoft,
+                      ),
+                    ),
+                  ],
+                  if (externalUri(meetingUrl) != null) ...[
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      key: const Key('stage-detail-meeting-btn'),
+                      onPressed: () => _openUrl(meetingUrl),
+                      icon: const Icon(Icons.videocam_outlined, size: 18),
+                      label: const Text('Mở phòng họp Meet / Teams ↗'),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
           if (unresolvedCritical > 0) ...[
             ContextualBlockerBanner(
               title: 'Còn $unresolvedCritical nhận xét Nghiêm trọng chưa xử lý',
-              message: 'Các nhận xét mức CRITICAL cần được giải quyết trước khi qua cổng kiểm duyệt.',
+              message: 'Cần xử lý dứt điểm các nhận xét nghiêm trọng trước khi đạt Chặng.',
             ),
             const SizedBox(height: 12),
           ],
           if (blockers.isNotEmpty) ...[
             ContextualBlockerBanner(
-              title: 'Điều kiện chưa đạt của cổng ${widget.gateCode}',
+              title: 'Điều kiện chưa đạt của $_stageDisplayCode',
               blockers: blockers,
             ),
             const SizedBox(height: 12),
@@ -277,13 +409,14 @@ class _GateDetailScreenState extends State<GateDetailScreen>
           SectionHeader(
             requirements.isNotEmpty
                 ? 'Danh mục minh chứng yêu cầu'
-                : 'Checklist tiêu chí cổng',
+                : 'Tiêu chí của Chặng',
             trailing: StatusBadge('${displayItems.length} mục'),
           ),
           const SizedBox(height: 10),
           if (displayItems.isEmpty)
-            const Surface(
-              child: Text('Chưa có danh mục yêu cầu minh chứng cho cổng này.'),
+            const EmptyStateCard(
+              icon: Icons.description_outlined,
+              title: 'Chưa có danh mục yêu cầu minh chứng cho Chặng này.',
             )
           else
             for (final req in displayItems)
@@ -359,7 +492,7 @@ class _GateDetailScreenState extends State<GateDetailScreen>
           if (requirements.isNotEmpty && tailoredItems.isNotEmpty) ...[
             const SizedBox(height: 18),
             SectionHeader(
-              'Checklist tiêu chí thẩm định',
+              'Tiêu chí nhận xét tham khảo',
               trailing: StatusBadge('${tailoredItems.length} mục'),
             ),
             const SizedBox(height: 10),
@@ -386,8 +519,8 @@ class _GateDetailScreenState extends State<GateDetailScreen>
           ],
           const SizedBox(height: 14),
           const AttentionBanner(
-            title: 'Tải lên hồ sơ dung lượng lớn',
-            message: 'Việc tải lên gói minh chứng dung lượng lớn và nộp lại hồ sơ cổng kiểm duyệt được tối ưu trên AI-PMS web.',
+            title: 'Tải lên gói minh chứng dung lượng lớn',
+            message: 'Việc tải lên tệp dung lượng lớn và nộp gói Chặng được tối ưu trên AI-PMS Web.',
             icon: Icons.cloud_upload_outlined,
           ),
         ];

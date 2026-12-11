@@ -1,7 +1,7 @@
 /// Build-time environment configuration helpers for Web companion links & app version.
 const String appVersion = String.fromEnvironment(
   'APP_VERSION',
-  defaultValue: '1.3.0',
+  defaultValue: '1.4.0',
 );
 
 const String webAppBaseUrl = String.fromEnvironment(
@@ -16,11 +16,21 @@ const String apkReleasesApiUrl = String.fromEnvironment(
   defaultValue: '',
 );
 
-/// Compile-time gate for `/api/v1/campus-map/*` entry points.
-/// Enabled by default now that backend 3D campus map APIs are live.
-const bool enableCampusMap = bool.fromEnvironment(
-  'ENABLE_CAMPUS_MAP',
-  defaultValue: true,
+/// Default FPTU external portal URLs used only as fallback when Backend V5.2
+/// `/external-portals` or `/external-result` endpoints are not yet configured.
+const String defaultFapPortalUrl = String.fromEnvironment(
+  'FAP_PORTAL_URL',
+  defaultValue: 'https://fap.fpt.edu.vn',
+);
+
+const String defaultEduNextPortalUrl = String.fromEnvironment(
+  'EDUNEXT_PORTAL_URL',
+  defaultValue: 'https://fu-edunext.fpt.edu.vn',
+);
+
+const String defaultFlmPortalUrl = String.fromEnvironment(
+  'FLM_PORTAL_URL',
+  defaultValue: 'https://flm.fpt.edu.vn',
 );
 
 /// Resolves a relative path safely onto [webAppBaseUrl], blocking untrusted schemes/hosts.

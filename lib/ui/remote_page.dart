@@ -5,6 +5,7 @@ import '../core/api_client.dart';
 import '../features/workspace/workspace_models.dart';
 import 'app_theme.dart';
 import 'mobile_components.dart';
+import 'motion_widgets.dart';
 
 /// Shared loading/retry behavior for workspace remote screens.
 class RemotePage<T> extends StatefulWidget {
@@ -89,7 +90,7 @@ class RemotePageState<T> extends State<RemotePage<T>> {
         _loading = false;
         // A revoked/deleted resource must not leave its stale content visible.
         if (error is ApiException &&
-            [401, 403, 404].contains(error.statusCode)) {
+            [401, 403, 404, 410].contains(error.statusCode)) {
           _data = null;
         }
       });
@@ -201,16 +202,9 @@ class RemotePageState<T> extends State<RemotePage<T>> {
                         ),
                       )
                     else if (_loading)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        child: Center(
-                          child: AipmsFoxLoader(
-                            variant: FoxLoaderVariant.inline,
-                            title: 'Đợi AI-PMS một xíu nhé!',
-                            subtitle:
-                                'Đang chuẩn bị ${widget.title.toLowerCase()}…',
-                          ),
-                        ),
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                        child: ShimmerSkeleton(itemCount: 3, includeHero: true),
                       ),
                   ],
                 ),
@@ -532,40 +526,46 @@ class RecordTile extends StatelessWidget {
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
-      child: Material(
-        color: cardColor,
-        elevation: highlighted ? 1.5 : 1,
-        shadowColor: AppColors.cardShadow,
-        surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(color: borderColor),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            MergeSemantics(
-              child: InkWell(
-                onTap: onTap,
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    14,
-                    14,
-                    14,
-                    footer == null ? 14 : 8,
+      child: PressableSurface(
+        enabled: onTap != null,
+        child: Material(
+          color: cardColor,
+          elevation: highlighted ? 1.5 : 1,
+          shadowColor: AppColors.cardShadow,
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: borderColor),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              MergeSemantics(
+                child: InkWell(
+                  onTap: onTap,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        14,
+                        14,
+                        14,
+                        footer == null ? 14 : 8,
+                      ),
+                      child: mainRow,
+                    ),
                   ),
-                  child: mainRow,
                 ),
               ),
-            ),
-            if (footer != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(66, 0, 14, 14),
-                child: footer!,
-              ),
-          ],
+              if (footer != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(66, 0, 14, 14),
+                  child: footer!,
+                ),
+            ],
+          ),
         ),
       ),
     );

@@ -685,8 +685,7 @@ class _SubmissionPreflightScreenState extends State<SubmissionPreflightScreen> {
                   children: [
                     for (final entry in const {
                       'FINAL_SUBMISSION': 'Nộp cuối kỳ',
-                      'COLD': 'Hồ sơ chấm độc lập',
-                      'REVIEW_GATE': 'Cổng kiểm duyệt',
+                      'REVIEW_GATE': 'Chặng',
                     }.entries)
                       ChoiceChip(
                         label: Text(entry.value),
@@ -714,7 +713,7 @@ class _SubmissionPreflightScreenState extends State<SubmissionPreflightScreen> {
                     child: AipmsFoxLoader(
                       variant: FoxLoaderVariant.inline,
                       title: 'Đang rà soát hồ sơ trước khi nộp…',
-                      subtitle: 'Octo-AI đang kiểm tra điều kiện cổng Gate, minh chứng và khóa hồ sơ…',
+                      subtitle: 'Octo-AI đang kiểm tra điều kiện Chặng, minh chứng và xác nhận bản cuối…',
                     ),
                   )
                 else if (_result == null) ...[
@@ -750,7 +749,7 @@ class _SubmissionPreflightScreenState extends State<SubmissionPreflightScreen> {
                         ),
                         const SizedBox(height: 6),
                         const Text(
-                          'AI rà soát sản phẩm bàn giao, biên bản họp, cổng kiểm duyệt và điều kiện khóa để phát hiện lỗi chặn nộp trước hạn.',
+                          'AI rà soát sản phẩm bàn giao, biên bản họp, Chặng và điều kiện xác nhận để phát hiện lỗi chặn trước hạn.',
                           style: TextStyle(
                             fontSize: 13.5,
                             height: 1.45,

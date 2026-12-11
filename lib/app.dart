@@ -7,12 +7,10 @@ import 'core/push/push_notification_service.dart';
 import 'core/realtime_hub_manager.dart';
 import 'core/sync/workspace_sync_bus.dart';
 import 'core/update/apk_update_service.dart';
-import 'core/web_app_config.dart';
 import 'features/ai/ai_screen.dart';
 import 'features/auth/auth_controller.dart';
 import 'features/auth/force_change_password_screen.dart';
 import 'features/auth/sign_in_screen.dart';
-import 'features/campus_map/campus_map_screen.dart';
 import 'features/chat/chat_screen.dart';
 import 'features/dashboard/dashboard_screen.dart';
 import 'features/profile/profile_screen.dart';
@@ -23,6 +21,7 @@ import 'features/workspace/tasks_screen.dart';
 import 'features/workspace/workspace_models.dart';
 import 'ui/app_theme.dart';
 import 'ui/mobile_components.dart';
+import 'ui/motion_widgets.dart';
 
 class AiPmsApp extends StatefulWidget {
   const AiPmsApp({
@@ -417,7 +416,7 @@ class _WorkspaceState extends State<_Workspace> {
       hub?.clearChatUnread();
       Navigator.push(
         context,
-        MaterialPageRoute<void>(
+        AppPageRoute<void>(
           builder: (_) =>
               ChatInboxScreen(auth: widget.auth, realtime: widget.realtime),
         ),
@@ -704,24 +703,12 @@ class _WorkspaceState extends State<_Workspace> {
               ),
             ),
           if (hasChat) _chatActionButton(),
-          if (enableCampusMap)
-            IconButton(
-              key: const Key('campus-map-btn'),
-              tooltip: 'Bản đồ 3D Campus',
-              icon: const Icon(Icons.map_outlined, color: AppColors.primary),
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(
-                  builder: (_) => CampusMapScreen(auth: widget.auth),
-                ),
-              ),
-            ),
           IconButton(
             tooltip: 'Trợ lý Octo-AI',
             icon: const OctoAiMascot(variant: OctoMascotVariant.badge),
             onPressed: () => Navigator.push(
               context,
-              MaterialPageRoute<void>(
+              AppPageRoute<void>(
                 builder: (_) => AiHomeScreen(auth: widget.auth),
               ),
             ),

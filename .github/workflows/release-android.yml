@@ -28,10 +28,6 @@ on:
         options:
           - none
           - internal
-      enable_campus_map:
-        description: 'Enable Campus Map 3D entry points'
-        type: boolean
-        default: true
 
 permissions:
   contents: write
@@ -122,15 +118,10 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          ENABLE_CAMPUS_MAP_INPUT: ${{ inputs.enable_campus_map }}
         run: |
-          EXTRA_DEFINES=()
-          if [ "${ENABLE_CAMPUS_MAP_INPUT}" = "true" ]; then
-            EXTRA_DEFINES+=(--dart-define=ENABLE_CAMPUS_MAP=true)
-          fi
-          flutter build apk --release --dart-define-from-file="${{ steps.meta.outputs.config_file }}" "${EXTRA_DEFINES[@]}"
+          flutter build apk --release --dart-define-from-file="${{ steps.meta.outputs.config_file }}"
           cp build/app/outputs/flutter-apk/app-release.apk "${RUNNER_TEMP}/ai-pms-universal.apk"
-          flutter build apk --release --split-per-abi --dart-define-from-file="${{ steps.meta.outputs.config_file }}" "${EXTRA_DEFINES[@]}"
+          flutter build apk --release --split-per-abi --dart-define-from-file="${{ steps.meta.outputs.config_file }}"
 
       - name: Build signed Google Play App Bundle (.aab)
         env:
@@ -138,13 +129,8 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          ENABLE_CAMPUS_MAP_INPUT: ${{ inputs.enable_campus_map }}
         run: |
-          EXTRA_DEFINES=()
-          if [ "${ENABLE_CAMPUS_MAP_INPUT}" = "true" ]; then
-            EXTRA_DEFINES+=(--dart-define=ENABLE_CAMPUS_MAP=true)
-          fi
-          flutter build appbundle --release --dart-define-from-file="${{ steps.meta.outputs.config_file }}" "${EXTRA_DEFINES[@]}"
+          flutter build appbundle --release --dart-define-from-file="${{ steps.meta.outputs.config_file }}"
 
       - name: Collect & verify release signatures
         run: |

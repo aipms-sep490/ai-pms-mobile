@@ -10,6 +10,7 @@ import '../../core/routing/deep_link_router.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
+import '../../ui/motion_widgets.dart';
 import '../../ui/remote_page.dart';
 import '../../ui/paged_records.dart';
 import '../auth/auth_controller.dart';
@@ -293,6 +294,9 @@ class _AiHomeScreenState extends State<AiHomeScreen> {
             return {
               'projectId': dashboard.project?.id,
               'projects': const <Json>[],
+              'studentRiskLevel': dashboard.project?.riskLevel,
+              'studentRiskSummary': dashboard.project?.riskSummary,
+              'overdueTasks': dashboard.assignedOverdueTasks,
             };
           }
           if (auth.user?.isLecturer ?? false) {
@@ -325,11 +329,68 @@ class _AiHomeScreenState extends State<AiHomeScreen> {
           final isLecturer = user?.isLecturer ?? false;
           final isDeptStaff = user?.isDepartmentStaff ?? false;
           final canViewRiskDigest = !isStudent && (isLecturer || isDeptStaff);
+          final studentRisk = (data['studentRiskLevel'] as String?)
+              ?.trim()
+              .toUpperCase();
+          final showStudentRiskBanner =
+              isStudent &&
+              id != null &&
+              (studentRisk == 'HIGH' || studentRisk == 'CRITICAL');
           void open(Widget screen) => Navigator.push(
             context,
-            MaterialPageRoute<void>(builder: (_) => screen),
+            AppPageRoute<void>(builder: (_) => screen),
           );
           return [
+            if (showStudentRiskBanner) ...[
+              Surface(
+                key: const Key('ai-student-risk-banner'),
+                color: AppColors.dangerSoft,
+                borderColor: AppColors.dangerBorder,
+                accentColor: AppColors.danger,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        StatusBadge(
+                          studentRisk == 'CRITICAL'
+                              ? 'Cảnh báo rủi ro nghiêm trọng'
+                              : 'Cảnh báo rủi ro tiến độ cao',
+                          tone: StatusTone.danger,
+                          icon: Icons.warning_amber_rounded,
+                        ),
+                        if ((data['overdueTasks'] as int? ?? 0) > 0)
+                          StatusBadge(
+                            '${data['overdueTasks']} việc quá hạn',
+                            tone: StatusTone.warning,
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      (data['studentRiskSummary'] as String?) ?? 'Nhóm đang có rủi ro tiến độ cao. Mở ngay gợi ý gỡ nghẽn của Octo-AI để ưu tiên xử lý.',
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        height: 1.45,
+                        color: AppColors.text,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    FilledButton.icon(
+                      onPressed: () => open(
+                        _ProjectGuidanceScreen(auth: auth, projectId: id),
+                      ),
+                      icon: const Icon(Icons.assistant_outlined, size: 18),
+                      label: const Text('Mở gợi ý gỡ nghẽn ngay'),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+            ],
             if (widget.projectId == null && lecturerProjects.length > 1) ...[
               FormSectionCard(
                 title: 'Chọn đồ án áp dụng công cụ AI',
@@ -419,7 +480,7 @@ class _AiHomeScreenState extends State<AiHomeScreen> {
                     isStudent
                         ? 'Hỏi đáp theo ngữ cảnh đồ án, gõ lệnh nhanh /, gửi PDF/ảnh nhờ soát bài và luyện trả lời bảo vệ.'
                         : isLecturer
-                        ? 'Tra cứu quy chế, phân tích rủi ro tiến độ nhóm, soát hồ sơ trước khi ký khóa và công bằng đóng góp.'
+                        ? 'Tra cứu quy chế, phân tích rủi ro tiến độ nhóm, soát hồ sơ trước xác nhận cuối và công bằng đóng góp.'
                         : 'Tra cứu nhanh quy chế, hướng dẫn vận hành và chính sách học vụ của hệ thống AI-PMS.',
                     style: const TextStyle(
                       fontSize: 13.5,
@@ -503,7 +564,7 @@ class _AiHomeScreenState extends State<AiHomeScreen> {
                   QuickActionItem(
                     key: const Key('ai-tool-preflight'),
                     label: isLecturer
-                        ? 'Soát hồ sơ trước ký khóa'
+                        ? 'Soát hồ sơ trước xác nhận'
                         : 'Kiểm tra trước khi nộp',
                     subtitle: 'Điểm sẵn sàng & lỗi chặn',
                     icon: Icons.fact_check_outlined,
@@ -570,10 +631,10 @@ class _AiHomeScreenState extends State<AiHomeScreen> {
                   ),
                 ),
               RecordTile(
-                title: 'Kết quả đã công bố',
-                subtitle: 'Điểm và kết quả do hệ thống công bố',
+                title: 'Kết quả đồ án (FAP)',
+                subtitle: 'Tra cứu điểm công bố trên cổng FAP',
                 icon: Icons.school_outlined,
-                badgeTone: StatusTone.success,
+                badgeTone: StatusTone.info,
                 onTap: () =>
                     open(StudentResultScreen(auth: auth, projectId: id)),
               ),

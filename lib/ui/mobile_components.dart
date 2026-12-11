@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_theme.dart';
 import 'mascot_widgets.dart';
+import 'motion_widgets.dart';
 
 export 'mascot_widgets.dart';
 
@@ -115,6 +116,8 @@ class StatusBadge extends StatelessWidget {
     'READY' ||
     'PASS' ||
     'PASSED' ||
+    'ELIGIBLE' ||
+    'COMPLETE_SECTION' ||
     'VERIFIED' ||
     'RESOLVED' ||
     'REVIEWED' => StatusTone.success,
@@ -124,6 +127,8 @@ class StatusBadge extends StatelessWidget {
     'SUBMITTED' ||
     'SCHEDULED' ||
     'LOCKED' ||
+    'EXEMPT' ||
+    'CLOSED_BY_OVERRIDE' ||
     'OPEN' => StatusTone.info,
     'BLOCKED' ||
     'OVERDUE' ||
@@ -131,14 +136,18 @@ class StatusBadge extends StatelessWidget {
     'DECLINED' ||
     'FAIL' ||
     'FAILED' ||
+    'NOT_ELIGIBLE' ||
+    'NOT_FOUND' ||
     'REVOKED' ||
-    'DEFENSE_ABSENT' ||
     'CRITICAL' ||
     'HIGH' ||
     'RED' ||
     'AT_RISK' => StatusTone.danger,
     'PENDING' ||
+    'PENDING_MENTOR_CHECK' ||
     'PENDING_SUPERVISOR_LOCK' ||
+    'SECOND_DEFENSE' ||
+    'NEEDS_REVIEW' ||
     'REVISE_REQUIRED' ||
     'INVITED' ||
     'TENTATIVE' ||
@@ -602,90 +611,93 @@ class _QuickActionTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final (fg, bg, border) = statusTonePalette(item.tone);
     final disabled = item.onTap == null;
-    return Material(
-      key: item.key,
-      color: AppColors.surface,
-      elevation: 1,
-      shadowColor: AppColors.cardShadow,
-      surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(
-          color: disabled ? AppColors.border : border.withAlpha(110),
+    return PressableSurface(
+      enabled: !disabled,
+      child: Material(
+        key: item.key,
+        color: AppColors.surface,
+        elevation: 1,
+        shadowColor: AppColors.cardShadow,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(
+            color: disabled ? AppColors.border : border.withAlpha(110),
+          ),
         ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: item.onTap,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 74),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                ExcludeSemantics(
-                  child: Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      color: disabled ? AppColors.surfaceMuted : bg,
-                      borderRadius: BorderRadius.circular(11),
-                    ),
-                    alignment: Alignment.center,
-                    child: Icon(
-                      item.icon,
-                      size: 20,
-                      color: disabled ? AppColors.textMuted : fg,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: item.onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 74),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  ExcludeSemantics(
+                    child: Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: disabled ? AppColors.surfaceMuted : bg,
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        item.icon,
+                        size: 20,
+                        color: disabled ? AppColors.textMuted : fg,
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              item.label,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                height: 1.3,
+                                fontWeight: FontWeight.w700,
+                                color: disabled
+                                    ? AppColors.textMuted
+                                    : AppColors.text,
+                              ),
+                            ),
+                            if (item.badge != null)
+                              StatusBadge(item.badge!, tone: item.tone),
+                          ],
+                        ),
+                        if (item.subtitle != null &&
+                            item.subtitle!.isNotEmpty) ...[
+                          const SizedBox(height: 2),
                           Text(
-                            item.label,
+                            item.subtitle!,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 13.5,
+                            style: const TextStyle(
+                              fontSize: 11.5,
                               height: 1.3,
-                              fontWeight: FontWeight.w700,
-                              color: disabled
-                                  ? AppColors.textMuted
-                                  : AppColors.text,
+                              color: AppColors.textMuted,
                             ),
                           ),
-                          if (item.badge != null)
-                            StatusBadge(item.badge!, tone: item.tone),
                         ],
-                      ),
-                      if (item.subtitle != null &&
-                          item.subtitle!.isNotEmpty) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          item.subtitle!,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            height: 1.3,
-                            color: AppColors.textMuted,
-                          ),
-                        ),
                       ],
-                    ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -965,7 +977,7 @@ class _InfoMetaRow extends StatelessWidget {
   }
 }
 
-/// Semantic labeled progress bar for projects, milestones, COLD reports, and score breakdowns.
+/// Semantic labeled progress bar for projects, milestones, and stage timelines.
 class ProgressBarRow extends StatelessWidget {
   const ProgressBarRow({
     super.key,

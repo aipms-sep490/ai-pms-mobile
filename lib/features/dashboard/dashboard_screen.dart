@@ -4,15 +4,16 @@ import '../../core/api_client.dart';
 import '../../core/network/offline_cache_store.dart';
 import '../../core/realtime_hub_manager.dart';
 import '../../core/routing/deep_link_router.dart';
-import '../../core/web_app_config.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
+import '../../ui/motion_widgets.dart';
 import '../../ui/remote_page.dart';
 import '../ai/ai_screen.dart';
 import '../auth/auth_controller.dart';
 import '../calendar/calendar_screen.dart';
-import '../campus_map/campus_map_screen.dart';
 import '../chat/chat_screen.dart';
+import '../gates_final/final_lock_screen.dart';
+import '../workspace/project_quick_actions_screen.dart';
 import '../workspace/workspace_models.dart';
 import 'dashboard_model.dart';
 import 'portfolio_dashboard_screen.dart';
@@ -192,7 +193,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> _openCalendar() async {
     await Navigator.push(
       context,
-      MaterialPageRoute<void>(
+      AppPageRoute<void>(
         builder: (_) => CalendarScreen(
           auth: widget.auth,
           realtime: widget.realtime,
@@ -270,13 +271,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
           const SizedBox(height: 16),
           if (_loading && dashboard == null)
-            const Center(
-              child: AipmsFoxLoader(
-                variant: FoxLoaderVariant.inline,
-                title: 'Đợi AI-PMS một xíu nhé!',
-                subtitle: 'Đang tải tổng quan tiến độ và hạn cần theo dõi…',
-              ),
-            ),
+            const ShimmerSkeleton(itemCount: 3, includeHero: true),
           if (_offlineSavedAt != null) ...[
             OfflineCacheBanner(
               savedAtUtc: _offlineSavedAt!,
@@ -287,71 +282,69 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ],
           if (_error != null) ...[_errorNotice(), const SizedBox(height: 18)],
           if (dashboard != null) ...[
-            _project(dashboard),
+            if (dashboard.project != null) ...[
+              StaggeredFadeSlide(
+                index: 0,
+                child: _StudentJourneyStrip(project: dashboard.project!),
+              ),
+              const SizedBox(height: 12),
+            ],
+            ..._priorityNextActionWidgets(dashboard),
+            StaggeredFadeSlide(index: 1, child: _project(dashboard)),
             const SizedBox(height: 14),
-            _metrics(dashboard),
+            StaggeredFadeSlide(index: 2, child: _metrics(dashboard)),
             const SizedBox(height: 14),
-            QuickActionGrid(
-              items: [
-                QuickActionItem(
-                  label: 'Lịch tổng hợp',
-                  subtitle: 'Họp & hạn sắp tới',
-                  icon: Icons.calendar_month_outlined,
-                  tone: StatusTone.info,
-                  onTap: _openCalendar,
-                ),
-                QuickActionItem(
-                  label: 'Trợ lý Octo-AI',
-                  subtitle: 'Hỏi đáp & soát bài',
-                  icon: Icons.auto_awesome_outlined,
-                  tone: StatusTone.primary,
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(
-                      builder: (_) => AiHomeScreen(
-                        auth: widget.auth,
-                        projectId: dashboard.project?.id,
-                      ),
-                    ),
-                  ),
-                ),
-                if (enableCampusMap)
+            StaggeredFadeSlide(
+              index: 3,
+              child: QuickActionGrid(
+                items: [
                   QuickActionItem(
-                    label: 'Bản đồ 3D Campus',
-                    subtitle: 'Phòng bảo vệ & chỉ đường',
-                    icon: Icons.map_outlined,
-                    tone: StatusTone.warning,
+                    label: 'Lịch tổng hợp',
+                    subtitle: 'Họp & hạn sắp tới',
+                    icon: Icons.calendar_month_outlined,
+                    tone: StatusTone.info,
+                    onTap: _openCalendar,
+                  ),
+                  QuickActionItem(
+                    label: 'Trợ lý Octo-AI',
+                    subtitle: 'Hỏi đáp & soát bài',
+                    icon: Icons.auto_awesome_outlined,
+                    tone: StatusTone.primary,
                     onTap: () => Navigator.push(
                       context,
-                      MaterialPageRoute<void>(
-                        builder: (_) => CampusMapScreen(auth: widget.auth),
+                      AppPageRoute<void>(
+                        builder: (_) => AiHomeScreen(
+                          auth: widget.auth,
+                          projectId: dashboard.project?.id,
+                        ),
                       ),
                     ),
                   ),
-                QuickActionItem(
-                  label: 'Trò chuyện nhóm',
-                  subtitle: 'Nhắn tin cùng F-Froggy',
-                  icon: Icons.chat_bubble_outline,
-                  tone: StatusTone.success,
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(
-                      builder: (_) => ChatInboxScreen(
-                        auth: widget.auth,
-                        realtime: widget.realtime,
-                      ),
-                    ),
-                  ),
-                ),
-                if (!enableCampusMap && widget.onOpenProject != null)
                   QuickActionItem(
-                    label: 'Không gian đồ án',
-                    subtitle: dashboard.project?.code ?? 'Xem mốc & nhóm',
-                    icon: Icons.folder_outlined,
-                    tone: StatusTone.warning,
-                    onTap: widget.onOpenProject,
+                    label: 'Trò chuyện nhóm',
+                    subtitle: 'Nhắn tin cùng F-Froggy',
+                    icon: Icons.chat_bubble_outline,
+                    tone: StatusTone.success,
+                    onTap: () => Navigator.push(
+                      context,
+                      AppPageRoute<void>(
+                        builder: (_) => ChatInboxScreen(
+                          auth: widget.auth,
+                          realtime: widget.realtime,
+                        ),
+                      ),
+                    ),
                   ),
-              ],
+                  if (widget.onOpenProject != null)
+                    QuickActionItem(
+                      label: 'Không gian đồ án',
+                      subtitle: dashboard.project?.code ?? 'Xem Chặng & nhóm',
+                      icon: Icons.folder_outlined,
+                      tone: StatusTone.warning,
+                      onTap: widget.onOpenProject,
+                    ),
+                ],
+              ),
             ),
             if (_nextActions.isNotEmpty || _nextActionsError != null) ...[
               const SizedBox(height: 22),
@@ -549,19 +542,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                 ),
               ),
-            if (enableCampusMap)
-              QuickActionItem(
-                label: 'Bản đồ 3D Campus',
-                subtitle: 'Sơ đồ tòa nhà & phòng học',
-                icon: Icons.map_outlined,
-                tone: StatusTone.info,
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => CampusMapScreen(auth: widget.auth),
-                  ),
-                ),
-              ),
             if (!isPureAdmin)
               QuickActionItem(
                 label: 'Lịch tổng hợp',
@@ -625,6 +605,208 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
       ],
     );
+  }
+
+  List<Widget> _priorityNextActionWidgets(StudentDashboard dashboard) {
+    final project = dashboard.project;
+    if (project == null) return const [];
+    final status = project.status.trim().toUpperCase();
+    final widgets = <Widget>[];
+
+    // 1. Actionable Risk Banner for Students when AI detects HIGH / CRITICAL risk.
+    if (project.isHighRisk) {
+      final isCritical = project.riskLevel == 'CRITICAL';
+      widgets.add(
+        Surface(
+          key: const Key('student-risk-banner'),
+          color: AppColors.dangerSoft,
+          borderColor: AppColors.dangerBorder,
+          accentColor: AppColors.danger,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  StatusBadge(
+                    isCritical ? 'Rủi ro nghiêm trọng' : 'Cảnh báo rủi ro cao',
+                    tone: StatusTone.danger,
+                    icon: Icons.warning_amber_rounded,
+                  ),
+                  if (dashboard.assignedOverdueTasks > 0)
+                    StatusBadge(
+                      '${dashboard.assignedOverdueTasks} việc quá hạn',
+                      tone: StatusTone.warning,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                project.riskSummary ?? 'Tiến độ nhóm đang có dấu hiệu chậm. Rà soát ngay các việc quá hạn hoặc đang bị chặn cùng Octo-AI.',
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  height: 1.45,
+                  color: AppColors.text,
+                ),
+              ),
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                key: const Key('student-risk-action-btn'),
+                onPressed: () async {
+                  await Navigator.push(
+                    context,
+                    AppPageRoute<void>(
+                      builder: (_) => AiHomeScreen(
+                        auth: widget.auth,
+                        projectId: project.id,
+                      ),
+                    ),
+                  );
+                  if (mounted) await _load(refresh: true);
+                },
+                icon: const Icon(Icons.auto_awesome_outlined, size: 18),
+                label: const Text('Xem gợi ý gỡ nghẽn ngay'),
+              ),
+            ],
+          ),
+        ),
+      );
+      widgets.add(const SizedBox(height: 12));
+    }
+
+    // 2. Pinned EduNext submission reminder when FINAL_SUBMISSION has no receipt yet.
+    if (status == 'FINAL_SUBMISSION' && !project.edunextSubmitted) {
+      widgets.add(
+        Surface(
+          key: const Key('student-edunext-reminder-card'),
+          color: AppColors.successBg,
+          borderColor: AppColors.successBorder,
+          accentColor: AppColors.success,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  StatusBadge(
+                    'GVHD đã Xác nhận',
+                    tone: StatusTone.success,
+                    icon: Icons.verified_outlined,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Nộp bản cuối lên EduNext ngay',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.navy,
+                ),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Tải gói đã xác nhận lên EduNext rồi dán mã biên nhận để hoàn tất.',
+                style: TextStyle(
+                  fontSize: 13,
+                  height: 1.45,
+                  color: AppColors.textSoft,
+                ),
+              ),
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                key: const Key('student-edunext-reminder-btn'),
+                onPressed: () async {
+                  await Navigator.push(
+                    context,
+                    AppPageRoute<void>(
+                      builder: (_) => FinalLockScreen(
+                        auth: widget.auth,
+                        projectId: project.id,
+                        onChanged: widget.onChanged,
+                      ),
+                    ),
+                  );
+                  if (mounted) await _load(refresh: true);
+                },
+                icon: const Icon(Icons.open_in_new, size: 18),
+                label: const Text('Mở Bàn giao & EduNext'),
+              ),
+            ],
+          ),
+        ),
+      );
+      widgets.add(const SizedBox(height: 12));
+    } else if (project.boxVotingOpen) {
+      // 3. Priority Box Voting cue after Milestone 4.
+      widgets.add(
+        Surface(
+          key: const Key('student-box-voting-priority-card'),
+          color: AppColors.attentionBg,
+          borderColor: AppColors.attentionBorder,
+          accentColor: AppColors.primary,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Wrap(
+                spacing: 8,
+                children: [
+                  StatusBadge(
+                    'Mốc 4 · Champion Box Voting',
+                    tone: StatusTone.primary,
+                    icon: Icons.star_outline,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Hoàn tất phiếu kín đánh giá chéo',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.navy,
+                ),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Chia 100 điểm và bầu 1 Champion để mở bước gửi gói cuối kỳ.',
+                style: TextStyle(
+                  fontSize: 13,
+                  height: 1.45,
+                  color: AppColors.textSoft,
+                ),
+              ),
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                key: const Key('student-box-voting-priority-btn'),
+                onPressed: () async {
+                  await Navigator.push(
+                    context,
+                    AppPageRoute<void>(
+                      builder: (_) => PeerEvaluationScreen(
+                        auth: widget.auth,
+                        projectId: project.id,
+                        onChanged: widget.onChanged ?? () {},
+                      ),
+                    ),
+                  );
+                  if (mounted) await _load(refresh: true);
+                },
+                icon: const Icon(Icons.how_to_vote_outlined, size: 18),
+                label: const Text('Bỏ phiếu Box Voting ngay'),
+              ),
+            ],
+          ),
+        ),
+      );
+      widgets.add(const SizedBox(height: 12));
+    }
+
+    return widgets;
   }
 
   Widget _errorNotice() => Semantics(
@@ -1195,4 +1377,139 @@ class _OnboardingStepRow extends StatelessWidget {
       ),
     ],
   );
+}
+
+/// Horizontal 15-week FPTU graduation project journey strip (Canvas M2).
+class _StudentJourneyStrip extends StatelessWidget {
+  const _StudentJourneyStrip({required this.project});
+
+  final DashboardProject project;
+
+  static const _steps = <String>[
+    'Đề cương',
+    'Chặng 1–3',
+    'Mốc 4 & Voting',
+    'Xác nhận',
+    'EduNext',
+  ];
+
+  int _activeIndex() {
+    final st = project.status.trim().toUpperCase();
+    if (st == 'COMPLETED' || st == 'ARCHIVED') return 5;
+    if (st == 'FINAL_SUBMISSION') {
+      return project.edunextSubmitted ? 5 : 4;
+    }
+    if (st == 'ACTIVE') {
+      if (project.boxVotingOpen) return 2;
+      return 1;
+    }
+    return 0;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final activeIdx = _activeIndex();
+    return Semantics(
+      container: true,
+      label: 'Lộ trình đồ án 15 tuần',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Lộ trình 15 tuần',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: AppColors.textMuted,
+            ),
+          ),
+          const SizedBox(height: 6),
+          SingleChildScrollView(
+            key: const Key('student-journey-strip'),
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
+            child: Row(
+              children: [
+                for (var i = 0; i < _steps.length; i++) ...[
+                  if (i > 0)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 4),
+                      child: Icon(
+                        Icons.chevron_right,
+                        size: 16,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                  _JourneyPill(
+                    label: _steps[i],
+                    done: i < activeIdx,
+                    active: i == activeIdx,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _JourneyPill extends StatelessWidget {
+  const _JourneyPill({
+    required this.label,
+    required this.done,
+    required this.active,
+  });
+
+  final String label;
+  final bool done;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = active
+        ? AppColors.primary
+        : done
+        ? AppColors.successBg
+        : AppColors.surface;
+    final fg = active
+        ? AppColors.surface
+        : done
+        ? AppColors.success
+        : AppColors.textMuted;
+    final border = active
+        ? AppColors.primary
+        : done
+        ? AppColors.successBorder
+        : AppColors.border;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (done) ...[
+            Icon(Icons.check_circle, size: 14, color: fg),
+            const SizedBox(width: 4),
+          ] else if (active) ...[
+            Icon(Icons.radio_button_checked, size: 14, color: fg),
+            const SizedBox(width: 4),
+          ],
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: active || done ? FontWeight.w700 : FontWeight.w600,
+              color: fg,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

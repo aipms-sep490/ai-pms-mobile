@@ -244,6 +244,33 @@ Nhánh `feat/mobile-v4-complete-overhaul`, bổ sung đầy đủ ma trận kị
   - `flutter build apk --release --dart-define-from-file=config/staging.json`: **Đạt** (**100.7 MB**, 0 lỗi AAPT2/R8).
   - `flutter build web --release --dart-define-from-file=config/staging.json`: **Đạt** (Wasm dry run succeeded).
 
+## Nâng cấp Toàn diện Mobile V5.2 — FPTU Edition (`v1.4.0+16`, `feat/v5.2-mobile-fptu`) — 11/12/2026
+
+Thực hiện tuần tự Phase 0 → Phase 5 theo đặc tả `docs/V5.2_BAN_03_MOBILE_FLUTTER_PLAN.md`, cô lập 100% phạm vi trong `ai-pms-mobile/` (không chạm `ai-pms-backend`, `ai-pms-frontend`, giữ nguyên `pubspec.yaml` & `pubspec.lock` với 0 dependency ngoài mới). Các endpoint Backend V5.2 chưa triển khai được xử lý an toàn bằng fallback/placeholder (`404`/`405`/`501`/`410`, đánh dấu `TODO(BE-V5.2)`), sẵn sàng tích hợp khi Backend V5.2 lên sóng.
+
+- **Phase 1 (5 Mobile Canvases & Motion Spec):** Dựng prototype tương tác `docs/uiux-canvas/index.html` (`390×844` / `360×800`, `textScale 1.0x / 1.3x`, `Reduced Motion`, Canvas `M1`–`M5` + Motion Lab) và tài liệu chuẩn `docs/uiux-canvas/MOBILE_CANVAS_SPEC_V5.2.md`.
+- **Phase 2 (Vá HTTP `410` & Gỡ 6 màn/API V4 đã bỏ):**
+  - Mở rộng `lib/core/network/v4_error_mapper.dart` hỗ trợ HTTP `410` và đủ 6 mã lỗi V5.2 (`FEATURE_DECOMMISSIONED_V5`, `PEER_VOTING_REQUIRED`, `MENTOR_MKT_REVIEW_REQUIRED`, `BOX_VOTING_SUM_INVALID`, `MAJOR_QUOTA_FULL`, `DEFENSE_NOT_ELIGIBLE`).
+  - Xóa hoàn toàn `lib/features/campus_map/`, `lib/features/results/appeals_tracking_screen.dart`, `lib/features/lecturer/mentor_process_notes_screen.dart`, 13 token Campus Map chết trong `app_theme.dart`; gỡ toàn bộ lời gọi `/evaluation-assignments/my`, `/cold/progress`, `/result/history`, `/defense-sessions`, `/appeals`, `/campus-map`, `/mentor-notes`.
+- **Phase 3 (Flutter SDK Motion System, Chuẩn hóa Thuật ngữ & App Shell V5.2):**
+  - Xây dựng `lib/ui/app_motion.dart` và 6 widget chuyển động thuần Flutter SDK trong `lib/ui/motion_widgets.dart` (`PressableSurface`, `StaggeredFadeSlide`, `ErrorShakeBox`, `ShimmerSkeleton`, `CheckmarkDrawBadge`, `AppPageRoute`), hỗ trợ đầy đủ `MediaQuery.disableAnimationsOf(context)`, 0 màu cứng, 0 timer rò rỉ.
+  - Chuẩn hóa 100% thuật ngữ FPTU V5.2 (`Chặng`, `Xác nhận`, `humanizeStageTitle`, bổ sung đủ nhãn/màu `StatusBadge` V5.2); bổ sung thanh Lộ trình 15 tuần (`_StudentJourneyStrip`), Thẻ hành động ưu tiên (Cảnh báo rủi ro hành động `HIGH/CRITICAL`, nhắc nộp EduNext, nhắc Box Voting) cho Sinh viên và 6 chip lọc 1 chạm (`Tất cả`, `Check MKT`, `Xác nhận cuối`, `Báo cáo tuần`, `Phản biện Chặng`, `Rủi ro AI`) cho Giảng viên.
+- **Phase 4 (4 Tính năng Cốt lõi V5.2 kèm Placeholder BE-pending):**
+  - **Vùng chờ FAP (`lib/features/results/student_result_screen.dart`):** Gọi `GET /api/v1/projects/{id}/external-result`, hiển thị mượt trạng thái chờ `404`/`501`/`410`, nút mở cổng FAP qua `launchUrl`.
+  - **Champion Box Voting (`lib/features/peer_eval/champion_box_voting_screen.dart`):** Sticky Animated 100-pt Budget Bar + `Chia đều` + `ErrorShakeBox`, loại trừ tự chấm, nút `★ Bầu Champion` (`easeOutBack` + `mediumImpact`), slider & nút `−/+` 48dp, 3 trục 1–5 (`scheduleScore`/`qualityScore`/`collabScore`) 48dp, ô giải trình cam tự mở khi `< floor(70 / N_other)` kèm bộ đếm `x/30`, đủ 5 trạng thái (`NO_OPEN_ROUND`, `EXEMPT`, `OPEN`, `SUBMITTED`, `CLOSED / CLOSED_BY_OVERRIDE` — vinh danh Champion ẩn danh cho SV và bảng đối chiếu 2 cột Hệ thống vs Box Voting cho GVHD/Mentor MKT, có fallback `404` cho `/summary`).
+  - **Bàn giao cuối kỳ (`lib/features/gates_final/final_lock_screen.dart`):** Stepper động (`Box Voting → Mentor MKT → GVHD Xác nhận → EduNext`), chặn SV chưa xong Box Voting, giao diện kiểm tra MKT cho `DISCIPLINE_MENTOR` (`POST .../mentor-review`), khóa nút xác nhận của GVHD Chính khi còn `PENDING_MENTOR_CHECK` (vẫn mở `Trả về sửa`), trạng thái `LOCKED` với `CheckmarkDrawBadge` + mở EduNext + lưu biên nhận (`PATCH .../edunext-receipt`, xử lý an toàn `404`/`405`/`501`).
+  - **Link FLM, Lịch Phản biện Chặng & Cảnh báo Rủi ro (`gate_timeline_screen.dart`, `gate_detail_screen.dart`, `lecturer_assignments_screen.dart`, `ai_screen.dart`):** Trục dọc Chặng có mã màu, nút `Tải biểu mẫu FLM ↗` từ `GET .../external-portals` (ẩn an toàn khi `404`), thẻ lịch Online (Meet/Teams) & Offline (phòng), `Phản biện Chặng` không gọi `/evaluation-assignments/my`, và Banner Cảnh báo Rủi ro hành động trên Dashboard + `AiHomeScreen` (0 lỗi `403`).
+
+| Cổng kiểm chứng V5.2 | Trạng thái | Bằng chứng thực tế |
+| --- | --- | --- |
+| Dart format (CI Gate) | **Đạt** | `dart format --output=none --set-exit-if-changed lib test integration_test` (**106 files, 0 changed**) |
+| Static analysis (`flutter analyze`) | **Đạt** | **No issues found** (0 errors, 0 warnings, 0 infos) |
+| Unit / Widget / Motion / Responsive / A11y / Mock E2E (`flutter test`) | **Đạt (158 / 158)** | Toàn bộ 144 test hồi quy (đã cập nhật V5.2) + 14 test mới trong `test/v52_mobile_fptu_test.dart`: HTTP `410` & 6 mã V5.2, `AppMotion` & Reduced Motion trên 6 widget SDK, cả 4 tính năng V5.2 (200 contract & 404/405/501/410 placeholder), Responsive `360×800@1.3x` & `320×667@2.0x` + WCAG `androidTapTargetGuideline` (48dp), E2E Student & Lecturer `IT_MKT`, và Static Source Hygiene Guard (0 API `410`, 0 thuật ngữ V4, 0 `flutter/material.dart`). `design_tokens_guard_test.dart` (1:1 CSS FE + WCAG AA + 0 màu cứng) & `zero_overlap_uiux_matrix_test.dart` đều đạt. |
+| Android Instrumented E2E (`Pixel_10_Pro` API 36) | **Đạt (6 / 6)** | `flutter test integration_test/app_e2e_test.dart -d emulator-5554` chạy trực tiếp trên Android 16 (`emulator-5554`, `build/app/outputs/flutter-apk/app-debug.apk`): `E2E-01` (Student Auth→Logout), `E2E-02` (`mustChangePassword`), `E2E-03` (Dual-Role Switcher), `E2E-04` (Pure Admin 0-403 & Campus Map decommissioned), `E2E-05` (V5.2 Student Journey Strip → Box Voting → EduNext → FAP), `E2E-06` (V5.2 Lecturer `IT_MKT` 6 Triage Chips → Mentor MKT Check → Phản biện Chặng). |
+| Web Release Build (Staging) | **Đạt** | `flutter build web --release --dart-define-from-file=config/staging.json` → `√ Built build\web` + Wasm dry run succeeded. |
+| Backend V5.2 thật & Thiết bị vật lý / iOS | **Chưa xác minh (Ghi nhận trung thực)** | Các endpoint Backend V5.2 (`/external-result`, `/external-portals`, `/mentor-review`, `/edunext-receipt`, `/peer-evaluations/rounds/{id}/summary`, HTTP `410`) chưa triển khai trên BE thật; toàn bộ E2E & widget tests chạy trên `MockClient`. Thiết bị Android/iOS vật lý, push FCM/APNs thật, LiveKit 2 máy và bản ký phát hành store chưa kiểm chứng trong lượt này. |
+
+
 
 
 

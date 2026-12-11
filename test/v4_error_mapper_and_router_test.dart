@@ -17,21 +17,25 @@ import 'support/mobile_fixtures.dart';
 void main() {
   test('parseV4ApiError maps 403/409/422 V4 error codes and blockingRequirements without leaking internals', () {
     final expected = <String, (int, String)>{
-      'RESULT_NOT_PUBLISHED': (403, 'chưa được công bố'),
+      'RESULT_NOT_PUBLISHED': (403, 'cổng FAP'),
       'ASSIGNMENT_REVOKED': (403, 'đã bị thu hồi'),
       'SCOPE_ACCESS_DENIED': (403, 'phạm vi chuyên ngành'),
       'EVALUATOR_ROLE_CONFLICT': (409, 'Xung đột vai trò'),
-      'GATE_3_NOT_PASSED': (409, 'Gate 3'),
-      'UNRESOLVED_CRITICAL_COMMENTS': (422, 'CRITICAL'),
-      'ACADEMIC_PROFILE_LOCKED': (409, 'khóa cố định'),
+      'GATE_3_NOT_PASSED': (409, 'Chặng 3'),
+      'UNRESOLVED_CRITICAL_COMMENTS': (422, 'Nghiêm trọng'),
+      'ACADEMIC_PROFILE_LOCKED': (409, 'cố định'),
       'TASK_REOPEN_REASON_REQUIRED': (409, 'mở lại'),
       'PROJECT_ARCHIVED': (409, 'đã lưu trữ'),
       'INVALID_CATEGORY_FOR_MAJOR': (422, 'chuyên ngành'),
-      'INCOMPLETE_SCORES': (422, '20%'),
-      'APPEAL_WINDOW_CLOSED': (409, 'phúc khảo'),
       'MEETING_NOTES_LOCKED': (409, 'Biên bản cuộc họp'),
       'PRIMARY_SUPERVISOR_REQUIRED': (403, 'hướng dẫn chính'),
       'LOW_RATING_COMMENT_REQUIRED': (422, '30 ký tự'),
+      'FEATURE_DECOMMISSIONED_V5': (410, 'FPTU V5.2'),
+      'PEER_VOTING_REQUIRED': (409, 'Champion Box Voting'),
+      'MENTOR_MKT_REVIEW_REQUIRED': (409, 'Mentor MKT'),
+      'BOX_VOTING_SUM_INVALID': (422, '100 điểm'),
+      'MAJOR_QUOTA_FULL': (409, 'đủ số lượng'),
+      'DEFENSE_NOT_ELIGIBLE': (409, 'đủ điều kiện bảo vệ'),
     };
 
     for (final entry in expected.entries) {
@@ -57,7 +61,7 @@ void main() {
       expect(parsed.message, contains(entry.value.$2));
       expect(parsed.message, isNot(contains('SECRET_LEAK')));
       expect(parsed.message, isNot(contains('SqlException')));
-      expect(parsed.blockingRequirements, contains(contains('Gate 3')));
+      expect(parsed.blockingRequirements, contains(contains('Chặng 3')));
       expect(
         parsed.blockingRequirements,
         contains('Thiếu báo cáo minh chứng G3'),
@@ -250,16 +254,14 @@ void main() {
 
       await tester.tap(find.text('Open Final Lock'));
       await tester.pumpAndSettle();
-      expect(find.text('Khóa bàn giao Final (2 bước)'), findsOneWidget);
-      Navigator.of(tester.element(find.text('Khóa bàn giao Final (2 bước)')))
-          .pop();
+      expect(find.text('Bàn giao cuối kỳ'), findsOneWidget);
+      Navigator.of(tester.element(find.text('Bàn giao cuối kỳ'))).pop();
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Open Gate Assignment'));
       await tester.pumpAndSettle();
-      expect(find.text('Phân công phản biện & hội đồng'), findsOneWidget);
-      Navigator.of(tester.element(find.text('Phân công phản biện & hội đồng')))
-          .pop();
+      expect(find.text('Phản biện Chặng'), findsOneWidget);
+      Navigator.of(tester.element(find.text('Phản biện Chặng'))).pop();
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Open Unknown'));
