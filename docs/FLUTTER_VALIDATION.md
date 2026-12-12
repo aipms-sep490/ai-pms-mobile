@@ -277,6 +277,34 @@ Thực hiện tuần tự Phase 0 → Phase 5 theo đặc tả `docs/V5.2_BAN_03
 - **Giữ nguyên 100% hiệu ứng Octo-AI & F-Froggy (`lib/ui/mascot_widgets.dart`, `lib/features/ai/`, `lib/features/chat/`):** Bảo toàn nguyên vẹn toàn bộ tài sản ảnh, hiệu ứng chạm nhún + đổi câu cổ vũ, trạng thái đang gõ + 3 chấm FPT, 3 sắc thái halo của Octo-AI và hiệu ứng nhảy chào + chấm online của F-Froggy; bổ sung kiểm thử hoạt ảnh đầy đủ cho cả hai mascot.
 - **Kiểm chứng:** `dart format --output=none --set-exit-if-changed lib test integration_test` (**107 files, 0 diff**), `flutter analyze` (**0 issues**), `flutter test` (**162/162 PASSED**), `flutter build web --release --dart-define-from-file=config/staging.json` (**Đạt + Wasm dry run**), CI & Signed Android Release `v1.4.1` trên GitHub Actions.
 
+## Đồng bộ Contract Live BE `a8946af`/`e8fdcd2`, Vá Bug P0 `403` Box Voting & Bổ sung 4 Đầu nối API V5.2 (`v1.4.2+18`, `feat/v5.2-mobile-live-parity`) — 12/12/2026
+
+Thực hiện đúng phạm vi delta của `docs/V5.2_BAN_03_MOBILE_FLUTTER_PLAN.md` (bảo toàn 100% toàn bộ nền tảng Mức 1 `v1.4.0+16`/`v1.4.1+17`: 5 Mobile Canvas, 6 Motion SDK widgets, sóng nền `TriRibbonWaveBackground`, bộ 3 Mascot `Octo-AI`/`F-Froggy`/`AipmsFoxLoader`, `v4_error_mapper.dart`, `vietnamese_humanizer.dart`, `pubspec.lock` với 0 dependency ngoài mới):
+
+- **Phase 1 (P0 — Vá lỗi `403 Forbidden` Box Voting SV & Quản lý đợt Mốc 4 cho GVHD):**
+  - `lib/features/peer_eval/champion_box_voting_screen.dart`: Chặn tuyệt đối Sinh viên gọi `GET .../summary` (BE thật trả `403 Forbidden` cho `STUDENT`) bằng màn hình xác nhận ẩn danh `_StudentClosedVotingScreen` đọc từ `round` DTO + `GET .../mine?roundId=` (0 request tới `/summary`, kèm `CheckmarkDrawBadge`, lý do `CLOSED_BY_OVERRIDE` nếu có và CTA `Sang Bàn giao cuối kỳ`).
+  - Gỡ nhánh placeholder `_pendingBackend` (`TODO(BE-V5.2)`) ở `_BoxVotingSummaryScreen`, xử lý an toàn `403 Forbidden` bằng `EmptyStateCard`, đồng thời hiển thị rõ từng cờ bất thường `anomalyFlags` trên `_LecturerComparisonCard`.
+  - Bổ sung 2 thao tác quản trị cho Giảng viên / Khoa (`!_isStudent`): **`Mở đợt Box Voting Mốc 4`** (`POST .../rounds/open-milestone4`) và **`Đóng đợt ngoại lệ`** (`POST .../rounds/{id}/override-close` gửi `{ concurrencyToken, reason }` tối thiểu 10 ký tự qua `showImpactDiffSheet`, tự reload token mới khi gặp `409 STALE_CONCURRENCY_TOKEN`).
+- **Phase 2 (P1 — Nối 4 API mới từ `a8946af`/`e8fdcd2` & Vá thuật ngữ Lịch):**
+  - `lib/features/gates_final/gate_timeline_screen.dart` & `gate_detail_screen.dart`: Nối song song `GET /api/v1/projects/{id}/stage-review-sessions`, ánh xạ `StageReviewSessionDto` (`ONLINE` badge `Trực tuyến` + nút `Tham gia phòng Review ↗` ≥ `48dp`; `OFFLINE` badge `Trực tiếp` + `Phòng: <roomCode>` + khung giờ) vào đúng Chặng 1–3.
+  - Tạo `lib/features/gates_final/reference_rubric_sheet.dart`: Bottom sheet chỉ đọc `GET /api/v1/rubrics/reference?projectId=` hiển thị danh sách `ReferenceRubricDto` và tiêu chí sắp theo `sortOrder` (0 ô nhập điểm, 0 nút chấm điểm), gắn vào `GateDetailScreen` & AppBar `GateTimelineScreen`.
+  - `lib/features/calendar/calendar_screen.dart`, `lib/features/workspace/workspace_models.dart`, `lib/core/routing/deep_link_router.dart`: Đổi `'Cổng đánh giá' → 'Chặng'`, thay `'DEFENSE_SESSION'` bằng `'STAGE_REVIEW_SESSION'` (`Review Chặng`), thêm nút AppBar **`Xuất lịch (.ics)`** gọi `GET /api/v1/calendar/export.ics` qua Bearer header (không gắn token lên URL).
+  - Tạo `lib/features/calendar/lecturer_availability_sheet.dart`: Gắn nút **`Lịch bận GV`** trên AppBar `CalendarScreen` (chỉ hiện với `isLecturer`), hỗ trợ đủ `GET / POST / DELETE /api/v1/lecturer/availability-blocks` theo học kỳ hiện hành kèm kiểm tra `endAt > startAt` và hộp thoại xác nhận xóa.
+- **Phase 3 (P1 — Gỡ 5 `TODO(BE-V5.2)` Placeholder, Siết Role Derivation & Nhãn AI Trung tính):**
+  - Gỡ sạch cả 5 đoạn `TODO(BE-V5.2)` (`final_lock_screen.dart`, `gate_timeline_screen.dart`, `champion_box_voting_screen.dart`, `student_result_screen.dart`); hiển thị lỗi thật (`409`/`503`) và `lastSyncedAt` trực tiếp từ `ExternalResultDto`.
+  - Chốt suy luận vai trò trên JSON thật của `PreDefenseLockStatusDto` (`final_lock_screen.dart`): ngăn Mentor MKT đã duyệt (`APPROVE_MENTOR_CHECK`) bị nhận nhầm thành GVHD Chính khi trạng thái chuyển sang `PENDING_SUPERVISOR_LOCK`.
+  - Chuẩn hóa `SubmissionPreflightScreen` (`lib/features/ai/ai_suite_screens.dart`) sang 3 nhãn trung tính V5.2 (`Đầy đủ mục` · `Cần rà soát thêm` · `Chưa thấy`), xóa hoàn toàn nhãn AI `Sẵn sàng nộp` / `Đạt` và chuyển header thẻ sang `Wrap` chống tràn tại `320dp@2.0x`.
+
+| Cổng kiểm chứng `v1.4.2+18` | Trạng thái | Bằng chứng thực tế |
+| --- | --- | --- |
+| Dart format (CI Gate) | **Đạt** | `dart format --output=none --set-exit-if-changed lib test integration_test` (**109 files, 0 changed**) |
+| Static analysis (`flutter analyze`) | **Đạt** | **No issues found** (0 errors, 0 warnings, 0 infos) |
+| Full Automated Test Suite (`flutter test`) | **Đạt (163 / 163)** | Toàn bộ 162 test hiện có + 1 bộ kiểm thử mới bao phủ P0 Student 0-`/summary`, Lecturer `open-milestone4`/`override-close` (`409` reload + `200` + `403`), `stage-review-sessions` (`ONLINE`/`OFFLINE`), `ReferenceRubricSheet` (0 input), `CalendarScreen` (`STAGE_REVIEW_SESSION` + `Chặng` + `export.ics`), `LecturerAvailabilitySheet` (`GET/POST/DELETE`), Live `PreDefenseLockStatusDto`/`ExternalResultDto`, neutral AI Preflight labels, và Static Hygiene Guard (cấm `Cổng đánh giá`, `DEFENSE_SESSION`, `TODO(BE-V5.2)`, `_pendingBackend`, `Sẵn sàng nộp`, `DEFERRED`). `design_tokens_guard_test.dart` & `zero_overlap_uiux_matrix_test.dart` pass 100%. |
+| OpenAPI Contract Parity (`ai-pms-backend` `a8946af`) | **Đạt (12 / 12)** | Đối chiếu trực tiếp 12/12 đường dẫn V5.2 với `ai-pms-backend/docs/contracts/cib-v4/openapi.json` (`676` paths) và mã nguồn C# DTO/Controller thật. |
+| Web Release Build (Staging) | **Đạt** | `flutter build web --release --dart-define-from-file=config/staging.json` → `√ Built build\web` + Wasm dry run succeeded (`53.4s`). |
+| Android Debug APK Build (Staging) | **Đạt** | `flutter build apk --debug --dart-define-from-file=config/staging.json` (JDK 21 `F:\tools\jdk-21`) → `√ Built build\app\outputs\flutter-apk\app-debug.apk` (`56.4s`). |
+| Staging Live Smoke & Android Emulator / Thiết bị vật lý | **Ghi nhận trung thực** | Kiểm tra kết nối trực tiếp tới `https://api-staging.khaidz.com/swagger/v1/swagger.json` bị timeout mạng tại thời điểm chạy và chưa có thiết bị/emulator Android kết nối (`adb devices` trống), nên smoke tương tác live với tài khoản SV/GV trên Staging và chạy lại `integration_test/app_e2e_test.dart` trên emulator/CI PR cần xác minh bổ sung khi Staging trực tuyến. |
+
 
 
 

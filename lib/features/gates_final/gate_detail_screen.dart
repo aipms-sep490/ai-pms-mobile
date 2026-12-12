@@ -13,16 +13,19 @@ import '../../ui/safe_document_preview_sheet.dart';
 import '../auth/auth_controller.dart';
 import '../workspace/workspace_models.dart';
 import 'anchored_comments_sheet.dart';
+import 'reference_rubric_sheet.dart';
 
 typedef _StageDetailData = ({
   Json? gate,
   Json? checklist,
+  Json? session,
   List<Json> comments,
   String? flmUrl,
 });
 
 /// Detailed Stage screen (`Chi tiết Chặng`) showing evidence requirements,
-/// optional rubric checklist, FLM link, review session schedule, and anchored comments.
+/// read-only reference rubric sheet, FLM link, live review session schedule,
+/// and anchored comments.
 class GateDetailScreen extends StatefulWidget {
   const GateDetailScreen({
     super.key,
@@ -31,6 +34,7 @@ class GateDetailScreen extends StatefulWidget {
     required this.gateCode,
     this.gateTitle,
     this.initialGate,
+    this.initialSession,
     this.flmUrl,
     this.onChanged,
   });
@@ -40,6 +44,7 @@ class GateDetailScreen extends StatefulWidget {
   final String gateCode;
   final String? gateTitle;
   final Json? initialGate;
+  final Json? initialSession;
   final String? flmUrl;
   final VoidCallback? onChanged;
 
@@ -125,6 +130,42 @@ class _GateDetailScreenState extends State<GateDetailScreen>
       return widget.initialGate;
     }
 
+    Future<Json?> loadSession(Json? gate) async {
+      try {
+        final raw = await widget.auth.request(
+          '/api/v1/projects/${widget.projectId}/stage-review-sessions',
+        );
+        final list = raw is List
+            ? recordsOf(raw)
+            : raw is Json && raw['items'] is List
+            ? recordsOf(raw['items'])
+            : const <Json>[];
+        final gateId = (gate?['id'] as num?)?.toInt();
+        final targetCode = widget.gateCode.trim().toUpperCase();
+        final seqMatch = RegExp(r'^[GR](\d+)$').firstMatch(targetCode);
+        final targetSeq =
+            (gate?['sequence'] as num?)?.toInt() ??
+            (seqMatch != null ? int.tryParse(seqMatch.group(1)!) : null);
+        Json? best;
+        for (final s in list) {
+          final sGateId = (s['gateInstanceId'] as num?)?.toInt();
+          final sCode = textOf(s, 'gateCode', '').trim().toUpperCase();
+          final sSeq = (s['sequence'] as num?)?.toInt();
+          final matches =
+              (gateId != null && gateId > 0 && sGateId == gateId) ||
+              (targetCode.isNotEmpty && sCode == targetCode) ||
+              (targetSeq != null && sSeq == targetSeq);
+          if (!matches) continue;
+          if (best == null ||
+              (s['publishedAt'] != null && best['publishedAt'] == null)) {
+            best = s;
+          }
+        }
+        if (best != null) return best;
+      } catch (_) {}
+      return widget.initialSession;
+    }
+
     final results = await Future.wait<Object?>([
       loadGateFromList(),
       loadChecklist(),
@@ -135,6 +176,10 @@ class _GateDetailScreenState extends State<GateDetailScreen>
           .catchError((_) => const <dynamic>[]),
       _loadFlmUrl(),
     ]);
+    final loadedGate = results[0] is Json
+        ? results[0] as Json
+        : widget.initialGate;
+    final session = await loadSession(loadedGate);
     final rawComments = results[2];
     final comments = rawComments is List
         ? recordsOf(rawComments)
@@ -142,8 +187,9 @@ class _GateDetailScreenState extends State<GateDetailScreen>
         ? recordsOf(rawComments['items'])
         : const <Json>[];
     return (
-      gate: results[0] is Json ? results[0] as Json : widget.initialGate,
+      gate: loadedGate,
       checklist: results[1] is Json ? results[1] as Json : null,
+      session: session,
       comments: comments,
       flmUrl: results[3] as String?,
     );
@@ -228,9 +274,11 @@ class _GateDetailScreenState extends State<GateDetailScreen>
             gate['submissionCloseAt'];
         final revisionDueAt = gate['revisionDueAt'];
         final roundNo = gate['latestRoundNumber'] ?? gate['roundNumber'];
-        final session = gate['reviewSession'] is Json
-            ? gate['reviewSession'] as Json
-            : null;
+        final session =
+            data.session ??
+            (gate['reviewSession'] is Json
+                ? gate['reviewSession'] as Json
+                : null);
         final meetingUrl = textOf(
           session ?? gate,
           'meetingUrl',
@@ -243,6 +291,15 @@ class _GateDetailScreenState extends State<GateDetailScreen>
         );
         final sessionStart =
             session?['scheduledStartAt'] ?? gate['reviewScheduledStartAt'];
+        final sessionEnd = session?['scheduledEndAt'];
+        final sessionMode = textOf(
+          session ?? const {},
+          'mode',
+          '',
+        ).toUpperCase();
+        final sessionIsOnline =
+            sessionMode == 'ONLINE' ||
+            (sessionMode != 'OFFLINE' && externalUri(meetingUrl) != null);
 
         return [
           NavyHeroCard(
@@ -315,8 +372,19 @@ class _GateDetailScreenState extends State<GateDetailScreen>
               icon: const Icon(Icons.description_outlined, size: 18),
               label: const Text('Tải biểu mẫu FLM ↗'),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
           ],
+          OutlinedButton.icon(
+            key: const Key('open-reference-rubric-btn'),
+            onPressed: () => showReferenceRubricSheet(
+              context,
+              auth: widget.auth,
+              projectId: widget.projectId,
+            ),
+            icon: const Icon(Icons.rule_folder_outlined, size: 18),
+            label: const Text('Rubric tham khảo'),
+          ),
+          const SizedBox(height: 12),
           if (meetingUrl.isNotEmpty ||
               roomCode.isNotEmpty ||
               sessionStart != null) ...[
@@ -339,17 +407,25 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                           color: AppColors.navy,
                         ),
                       ),
+                      StatusBadge(
+                        sessionIsOnline ? 'Trực tuyến' : 'Trực tiếp',
+                        tone: sessionIsOnline
+                            ? StatusTone.info
+                            : StatusTone.neutral,
+                      ),
                       if (roomCode.isNotEmpty)
                         StatusBadge(
-                          'Phòng $roomCode',
+                          'Phòng: $roomCode',
                           tone: StatusTone.primary,
                         ),
                     ],
                   ),
                   if (sessionStart != null) ...[
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 6),
                     Text(
-                      'Thời gian: ${displayDate(sessionStart)}',
+                      sessionEnd != null
+                          ? 'Thời gian: ${displayDate(sessionStart)} → ${displayDate(sessionEnd)}'
+                          : 'Thời gian: ${displayDate(sessionStart)}',
                       style: const TextStyle(
                         fontSize: 13,
                         color: AppColors.textSoft,
@@ -362,7 +438,7 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                       key: const Key('stage-detail-meeting-btn'),
                       onPressed: () => _openUrl(meetingUrl),
                       icon: const Icon(Icons.videocam_outlined, size: 18),
-                      label: const Text('Mở phòng họp Meet / Teams ↗'),
+                      label: const Text('Tham gia phòng Review ↗'),
                     ),
                   ],
                 ],

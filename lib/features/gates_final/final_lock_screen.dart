@@ -221,16 +221,9 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
       }
     } on ApiException catch (error) {
       if (mounted) {
-        // TODO(BE-V5.2): `/mentor-review` returns 404/405/501 until Backend V5.2 Phase 7 is deployed.
-        final pendingBe =
-            error.statusCode == 404 ||
-            error.statusCode == 405 ||
-            error.statusCode == 501;
         setState(() {
           _failed = true;
-          _notice = pendingBe
-              ? 'Chức năng Mentor MKT Check đang chờ Backend V5.2 kích hoạt.'
-              : errorText(error);
+          _notice = errorText(error);
           _serverBlockers = error.blockingRequirements;
           _revision++;
         });
@@ -378,16 +371,9 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
       }
     } on ApiException catch (error) {
       if (mounted) {
-        // TODO(BE-V5.2): `/edunext-receipt` returns 404/405/501 until Backend V5.2 Phase 7 is deployed.
-        final pendingBe =
-            error.statusCode == 404 ||
-            error.statusCode == 405 ||
-            error.statusCode == 501;
         setState(() {
           _failed = true;
-          _notice = pendingBe
-              ? 'Tính năng lưu biên nhận EduNext đang chờ Backend V5.2 kích hoạt.'
-              : errorText(error);
+          _notice = errorText(error);
         });
       }
     } catch (error) {
@@ -491,13 +477,17 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
 
         final myId = widget.auth.user?.id;
         Json? myPendingMentorReview;
+        var isAssignedMentorReviewer = false;
         for (final r in mentorReviews) {
           final dec = textOf(r, 'decision', '').toUpperCase();
-          final reviewerId = r['reviewerUserId'];
+          final reviewerId = (r['reviewerUserId'] as num?)?.toInt();
+          if (myId != null && reviewerId == myId) {
+            isAssignedMentorReviewer = true;
+          }
           if (dec == 'PENDING' &&
-              (reviewerId == myId || lockStatus['canMentorReview'] == true)) {
+              ((myId != null && reviewerId == myId) ||
+                  lockStatus['canMentorReview'] == true)) {
             myPendingMentorReview = r;
-            break;
           }
         }
         final isMentorMktActor =
@@ -510,6 +500,7 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
         final isPrimarySupervisor =
             _isLecturer &&
             !isMentorMktActor &&
+            !isAssignedMentorReviewer &&
             lockStatus['isPrimarySupervisor'] != false;
         final canSupervisorConfirm =
             isPrimarySupervisor &&

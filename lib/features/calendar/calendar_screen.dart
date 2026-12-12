@@ -1,5 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
@@ -11,6 +14,7 @@ import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
 import '../workspace/workspace_models.dart';
+import 'lecturer_availability_sheet.dart';
 
 class CalendarScreen extends StatefulWidget {
   const CalendarScreen({
@@ -40,8 +44,11 @@ class _CalendarScreenState extends State<CalendarScreen> {
   String? _sessionFrom;
   String? _sessionTo;
   DateTime? _offlineSavedAt;
+  bool _exportingIcs = false;
   final _items = <Json>[];
   StreamSubscription<SyncEvent>? _syncSub;
+
+  bool get _isLecturer => widget.auth.user?.isLecturer ?? false;
 
   @override
   void initState() {
@@ -151,9 +158,102 @@ class _CalendarScreenState extends State<CalendarScreen> {
     return null;
   }
 
+  Future<void> _exportIcs() async {
+    if (_exportingIcs) return;
+    setState(() => _exportingIcs = true);
+    try {
+      final now = widget.auth.api.serverNowUtc();
+      final from =
+          _sessionFrom ??
+          now.subtract(const Duration(days: 1)).toIso8601String();
+      final to =
+          _sessionTo ?? now.add(Duration(days: _windowDays)).toIso8601String();
+      final query = Uri(
+        queryParameters: {
+          'from': from,
+          'to': to,
+          if (_sourceType.isNotEmpty) 'sourceType': _sourceType,
+        },
+      ).query;
+      final raw = await widget.auth.request(
+        '/api/v1/calendar/export.ics?$query',
+        binary: true,
+      );
+      final bytes = raw is Uint8List
+          ? raw
+          : Uint8List.fromList(utf8.encode('${raw ?? ''}'));
+      final icsText = utf8.decode(bytes, allowMalformed: true);
+      final eventCount = RegExp(
+        r'BEGIN:VEVENT',
+        caseSensitive: false,
+      ).allMatches(icsText).length;
+
+      var savedToFile = false;
+      if (WidgetsBinding.instance is WidgetsFlutterBinding) {
+        try {
+          await FilePicker.saveFile(
+            fileName: 'ai-pms-calendar.ics',
+            bytes: bytes,
+            mimeType: 'text/calendar',
+          );
+          savedToFile = true;
+        } catch (_) {
+          unawaited(
+            Clipboard.setData(ClipboardData(text: icsText))
+                .catchError((Object _) {}),
+          );
+        }
+      } else {
+        unawaited(
+          Clipboard.setData(ClipboardData(text: icsText))
+              .catchError((Object _) {}),
+        );
+      }
+
+      if (!mounted) return;
+      final summary = savedToFile
+          ? 'Đã xuất lịch (.ics) gồm $eventCount sự kiện.'
+          : 'Đã sao chép nội dung lịch (.ics) gồm $eventCount sự kiện.';
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(summary)));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(errorText(error))));
+    } finally {
+      if (mounted) setState(() => _exportingIcs = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Lịch tổng hợp')),
+    appBar: AppBar(
+      title: const Text('Lịch tổng hợp'),
+      actions: [
+        if (_isLecturer)
+          IconButton(
+            key: const Key('lecturer-availability-btn'),
+            tooltip: 'Lịch bận GV',
+            onPressed: () =>
+                showLecturerAvailabilitySheet(context, auth: widget.auth),
+            icon: const Icon(Icons.event_busy_outlined),
+          ),
+        IconButton(
+          key: const Key('calendar-export-ics-btn'),
+          tooltip: 'Xuất lịch (.ics)',
+          onPressed: _exportingIcs ? null : _exportIcs,
+          icon: _exportingIcs
+              ? const ExcludeSemantics(
+                  child: SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                )
+              : const Icon(Icons.file_download_outlined),
+        ),
+        const SizedBox(width: 4),
+      ],
+    ),
     body: RemotePage<List<Json>>(
       title: 'Lịch tổng hợp',
       showHeading: widget.showHeading,
@@ -187,9 +287,9 @@ class _CalendarScreenState extends State<CalendarScreen> {
               'TASK': 'Công việc',
               'MILESTONE': 'Mốc tiến độ',
               'PROGRESS_REPORT': 'Báo cáo',
-              'REVIEW_GATE': 'Cổng đánh giá',
+              'REVIEW_GATE': 'Chặng',
               'FINAL_SUBMISSION': 'Nộp cuối kỳ',
-              'DEFENSE_SESSION': 'Lịch bảo vệ',
+              'STAGE_REVIEW_SESSION': 'Review Chặng',
             }.entries)
               ChoiceChip(
                 label: Text(entry.value),
@@ -220,7 +320,8 @@ class _CalendarScreenState extends State<CalendarScreen> {
             builder: (context) {
               final type = textOf(item, 'sourceType', '').toUpperCase();
               final target = _targetFor(item);
-              final rawWhen = type == 'MEETING' || type == 'DEFENSE_SESSION'
+              final rawWhen =
+                  type == 'MEETING' || type == 'STAGE_REVIEW_SESSION'
                   ? (item['startAt'] ?? item['dueAt'])
                   : (item['dueAt'] ?? item['startAt']);
               final parsedWhen = rawWhen is String
@@ -244,7 +345,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
                 urgent: urgent,
                 badge: DeepLinkRouter.labelForKind(type),
                 badgeTone: switch (type) {
-                  'MEETING' || 'DEFENSE_SESSION' => StatusTone.info,
+                  'MEETING' || 'STAGE_REVIEW_SESSION' => StatusTone.info,
                   'MILESTONE' || 'REVIEW_GATE' => StatusTone.primary,
                   'FINAL_SUBMISSION' => StatusTone.warning,
                   _ => StatusTone.neutral,

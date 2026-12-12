@@ -12,8 +12,13 @@ import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
 import '../workspace/workspace_models.dart';
 import 'gate_detail_screen.dart';
+import 'reference_rubric_sheet.dart';
 
-typedef _StageTimelineData = ({List<Json> stages, String? flmUrl});
+typedef _StageTimelineData = ({
+  List<Json> stages,
+  List<Json> sessions,
+  String? flmUrl,
+});
 
 /// V5.2 Stage Progress Timeline (`Tiến trình các Chặng 1–3 & Mốc 4`) with
 /// color-coded vertical connector, FLM portal button (when BE provides
@@ -59,14 +64,73 @@ class _GateTimelineScreenState extends State<GateTimelineScreen>
         if (externalUri(url) != null) return url;
       }
     } on ApiException catch (e) {
-      // TODO(BE-V5.2): `/external-portals` returns 404 until Backend V5.2 Phase 2 is deployed.
-      if (e.statusCode == 404 || e.statusCode == 403 || e.statusCode == 410) {
+      if (e.statusCode == 403 || e.statusCode == 404 || e.isNetworkError) {
         return null;
       }
+      return null;
     } catch (_) {
       return null;
     }
     return null;
+  }
+
+  Future<List<Json>> _loadSessions() async {
+    try {
+      final raw = await widget.auth.request(
+        '/api/v1/projects/${widget.projectId}/stage-review-sessions',
+      );
+      if (raw is List) return recordsOf(raw);
+      if (raw is Json && raw['items'] is List) return recordsOf(raw['items']);
+    } catch (_) {
+      // Fallback cleanly to empty session list so stage timeline never breaks.
+    }
+    return const <Json>[];
+  }
+
+  int? _extractStageSequence(String code, Object? rawSequence) {
+    if (rawSequence is num && rawSequence.toInt() > 0) {
+      return rawSequence.toInt();
+    }
+    final match = RegExp(
+      r'^[GR](\d+)$',
+      caseSensitive: false,
+    ).firstMatch(code.trim());
+    return match != null ? int.tryParse(match.group(1)!) : null;
+  }
+
+  Json? _matchSessionForStage(Json stage, List<Json> sessions) {
+    if (sessions.isEmpty) return null;
+    final gateId = (stage['id'] as num?)?.toInt();
+    final gateCode = textOf(
+      stage,
+      'gateCode',
+      textOf(stage, 'code', ''),
+    ).trim().toUpperCase();
+    final sequence = _extractStageSequence(
+      gateCode,
+      stage['sequence'] ?? stage['stageSequence'],
+    );
+    Json? best;
+    for (final s in sessions) {
+      final sGateId = (s['gateInstanceId'] as num?)?.toInt();
+      final sCode = textOf(s, 'gateCode', '').trim().toUpperCase();
+      final sSeq = _extractStageSequence(sCode, s['sequence']);
+      final matches =
+          (gateId != null && gateId > 0 && sGateId == gateId) ||
+          (gateCode.isNotEmpty && sCode == gateCode) ||
+          (sequence != null && sSeq == sequence);
+      if (!matches) continue;
+      if (best == null) {
+        best = s;
+      } else {
+        final bestPublished = best['publishedAt'] != null;
+        final curPublished = s['publishedAt'] != null;
+        if (curPublished && !bestPublished) {
+          best = s;
+        }
+      }
+    }
+    return best;
   }
 
   Future<List<Json>> _loadStages() async {
@@ -101,8 +165,16 @@ class _GateTimelineScreenState extends State<GateTimelineScreen>
   }
 
   Future<_StageTimelineData> _load() async {
-    final results = await Future.wait<Object?>([_loadStages(), _loadFlmUrl()]);
-    return (stages: results[0] as List<Json>, flmUrl: results[1] as String?);
+    final results = await Future.wait<Object?>([
+      _loadStages(),
+      _loadSessions(),
+      _loadFlmUrl(),
+    ]);
+    return (
+      stages: results[0] as List<Json>,
+      sessions: results[1] as List<Json>,
+      flmUrl: results[2] as String?,
+    );
   }
 
   Future<void> _openExternalUrl(String rawUrl) async {
@@ -140,7 +212,22 @@ class _GateTimelineScreenState extends State<GateTimelineScreen>
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Tiến trình các Chặng')),
+    appBar: AppBar(
+      title: const Text('Tiến trình các Chặng'),
+      actions: [
+        IconButton(
+          key: const Key('timeline-rubric-btn'),
+          tooltip: 'Rubric tham khảo',
+          onPressed: () => showReferenceRubricSheet(
+            context,
+            auth: widget.auth,
+            projectId: widget.projectId,
+          ),
+          icon: const Icon(Icons.rule_folder_outlined),
+        ),
+        const SizedBox(width: 4),
+      ],
+    ),
     body: RemotePage<_StageTimelineData>(
       title: 'Tiến trình các Chặng',
       showHeading: false,
@@ -148,6 +235,7 @@ class _GateTimelineScreenState extends State<GateTimelineScreen>
       load: _load,
       content: (context, data, refresh) {
         final stages = data.stages;
+        final sessions = data.sessions;
         final flmUrl = data.flmUrl;
         return [
           if (flmUrl != null) ...[
@@ -183,6 +271,7 @@ class _GateTimelineScreenState extends State<GateTimelineScreen>
                 child: _buildStageNode(
                   context,
                   stage: stages[i],
+                  matchedSession: _matchSessionForStage(stages[i], sessions),
                   isLast: i == stages.length - 1,
                   flmUrl: flmUrl,
                   refresh: refresh,
@@ -203,6 +292,7 @@ class _GateTimelineScreenState extends State<GateTimelineScreen>
   Widget _buildStageNode(
     BuildContext context, {
     required Json stage,
+    required Json? matchedSession,
     required bool isLast,
     required String? flmUrl,
     required Future<void> Function() refresh,
@@ -229,9 +319,11 @@ class _GateTimelineScreenState extends State<GateTimelineScreen>
     final unresolvedCritical =
         (stage['unresolvedCriticalCount'] as num?)?.toInt() ?? 0;
 
-    final session = stage['reviewSession'] is Json
-        ? stage['reviewSession'] as Json
-        : null;
+    final session =
+        matchedSession ??
+        (stage['reviewSession'] is Json
+            ? stage['reviewSession'] as Json
+            : null);
     final meetingUrl = textOf(
       session ?? stage,
       'meetingUrl',
@@ -244,6 +336,7 @@ class _GateTimelineScreenState extends State<GateTimelineScreen>
     );
     final sessionStart =
         session?['scheduledStartAt'] ?? stage['reviewScheduledStartAt'];
+    final sessionEnd = session?['scheduledEndAt'];
     final sessionMode = textOf(session ?? const {}, 'mode', '').toUpperCase();
 
     return IntrinsicHeight(
@@ -312,6 +405,7 @@ class _GateTimelineScreenState extends State<GateTimelineScreen>
                   ? _ReviewSessionStrip(
                       mode: sessionMode,
                       startAt: sessionStart,
+                      endAt: sessionEnd,
                       meetingUrl: meetingUrl,
                       roomCode: roomCode,
                       onOpenMeeting: externalUri(meetingUrl) != null
@@ -329,6 +423,7 @@ class _GateTimelineScreenState extends State<GateTimelineScreen>
                       gateCode: code,
                       gateTitle: title,
                       initialGate: stage,
+                      initialSession: session,
                       flmUrl: flmUrl,
                       onChanged: widget.onChanged,
                     ),
@@ -348,6 +443,7 @@ class _ReviewSessionStrip extends StatelessWidget {
   const _ReviewSessionStrip({
     required this.mode,
     required this.startAt,
+    this.endAt,
     required this.meetingUrl,
     required this.roomCode,
     this.onOpenMeeting,
@@ -355,13 +451,15 @@ class _ReviewSessionStrip extends StatelessWidget {
 
   final String mode;
   final Object? startAt;
+  final Object? endAt;
   final String meetingUrl;
   final String roomCode;
   final VoidCallback? onOpenMeeting;
 
   @override
   Widget build(BuildContext context) {
-    final isOnline = mode == 'ONLINE' || onOpenMeeting != null;
+    final isOnline =
+        mode == 'ONLINE' || (mode != 'OFFLINE' && onOpenMeeting != null);
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
@@ -386,22 +484,22 @@ class _ReviewSessionStrip extends StatelessWidget {
                 size: 16,
                 color: isOnline ? AppColors.info : AppColors.navy,
               ),
-              Text(
-                isOnline ? 'Lịch báo cáo trực tuyến' : 'Lịch báo cáo trực tiếp',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: isOnline ? AppColors.info : AppColors.navy,
-                ),
+              StatusBadge(
+                isOnline ? 'Trực tuyến' : 'Trực tiếp',
+                tone: isOnline ? StatusTone.info : StatusTone.neutral,
               ),
-              if (roomCode.isNotEmpty)
+              if (!isOnline && roomCode.isNotEmpty)
+                StatusBadge('Phòng: $roomCode', tone: StatusTone.primary)
+              else if (isOnline && roomCode.isNotEmpty)
                 StatusBadge('Phòng $roomCode', tone: StatusTone.primary),
             ],
           ),
           if (startAt != null) ...[
-            const SizedBox(height: 4),
+            const SizedBox(height: 6),
             Text(
-              'Thời gian: ${displayDate(startAt)}',
+              endAt != null
+                  ? 'Thời gian: ${displayDate(startAt)} → ${displayDate(endAt)}'
+                  : 'Thời gian: ${displayDate(startAt)}',
               style: const TextStyle(fontSize: 12.5, color: AppColors.textSoft),
             ),
           ],
@@ -410,13 +508,13 @@ class _ReviewSessionStrip extends StatelessWidget {
             OutlinedButton.icon(
               key: const Key('stage-review-meeting-btn'),
               style: OutlinedButton.styleFrom(
-                minimumSize: const Size(48, 44),
+                minimumSize: const Size(48, 48),
                 foregroundColor: AppColors.info,
                 side: const BorderSide(color: AppColors.infoBorder),
               ),
               onPressed: onOpenMeeting,
               icon: const Icon(Icons.open_in_new, size: 16),
-              label: const Text('Mở phòng họp Online ↗'),
+              label: const Text('Tham gia phòng Review ↗'),
             ),
           ],
         ],

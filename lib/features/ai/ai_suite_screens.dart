@@ -665,9 +665,9 @@ class _SubmissionPreflightScreenState extends State<SubmissionPreflightScreen> {
         : const <String>[];
     final score = (_result?['readinessScore'] as num? ?? 0).toDouble();
     final verdict = textOf(_result ?? const {}, 'verdict', '').toUpperCase();
-    final verdictTone = verdict == 'READY'
+    final verdictTone = verdict == 'COMPLETE_SECTION' || verdict == 'READY'
         ? StatusTone.success
-        : verdict == 'BLOCKING_ISSUES'
+        : verdict == 'NOT_FOUND' || verdict == 'BLOCKING_ISSUES'
         ? StatusTone.danger
         : StatusTone.warning;
 
@@ -769,24 +769,18 @@ class _SubmissionPreflightScreenState extends State<SubmissionPreflightScreen> {
                 ] else ...[
                   Builder(
                     builder: (context) {
-                      final passCount = checks
-                          .where(
-                            (c) =>
-                                textOf(c, 'status', '').toUpperCase() == 'PASS',
-                          )
-                          .length;
-                      final warnCount = checks
-                          .where(
-                            (c) =>
-                                textOf(c, 'status', '').toUpperCase() == 'WARN',
-                          )
-                          .length;
-                      final failCount = checks
-                          .where(
-                            (c) =>
-                                textOf(c, 'status', '').toUpperCase() == 'FAIL',
-                          )
-                          .length;
+                      final completeCount = checks.where((c) {
+                        final s = textOf(c, 'status', '').toUpperCase();
+                        return s == 'COMPLETE_SECTION' || s == 'PASS';
+                      }).length;
+                      final reviewCount = checks.where((c) {
+                        final s = textOf(c, 'status', '').toUpperCase();
+                        return s == 'NEEDS_REVIEW' || s == 'WARN';
+                      }).length;
+                      final missingCount = checks.where((c) {
+                        final s = textOf(c, 'status', '').toUpperCase();
+                        return s == 'NOT_FOUND' || s == 'FAIL';
+                      }).length;
                       return NavyHeroCard(
                         accentColor: verdictTone == StatusTone.danger
                             ? AppColors.danger
@@ -821,7 +815,7 @@ class _SubmissionPreflightScreenState extends State<SubmissionPreflightScreen> {
                             ),
                             const SizedBox(height: 12),
                             ProgressBarRow(
-                              label: 'Độ sẵn sàng nộp bài',
+                              label: 'Mức độ đầy đủ hồ sơ',
                               valueLabel: '${score.round()}/100',
                               progress: (score / 100).clamp(0.0, 1.0),
                               color: verdictTone == StatusTone.danger
@@ -836,21 +830,21 @@ class _SubmissionPreflightScreenState extends State<SubmissionPreflightScreen> {
                                 runSpacing: 8,
                                 children: [
                                   HeroMetricPill(
-                                    label: 'Đạt',
-                                    value: '$passCount',
+                                    label: 'Đầy đủ mục',
+                                    value: '$completeCount',
                                     icon: Icons.check_circle_outline,
                                   ),
                                   HeroMetricPill(
-                                    label: 'Cảnh báo',
-                                    value: '$warnCount',
+                                    label: 'Cần rà soát',
+                                    value: '$reviewCount',
                                     icon: Icons.warning_amber_rounded,
-                                    highlight: warnCount > 0,
+                                    highlight: reviewCount > 0,
                                   ),
                                   HeroMetricPill(
-                                    label: 'Chặn nộp',
-                                    value: '$failCount',
+                                    label: 'Chưa thấy',
+                                    value: '$missingCount',
                                     icon: Icons.block_outlined,
-                                    highlight: failCount > 0,
+                                    highlight: missingCount > 0,
                                   ),
                                 ],
                               ),
@@ -904,11 +898,14 @@ class _SubmissionPreflightScreenState extends State<SubmissionPreflightScreen> {
                         final st = textOf(
                           check,
                           'status',
-                          'WARN',
+                          'NEEDS_REVIEW',
                         ).toUpperCase();
-                        final tone = st == 'PASS'
+                        final isComplete =
+                            st == 'COMPLETE_SECTION' || st == 'PASS';
+                        final isMissing = st == 'NOT_FOUND' || st == 'FAIL';
+                        final tone = isComplete
                             ? StatusTone.success
-                            : st == 'FAIL'
+                            : isMissing
                             ? StatusTone.danger
                             : StatusTone.warning;
                         final fix = humanizeDisplayText(
@@ -922,27 +919,26 @@ class _SubmissionPreflightScreenState extends State<SubmissionPreflightScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 6,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
-                                    Expanded(
-                                      child: Text(
-                                        humanizeDisplayText(
-                                          textOf(check, 'item'),
-                                        ),
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          color: AppColors.navy,
-                                        ),
+                                    Text(
+                                      humanizeDisplayText(
+                                        textOf(check, 'item'),
+                                      ),
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.navy,
                                       ),
                                     ),
-                                    const SizedBox(width: 8),
                                     StatusBadge(
-                                      st == 'PASS'
-                                          ? 'Đạt'
-                                          : st == 'FAIL'
-                                          ? 'Chặn nộp'
-                                          : 'Cảnh báo',
+                                      isComplete
+                                          ? statusText('COMPLETE_SECTION')
+                                          : isMissing
+                                          ? statusText('NOT_FOUND')
+                                          : statusText('NEEDS_REVIEW'),
                                       tone: tone,
                                     ),
                                   ],
@@ -1660,9 +1656,9 @@ String _verdictLabel(String raw) => switch (raw.toUpperCase()) {
 };
 
 String _preflightVerdictLabel(String raw) => switch (raw.toUpperCase()) {
-  'READY' => 'Sẵn sàng nộp',
-  'BLOCKING_ISSUES' => 'Có lỗi chặn nộp',
-  _ => 'Cần rà soát thêm',
+  'COMPLETE_SECTION' || 'READY' => statusText('COMPLETE_SECTION'),
+  'NOT_FOUND' || 'BLOCKING_ISSUES' => statusText('NOT_FOUND'),
+  _ => statusText('NEEDS_REVIEW'),
 };
 
 String _fairnessSignalLabel(String raw) => switch (raw.toUpperCase()) {

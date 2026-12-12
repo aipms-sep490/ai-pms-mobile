@@ -75,6 +75,9 @@ abstract final class DeepLinkRouter {
     }
     if (kind.contains('TASK')) return Icons.assignment_late_outlined;
     if (kind.contains('MILESTONE')) return Icons.flag_outlined;
+    if (kind.contains('STAGE_REVIEW_SESSION')) {
+      return Icons.event_available_outlined;
+    }
     if (kind.contains('GATE') ||
         kind.contains('REVIEW') ||
         kind.contains('CHECKPOINT')) {
@@ -112,6 +115,7 @@ abstract final class DeepLinkRouter {
       'TASK_BLOCKED_48H' => 'Công việc bị chặn >48h',
       'TASK' => 'Công việc',
       'MILESTONE' => 'Mốc tiến độ',
+      'STAGE_REVIEW_SESSION' => 'Review Chặng',
       'REVIEW_GATE' ||
       'PROJECT_GATE' ||
       'GATE_REVIEW_ASSIGNMENT' => 'Phản biện Chặng',
@@ -283,6 +287,7 @@ abstract final class DeepLinkRouter {
         }
       case 'REVIEW_GATE':
       case 'PROJECT_GATE':
+      case 'STAGE_REVIEW_SESSION':
         final pid = await _resolveProjectId(auth, explicitProjectId);
         if (pid != null && pid > 0) {
           screen = GateTimelineScreen(

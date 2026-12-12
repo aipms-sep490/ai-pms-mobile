@@ -9,10 +9,13 @@ import 'package:ai_pms_mobile/core/network/offline_cache_store.dart';
 import 'package:ai_pms_mobile/core/refresh_token_store.dart';
 import 'package:ai_pms_mobile/core/routing/deep_link_router.dart';
 import 'package:ai_pms_mobile/features/ai/ai_screen.dart';
+import 'package:ai_pms_mobile/features/ai/ai_suite_screens.dart';
 import 'package:ai_pms_mobile/features/auth/auth_controller.dart';
 import 'package:ai_pms_mobile/features/auth/sign_in_screen.dart';
+import 'package:ai_pms_mobile/features/calendar/calendar_screen.dart';
 import 'package:ai_pms_mobile/features/dashboard/dashboard_screen.dart';
 import 'package:ai_pms_mobile/features/gates_final/final_lock_screen.dart';
+import 'package:ai_pms_mobile/features/gates_final/gate_detail_screen.dart';
 import 'package:ai_pms_mobile/features/gates_final/gate_timeline_screen.dart';
 import 'package:ai_pms_mobile/features/lecturer/lecturer_assignments_screen.dart';
 import 'package:ai_pms_mobile/features/peer_eval/champion_box_voting_screen.dart';
@@ -294,19 +297,24 @@ void main() {
     }
   });
 
-  group('V5.2 Features & BE-Pending Placeholders', () {
+  group('V5.2 Live Contract Features & Parity', () {
     testWidgets(
-      'FAP Waiting Screen handles both 200 contract and 404 BE-pending placeholder',
+      'FAP Waiting Screen renders live ExternalResultDto (NOT_CONNECTED / SYNCED) and surfaces real 503 error with retry',
       (tester) async {
-        var return404 = true;
+        var fail503 = true;
+        var synced = false;
         var hitLegacyResult = false;
         final auth = await _signedIn((request) async {
           if (request.url.path == '/api/v1/projects/1/external-result') {
-            if (return404) return json({'message': 'Not found'}, 404);
+            if (fail503) {
+              return json({'code': 'SERVICE_UNAVAILABLE'}, 503);
+            }
             return json({
+              'projectId': 1,
               'provider': 'FAP',
-              'connectionStatus': 'NOT_CONNECTED',
+              'connectionStatus': synced ? 'SYNCED' : 'NOT_CONNECTED',
               'fapPortalUrl': 'https://fap.fpt.edu.vn/',
+              'lastSyncedAt': synced ? '2026-12-12T08:00:00Z' : null,
               'message':
                   'Điểm học phần chính thức được Trường công bố trên cổng FAP.',
             });
@@ -319,35 +327,46 @@ void main() {
         });
         addTearDown(auth.dispose);
 
+        // 503 surfaces real error via RemotePage (no fake placeholder).
         await tester.pumpWidget(
           _themed(StudentResultScreen(auth: auth, projectId: 1)),
         );
         await tester.pumpAndSettle();
+        expect(find.textContaining('Thử lại'), findsOneWidget);
+        expect(find.byKey(const Key('fap-waiting-card')), findsNothing);
+        expect(hitLegacyResult, isFalse);
+
+        // 200 NOT_CONNECTED live DTO.
+        fail503 = false;
+        await tester.tap(find.text('Thử lại'));
+        await tester.pumpAndSettle();
         expect(find.byKey(const Key('fap-waiting-card')), findsOneWidget);
-        expect(find.text('Chờ đồng bộ FAP'), findsOneWidget);
+        expect(find.text('Tra cứu trên FAP'), findsOneWidget);
         expect(find.byKey(const Key('open-fap-portal-btn')), findsOneWidget);
         expect(hitLegacyResult, isFalse);
 
-        return404 = false;
+        // 200 SYNCED with lastSyncedAt timestamp.
+        synced = true;
         await tester.pumpWidget(
           _themed(
             StudentResultScreen(
-              key: const ValueKey('v52-fap-200'),
+              key: const ValueKey('v52-fap-synced'),
               auth: auth,
               projectId: 1,
             ),
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.text('Tra cứu trên FAP'), findsOneWidget);
-        expect(hitLegacyResult, isFalse);
+        expect(find.text('Đã kết nối FAP'), findsOneWidget);
+        expect(find.textContaining('Đồng bộ gần nhất:'), findsOneWidget);
       },
     );
 
     testWidgets(
-      'Champion Box Voting covers EXEMPT, OPEN budget/shake/equal/submit, CLOSED Student Champion & Lecturer 2-col (+404 summary)',
+      'Champion Box Voting: Student CLOSED makes 0 /summary calls (P0 fix); Lecturer opens M4, override-closes (409 reload + 200), views 2-col & handles 403',
       (tester) async {
         var submitCount = 0;
+        var studentSummaryRequests = 0;
         final studentAuth = await _signedIn((request) async {
           final p = request.url.path;
           if (p == '/api/v1/projects/1/peer-evaluations/rounds') {
@@ -381,13 +400,30 @@ void main() {
                 {
                   'id': 3,
                   'title': 'Vòng Mốc 4 đã chốt',
-                  'status': 'CLOSED',
+                  'status': 'CLOSED_BY_OVERRIDE',
+                  'closedAt': '2026-12-10T10:00:00Z',
+                  'overrideCloseReason': 'Quá hạn nộp phiếu sau nhắc nhở 48h',
                   'canSubmit': false,
                 },
               ]),
             );
           }
           if (p == '/api/v1/projects/1/peer-evaluations/mine') {
+            final roundId = request.url.queryParameters['roundId'];
+            if (roundId == '3') {
+              return json({
+                'roundId': 3,
+                'status': 'SUBMITTED',
+                'submission': {
+                  'id': 91,
+                  'roundId': 3,
+                  'status': 'SUBMITTED',
+                  'submittedAt': '2026-12-09T11:30:00Z',
+                  'concurrencyToken': 'tok-closed',
+                  'items': [],
+                },
+              });
+            }
             return json({
               'status': 'DRAFT',
               'submission': {'concurrencyToken': 'tok-1', 'items': []},
@@ -402,17 +438,9 @@ void main() {
             submitCount++;
             return json({'status': 'SUBMITTED'});
           }
-          if (p == '/api/v1/projects/1/peer-evaluations/rounds/3/summary') {
-            return json({
-              'status': 'CLOSED',
-              'submittedCount': 3,
-              'activeMemberCount': 3,
-              'championUserIds': [18],
-              'members': [
-                {'userId': 18, 'fullName': 'Trần Quốc Huy'},
-                {'userId': 19, 'fullName': 'Lê Thảo Vy'},
-              ],
-            });
+          if (p.endsWith('/summary')) {
+            studentSummaryRequests++;
+            return json({'code': 'FORBIDDEN'}, 403);
           }
           return json({}, 404);
         });
@@ -464,7 +492,7 @@ void main() {
         );
         expect(find.byType(CheckmarkDrawBadge), findsOneWidget);
 
-        // Pop back to round list and open CLOSED round -> Student sees anonymous Champion celebration.
+        // 3. P0 Security Negative Test: Student opens CLOSED_BY_OVERRIDE round -> 0 /summary calls!
         await tester.tap(find.byType(BackButton));
         await tester.pumpAndSettle();
         await tester.scrollUntilVisible(
@@ -474,40 +502,100 @@ void main() {
         );
         await tester.tap(find.text('Vòng Mốc 4 đã chốt'));
         await tester.pumpAndSettle();
+        expect(studentSummaryRequests, 0);
         expect(
-          find.byKey(const Key('champion-celebration-card')),
+          find.byKey(const Key('student-closed-voting-card')),
           findsOneWidget,
         );
-        expect(find.textContaining('Trần Quốc Huy'), findsOneWidget);
+        expect(
+          find.byKey(const Key('student-closed-goto-final-btn')),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('Quá hạn nộp phiếu sau nhắc nhở 48h'),
+          findsOneWidget,
+        );
 
-        // 3. Lecturer view: 2-column System vs Box Voting + 404 BE-pending fallback.
-        var summary404 = false;
+        // 4. Lecturer view: open-milestone4 -> override-close (409 reload + 200) -> 2-column summary + 403 safe card.
+        var rounds = <Map<String, dynamic>>[];
+        var openM4Calls = 0;
+        var overrideCalls = 0;
+        String? lastOverrideToken;
+        String? lastOverrideReason;
+        var summary403 = false;
+
         final lecturerAuth = await _signedIn((request) async {
-          if (request.url.path ==
-              '/api/v1/projects/1/peer-evaluations/rounds') {
-            return json(
-              pageFixture([
-                {'id': 3, 'title': 'Vòng Mốc 4 đã chốt', 'status': 'CLOSED'},
-              ]),
-            );
+          final p = request.url.path;
+          if (p == '/api/v1/projects/1/peer-evaluations/rounds' &&
+              request.method == 'GET') {
+            return json(pageFixture(rounds));
           }
-          if (request.url.path ==
-              '/api/v1/projects/1/peer-evaluations/rounds/3/summary') {
-            if (summary404) return json({'message': 'Not found'}, 404);
+          if (p ==
+                  '/api/v1/projects/1/peer-evaluations/rounds/open-milestone4' &&
+              request.method == 'POST') {
+            openM4Calls++;
+            rounds = [
+              {
+                'id': 3,
+                'projectId': 1,
+                'title': 'Đánh giá chéo Mốc 4 (Champion Box Voting)',
+                'status': 'OPEN',
+                'concurrencyToken': 'tok-stale-1',
+                'canManage': true,
+                'canSubmit': false,
+                'opensAt': '2026-12-01T00:00:00Z',
+                'closesAt': '2026-12-15T00:00:00Z',
+              },
+            ];
+            return json(rounds.first);
+          }
+          if (p ==
+                  '/api/v1/projects/1/peer-evaluations/rounds/3/override-close' &&
+              request.method == 'POST') {
+            overrideCalls++;
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            lastOverrideToken = body['concurrencyToken'] as String?;
+            lastOverrideReason = body['reason'] as String?;
+            if (overrideCalls == 1) {
+              // Simulate 409 stale concurrency token so UI refreshes to fresh token.
+              rounds = [
+                {...rounds.first, 'concurrencyToken': 'tok-fresh-2'},
+              ];
+              return json({'code': 'STALE_CONCURRENCY_TOKEN'}, 409);
+            }
+            rounds = [
+              {
+                ...rounds.first,
+                'status': 'CLOSED_BY_OVERRIDE',
+                'concurrencyToken': 'tok-closed-3',
+                'overrideCloseReason': lastOverrideReason,
+              },
+            ];
+            return json(rounds.first);
+          }
+          if (p == '/api/v1/projects/1/peer-evaluations/rounds/3/summary') {
+            if (summary403) return json({'code': 'FORBIDDEN'}, 403);
             return json({
-              'status': 'CLOSED',
+              'roundId': 3,
+              'projectId': 1,
+              'triggerStage': 'MILESTONE_4',
+              'votingMode': 'BOX_CONSTANT_SUM_100',
+              'status': rounds.first['status'],
               'submittedCount': 3,
               'activeMemberCount': 3,
+              'pendingVoterNames': [],
               'championUserIds': [18],
               'members': [
                 {
                   'userId': 18,
                   'fullName': 'Trần Quốc Huy',
                   'majorCode': 'SE',
+                  'isWaived': false,
                   'systemMetrics': {
                     'tasksDone': 14,
                     'tasksTotal': 15,
                     'evidenceCount': 12,
+                    'weeklyReportsSubmitted': 10,
                     'meetingAttendancePercent': 95,
                   },
                   'boxVoting': {
@@ -538,7 +626,48 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Vòng Mốc 4 đã chốt'));
+
+        // Empty list shows Mở đợt Box Voting Mốc 4 CTA for Lecturer.
+        expect(find.byKey(const Key('box-open-m4-btn')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('box-open-m4-btn')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('impact-diff-confirm-btn')));
+        await tester.pumpAndSettle();
+        expect(openM4Calls, 1);
+
+        // OPEN round with canManage=true exposes Đóng đợt ngoại lệ -> 409 reloads fresh token, retry succeeds!
+        expect(
+          find.byKey(const Key('box-override-close-btn-3')),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const Key('box-override-close-btn-3')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('impact-diff-reason-field')),
+          'Quá hạn bỏ phiếu 48 giờ, đã nhắc nhóm',
+        );
+        await tester.tap(find.byKey(const Key('impact-diff-confirm-btn')));
+        await tester.pumpAndSettle();
+        expect(overrideCalls, 1);
+        expect(lastOverrideToken, 'tok-stale-1');
+
+        // Retry with refreshed tok-fresh-2 succeeds.
+        await tester.tap(find.byKey(const Key('box-override-close-btn-3')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('impact-diff-reason-field')),
+          'Quá hạn bỏ phiếu 48 giờ, xác nhận đóng',
+        );
+        await tester.tap(find.byKey(const Key('impact-diff-confirm-btn')));
+        await tester.pumpAndSettle();
+        expect(overrideCalls, 2);
+        expect(lastOverrideToken, 'tok-fresh-2');
+        expect(lastOverrideReason, contains('Quá hạn bỏ phiếu'));
+
+        // Tap closed round -> Lecturer sees 2-column System vs Box Voting comparison.
+        await tester.tap(
+          find.text('Đánh giá chéo Mốc 4 (Champion Box Voting)'),
+        );
         await tester.pumpAndSettle();
         await tester.scrollUntilVisible(
           find.byKey(const Key('box-compare-18')),
@@ -550,27 +679,33 @@ void main() {
         expect(find.text('Box Voting (Ẩn danh)'), findsOneWidget);
         expect(find.text('Lệch pha (1)'), findsOneWidget);
 
-        // 404 BE-pending summary renders clean waiting copy without crash.
-        summary404 = true;
+        // 403 Forbidden renders clean access card without crash.
+        summary403 = true;
         await tester.tap(find.byType(BackButton));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Vòng Mốc 4 đã chốt'));
+        await tester.tap(
+          find.text('Đánh giá chéo Mốc 4 (Champion Box Voting)'),
+        );
         await tester.pumpAndSettle();
-        expect(find.textContaining('Backend V5.2'), findsOneWidget);
+        expect(
+          find.byKey(const Key('box-summary-forbidden-card')),
+          findsOneWidget,
+        );
       },
     );
 
     testWidgets(
-      'FinalLockScreen enforces Box Voting gate, Mentor MKT check (200 & 404), Primary lock guard, and EduNext receipt (200 & 404)',
+      'FinalLockScreen matches real PreDefenseLockStatusDto without synthetic flags, enforces Mentor MKT & Primary roles, and surfaces real 409/503 errors',
       (tester) async {
         // A. Student OPEN with incomplete Box Voting -> blocked with Box Voting CTA.
         final studentOpenAuth = await _signedIn((request) async {
           if (request.url.path.endsWith('/final-submission/lock-status')) {
             return json({
-              'lockWorkflowStatus': 'OPEN',
+              'projectId': 1,
               'projectStatus': 'ACTIVE',
+              'lockWorkflowStatus': 'OPEN',
               'boxVotingStatus': 'OPEN',
-              'canRequestLock': true,
+              'draftConcurrencyToken': 'draft-tok-1',
               'draftItems': [],
             });
           }
@@ -586,25 +721,31 @@ void main() {
         expect(find.byKey(const Key('goto-box-voting-btn')), findsOneWidget);
         expect(find.byKey(const Key('student-request-lock-btn')), findsNothing);
 
-        // B. Mentor MKT on PENDING_MENTOR_CHECK -> 404 pending BE notice, then 200 approve!
-        var mentorReturn404 = true;
+        // B. Mentor MKT (id=51) using EXACT real PreDefenseLockStatusDto (NO synthetic role flags!):
+        //    - 409 STALE_CONCURRENCY_TOKEN surfaces real error (no fake BE-pending text)
+        //    - 200 APPROVE_MENTOR_CHECK transitions to PENDING_SUPERVISOR_LOCK and Mentor MKT does NOT see Primary Lock button!
+        var mentorStatus = 'PENDING_MENTOR_CHECK';
+        var mentorDecision = 'PENDING';
+        var mentorReturn409 = true;
         String? mentorDecisionSent;
+        String? mentorTokenSent;
         final mentorAuth = await _signedIn((request) async {
           if (request.url.path.endsWith('/final-submission/lock-status')) {
             return json({
-              'lockWorkflowStatus': 'PENDING_MENTOR_CHECK',
+              'projectId': 1,
               'projectStatus': 'ACTIVE',
-              'canMentorReview': true,
-              'isDisciplineMentor': true,
-              'isPrimarySupervisor': false,
-              'concurrencyToken': 'm-tok-1',
+              'lockWorkflowStatus': mentorStatus,
+              'draftConcurrencyToken': 'draft-tok-1',
+              'boxVotingStatus': 'CLOSED',
               'mentorReviews': [
                 {
+                  'id': 10,
                   'reviewerUserId': 51,
                   'reviewerName': 'ThS. Phạm Lan Hương',
+                  'majorId': 2,
                   'majorCode': 'MKT',
-                  'decision': 'PENDING',
-                  'concurrencyToken': 'rev-1',
+                  'decision': mentorDecision,
+                  'concurrencyToken': 'rev-live-1',
                 },
               ],
               'draftItems': [],
@@ -614,7 +755,12 @@ void main() {
               request.method == 'POST') {
             final body = jsonDecode(request.body) as Map<String, dynamic>;
             mentorDecisionSent = body['decision'] as String?;
-            if (mentorReturn404) return json({'message': 'Not found'}, 404);
+            mentorTokenSent = body['concurrencyToken'] as String?;
+            if (mentorReturn409) {
+              return json({'code': 'STALE_CONCURRENCY_TOKEN'}, 409);
+            }
+            mentorStatus = 'PENDING_SUPERVISOR_LOCK';
+            mentorDecision = 'APPROVE_MENTOR_CHECK';
             return json({'status': 'PENDING_SUPERVISOR_LOCK'});
           }
           return json({}, 404);
@@ -640,9 +786,10 @@ void main() {
         await tester.tap(find.byKey(const Key('impact-diff-confirm-btn')));
         await tester.pumpAndSettle();
         expect(mentorDecisionSent, 'APPROVE_MENTOR_CHECK');
-        expect(find.textContaining('chờ Backend V5.2'), findsOneWidget);
+        expect(mentorTokenSent, 'rev-live-1');
+        expect(find.textContaining('Dữ liệu đã thay đổi'), findsOneWidget);
 
-        mentorReturn404 = false;
+        mentorReturn409 = false;
         await tester.ensureVisible(
           find.byKey(const Key('mentor-approve-mkt-btn')),
         );
@@ -651,26 +798,34 @@ void main() {
         await tester.tap(find.byKey(const Key('impact-diff-confirm-btn')));
         await tester.pumpAndSettle();
         expect(find.textContaining('Đã xác nhận phần MKT đạt'), findsOneWidget);
+        // After approving, Mentor MKT must NOT be treated as Primary Supervisor!
+        expect(
+          find.byKey(const Key('supervisor-lock-final-btn')),
+          findsNothing,
+        );
 
-        // C. Primary Supervisor on PENDING_MENTOR_CHECK (disabled lock, active return) vs PENDING_SUPERVISOR_LOCK (active lock).
+        // C. Primary Supervisor (id=42) on exact real PreDefenseLockStatusDto (NO synthetic flags).
         var workflowStatus = 'PENDING_MENTOR_CHECK';
         String? supervisorDecision;
         final supAuth = await _signedIn((request) async {
           if (request.url.path.endsWith('/final-submission/lock-status')) {
             return json({
-              'lockWorkflowStatus': workflowStatus,
+              'projectId': 1,
               'projectStatus': 'ACTIVE',
-              'isPrimarySupervisor': true,
-              'canSupervisorLock': workflowStatus == 'PENDING_SUPERVISOR_LOCK',
-              'concurrencyToken': 'sup-tok-1',
+              'lockWorkflowStatus': workflowStatus,
+              'draftConcurrencyToken': 'sup-tok-1',
+              'boxVotingStatus': 'CLOSED',
               'mentorReviews': [
                 {
+                  'id': 10,
                   'reviewerUserId': 51,
                   'reviewerName': 'ThS. Phạm Lan Hương',
+                  'majorId': 2,
                   'majorCode': 'MKT',
                   'decision': workflowStatus == 'PENDING_MENTOR_CHECK'
                       ? 'PENDING'
                       : 'APPROVE_MENTOR_CHECK',
+                  'concurrencyToken': 'rev-live-1',
                 },
               ],
               'draftItems': [],
@@ -726,17 +881,20 @@ void main() {
         await tester.pumpAndSettle();
         expect(supervisorDecision, 'LOCK');
 
-        // D. Student LOCKED -> CheckmarkDrawBadge + EduNext CTA + PATCH /edunext-receipt (404 & 200).
-        var receipt404 = true;
+        // D. Student LOCKED -> CheckmarkDrawBadge + EduNext CTA + PATCH /edunext-receipt (503 real error & 200).
+        var receipt503 = true;
         Map<String, dynamic>? receiptPayload;
         final studentLockedAuth = await _signedIn((request) async {
           if (request.url.path.endsWith('/final-submission/lock-status')) {
             return json({
-              'lockWorkflowStatus': 'LOCKED',
+              'projectId': 1,
               'projectStatus': 'FINAL_SUBMISSION',
-              'manifestSha256': 'sha256-v52-demo-abcdef',
+              'lockWorkflowStatus': 'LOCKED',
+              'coldManifestSha256': 'sha256-v52-demo-abcdef',
               'externalPortals': {
+                'flmUrl': 'https://flm.fpt.edu.vn/',
                 'eduNextUrl': 'https://fu-edunext.fpt.edu.vn/course/se28',
+                'fapUrl': 'https://fap.fpt.edu.vn/',
               },
               'draftItems': [],
             });
@@ -744,7 +902,9 @@ void main() {
           if (request.url.path.endsWith('/final-submission/edunext-receipt') &&
               request.method == 'PATCH') {
             receiptPayload = jsonDecode(request.body) as Map<String, dynamic>;
-            if (receipt404) return json({'message': 'Not found'}, 404);
+            if (receipt503) {
+              return json({'code': 'SERVICE_UNAVAILABLE'}, 503);
+            }
             return json({'saved': true});
           }
           return json({'items': []});
@@ -780,9 +940,12 @@ void main() {
         await tester.tap(find.byKey(const Key('save-edunext-receipt-btn')));
         await tester.pumpAndSettle();
         expect(receiptPayload?['receiptCode'], 'EDUNEXT-2026-SE28');
-        expect(find.textContaining('chờ Backend V5.2'), findsOneWidget);
+        expect(
+          find.textContaining('Dịch vụ tạm thời chưa sẵn sàng'),
+          findsOneWidget,
+        );
 
-        receipt404 = false;
+        receipt503 = false;
         await tester.tap(find.byKey(const Key('save-edunext-receipt-btn')));
         await tester.pumpAndSettle();
         expect(
@@ -1850,10 +2013,360 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+    testWidgets(
+      'V5.2 Live APIs: stage-review-sessions (ONLINE/OFFLINE), read-only ReferenceRubricSheet (0 inputs), Calendar STAGE_REVIEW_SESSION + export.ics, LecturerAvailabilitySheet CRUD & neutral AI Preflight labels',
+      (tester) async {
+        // 1. GateTimelineScreen + GateDetailScreen merge live GET .../stage-review-sessions & open ReferenceRubricSheet.
+        var sessionsRequested = 0;
+        var rubricsRequested = 0;
+        final stageAuth = await _signedIn((request) async {
+          final p = request.url.path;
+          if (p == '/api/v1/projects/1/external-portals') {
+            return json({
+              'flmUrl': 'https://flm.fpt.edu.vn/syllabus/sep490',
+              'eduNextUrl': 'https://fu-edunext.fpt.edu.vn/',
+              'fapUrl': 'https://fap.fpt.edu.vn/',
+            });
+          }
+          if (p == '/api/v1/students/me/review-gates/timeline' ||
+              p == '/api/v1/projects/1/review-gates') {
+            return json({
+              'gates': [
+                {
+                  'id': 101,
+                  'gateCode': 'G1',
+                  'sequence': 1,
+                  'gateName': 'Đề cương',
+                  'status': 'PASSED',
+                },
+                {
+                  'id': 102,
+                  'gateCode': 'G2',
+                  'sequence': 2,
+                  'gateName': 'Kiến trúc & MKT',
+                  'status': 'UNDER_REVIEW',
+                },
+              ],
+            });
+          }
+          if (p == '/api/v1/projects/1/stage-review-sessions') {
+            sessionsRequested++;
+            return json([
+              {
+                'id': 501,
+                'gateInstanceId': 101,
+                'projectId': 1,
+                'gateCode': 'G1',
+                'sequence': 1,
+                'mode': 'ONLINE',
+                'scheduledStartAt': '2026-10-15T02:00:00Z',
+                'scheduledEndAt': '2026-10-15T02:30:00Z',
+                'meetingUrl': 'https://meet.google.com/v52-stage-1',
+                'status': 'PUBLISHED',
+                'publishedAt': '2026-10-10T00:00:00Z',
+                'concurrencyToken': 's-1',
+              },
+              {
+                'id': 502,
+                'gateInstanceId': 102,
+                'projectId': 1,
+                'gateCode': 'G2',
+                'sequence': 2,
+                'mode': 'OFFLINE',
+                'scheduledStartAt': '2026-11-20T02:00:00Z',
+                'scheduledEndAt': '2026-11-20T02:45:00Z',
+                'roomCode': 'AL-402',
+                'status': 'PUBLISHED',
+                'publishedAt': '2026-11-15T00:00:00Z',
+                'concurrencyToken': 's-2',
+              },
+            ]);
+          }
+          if (p == '/api/v1/rubrics/reference') {
+            rubricsRequested++;
+            return json([
+              {
+                'id': 701,
+                'name': 'Rubric tham khảo SEP490',
+                'description': 'Tiêu chí đánh giá chất lượng đồ án tốt nghiệp.',
+                'departmentId': 1,
+                'status': 'PUBLISHED',
+                'criteria': [
+                  {
+                    'id': 1,
+                    'name': 'Kiến trúc & Tích hợp',
+                    'description': 'Đáp ứng yêu cầu hệ thống.',
+                    'weightPercent': 40,
+                    'maxScore': 10,
+                    'sortOrder': 1,
+                  },
+                  {
+                    'id': 2,
+                    'name': 'Minh chứng triển khai',
+                    'description': 'Có tài liệu & kiểm thử.',
+                    'weightPercent': 60,
+                    'maxScore': 10,
+                    'sortOrder': 2,
+                  },
+                ],
+              },
+            ]);
+          }
+          if (p.endsWith('/anchored-comments')) return json([]);
+          if (p.endsWith('/checklist')) return json({'items': []});
+          return json({}, 404);
+        });
+        addTearDown(stageAuth.dispose);
+
+        await tester.pumpWidget(
+          _themed(GateTimelineScreen(auth: stageAuth, projectId: 1)),
+        );
+        await tester.pumpAndSettle();
+        expect(sessionsRequested, greaterThanOrEqualTo(1));
+        expect(find.text('Trực tuyến'), findsOneWidget);
+        expect(find.text('Tham gia phòng Review ↗'), findsOneWidget);
+        expect(find.text('Trực tiếp'), findsOneWidget);
+        expect(find.text('Phòng: AL-402'), findsOneWidget);
+
+        // Open GateDetailScreen and trigger read-only ReferenceRubricSheet (strictly 0 TextField inputs!).
+        await tester.tap(find.textContaining('Chặng 1'));
+        await tester.pumpAndSettle();
+        expect(find.byType(GateDetailScreen), findsOneWidget);
+        expect(
+          find.byKey(const Key('open-reference-rubric-btn')),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.byKey(const Key('open-reference-rubric-btn')));
+        await tester.pumpAndSettle();
+        expect(rubricsRequested, 1);
+        expect(find.text('Rubric tham khảo SEP490'), findsOneWidget);
+        expect(
+          find.text('Chỉ dùng tham khảo tiêu chí đánh giá của Khoa.'),
+          findsOneWidget,
+        );
+        expect(find.byType(TextField), findsNothing);
+        expect(find.byType(TextFormField), findsNothing);
+
+        // 2. CalendarScreen for Student: shows 'Chặng' + 'Review Chặng', hides Lecturer Availability, exports .ics.
+        var icsExportHits = 0;
+        String? lastSourceTypeQuery;
+        final studentCalAuth = await _signedIn((request) async {
+          if (request.url.path == '/api/v1/calendar') {
+            lastSourceTypeQuery = request.url.queryParameters['sourceType'];
+            return json({
+              'items': [
+                {
+                  'sourceType': 'STAGE_REVIEW_SESSION',
+                  'sourceId': 501,
+                  'projectId': 1,
+                  'projectCode': 'SEP490-G28',
+                  'title': 'Review Chặng 1 (Online)',
+                  'status': 'SCHEDULED',
+                  'startAt': '2026-12-15T03:00:00Z',
+                },
+              ],
+              'hasMore': false,
+            });
+          }
+          if (request.url.path == '/api/v1/calendar/export.ics') {
+            icsExportHits++;
+            return http.Response(
+              'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nSUMMARY:Review Chang 1\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n',
+              200,
+              headers: {'content-type': 'text/calendar; charset=utf-8'},
+            );
+          }
+          return json({}, 404);
+        });
+        addTearDown(studentCalAuth.dispose);
+
+        await tester.pumpWidget(
+          _themed(
+            CalendarScreen(
+              key: const ValueKey('student-cal'),
+              auth: studentCalAuth,
+              onChanged: () {},
+            ),
+            appKey: const ValueKey('student-cal-app'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Chặng'), findsOneWidget);
+        expect(find.text('Review Chặng'), findsWidgets);
+        expect(find.text('Cổng đánh giá'), findsNothing);
+        expect(find.text('Lịch bảo vệ'), findsNothing);
+        expect(
+          find.byKey(const Key('lecturer-availability-btn')),
+          findsNothing,
+        );
+        expect(
+          EntityTarget.supportedTypes.contains('STAGE_REVIEW_SESSION'),
+          isTrue,
+        );
+        expect(
+          DeepLinkRouter.labelForKind('STAGE_REVIEW_SESSION'),
+          'Review Chặng',
+        );
+
+        // Filter by Review Chặng chip (scroll horizontally first) and export .ics.
+        await tester.ensureVisible(
+          find.widgetWithText(ChoiceChip, 'Review Chặng'),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(ChoiceChip, 'Review Chặng'));
+        await tester.pumpAndSettle();
+        expect(lastSourceTypeQuery, 'STAGE_REVIEW_SESSION');
+
+        await tester.tap(find.byKey(const Key('calendar-export-ics-btn')));
+        await tester.pumpAndSettle();
+        expect(icsExportHits, 1);
+
+        // 3. CalendarScreen for Lecturer: shows Lịch bận GV -> GET / POST / DELETE /api/v1/lecturer/availability-blocks.
+        var blocks = <Map<String, dynamic>>[
+          {
+            'id': 801,
+            'lecturerUserId': 42,
+            'academicSemesterId': 9,
+            'startAt': '2026-12-20T02:00:00Z',
+            'endAt': '2026-12-20T04:00:00Z',
+            'reason': 'Giảng lớp SE1801',
+          },
+        ];
+        var postBlockCalls = 0;
+        var deleteBlockCalls = 0;
+        final lecturerCalAuth = await _signedIn((request) async {
+          final p = request.url.path;
+          if (p == '/api/v1/calendar') {
+            return json({'items': [], 'hasMore': false});
+          }
+          if (p == '/api/v1/academic/semesters') {
+            return json(
+              pageFixture([
+                {
+                  'id': 9,
+                  'code': 'FA26',
+                  'name': 'Fall 2026',
+                  'status': 'ACTIVE',
+                },
+              ]),
+            );
+          }
+          if (p == '/api/v1/lecturer/availability-blocks' &&
+              request.method == 'GET') {
+            return json(blocks);
+          }
+          if (p == '/api/v1/lecturer/availability-blocks' &&
+              request.method == 'POST') {
+            postBlockCalls++;
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            final created = {
+              'id': 802,
+              'lecturerUserId': 42,
+              'academicSemesterId': body['academicSemesterId'],
+              'startAt': body['startAt'],
+              'endAt': body['endAt'],
+              'reason': body['reason'],
+            };
+            blocks = [...blocks, created];
+            return json(created, 201);
+          }
+          if (p == '/api/v1/lecturer/availability-blocks/801' &&
+              request.method == 'DELETE') {
+            deleteBlockCalls++;
+            blocks = blocks.where((b) => b['id'] != 801).toList();
+            return http.Response('', 204);
+          }
+          return json({}, 404);
+        }, account: _primarySupervisorAccount);
+        addTearDown(lecturerCalAuth.dispose);
+
+        await tester.pumpWidget(
+          _themed(
+            CalendarScreen(
+              key: const ValueKey('lecturer-cal'),
+              auth: lecturerCalAuth,
+              onChanged: () {},
+            ),
+            appKey: const ValueKey('lecturer-cal-app'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('lecturer-availability-btn')),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.byKey(const Key('lecturer-availability-btn')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('availability-block-801')), findsOneWidget);
+        expect(find.text('Giảng lớp SE1801'), findsOneWidget);
+
+        // Add new block (POST).
+        await tester.enterText(
+          find.byKey(const Key('availability-reason-field')),
+          'Họp Hội đồng khoa',
+        );
+        await tester.tap(find.byKey(const Key('availability-add-btn')));
+        await tester.pumpAndSettle();
+        expect(postBlockCalls, 1);
+        expect(find.byKey(const Key('availability-block-802')), findsOneWidget);
+
+        // Delete existing block (DELETE with confirm dialog).
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('delete-availability-block-801')),
+          200,
+          scrollable: find.byType(Scrollable).last,
+        );
+        await tester.tap(
+          find.byKey(const Key('delete-availability-block-801')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('confirm-delete-availability-btn')),
+        );
+        await tester.pumpAndSettle();
+        expect(deleteBlockCalls, 1);
+        expect(find.byKey(const Key('availability-block-801')), findsNothing);
+
+        // 4. SubmissionPreflightScreen uses V5.2 neutral labels (0 'Sẵn sàng nộp' / 'Đạt').
+        final preflightAuth = await _signedIn((request) async {
+          if (request.url.path ==
+              '/api/v1/ai-suite/projects/1/submissions/preflight') {
+            return json({
+              'verdict': 'READY',
+              'readinessScore': 95,
+              'summary': 'Các mục tài liệu chính đã có đầy đủ.',
+              'checks': [
+                {
+                  'item': 'Báo cáo tổng kết',
+                  'status': 'COMPLETE_SECTION',
+                  'detail': 'Đã có đủ các chương bắt buộc.',
+                },
+              ],
+            });
+          }
+          return json({}, 404);
+        });
+        addTearDown(preflightAuth.dispose);
+
+        await tester.pumpWidget(
+          _themed(
+            SubmissionPreflightScreen(auth: preflightAuth, projectId: 1),
+            appKey: const ValueKey('preflight-neutral-app'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('preflight-run-btn')));
+        await tester.pumpAndSettle();
+        expect(find.text('Đầy đủ mục'), findsWidgets);
+        expect(find.text('Sẵn sàng nộp'), findsNothing);
+      },
+    );
   });
 
   group('V5.2 Static Source Hygiene Guards', () {
-    test('lib/ has ZERO decommissioned V4 APIs, ZERO legacy V4 Vietnamese terms, and ZERO flutter/material.dart imports', () {
+    test('lib/ has ZERO decommissioned V4 APIs, ZERO legacy V4 Vietnamese terms, ZERO BE-V5.2 TODOs, and ZERO flutter/material.dart imports', () {
       final libDir = Directory('lib');
       expect(libDir.existsSync(), isTrue);
 
@@ -1869,6 +2382,12 @@ void main() {
         'Chấm nguội',
         'Ký khóa',
         'Cổng kiểm duyệt',
+        'Cổng đánh giá',
+        'DEFENSE_SESSION',
+        'TODO(BE-V5.2)',
+        '_pendingBackend',
+        'pendingBackendIntegration',
+        'Sẵn sàng nộp',
         'Review Gate',
         'Bản đồ 3D Campus',
         'Phúc khảo',
@@ -1882,6 +2401,12 @@ void main() {
           if (content.contains(pattern)) {
             violations.add('${entity.path}: contains "$pattern"');
           }
+        }
+        // Ensure defenseEligibility uses SECOND_DEFENSE, never DEFERRED.
+        if (content.contains("'DEFERRED'") || content.contains('"DEFERRED"')) {
+          violations.add(
+            '${entity.path}: contains DEFERRED (must use SECOND_DEFENSE)',
+          );
         }
       }
       expect(violations, isEmpty, reason: violations.join('\n'));

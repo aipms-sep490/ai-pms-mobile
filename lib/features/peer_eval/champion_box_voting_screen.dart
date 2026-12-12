@@ -2,12 +2,13 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/formatting/vietnamese_humanizer.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_motion.dart';
 import '../../ui/app_theme.dart';
+import '../../ui/impact_diff_sheet.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/motion_widgets.dart';
-import '../../ui/paged_records.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
 import '../gates_final/final_lock_screen.dart';
@@ -16,8 +17,9 @@ import '../workspace/workspace_models.dart';
 /// V5.2 Champion Box Voting screen (`Đánh giá chéo — Champion Box Voting`).
 ///
 /// Supports all 5 V5.2 states: `NO_OPEN_ROUND`, `EXEMPT`, `OPEN`, `SUBMITTED`,
-/// and `CLOSED / CLOSED_BY_OVERRIDE` (with anonymous Champion celebration for
-/// students and 2-column System vs Box Voting comparison for GVHD / Mentor MKT).
+/// and `CLOSED / CLOSED_BY_OVERRIDE` (with privacy-safe confirmation for
+/// students — 0 calls to `/summary` — and 2-column System vs Box Voting
+/// comparison + Milestone 4 management for GVHD / Mentor MKT / Department Staff).
 class PeerEvaluationScreen extends StatefulWidget {
   const PeerEvaluationScreen({
     super.key,
@@ -35,7 +37,11 @@ class PeerEvaluationScreen extends StatefulWidget {
 }
 
 class _PeerEvaluationScreenState extends State<PeerEvaluationScreen> {
+  int _page = 1;
   int _revision = 0;
+  bool _mutating = false;
+  bool _failed = false;
+  String? _notice;
 
   bool get _isStudent => widget.auth.user?.isStudent ?? false;
 
@@ -52,78 +58,298 @@ class _PeerEvaluationScreenState extends State<PeerEvaluationScreen> {
     );
   }
 
+  Future<PageData> _loadRounds() async {
+    final raw = await widget.auth.request(
+      '/api/v1/projects/${widget.projectId}/peer-evaluations/rounds?page=$_page&pageSize=20',
+    );
+    return PageData.fromJson(raw);
+  }
+
+  Future<void> _openMilestone4() async {
+    if (_mutating) return;
+    final decision = await showImpactDiffSheet(
+      context,
+      title: 'Mở đợt Box Voting Mốc 4?',
+      summary: 'Khởi tạo đợt Đánh giá chéo quỹ 100 điểm và bầu 1 Champion sau khi đồ án đạt Chặng 3.',
+      beforeLabel: 'Chưa mở Mốc 4',
+      afterLabel: 'Đang mở (OPEN)',
+      consequences: const [
+        'Các thành viên đang hoạt động có 14 ngày để gửi phiếu kín 100 điểm.',
+        'Nhóm dưới 2 thành viên hoạt động sẽ tự động chuyển Miễn đánh giá chéo.',
+      ],
+      confirmLabel: 'Mở đợt Mốc 4',
+    );
+    if (!mounted || decision == null || !decision.confirmed) return;
+
+    setState(() {
+      _mutating = true;
+      _notice = null;
+    });
+    try {
+      await widget.auth.request(
+        '/api/v1/projects/${widget.projectId}/peer-evaluations/rounds/open-milestone4',
+        method: 'POST',
+      );
+      HapticFeedback.mediumImpact();
+      widget.onChanged();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.project,
+        SyncTopic.dashboard,
+      }, projectId: widget.projectId);
+      if (mounted) {
+        setState(() {
+          _failed = false;
+          _notice = 'Đã mở đợt Đánh giá chéo Mốc 4.';
+          _revision++;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _notice = errorText(error);
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _mutating = false);
+    }
+  }
+
+  Future<void> _overrideCloseRound(Json round) async {
+    if (_mutating) return;
+    final roundId = idOf(round);
+    final status = textOf(round, 'status', 'OPEN').toUpperCase();
+    final decision = await showImpactDiffSheet(
+      context,
+      title: 'Đóng đợt Box Voting ngoại lệ?',
+      summary: 'Chốt sớm đợt đánh giá chéo đang mở để nhóm đủ điều kiện chuyển sang Bàn giao cuối kỳ.',
+      beforeLabel: statusText(status),
+      afterLabel: 'Đã đóng (Ngoại lệ)',
+      consequences: const [
+        'Thành viên chưa gửi phiếu sẽ không thể nộp bổ sung sau khi đóng.',
+        'Lý do đóng ngoại lệ được lưu bất biến trong nhật ký hệ thống.',
+      ],
+      confirmLabel: 'Đóng đợt ngoại lệ',
+      dangerous: true,
+      requireReason: true,
+      minReasonLength: 10,
+      reasonLabel: 'Lý do đóng ngoại lệ',
+      reasonHint: 'Nhập tối thiểu 10 ký tự nêu rõ lý do quá hạn/ngoại lệ',
+    );
+    if (!mounted || decision == null || !decision.confirmed) return;
+
+    setState(() {
+      _mutating = true;
+      _notice = null;
+    });
+    try {
+      await widget.auth.request(
+        '/api/v1/projects/${widget.projectId}/peer-evaluations/rounds/$roundId/override-close',
+        method: 'POST',
+        body: {
+          'concurrencyToken': textOf(round, 'concurrencyToken', ''),
+          'reason': decision.reason!.trim(),
+        },
+      );
+      HapticFeedback.mediumImpact();
+      widget.onChanged();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.project,
+        SyncTopic.dashboard,
+      }, projectId: widget.projectId);
+      if (mounted) {
+        setState(() {
+          _failed = false;
+          _notice = 'Đã đóng đợt Box Voting theo diện ngoại lệ.';
+          _revision++;
+        });
+      }
+    } on ApiException catch (error) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _notice = errorText(error);
+          if (error.statusCode == 409 || error.requiresReload) {
+            _revision++;
+          }
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _notice = errorText(error);
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _mutating = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Champion Box Voting')),
-    body: PagedRecords(
-      auth: widget.auth,
+    body: RemotePage<PageData>(
       title: 'Đánh giá chéo',
       showHeading: false,
       revision: _revision,
-      path: '/api/v1/projects/${widget.projectId}/peer-evaluations/rounds',
-      emptyText: 'Chưa mở đợt Đánh giá chéo (Champion Box Voting). Đợt bỏ phiếu mở sau Chặng 3 & Mốc 4.',
-      item: (context, round, refresh) {
-        final status = textOf(round, 'status', 'OPEN').toUpperCase();
-        final isExempt = status == 'EXEMPT';
-        final isClosed = status == 'CLOSED' || status == 'CLOSED_BY_OVERRIDE';
-        final canSubmit = round['canSubmit'] == true && !isExempt && !isClosed;
+      load: _loadRounds,
+      content: (context, data, refresh) {
+        final rounds = data.items;
+        final hasMilestone4Round = rounds.any((r) {
+          final st = textOf(r, 'status', '').toUpperCase();
+          return const {
+            'OPEN',
+            'EXPIRED',
+            'CLOSED',
+            'CLOSED_BY_OVERRIDE',
+            'EXEMPT',
+          }.contains(st);
+        });
+        final canOpenMilestone4 = !_isStudent && !hasMilestone4Round;
 
-        if (isExempt) {
-          return _ExemptVotingCard(
-            title: textOf(round, 'title', 'Đánh giá chéo Mốc 4'),
-            onGoToFinal: () => _openFinalHandover(context),
-          );
-        }
+        return [
+          if (_notice != null) ...[
+            FeedbackBanner(
+              _notice!,
+              tone: _failed ? StatusTone.danger : StatusTone.success,
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (canOpenMilestone4 && rounds.isNotEmpty) ...[
+            FilledButton.icon(
+              key: const Key('box-open-m4-btn'),
+              onPressed: _mutating ? null : _openMilestone4,
+              icon: const Icon(Icons.play_circle_outline, size: 18),
+              label: const Text('Mở đợt Box Voting Mốc 4'),
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (rounds.isEmpty)
+            EmptyStateCard(
+              icon: Icons.how_to_vote_outlined,
+              tone: StatusTone.info,
+              title: 'Chưa mở đợt Đánh giá chéo (Champion Box Voting). Đợt bỏ phiếu mở sau Chặng 3 & Mốc 4.',
+              action: canOpenMilestone4
+                  ? FilledButton.icon(
+                      key: const Key('box-open-m4-btn'),
+                      onPressed: _mutating ? null : _openMilestone4,
+                      icon: const Icon(Icons.play_circle_outline, size: 18),
+                      label: const Text('Mở đợt Box Voting Mốc 4'),
+                    )
+                  : null,
+            ),
+          for (final round in rounds)
+            Builder(
+              builder: (context) {
+                final status = textOf(round, 'status', 'OPEN').toUpperCase();
+                final isExempt = status == 'EXEMPT';
+                final isClosed =
+                    status == 'CLOSED' || status == 'CLOSED_BY_OVERRIDE';
+                final canSubmit =
+                    round['canSubmit'] == true && !isExempt && !isClosed;
+                final canOverrideClose =
+                    !_isStudent &&
+                    round['canManage'] == true &&
+                    (status == 'OPEN' || status == 'EXPIRED');
 
-        return RecordTile(
-          title: textOf(round, 'title', 'Đánh giá chéo Mốc 4'),
-          icon: isClosed
-              ? Icons.emoji_events_outlined
-              : Icons.how_to_vote_outlined,
-          badge: statusText(status),
-          badgeTone: StatusBadge.toneForStatus(status),
-          secondaryBadge: canSubmit ? 'Quỹ 100đ · 1 Champion' : null,
-          secondaryBadgeTone: StatusTone.primary,
-          subtitle: [
-            if (round['opensAt'] != null)
-              'Mở: ${displayDate(round['opensAt'])}',
-            if (round['closesAt'] != null)
-              'Đóng: ${displayDate(round['closesAt'])}',
-            if (isClosed)
-              _isStudent
-                  ? 'Chạm để xem vinh danh Champion 🏆'
-                  : 'Chạm để xem bảng đối chiếu 2 cột',
-          ].join('\n'),
-          onTap: () async {
-            if (isClosed || !_isStudent) {
-              await Navigator.push(
-                context,
-                AppPageRoute<void>(
-                  builder: (_) => _BoxVotingSummaryScreen(
-                    auth: widget.auth,
-                    projectId: widget.projectId,
-                    round: round,
-                    isStudent: _isStudent,
+                if (isExempt) {
+                  return _ExemptVotingCard(
+                    title: textOf(round, 'title', 'Đánh giá chéo Mốc 4'),
                     onGoToFinal: () => _openFinalHandover(context),
-                  ),
-                ),
-              );
-            } else {
-              await Navigator.push(
-                context,
-                AppPageRoute<void>(
-                  builder: (_) => _ChampionBoxVotingFormScreen(
-                    auth: widget.auth,
-                    projectId: widget.projectId,
-                    round: round,
-                    onChanged: widget.onChanged,
-                  ),
-                ),
-              );
-            }
-            if (mounted) setState(() => _revision++);
-          },
-        );
+                  );
+                }
+
+                return RecordTile(
+                  title: textOf(round, 'title', 'Đánh giá chéo Mốc 4'),
+                  icon: isClosed
+                      ? Icons.emoji_events_outlined
+                      : Icons.how_to_vote_outlined,
+                  badge: statusText(status),
+                  badgeTone: StatusBadge.toneForStatus(status),
+                  secondaryBadge: canSubmit ? 'Quỹ 100đ · 1 Champion' : null,
+                  secondaryBadgeTone: StatusTone.primary,
+                  subtitle: [
+                    if (round['opensAt'] != null)
+                      'Mở: ${displayDate(round['opensAt'])}',
+                    if (round['closesAt'] != null)
+                      'Đóng: ${displayDate(round['closesAt'])}',
+                    if (isClosed)
+                      _isStudent
+                          ? 'Phiếu kín đã đóng · Chạm để xem xác nhận & sang Bàn giao cuối'
+                          : 'Chạm để xem bảng đối chiếu 2 cột',
+                  ].join('\n'),
+                  footer: canOverrideClose
+                      ? OutlinedButton.icon(
+                          key: Key('box-override-close-btn-${round['id']}'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.danger,
+                            side: const BorderSide(
+                              color: AppColors.dangerBorder,
+                            ),
+                          ),
+                          onPressed: _mutating
+                              ? null
+                              : () => _overrideCloseRound(round),
+                          icon: const Icon(Icons.gavel_outlined, size: 17),
+                          label: const Text('Đóng đợt ngoại lệ'),
+                        )
+                      : null,
+                  onTap: () async {
+                    if (_isStudent && isClosed) {
+                      await Navigator.push(
+                        context,
+                        AppPageRoute<void>(
+                          builder: (_) => _StudentClosedVotingScreen(
+                            auth: widget.auth,
+                            projectId: widget.projectId,
+                            round: round,
+                            onGoToFinal: () => _openFinalHandover(context),
+                          ),
+                        ),
+                      );
+                    } else if (!_isStudent) {
+                      await Navigator.push(
+                        context,
+                        AppPageRoute<void>(
+                          builder: (_) => _BoxVotingSummaryScreen(
+                            auth: widget.auth,
+                            projectId: widget.projectId,
+                            round: round,
+                            onGoToFinal: () => _openFinalHandover(context),
+                            onChanged: widget.onChanged,
+                          ),
+                        ),
+                      );
+                    } else {
+                      await Navigator.push(
+                        context,
+                        AppPageRoute<void>(
+                          builder: (_) => _ChampionBoxVotingFormScreen(
+                            auth: widget.auth,
+                            projectId: widget.projectId,
+                            round: round,
+                            onChanged: widget.onChanged,
+                          ),
+                        ),
+                      );
+                    }
+                    if (mounted) setState(() => _revision++);
+                  },
+                );
+              },
+            ),
+          if (data.totalCount > 0) ...[
+            const SizedBox(height: 8),
+            Pagination(
+              data: data,
+              change: (nextPage) => setState(() {
+                _page = nextPage;
+                _revision++;
+              }),
+            ),
+          ],
+        ];
       },
     ),
   );
@@ -1185,68 +1411,313 @@ class _ChampionBoxVotingFormScreenState
   }
 }
 
-class _BoxVotingSummaryScreen extends StatelessWidget {
-  const _BoxVotingSummaryScreen({
+/// Privacy-safe confirmation view for Students when a Box Voting round is
+/// `CLOSED` or `CLOSED_BY_OVERRIDE`.
+///
+/// Strictly makes ZERO requests to `/summary` (which returns `403 Forbidden`
+/// for `STUDENT` on live Backend V5.2). Optionally reads only the student's
+/// own submission status via `/mine?roundId=...`.
+class _StudentClosedVotingScreen extends StatelessWidget {
+  const _StudentClosedVotingScreen({
     required this.auth,
     required this.projectId,
     required this.round,
-    required this.isStudent,
     required this.onGoToFinal,
   });
 
   final AuthController auth;
   final int projectId;
   final Json round;
-  final bool isStudent;
   final VoidCallback onGoToFinal;
 
-  Future<Json> _load() async {
+  Future<Json?> _loadMine() async {
     final roundId = idOf(round);
     try {
-      return await auth.getJson(
-        '/api/v1/projects/$projectId/peer-evaluations/rounds/$roundId/summary',
+      final raw = await auth.request(
+        '/api/v1/projects/$projectId/peer-evaluations/mine?roundId=$roundId',
       );
+      return raw is Json ? raw : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final title = textOf(round, 'title', 'Đánh giá chéo Mốc 4');
+    final status = textOf(round, 'status', 'CLOSED').toUpperCase();
+    final closedAt = round['closedAt'];
+    final overrideReason = textOf(round, 'overrideCloseReason', '');
+
+    return Scaffold(
+      appBar: AppBar(title: Text(title)),
+      body: RemotePage<Json?>(
+        title: title,
+        showHeading: false,
+        load: _loadMine,
+        content: (context, mine, refresh) {
+          final submission = mine?['submission'] is Json
+              ? mine!['submission'] as Json
+              : null;
+          final myStatus = textOf(
+            submission ?? mine ?? const {},
+            'status',
+            '',
+          ).toUpperCase();
+          final submittedAt = submission?['submittedAt'];
+          final hasSubmitted = myStatus == 'SUBMITTED' || submittedAt != null;
+
+          return [
+            NavyHeroCard(
+              key: const Key('student-closed-voting-card'),
+              accentColor: AppColors.teal,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  const CheckmarkDrawBadge(size: 56),
+                  const SizedBox(height: 12),
+                  StatusBadge(
+                    statusText(status),
+                    tone: StatusBadge.toneForStatus(status),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    'Đã hoàn tất Đánh giá chéo Mốc 4',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 18.5,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.onNavy,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    hasSubmitted
+                        ? 'Phiếu kín của bạn đã được ghi nhận ẩn danh${submittedAt != null ? ' lúc ${displayDate(submittedAt)}' : ''}. Điểm phân bổ giữa các thành viên được bảo mật tuyệt đối; nhóm đã sẵn sàng sang Bàn giao cuối kỳ.'
+                        : 'Đợt đánh giá chéo Mốc 4 đã đóng. Kết quả phiếu kín được bảo mật ẩn danh; nhóm có thể tiếp tục sang bước Bàn giao cuối kỳ.',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      height: 1.5,
+                      color: AppColors.onNavyMuted,
+                    ),
+                  ),
+                  if (closedAt != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      'Thời điểm đóng: ${displayDate(closedAt)}',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: AppColors.onNavyMuted,
+                      ),
+                    ),
+                  ],
+                  if (overrideReason.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: AppColors.navyRaised,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        'Ghi chú đóng ngoại lệ: $overrideReason',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          height: 1.45,
+                          color: AppColors.onNavy,
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    key: const Key('student-closed-goto-final-btn'),
+                    onPressed: onGoToFinal,
+                    icon: const Icon(Icons.arrow_forward, size: 18),
+                    label: const Text('Sang Bàn giao cuối kỳ'),
+                  ),
+                ],
+              ),
+            ),
+          ];
+        },
+      ),
+    );
+  }
+}
+
+typedef _BoxSummaryLoadResult = ({Json? summary, bool forbidden});
+
+class _BoxVotingSummaryScreen extends StatefulWidget {
+  const _BoxVotingSummaryScreen({
+    required this.auth,
+    required this.projectId,
+    required this.round,
+    required this.onGoToFinal,
+    this.onChanged,
+  });
+
+  final AuthController auth;
+  final int projectId;
+  final Json round;
+  final VoidCallback onGoToFinal;
+  final VoidCallback? onChanged;
+
+  @override
+  State<_BoxVotingSummaryScreen> createState() =>
+      _BoxVotingSummaryScreenState();
+}
+
+class _BoxVotingSummaryScreenState extends State<_BoxVotingSummaryScreen> {
+  int _revision = 0;
+  bool _closing = false;
+  bool _failed = false;
+  String? _notice;
+  late Json _round;
+
+  @override
+  void initState() {
+    super.initState();
+    _round = Map<String, dynamic>.of(widget.round);
+  }
+
+  Future<_BoxSummaryLoadResult> _load() async {
+    final roundId = idOf(_round);
+    try {
+      final raw = await widget.auth.getJson(
+        '/api/v1/projects/${widget.projectId}/peer-evaluations/rounds/$roundId/summary',
+      );
+      return (summary: raw, forbidden: false);
     } on ApiException catch (e) {
-      // TODO(BE-V5.2): `/summary` returns 404 until Backend V5.2 Phase 6 is deployed.
-      if (e.statusCode == 404 || e.statusCode == 501 || e.statusCode == 410) {
-        return const {'_pendingBackend': true};
+      if (e.statusCode == 403) {
+        return const (summary: null, forbidden: true);
       }
       rethrow;
     }
   }
 
+  Future<void> _refreshRoundToken() async {
+    try {
+      final raw = await widget.auth.request(
+        '/api/v1/projects/${widget.projectId}/peer-evaluations/rounds?page=1&pageSize=20',
+      );
+      final page = PageData.fromJson(raw);
+      final roundId = idOf(_round);
+      for (final item in page.items) {
+        if (idOf(item) == roundId) {
+          _round = Map<String, dynamic>.of(item);
+          break;
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _overrideClose() async {
+    if (_closing) return;
+    final roundId = idOf(_round);
+    final status = textOf(_round, 'status', 'OPEN').toUpperCase();
+    final decision = await showImpactDiffSheet(
+      context,
+      title: 'Đóng đợt Box Voting ngoại lệ?',
+      summary: 'Chốt sớm đợt đánh giá chéo đang mở để nhóm đủ điều kiện chuyển sang Bàn giao cuối kỳ.',
+      beforeLabel: statusText(status),
+      afterLabel: 'Đã đóng (Ngoại lệ)',
+      consequences: const [
+        'Thành viên chưa gửi phiếu sẽ không thể nộp bổ sung sau khi đóng.',
+        'Lý do đóng ngoại lệ được lưu bất biến trong nhật ký hệ thống.',
+      ],
+      confirmLabel: 'Đóng đợt ngoại lệ',
+      dangerous: true,
+      requireReason: true,
+      minReasonLength: 10,
+      reasonLabel: 'Lý do đóng ngoại lệ',
+      reasonHint: 'Nhập tối thiểu 10 ký tự nêu rõ lý do quá hạn/ngoại lệ',
+    );
+    if (!mounted || decision == null || !decision.confirmed) return;
+
+    setState(() {
+      _closing = true;
+      _notice = null;
+    });
+    try {
+      final updated = await widget.auth.request(
+        '/api/v1/projects/${widget.projectId}/peer-evaluations/rounds/$roundId/override-close',
+        method: 'POST',
+        body: {
+          'concurrencyToken': textOf(_round, 'concurrencyToken', ''),
+          'reason': decision.reason!.trim(),
+        },
+      );
+      if (updated is Json) {
+        _round = Map<String, dynamic>.of(updated);
+      }
+      HapticFeedback.mediumImpact();
+      widget.onChanged?.call();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.project,
+        SyncTopic.dashboard,
+      }, projectId: widget.projectId);
+      if (mounted) {
+        setState(() {
+          _failed = false;
+          _notice = 'Đã đóng đợt Box Voting theo diện ngoại lệ.';
+          _revision++;
+        });
+      }
+    } on ApiException catch (error) {
+      if (error.statusCode == 409 || error.requiresReload) {
+        await _refreshRoundToken();
+      }
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _notice = errorText(error);
+          _revision++;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _notice = errorText(error);
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _closing = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(textOf(round, 'title', 'Tổng hợp Box Voting'))),
-    body: RemotePage<Json>(
+    appBar: AppBar(title: Text(textOf(_round, 'title', 'Tổng hợp Box Voting'))),
+    body: RemotePage<_BoxSummaryLoadResult>(
       title: 'Tổng hợp Box Voting',
       showHeading: false,
+      revision: _revision,
       load: _load,
-      content: (context, summary, refresh) {
-        if (summary['_pendingBackend'] == true) {
-          return [
+      content: (context, result, refresh) {
+        if (result.forbidden || result.summary == null) {
+          return const [
             EmptyStateCard(
-              icon: Icons.emoji_events_outlined,
-              tone: StatusTone.info,
-              title: 'Chưa có dữ liệu tổng hợp Box Voting.',
-              subtitle: 'Bảng vinh danh Champion và đối chiếu 2 cột sẽ hiển thị ngay khi Backend V5.2 kích hoạt `/summary`.',
-              action: isStudent
-                  ? FilledButton.icon(
-                      onPressed: onGoToFinal,
-                      icon: const Icon(Icons.arrow_forward, size: 18),
-                      label: const Text('Sang Bàn giao cuối kỳ'),
-                    )
-                  : null,
+              key: Key('box-summary-forbidden-card'),
+              icon: Icons.lock_outline,
+              tone: StatusTone.warning,
+              title: 'Không có quyền xem tổng hợp Box Voting.',
+              subtitle: 'Bảng đối chiếu 2 cột chỉ dành cho Giảng viên hướng dẫn hoặc Cán bộ bộ môn phụ trách đồ án này.',
             ),
           ];
         }
 
+        final summary = result.summary!;
         final status = textOf(summary, 'status', 'CLOSED').toUpperCase();
         if (status == 'EXEMPT') {
           return [
             _ExemptVotingCard(
-              title: textOf(round, 'title', 'Đánh giá chéo Mốc 4'),
-              onGoToFinal: onGoToFinal,
+              title: textOf(_round, 'title', 'Đánh giá chéo Mốc 4'),
+              onGoToFinal: widget.onGoToFinal,
             ),
           ];
         }
@@ -1260,10 +1731,6 @@ class _BoxVotingSummaryScreen extends StatelessWidget {
                   .map((e) => e.toInt())
                   .toSet()
             : <int>{};
-        final championNames = members
-            .where((m) => champIds.contains(idOf(m, 'userId')))
-            .map((m) => textOf(m, 'fullName'))
-            .toList();
         final submittedCount =
             (summary['submittedCount'] as num?)?.toInt() ?? 0;
         final activeCount =
@@ -1273,54 +1740,18 @@ class _BoxVotingSummaryScreen extends StatelessWidget {
                   .whereType<String>()
                   .toList()
             : const <String>[];
+        final canOverrideClose =
+            _round['canManage'] == true &&
+            (status == 'OPEN' || status == 'EXPIRED');
 
-        if (isStudent) {
-          return [
-            NavyHeroCard(
-              key: const Key('champion-celebration-card'),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  const StatusBadge(
-                    '🏆 VINH DANH CHAMPION MỐC 4',
-                    tone: StatusTone.warning,
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    championNames.isNotEmpty
-                        ? championNames.join(' · ')
-                        : 'Đã hoàn tất tổng hợp phiếu kín',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.onNavy,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Phiếu bầu được tổng hợp ẩn danh ($submittedCount/$activeCount thành viên). Nhóm đã đủ điều kiện sang bước Bàn giao cuối kỳ.',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 13.5,
-                      height: 1.45,
-                      color: AppColors.onNavyMuted,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  FilledButton.icon(
-                    onPressed: onGoToFinal,
-                    icon: const Icon(Icons.arrow_forward, size: 18),
-                    label: const Text('Sang Bàn giao cuối kỳ'),
-                  ),
-                ],
-              ),
-            ),
-          ];
-        }
-
-        // Lecturer (GVHD Chính / Mentor MKT): 2-column comparison cards.
         return [
+          if (_notice != null) ...[
+            FeedbackBanner(
+              _notice!,
+              tone: _failed ? StatusTone.danger : StatusTone.success,
+            ),
+            const SizedBox(height: 12),
+          ],
           NavyHeroCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1362,6 +1793,16 @@ class _BoxVotingSummaryScreen extends StatelessWidget {
                       fontSize: 13,
                       color: AppColors.onNavyMuted,
                     ),
+                  ),
+                ],
+                if (canOverrideClose) ...[
+                  const SizedBox(height: 14),
+                  OutlinedButton.icon(
+                    key: const Key('box-summary-override-close-btn'),
+                    style: navyHeroOutlinedButtonStyle(fullWidth: true),
+                    onPressed: _closing ? null : _overrideClose,
+                    icon: const Icon(Icons.gavel_outlined, size: 17),
+                    label: const Text('Đóng đợt ngoại lệ'),
                   ),
                 ],
               ],
@@ -1442,6 +1883,20 @@ class _LecturerComparisonCard extends StatelessWidget {
                   ),
               ],
             ),
+            if (flags.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final flag in flags)
+                    StatusBadge(
+                      humanizeDisplayText(flag),
+                      tone: StatusTone.warning,
+                    ),
+                ],
+              ),
+            ],
             const SizedBox(height: 10),
             LayoutBuilder(
               builder: (context, constraints) {

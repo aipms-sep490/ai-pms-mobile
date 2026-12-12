@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../core/api_client.dart';
 import '../../core/web_app_config.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
@@ -13,14 +12,14 @@ typedef _ExternalResultData = ({
   String provider,
   String connectionStatus,
   String portalUrl,
+  Object? lastSyncedAt,
   String message,
-  bool pendingBackendIntegration,
 });
 
 /// V5.2 FAP Waiting Screen (`Vùng chờ kết quả FAP`).
-/// Calls `GET /api/v1/projects/$projectId/external-result` exclusively.
-/// Gracefully renders the clean waiting state when Backend V5.2 `/external-result`
-/// is not yet deployed (`404`/`501`).
+/// Reads `GET /api/v1/projects/$projectId/external-result` (`ExternalResultDto`)
+/// directly from live Backend V5.2; real network/API errors surface via
+/// [RemotePage] retry UI.
 class StudentResultScreen extends StatelessWidget {
   const StudentResultScreen({
     super.key,
@@ -34,42 +33,28 @@ class StudentResultScreen extends StatelessWidget {
   final VoidCallback? onChanged;
 
   Future<_ExternalResultData> _load() async {
-    try {
-      final raw = await auth.getJson(
-        '/api/v1/projects/$projectId/external-result',
-      );
-      final provider = textOf(raw, 'provider', 'FAP');
-      final status = textOf(
-        raw,
-        'connectionStatus',
-        'NOT_CONNECTED',
-      ).toUpperCase();
-      final portalUrl = textOf(raw, 'fapPortalUrl', defaultFapPortalUrl);
-      final message = textOf(
-        raw,
-        'message',
-        'Điểm học phần chính thức được công bố trực tiếp trên cổng FAP của Đại học FPT.',
-      );
-      return (
-        provider: provider,
-        connectionStatus: status,
-        portalUrl: portalUrl,
-        message: message,
-        pendingBackendIntegration: false,
-      );
-    } on ApiException catch (e) {
-      // TODO(BE-V5.2): Remove 404/501 graceful placeholder once `GET /api/v1/projects/{id}/external-result` is deployed.
-      if (e.statusCode == 404 || e.statusCode == 501 || e.statusCode == 410) {
-        return const (
-          provider: 'FAP',
-          connectionStatus: 'NOT_CONNECTED',
-          portalUrl: defaultFapPortalUrl,
-          message: 'Điểm chính thức được Trường công bố trên cổng FAP. Vùng đồng bộ tự động đang chờ kết nối Backend V5.2.',
-          pendingBackendIntegration: true,
-        );
-      }
-      rethrow;
-    }
+    final raw = await auth.getJson(
+      '/api/v1/projects/$projectId/external-result',
+    );
+    final provider = textOf(raw, 'provider', 'FAP');
+    final status = textOf(
+      raw,
+      'connectionStatus',
+      'NOT_CONNECTED',
+    ).toUpperCase();
+    final portalUrl = textOf(raw, 'fapPortalUrl', defaultFapPortalUrl);
+    final message = textOf(
+      raw,
+      'message',
+      'Điểm học phần chính thức được công bố trực tiếp trên cổng FAP của Đại học FPT.',
+    );
+    return (
+      provider: provider,
+      connectionStatus: status,
+      portalUrl: portalUrl,
+      lastSyncedAt: raw['lastSyncedAt'],
+      message: message,
+    );
   }
 
   Future<void> _openFap(BuildContext context, String rawUrl) async {
@@ -145,12 +130,15 @@ class StudentResultScreen extends StatelessWidget {
                         ),
                         const SizedBox(height: 4),
                         StatusBadge(
-                          data.pendingBackendIntegration
-                              ? 'Chờ đồng bộ FAP'
-                              : data.connectionStatus == 'CONNECTED'
+                          data.connectionStatus == 'CONNECTED' ||
+                                  data.connectionStatus == 'SYNCED'
                               ? 'Đã kết nối ${data.provider}'
                               : 'Tra cứu trên ${data.provider}',
-                          tone: StatusTone.info,
+                          tone:
+                              data.connectionStatus == 'CONNECTED' ||
+                                  data.connectionStatus == 'SYNCED'
+                              ? StatusTone.success
+                              : StatusTone.info,
                         ),
                       ],
                     ),
@@ -166,6 +154,16 @@ class StudentResultScreen extends StatelessWidget {
                   color: AppColors.textSoft,
                 ),
               ),
+              if (data.lastSyncedAt != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'Đồng bộ gần nhất: ${displayDate(data.lastSyncedAt)}',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: AppColors.textMuted,
+                  ),
+                ),
+              ],
               const SizedBox(height: 18),
               FilledButton.icon(
                 key: const Key('open-fap-portal-btn'),
