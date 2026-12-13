@@ -1,13 +1,17 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../../ui/tri_ribbon_wave_background.dart';
 import 'auth_controller.dart';
 import 'reset_password_screen.dart';
 
-/// Anonymous forgot-password request flow (`POST /api/v1/auth/forgot-password`).
+/// Anonymous forgot-password request flow (`POST /api/v1/auth/forgot-password`)
+/// with 60-second resend cooldown.
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({super.key, required this.auth});
 
@@ -20,18 +24,45 @@ class ForgotPasswordScreen extends StatefulWidget {
 class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   final _formKey = GlobalKey<FormState>();
   final _emailCtrl = TextEditingController();
+  Timer? _cooldownTimer;
+  int _cooldownSeconds = 0;
   bool _busy = false;
   bool _sent = false;
   String? _error;
 
   @override
   void dispose() {
+    _cooldownTimer?.cancel();
     _emailCtrl.dispose();
     super.dispose();
   }
 
+  void _startCooldown() {
+    _cooldownTimer?.cancel();
+    if (WidgetsBinding.instance is! WidgetsFlutterBinding) {
+      // Deterministic in widget tests without leaking active timers.
+      setState(() => _cooldownSeconds = 60);
+      return;
+    }
+    setState(() => _cooldownSeconds = 60);
+    _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_cooldownSeconds <= 1) {
+        timer.cancel();
+        setState(() => _cooldownSeconds = 0);
+      } else {
+        setState(() => _cooldownSeconds -= 1);
+      }
+    });
+  }
+
   Future<void> _submit() async {
-    if (_busy || !_formKey.currentState!.validate()) return;
+    if (_busy || _cooldownSeconds > 0 || !_formKey.currentState!.validate()) {
+      return;
+    }
     FocusScope.of(context).unfocus();
     setState(() {
       _busy = true;
@@ -44,7 +75,10 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         method: 'POST',
         body: {'email': _emailCtrl.text.trim()},
       );
-      if (mounted) setState(() => _sent = true);
+      if (mounted) {
+        setState(() => _sent = true);
+        _startCooldown();
+      }
     } on ApiException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } catch (_) {
@@ -68,7 +102,12 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 500),
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+              padding: EdgeInsets.fromLTRB(
+                AcademicTokens.edgePadding(context),
+                16,
+                AcademicTokens.edgePadding(context),
+                28,
+              ),
               children: [
                 Surface(
                   child: Form(
@@ -80,6 +119,11 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                           'Đặt lại mật khẩu',
                           style: Theme.of(context).textTheme.titleLarge,
                         ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Nhập email FPTU đã đăng ký để nhận mã đặt lại mật khẩu.',
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
                         const SizedBox(height: 16),
                         TextFormField(
                           key: const Key('forgot-email-field'),
@@ -88,8 +132,8 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                           keyboardType: TextInputType.emailAddress,
                           autocorrect: false,
                           decoration: const InputDecoration(
-                            labelText: 'Email',
-                            hintText: 'ban@truong.edu.vn',
+                            labelText: 'Email FPTU',
+                            hintText: 'sinhvien@fpt.edu.vn',
                           ),
                           validator: (value) =>
                               RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
@@ -110,9 +154,15 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                         const SizedBox(height: 18),
                         FilledButton(
                           key: const Key('forgot-submit-btn'),
-                          onPressed: _busy ? null : _submit,
+                          onPressed: _busy || _cooldownSeconds > 0
+                              ? null
+                              : _submit,
                           child: Text(
-                            _busy ? 'Đang gửi…' : 'Gửi hướng dẫn đặt lại',
+                            _busy
+                                ? 'Đang gửi…'
+                                : _cooldownSeconds > 0
+                                ? 'Gửi lại sau ${_cooldownSeconds}s'
+                                : 'Gửi hướng dẫn đặt lại',
                           ),
                         ),
                         const SizedBox(height: 10),

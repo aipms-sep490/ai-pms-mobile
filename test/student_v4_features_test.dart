@@ -179,7 +179,7 @@ void main() {
       // 5-axis badges + >48h handoff warning visible
       expect(find.text('SE-101'), findsOneWidget);
       expect(find.text('5 SP'), findsOneWidget);
-      expect(find.text('Cốt lõi Gate'), findsOneWidget);
+      expect(find.text('Cốt lõi Chặng'), findsOneWidget);
       expect(find.textContaining('trên 48 giờ'), findsOneWidget);
 
       // Reopening DONE -> IN_PROGRESS requires a reason
@@ -252,8 +252,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Chốt kiến trúc API V4'), findsOneWidget);
 
-      // Chat-to-Decision
-      await tester.tap(find.text('Chốt kiến trúc API V4'));
+      // Chat-to-Decision (triggered via deliberate long-press, avoiding accidental taps)
+      await tester.longPress(find.text('Chốt kiến trúc API V4'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Lưu thành Quyết định họp'));
       await tester.pumpAndSettle();

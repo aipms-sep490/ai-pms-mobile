@@ -4,6 +4,7 @@ import '../../core/api_client.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/keyboard_safe_sheet.dart';
 import '../../ui/mobile_components.dart';
+import '../../ui/motion_widgets.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
 import '../workspace/workspace_models.dart';
@@ -164,7 +165,9 @@ class _AcademicProfileCardState extends State<AcademicProfileCard> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading && _profile == null) return const SizedBox.shrink();
+    if (_loading && _profile == null) {
+      return const ShimmerSkeleton(itemCount: 1);
+    }
     if (_profile == null) {
       if (_loadError == null) return const SizedBox.shrink();
       return Notice(_loadError!, retry: _loading ? null : _load);
@@ -179,7 +182,7 @@ class _AcademicProfileCardState extends State<AcademicProfileCard> {
           ? AppColors.success
           : status == 'REJECTED'
           ? AppColors.danger
-          : AppColors.attentionBorder,
+          : AppColors.warning,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -266,7 +269,12 @@ class _AcademicProfileCardState extends State<AcademicProfileCard> {
             OutlinedButton.icon(
               key: const Key('edit-academic-profile-btn'),
               onPressed: _saving ? null : _openEditSheet,
-              icon: const Icon(Icons.edit_outlined, size: 18),
+              icon: _saving
+                  ? const SizedBox.square(
+                      dimension: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.edit_outlined, size: 18),
               label: Text(
                 _saving ? 'Đang lưu…' : 'Cập nhật lớp & chuyên ngành',
               ),

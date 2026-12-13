@@ -497,6 +497,28 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
 
   Future<void> _deleteSegment(Json segment) async {
     if (_busy) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        scrollable: true,
+        title: const Text('Xóa đoạn ghi chú này?'),
+        content: const Text(
+          'Đoạn transcript này sẽ bị gỡ khỏi mạch hội thoại cuộc họp.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            style: ActionIntent.danger.style,
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Xóa'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     final segId = idOf(segment);
     setState(() => _busy = true);
     try {
@@ -805,10 +827,10 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
                         const SizedBox(height: 14),
                       ],
                       if (!_aiAvailable) ...[
-                        const AttentionBanner(
+                        const AcademicNotice(
+                          tone: NoticeTone.info,
                           title: 'Dịch vụ AI tạm thời dự phòng',
                           message: 'Transcript và ghi chú tay vẫn hoạt động bình thường. Tóm tắt AI có thể dùng chế độ dự phòng.',
-                          icon: Icons.info_outline,
                         ),
                         const SizedBox(height: 14),
                       ],
@@ -948,10 +970,10 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
             child: Surface(
               padding: const EdgeInsets.all(14),
               accentColor: seg['isHighlighted'] == true
-                  ? AppColors.attentionBorder
+                  ? AppColors.warning
                   : null,
               color: seg['isHighlighted'] == true
-                  ? AppColors.warmTint
+                  ? AppColors.warningBg
                   : AppColors.surface,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -997,7 +1019,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
                               : Icons.star_outline,
                           size: 20,
                           color: seg['isHighlighted'] == true
-                              ? AppColors.attentionBorder
+                              ? AppColors.warning
                               : AppColors.textMuted,
                         ),
                       ),

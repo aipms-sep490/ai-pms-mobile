@@ -57,9 +57,11 @@ class _ChatMembersScreenState extends State<ChatMembersScreen> {
         for (final row in rows)
           RecordTile(
             title: textOf(row, 'fullName'),
-            subtitle: row['lastReadSequence'] == null
+            subtitle: row['lastReadAt'] != null
+                ? 'Đã xem lúc ${displayDate(row['lastReadAt'])}'
+                : row['lastReadSequence'] == null
                 ? 'Chưa có trạng thái đọc'
-                : 'Đã đọc đến tin số ${row['lastReadSequence']}',
+                : 'Đã xem tin nhắn mới nhất',
             leadingWidget: InitialsAvatar(
               name: textOf(row, 'fullName'),
               size: 40,

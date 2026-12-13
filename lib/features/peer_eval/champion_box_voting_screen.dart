@@ -901,70 +901,89 @@ class _ChampionBoxVotingFormScreenState
     required int value,
     required ValueChanged<int> onChanged,
   }) => Padding(
-    padding: const EdgeInsets.only(top: 8),
-    child: Wrap(
-      alignment: WrapAlignment.spaceBetween,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: 8,
-      runSpacing: 6,
+    padding: const EdgeInsets.only(top: 10),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          label,
-          style: const TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-            color: AppColors.textSoft,
-          ),
-        ),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            for (var star = 1; star <= 5; star++)
-              Semantics(
-                button: true,
-                selected: value == star,
-                label: '$label $star trên 5',
-                child: InkWell(
-                  key: Key('box-axis-$uid-$axisKey-$star'),
-                  borderRadius: BorderRadius.circular(10),
-                  onTap: _readOnly || _saving
-                      ? null
-                      : () {
-                          HapticFeedback.selectionClick();
-                          onChanged(star);
-                        },
-                  child: AnimatedContainer(
-                    duration: AppMotion.duration(context, AppMotion.quick),
-                    constraints: const BoxConstraints(
-                      minWidth: 48,
-                      minHeight: 48,
-                    ),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: value == star
-                          ? AppColors.primarySoft
-                          : AppColors.surfaceMuted,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: value == star
-                            ? AppColors.primary
-                            : AppColors.border,
+            Flexible(
+              child: Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textSoft,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              '$value/5',
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: AppColors.primary,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            for (var star = 1; star <= 5; star++) ...[
+              if (star > 1) const SizedBox(width: 6),
+              Expanded(
+                child: Semantics(
+                  button: true,
+                  selected: value == star,
+                  label: '$label $star trên 5',
+                  child: InkWell(
+                    key: Key('box-axis-$uid-$axisKey-$star'),
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: _readOnly || _saving
+                        ? null
+                        : () {
+                            HapticFeedback.selectionClick();
+                            onChanged(star);
+                          },
+                    child: AnimatedContainer(
+                      duration: AppMotion.duration(context, AppMotion.quick),
+                      constraints: const BoxConstraints(
+                        minHeight: AcademicTokens.minTouch,
                       ),
-                    ),
-                    child: Text(
-                      '$star',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
                         color: value == star
                             ? AppColors.primary
-                            : AppColors.textSoft,
+                            : AppColors.surfaceMuted,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: value == star
+                              ? AppColors.primary
+                              : AppColors.border,
+                        ),
+                      ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          '$star',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: value == star
+                                ? AppColors.surface
+                                : AppColors.textSoft,
+                          ),
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
+            ],
           ],
         ),
       ],
@@ -1040,6 +1059,29 @@ class _ChampionBoxVotingFormScreenState
                                         height: 1.45,
                                         color: AppColors.textSoft,
                                       ),
+                                    ),
+                                    const SizedBox(height: 14),
+                                    AcademicAction(
+                                      buttonKey: const Key(
+                                        'box-submitted-goto-final-btn',
+                                      ),
+                                      label: 'Sang Bàn giao cuối kỳ',
+                                      intent: ActionIntent.primary,
+                                      glyph: const Icon(
+                                        Icons.verified_user_outlined,
+                                        size: 18,
+                                      ),
+                                      onPressed: () =>
+                                          Navigator.pushReplacement(
+                                            context,
+                                            AppPageRoute<void>(
+                                              builder: (_) => FinalLockScreen(
+                                                auth: widget.auth,
+                                                projectId: widget.projectId,
+                                                onChanged: widget.onChanged,
+                                              ),
+                                            ),
+                                          ),
                                     ),
                                   ],
                                 ),
@@ -1155,12 +1197,12 @@ class _ChampionBoxVotingFormScreenState
       padding: const EdgeInsets.only(bottom: 12),
       child: Surface(
         accentColor: lowPoints
-            ? AppColors.attentionBorder
+            ? AppColors.warning
             : isChampion
             ? AppColors.primary
             : AppColors.teal,
         borderColor: lowPoints
-            ? AppColors.attentionBorder
+            ? AppColors.warningBorder
             : isChampion
             ? AppColors.primary
             : AppColors.border,
@@ -1221,7 +1263,7 @@ class _ChampionBoxVotingFormScreenState
                               : AppColors.textSoft,
                           side: BorderSide(
                             color: isChampion
-                                ? AppColors.attentionBorder
+                                ? AppColors.warning
                                 : AppColors.borderStrong,
                             width: isChampion ? 1.6 : 1,
                           ),
@@ -1345,7 +1387,7 @@ class _ChampionBoxVotingFormScreenState
                       decoration: BoxDecoration(
                         color: AppColors.warningBg,
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: AppColors.attentionBorder),
+                        border: Border.all(color: AppColors.warningBorder),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,

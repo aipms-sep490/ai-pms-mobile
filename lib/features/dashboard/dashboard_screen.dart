@@ -5,6 +5,7 @@ import '../../core/network/offline_cache_store.dart';
 import '../../core/realtime_hub_manager.dart';
 import '../../core/routing/deep_link_router.dart';
 import '../../ui/app_theme.dart';
+import '../../ui/keyboard_safe_sheet.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/motion_widgets.dart';
 import '../../ui/remote_page.dart';
@@ -13,7 +14,13 @@ import '../auth/auth_controller.dart';
 import '../calendar/calendar_screen.dart';
 import '../chat/chat_screen.dart';
 import '../gates_final/final_lock_screen.dart';
+import '../gates_final/gate_timeline_screen.dart';
+import '../peer_eval/champion_box_voting_screen.dart';
+import '../profile/academic_profile_sheet.dart';
+import '../workspace/inbox_screen.dart';
 import '../workspace/project_quick_actions_screen.dart';
+import '../workspace/report_editor_screen.dart';
+import '../workspace/tasks_screen.dart';
 import '../workspace/workspace_models.dart';
 import 'dashboard_model.dart';
 import 'portfolio_dashboard_screen.dart';
@@ -204,6 +211,135 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (mounted && _isStudent) await _load(refresh: true);
   }
 
+  Future<void> _openTasks({String initialFilter = 'all'}) async {
+    final project = _data?.project;
+    await Navigator.push(
+      context,
+      AppPageRoute<void>(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: const Text('Công việc')),
+          body: TasksScreen(
+            auth: widget.auth,
+            projectId: project?.id,
+            projectTitle: project?.title,
+            initialFilter: initialFilter,
+            showHeading: false,
+            onChanged: widget.onChanged ?? () {},
+          ),
+        ),
+      ),
+    );
+    if (mounted && _isStudent) await _load(refresh: true);
+  }
+
+  Future<void> _openInbox() async {
+    await Navigator.push(
+      context,
+      AppPageRoute<void>(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: const Text('Hộp thư & Thông báo')),
+          body: InboxScreen(
+            auth: widget.auth,
+            realtime: widget.realtime,
+            onChanged: widget.onChanged ?? () {},
+            showHeading: false,
+          ),
+        ),
+      ),
+    );
+    if (mounted && _isStudent) await _load(refresh: true);
+  }
+
+  Future<void> _handleJourneyStepTap(
+    DashboardProject project,
+    int stepIndex,
+    int activeIdx,
+  ) async {
+    if (stepIndex > activeIdx) {
+      final (title, requirement) = switch (stepIndex) {
+        1 => (
+          'Chặng 1–3 chưa mở',
+          'Đồ án cần được phê duyệt đề cương và chuyển sang trạng thái Đang thực hiện (ACTIVE) để mở Chặng 1–3.',
+        ),
+        2 => (
+          'Mốc 4 & Champion Box Voting chưa mở',
+          'GVHD Chính sẽ mở đợt Champion Box Voting sau khi hoàn tất Mốc 4 và đạt Chặng 3.',
+        ),
+        3 => (
+          'Xác nhận bản cuối chưa mở',
+          'Cả nhóm cần hoàn tất Champion Box Voting (Mốc 4) rồi Trưởng nhóm gửi gói bàn giao cuối kỳ.',
+        ),
+        _ => (
+          'Nộp EduNext chưa mở',
+          'Bước nộp lên cổng EduNext mở ngay sau khi Mentor MKT (nếu liên ngành) và GVHD Chính xác nhận phiên bản cuối.',
+        ),
+      };
+      await showModalBottomSheet<void>(
+        context: context,
+        useSafeArea: true,
+        isScrollControlled: true,
+        builder: (sheet) => KeyboardSafeSheet(
+          title: title,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              AcademicNotice(tone: NoticeTone.waiting, message: requirement),
+              const SizedBox(height: 14),
+              FilledButton(
+                onPressed: () => Navigator.pop(sheet),
+                child: const Text('Đã hiểu'),
+              ),
+            ],
+          ),
+        ),
+      );
+      return;
+    }
+
+    switch (stepIndex) {
+      case 0:
+        widget.onOpenProject?.call();
+      case 1:
+        await Navigator.push(
+          context,
+          AppPageRoute<void>(
+            builder: (_) => GateTimelineScreen(
+              auth: widget.auth,
+              projectId: project.id,
+              onChanged: widget.onChanged,
+            ),
+          ),
+        );
+        if (mounted) await _load(refresh: true);
+      case 2:
+        await Navigator.push(
+          context,
+          AppPageRoute<void>(
+            builder: (_) => PeerEvaluationScreen(
+              auth: widget.auth,
+              projectId: project.id,
+              onChanged: widget.onChanged ?? () {},
+            ),
+          ),
+        );
+        if (mounted) await _load(refresh: true);
+      case 3:
+      case 4:
+        await Navigator.push(
+          context,
+          AppPageRoute<void>(
+            builder: (_) => FinalLockScreen(
+              auth: widget.auth,
+              projectId: project.id,
+              onChanged: widget.onChanged,
+            ),
+          ),
+        );
+        if (mounted) await _load(refresh: true);
+    }
+  }
+
   Widget _overview() {
     final dashboard = _data;
     final userName = widget.auth.user?.fullName ?? '';
@@ -282,20 +418,36 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ],
           if (_error != null) ...[_errorNotice(), const SizedBox(height: 18)],
           if (dashboard != null) ...[
+            StaggeredFadeSlide(
+              index: 0,
+              child: _WeeklyRhythmStrip(
+                asOfUtc: dashboard.asOfUtc,
+                deadlines: dashboard.deadlines,
+                onTap: _openCalendar,
+              ),
+            ),
+            const SizedBox(height: 12),
             if (dashboard.project != null) ...[
               StaggeredFadeSlide(
-                index: 0,
-                child: _StudentJourneyStrip(project: dashboard.project!),
+                index: 1,
+                child: _StudentJourneyStrip(
+                  project: dashboard.project!,
+                  onStepTap: (stepIdx, activeIdx) => _handleJourneyStepTap(
+                    dashboard.project!,
+                    stepIdx,
+                    activeIdx,
+                  ),
+                ),
               ),
               const SizedBox(height: 12),
             ],
             ..._priorityNextActionWidgets(dashboard),
-            StaggeredFadeSlide(index: 1, child: _project(dashboard)),
+            StaggeredFadeSlide(index: 2, child: _project(dashboard)),
             const SizedBox(height: 14),
-            StaggeredFadeSlide(index: 2, child: _metrics(dashboard)),
+            StaggeredFadeSlide(index: 3, child: _metrics(dashboard)),
             const SizedBox(height: 14),
             StaggeredFadeSlide(
-              index: 3,
+              index: 4,
               child: QuickActionGrid(
                 items: [
                   QuickActionItem(
@@ -305,44 +457,64 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     tone: StatusTone.info,
                     onTap: _openCalendar,
                   ),
-                  QuickActionItem(
-                    label: 'Trợ lý Octo-AI',
-                    subtitle: 'Hỏi đáp & soát bài',
-                    icon: Icons.auto_awesome_outlined,
-                    tone: StatusTone.primary,
-                    onTap: () => Navigator.push(
-                      context,
-                      AppPageRoute<void>(
-                        builder: (_) => AiHomeScreen(
-                          auth: widget.auth,
-                          projectId: dashboard.project?.id,
-                        ),
-                      ),
-                    ),
-                  ),
-                  QuickActionItem(
-                    label: 'Trò chuyện nhóm',
-                    subtitle: 'Nhắn tin cùng F-Froggy',
-                    icon: Icons.chat_bubble_outline,
-                    tone: StatusTone.success,
-                    onTap: () => Navigator.push(
-                      context,
-                      AppPageRoute<void>(
-                        builder: (_) => ChatInboxScreen(
-                          auth: widget.auth,
-                          realtime: widget.realtime,
-                        ),
-                      ),
-                    ),
-                  ),
-                  if (widget.onOpenProject != null)
+                  if (dashboard.project != null) ...[
                     QuickActionItem(
-                      label: 'Không gian đồ án',
-                      subtitle: dashboard.project?.code ?? 'Xem Chặng & nhóm',
-                      icon: Icons.folder_outlined,
-                      tone: StatusTone.warning,
-                      onTap: widget.onOpenProject,
+                      label: 'Soạn báo cáo tuần',
+                      subtitle: 'Gom minh chứng gửi GVHD',
+                      icon: Icons.edit_note_outlined,
+                      tone: StatusTone.primary,
+                      onTap: () async {
+                        await Navigator.push(
+                          context,
+                          AppPageRoute<void>(
+                            builder: (_) => ReportEditorScreen(
+                              auth: widget.auth,
+                              projectId: dashboard.project!.id,
+                            ),
+                          ),
+                        );
+                        if (mounted) await _load(refresh: true);
+                      },
                     ),
+                    QuickActionItem(
+                      label: 'Chặng 1–3',
+                      subtitle: 'Tiến độ & nhận xét Chặng',
+                      icon: Icons.flag_outlined,
+                      tone: StatusTone.success,
+                      onTap: () async {
+                        await Navigator.push(
+                          context,
+                          AppPageRoute<void>(
+                            builder: (_) => GateTimelineScreen(
+                              auth: widget.auth,
+                              projectId: dashboard.project!.id,
+                              onChanged: widget.onChanged,
+                            ),
+                          ),
+                        );
+                        if (mounted) await _load(refresh: true);
+                      },
+                    ),
+                    QuickActionItem(
+                      label: 'Bàn giao cuối kỳ',
+                      subtitle: 'Xác nhận & EduNext',
+                      icon: Icons.verified_outlined,
+                      tone: StatusTone.warning,
+                      onTap: () async {
+                        await Navigator.push(
+                          context,
+                          AppPageRoute<void>(
+                            builder: (_) => FinalLockScreen(
+                              auth: widget.auth,
+                              projectId: dashboard.project!.id,
+                              onChanged: widget.onChanged,
+                            ),
+                          ),
+                        );
+                        if (mounted) await _load(refresh: true);
+                      },
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -448,17 +620,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
       children: [
-        NavyHeroCard(
+        AcademicHeroCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  InitialsAvatar(
-                    name: user?.fullName ?? 'AI-PMS',
-                    size: 46,
-                    darkSurface: true,
-                  ),
+                  InitialsAvatar(name: user?.fullName ?? 'AI-PMS', size: 46),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -473,8 +641,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           style: const TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w700,
-                            letterSpacing: 0.6,
-                            color: AppColors.amber,
+                            letterSpacing: 0.5,
+                            color: AppColors.primary,
                           ),
                         ),
                         const SizedBox(height: 3),
@@ -485,7 +653,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           style: const TextStyle(
                             fontSize: 19,
                             fontWeight: FontWeight.w700,
-                            color: AppColors.onNavy,
+                            color: AppColors.text,
                           ),
                         ),
                       ],
@@ -517,7 +685,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 style: const TextStyle(
                   fontSize: 13.5,
                   height: 1.5,
-                  color: AppColors.onNavyMuted,
+                  color: AppColors.textSoft,
                 ),
               ),
             ],
@@ -600,8 +768,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
           title: 'Nghiệp vụ chuyên sâu trên AI-PMS Web',
           message: isPureAdmin
               ? 'Cấu hình học kỳ, ma trận phân quyền RBAC, quản trị tài khoản hàng loạt và xuất báo cáo hệ thống được tối ưu đầy đủ trên AI-PMS Web.'
-              : 'Các biểu mẫu quản trị học kỳ, phân công hội đồng, thiết lập rubric và phê duyệt chính thức được tối ưu đầy đủ trên phiên bản web.',
+              : 'Quản lý danh sách sinh viên theo khoa, lịch Chặng 1–3, phê duyệt đề cương và xuất Excel đề xuất hội đồng được tối ưu đầy đủ trên AI-PMS Web.',
           icon: Icons.laptop_mac_outlined,
+          tone: NoticeTone.info,
         ),
       ],
     );
@@ -746,9 +915,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
       widgets.add(
         Surface(
           key: const Key('student-box-voting-priority-card'),
-          color: AppColors.attentionBg,
-          borderColor: AppColors.attentionBorder,
-          accentColor: AppColors.primary,
+          color: AppColors.warningBg,
+          borderColor: AppColors.warningBorder,
+          accentColor: AppColors.warning,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -855,13 +1024,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final stacked = largeText || constraints.maxWidth < 300;
       final metrics = [
         _Metric(
+          key: const Key('dashboard-kpi-open-tasks'),
           value: dashboard.assignedOpenTasks,
           label: 'Việc đang mở',
           icon: Icons.check_box_outlined,
           accent: AppColors.info,
           horizontal: stacked,
+          onTap: () => _openTasks(initialFilter: 'progress'),
         ),
         _Metric(
+          key: const Key('dashboard-kpi-overdue-tasks'),
           value: dashboard.assignedOverdueTasks,
           label: 'Việc quá hạn',
           icon: Icons.schedule_outlined,
@@ -870,13 +1042,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
               : AppColors.success,
           danger: dashboard.assignedOverdueTasks > 0,
           horizontal: stacked,
+          onTap: () => _openTasks(initialFilter: 'overdue'),
         ),
         _Metric(
+          key: const Key('dashboard-kpi-unread-inbox'),
           value: dashboard.unreadNotifications,
           label: 'Thông báo chưa đọc',
           icon: Icons.notifications_outlined,
           accent: AppColors.primary,
           horizontal: stacked,
+          onTap: _openInbox,
         ),
       ];
       return Surface(
@@ -915,7 +1090,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (project == null) {
       final hasTeam = dashboard.teamName != null;
       return Surface(
-        accentColor: AppColors.attentionBorder,
+        accentColor: AppColors.primary,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -944,30 +1119,45 @@ class _DashboardScreenState extends State<DashboardScreen> {
             _OnboardingStepRow(
               step: '1',
               title: 'Xác minh hồ sơ học vụ',
-              subtitle: 'Kiểm tra MSSV và chuyên ngành trong tab Tài khoản.',
+              subtitle: 'Kiểm tra MSSV và chuyên ngành trong hồ sơ của bạn.',
               done: hasTeam,
+              onTap: () => showModalBottomSheet<void>(
+                context: context,
+                useSafeArea: true,
+                isScrollControlled: true,
+                builder: (_) => KeyboardSafeSheet(
+                  title: 'Hồ sơ học vụ',
+                  child: AcademicProfileCard(auth: widget.auth),
+                ),
+              ),
             ),
             const SizedBox(height: 8),
             _OnboardingStepRow(
               step: '2',
               title: 'Tham gia & chốt nhóm thực hiện',
-              subtitle: hasTeam
-                  ? 'Đã tham gia nhóm ${dashboard.teamName}.'
-                  : 'Chấp nhận lời mời trong Hộp thư hoặc lập nhóm trên Web.',
+              subtitle: hasTeam ? 'Đã tham gia nhóm ${dashboard.teamName}.' : 'Chạm để mở Hộp thư kiểm tra lời mời nhóm hoặc lập nhóm trên Web.',
               done: hasTeam,
+              onTap: _openInbox,
             ),
             const SizedBox(height: 8),
-            const _OnboardingStepRow(
+            _OnboardingStepRow(
               step: '3',
               title: 'Đăng ký đề tài & ký Quy ước nhóm',
               subtitle: 'Sau khi GVHD xác nhận và cả nhóm đồng thuận, đồ án sẽ tự kích hoạt.',
               done: false,
+              onTap: () => ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text(
+                    'Đăng ký đề tài trên AI-PMS Web; sau khi GVHD xác nhận, nhóm ký Quy ước nhóm ngay trên ứng dụng.',
+                  ),
+                ),
+              ),
             ),
           ],
         ),
       );
     }
-    return NavyHeroCard(
+    return AcademicHeroCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -976,19 +1166,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Text(
-                'ĐỒ ÁN CỦA BẠN · ${project.code}',
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.4,
-                  color: AppColors.amber,
-                ),
-              ),
+              StatusBadge(project.code, tone: StatusTone.primary),
               StatusBadge(
                 dashboardStatusLabel(project.status),
                 tone: StatusBadge.toneForStatus(project.status),
               ),
+              for (final major in project.majors)
+                MajorTag(major.$1, code: major.$2, colorHex: major.$3),
             ],
           ),
           const SizedBox(height: 10),
@@ -999,21 +1183,47 @@ class _DashboardScreenState extends State<DashboardScreen> {
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
-                fontSize: 19,
-                height: 1.35,
+                fontSize: 18,
+                height: 1.33,
                 fontWeight: FontWeight.w700,
-                color: AppColors.onNavy,
+                color: AppColors.text,
               ),
             ),
           ),
-          const SizedBox(height: 16),
+          if (project.supervisorName != null &&
+              project.supervisorName!.trim().isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                const Icon(
+                  Icons.school_outlined,
+                  size: 16,
+                  color: AppColors.textMuted,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'GVHD: ${project.supervisorName}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textSoft,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 14),
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               const Expanded(
                 child: Text(
                   'Tiến độ công việc',
-                  style: TextStyle(fontSize: 13, color: AppColors.onNavyMuted),
+                  style: TextStyle(fontSize: 13, color: AppColors.textMuted),
                 ),
               ),
               Text(
@@ -1023,43 +1233,36 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 style: const TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.w800,
-                  color: AppColors.onNavy,
+                  color: AppColors.primary,
                 ),
               ),
             ],
           ),
           const SizedBox(height: 8),
           if (project.progressPercentage != null)
-            LinearProgressIndicator(
-              value: (project.progressPercentage! / 100).clamp(0.0, 1.0),
-              minHeight: 7,
-              color: AppColors.teal,
-              backgroundColor: AppColors.navyRaised,
-              borderRadius: BorderRadius.circular(4),
-              semanticsLabel: 'Tiến độ công việc của đồ án',
-              semanticsValue: '${project.progressPercentage!.round()}%',
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: LinearProgressIndicator(
+                value: (project.progressPercentage! / 100).clamp(0.0, 1.0),
+                minHeight: 7,
+                color: project.progressPercentage! >= 100
+                    ? AppColors.confirm
+                    : AppColors.primary,
+                backgroundColor: AppColors.surfaceMuted,
+                semanticsLabel: 'Tiến độ công việc của đồ án',
+                semanticsValue: '${project.progressPercentage!.round()}%',
+              ),
             )
           else
             const Text(
               'Chưa đủ dữ liệu để hiển thị tiến độ.',
-              style: TextStyle(fontSize: 13, color: AppColors.onNavyMuted),
+              style: TextStyle(fontSize: 13, color: AppColors.textMuted),
             ),
           if (widget.onOpenProject != null) ...[
             const SizedBox(height: 14),
             Align(
               alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                style: TextButton.styleFrom(
-                  foregroundColor: AppColors.onNavy,
-                  backgroundColor: AppColors.navyRaised,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 10,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
+              child: OutlinedButton.icon(
                 onPressed: widget.onOpenProject,
                 icon: const Icon(Icons.arrow_forward, size: 18),
                 label: const Text('Xem chi tiết đồ án'),
@@ -1167,12 +1370,14 @@ const _caption = TextStyle(
 
 class _Metric extends StatelessWidget {
   const _Metric({
+    super.key,
     required this.value,
     required this.label,
     required this.icon,
     required this.accent,
     this.danger = false,
     this.horizontal = false,
+    this.onTap,
   });
   final int value;
   final String label;
@@ -1180,6 +1385,7 @@ class _Metric extends StatelessWidget {
   final Color accent;
   final bool danger;
   final bool horizontal;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1203,33 +1409,37 @@ class _Metric extends StatelessWidget {
       alignment: Alignment.center,
       child: Icon(icon, size: 17, color: accent),
     );
-    return Padding(
-      padding: const EdgeInsets.all(13),
-      child: horizontal
-          ? Row(
-              children: [
-                iconBox,
-                const SizedBox(width: 12),
-                Expanded(child: Text(label, style: _caption)),
-                const SizedBox(width: 12),
-                valueText,
-              ],
-            )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(child: valueText),
-                    const SizedBox(width: 4),
-                    iconBox,
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Text(label, style: _caption),
-              ],
-            ),
+    final body = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: AcademicTokens.minTouch),
+      child: Padding(
+        padding: const EdgeInsets.all(13),
+        child: horizontal
+            ? Row(
+                children: [
+                  iconBox,
+                  const SizedBox(width: 12),
+                  Expanded(child: Text(label, style: _caption)),
+                  const SizedBox(width: 12),
+                  valueText,
+                ],
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(child: valueText),
+                      const SizedBox(width: 4),
+                      iconBox,
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(label, style: _caption),
+                ],
+              ),
+      ),
     );
+    return onTap == null ? body : InkWell(onTap: onTap, child: body);
   }
 }
 
@@ -1317,73 +1527,215 @@ class _OnboardingStepRow extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.done,
+    this.onTap,
   });
 
   final String step;
   final String title;
   final String subtitle;
   final bool done;
+  final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Container(
-        width: 26,
-        height: 26,
-        decoration: BoxDecoration(
-          color: done ? AppColors.successBg : AppColors.primarySoft,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: done ? AppColors.successBorder : AppColors.attentionBorder,
-          ),
-        ),
-        alignment: Alignment.center,
-        child: done
-            ? const Icon(Icons.check, size: 15, color: AppColors.success)
-            : Text(
-                step,
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.primary,
-                ),
-              ),
-      ),
-      const SizedBox(width: 10),
-      Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              title,
-              style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
-                color: AppColors.navy,
+  Widget build(BuildContext context) => InkWell(
+    onTap: onTap,
+    borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 26,
+            height: 26,
+            decoration: BoxDecoration(
+              color: done ? AppColors.successBg : AppColors.primarySoft,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: done ? AppColors.successBorder : AppColors.infoBorder,
               ),
             ),
-            const SizedBox(height: 2),
-            Text(
-              subtitle,
-              style: const TextStyle(
-                fontSize: 12.5,
-                height: 1.4,
+            alignment: Alignment.center,
+            child: done
+                ? const Icon(Icons.check, size: 15, color: AppColors.successInk)
+                : Text(
+                    step,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.primary,
+                    ),
+                  ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.navy,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    height: 1.4,
+                    color: AppColors.textMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (onTap != null)
+            const Padding(
+              padding: EdgeInsets.only(top: 4),
+              child: Icon(
+                Icons.chevron_right,
+                size: 18,
                 color: AppColors.textMuted,
               ),
             ),
-          ],
-        ),
+        ],
       ),
-    ],
+    ),
   );
 }
 
-/// Horizontal 15-week FPTU graduation project journey strip (Canvas M2).
+/// Compact 7-day weekly rhythm strip (FPT Academic 02 Frame 01: T2..CN).
+class _WeeklyRhythmStrip extends StatelessWidget {
+  const _WeeklyRhythmStrip({
+    required this.asOfUtc,
+    required this.deadlines,
+    required this.onTap,
+  });
+
+  final DateTime asOfUtc;
+  final List<DashboardDeadline> deadlines;
+  final VoidCallback onTap;
+
+  static const _labels = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+
+  @override
+  Widget build(BuildContext context) {
+    final vnNow = asOfUtc.toUtc().add(const Duration(hours: 7));
+    final monday = DateTime.utc(
+      vnNow.year,
+      vnNow.month,
+      vnNow.day,
+    ).subtract(Duration(days: vnNow.weekday - 1));
+    final deadlineDays = <String>{};
+    for (final d in deadlines) {
+      final dt = d.sortTime;
+      if (dt.year < 9000) {
+        final vn = dt.toUtc().add(const Duration(hours: 7));
+        deadlineDays.add('${vn.year}-${vn.month}-${vn.day}');
+      }
+    }
+    return Material(
+      key: const Key('student-weekly-rhythm-strip'),
+      color: AppColors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AcademicTokens.radiusCard),
+        side: const BorderSide(color: AppColors.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+          child: Row(
+            children: [
+              for (var i = 0; i < 7; i++)
+                Expanded(
+                  child: Builder(
+                    builder: (_) {
+                      final day = monday.add(Duration(days: i));
+                      final isToday =
+                          day.year == vnNow.year &&
+                          day.month == vnNow.month &&
+                          day.day == vnNow.day;
+                      final hasEvent = deadlineDays.contains(
+                        '${day.year}-${day.month}-${day.day}',
+                      );
+                      return Container(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        decoration: BoxDecoration(
+                          color: isToday
+                              ? AppColors.primary
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                _labels[i],
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: isToday
+                                      ? AppColors.surface
+                                      : AppColors.textMuted,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                '${day.day}',
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: isToday
+                                      ? AppColors.surface
+                                      : AppColors.text,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Container(
+                              width: 5,
+                              height: 5,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: hasEvent
+                                    ? (isToday
+                                          ? AppColors.surface
+                                          : AppColors.primary)
+                                    : Colors.transparent,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Horizontal 15-week FPTU graduation project journey strip (P0-4: all 5 steps active & tappable).
 class _StudentJourneyStrip extends StatelessWidget {
-  const _StudentJourneyStrip({required this.project});
+  const _StudentJourneyStrip({required this.project, this.onStepTap});
 
   final DashboardProject project;
+  final void Function(int stepIndex, int activeIndex)? onStepTap;
 
   static const _steps = <String>[
     'Đề cương',
@@ -1395,9 +1747,18 @@ class _StudentJourneyStrip extends StatelessWidget {
 
   int _activeIndex() {
     final st = project.status.trim().toUpperCase();
-    if (st == 'COMPLETED' || st == 'ARCHIVED') return 5;
+    final lock = (project.lockWorkflowStatus ?? '').trim().toUpperCase();
+    if (st == 'COMPLETED' || st == 'ARCHIVED' || project.edunextSubmitted) {
+      return 5;
+    }
+    if (lock == 'LOCKED') return 4;
+    if (lock == 'PENDING_MENTOR_CHECK' ||
+        lock == 'PENDING_SUPERVISOR_LOCK' ||
+        lock == 'PENDING_SUPERVISOR_CONFIRM') {
+      return 3;
+    }
     if (st == 'FINAL_SUBMISSION') {
-      return project.edunextSubmitted ? 5 : 4;
+      return lock == 'OPEN' ? 3 : 4;
     }
     if (st == 'ACTIVE') {
       if (project.boxVotingOpen) return 2;
@@ -1429,9 +1790,13 @@ class _StudentJourneyStrip extends StatelessWidget {
                   ),
                 ),
               _JourneyPill(
+                key: ValueKey('journey-step-$i'),
                 label: _steps[i],
                 done: i < activeIdx,
                 active: i == activeIdx,
+                onTap: onStepTap == null
+                    ? null
+                    : () => onStepTap!(i, activeIdx),
               ),
             ],
           ],
@@ -1443,14 +1808,17 @@ class _StudentJourneyStrip extends StatelessWidget {
 
 class _JourneyPill extends StatelessWidget {
   const _JourneyPill({
+    super.key,
     required this.label,
     required this.done,
     required this.active,
+    this.onTap,
   });
 
   final String label;
   final bool done;
   final bool active;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1462,39 +1830,50 @@ class _JourneyPill extends StatelessWidget {
     final fg = active
         ? AppColors.surface
         : done
-        ? AppColors.success
+        ? AppColors.successInk
         : AppColors.textMuted;
     final border = active
         ? AppColors.primary
         : done
         ? AppColors.successBorder
         : AppColors.border;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-      decoration: BoxDecoration(
-        color: bg,
+    return Material(
+      color: bg,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: border),
+        side: BorderSide(color: border),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (done) ...[
-            Icon(Icons.check_circle, size: 14, color: fg),
-            const SizedBox(width: 4),
-          ] else if (active) ...[
-            Icon(Icons.radio_button_checked, size: 14, color: fg),
-            const SizedBox(width: 4),
-          ],
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: active || done ? FontWeight.w700 : FontWeight.w600,
-              color: fg,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 40),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (done) ...[
+                  Icon(Icons.check, size: 14, color: fg),
+                  const SizedBox(width: 4),
+                ] else if (!active) ...[
+                  Icon(Icons.lock_outline, size: 13, color: fg),
+                  const SizedBox(width: 4),
+                ],
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: active || done
+                        ? FontWeight.w700
+                        : FontWeight.w500,
+                    color: fg,
+                  ),
+                ),
+              ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }

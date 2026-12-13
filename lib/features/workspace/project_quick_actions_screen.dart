@@ -164,7 +164,7 @@ class _WorkingAgreementScreenState extends State<WorkingAgreementScreen> {
               FeedbackBanner(_message!, failed: _failed),
               const SizedBox(height: 14),
             ],
-            NavyHeroCard(
+            AcademicHeroCard(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -181,7 +181,7 @@ class _WorkingAgreementScreenState extends State<WorkingAgreementScreen> {
                           style: const TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.w700,
-                            color: AppColors.onNavy,
+                            color: AppColors.text,
                           ),
                         ),
                         StatusBadge(
@@ -201,45 +201,74 @@ class _WorkingAgreementScreenState extends State<WorkingAgreementScreen> {
                     progress: memberCount > 0
                         ? acceptances.length / memberCount
                         : 0.0,
-                    darkSurface: true,
-                    color: AppColors.teal,
+                    color: AppColors.confirm,
                   ),
                 ],
               ),
             ),
             const SizedBox(height: 16),
             if (canAccept) ...[
-              FilledButton.icon(
-                key: const Key('accept-agreement-button'),
-                onPressed: _saving ? null : () => _accept(agreement),
-                icon: _saving
-                    ? const SizedBox.square(
-                        dimension: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: AppColors.onNavy,
-                        ),
-                      )
-                    : const Icon(Icons.verified_outlined),
-                label: Text(
-                  _saving ? 'Đang xác nhận…' : 'Đồng ý quy ước làm việc',
-                ),
+              AcademicAction(
+                buttonKey: const Key('accept-agreement-button'),
+                label: _saving ? 'Đang xác nhận…' : 'Đồng ý quy ước làm việc',
+                intent: ActionIntent.confirm,
+                loading: _saving,
+                onPressed: () => _accept(agreement),
               ),
               const SizedBox(height: 18),
             ] else if (acceptedByMe) ...[
-              const AttentionBanner(
+              const AcademicNotice(
+                tone: NoticeTone.success,
                 title: 'Bạn đã xác nhận đồng thuận',
                 message: 'Phiên bản hiện hành đã ghi nhận sự đồng ý của bạn.',
-                icon: Icons.check_circle_outline,
               ),
               const SizedBox(height: 18),
             ] else if (readinessReasons.isNotEmpty) ...[
-              AttentionBanner(
+              AcademicNotice(
+                tone: NoticeTone.info,
                 title: 'Trạng thái quy ước nhóm',
                 message: readinessReasons.map(statusText).join(' · '),
-                icon: Icons.info_outline,
               ),
               const SizedBox(height: 18),
+            ],
+            if (acceptances.isNotEmpty) ...[
+              SectionHeader(
+                'Thành viên đã xác nhận',
+                icon: Icons.how_to_reg_outlined,
+                trailing: StatusBadge(
+                  '${acceptances.length}/$memberCount',
+                  tone: acceptances.length >= memberCount && memberCount > 0
+                      ? StatusTone.success
+                      : StatusTone.info,
+                ),
+              ),
+              const SizedBox(height: 8),
+              for (final acc in acceptances)
+                RecordTile(
+                  title: textOf(
+                    acc,
+                    'fullName',
+                    textOf(
+                      acc,
+                      'userName',
+                      'Thành viên #${acc['userId'] ?? ''}',
+                    ),
+                  ),
+                  leadingWidget: InitialsAvatar(
+                    name: textOf(
+                      acc,
+                      'fullName',
+                      textOf(acc, 'userName', 'TV'),
+                    ),
+                    size: 36,
+                  ),
+                  badge: 'Đã đồng thuận',
+                  badgeTone: StatusTone.success,
+                  subtitle: acc['acceptedAt'] != null
+                      ? 'Xác nhận lúc ${displayDate(acc['acceptedAt'])}'
+                      : 'Đã ký quy ước nhóm',
+                ),
+              const SizedBox(height: 14),
             ],
             for (final section in sections)
               Padding(
@@ -281,6 +310,7 @@ class ActionItemsScreen extends StatefulWidget {
 
 class _ActionItemsScreenState extends State<ActionItemsScreen>
     with SyncBusMixin<ActionItemsScreen> {
+  String _statusFilter = '';
   int _revision = 0;
   bool _saving = false;
   bool _openingCreate = false;
@@ -547,8 +577,31 @@ class _ActionItemsScreenState extends State<ActionItemsScreen>
           revision: _revision,
           path: '/api/v1/projects/${widget.projectId}/action-items$query',
           emptyText: 'Chưa có action item nào.',
+          leading: [
+            HorizontalChoices(
+              children: [
+                for (final entry in const {
+                  '': 'Tất cả',
+                  'TODO': 'Cần làm',
+                  'IN_PROGRESS': 'Đang làm',
+                  'BLOCKED': 'Bị chặn',
+                  'DONE': 'Đã xong',
+                }.entries)
+                  ChoiceChip(
+                    label: Text(entry.value),
+                    selected: _statusFilter == entry.key,
+                    onSelected: (_) =>
+                        setState(() => _statusFilter = entry.key),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+          ],
           item: (context, item, refresh) {
             final status = textOf(item, 'status', 'TODO').toUpperCase();
+            if (_statusFilter.isNotEmpty && status != _statusFilter) {
+              return const SizedBox.shrink();
+            }
             final terminal = status == 'DONE' || status == 'CANCELLED';
             return RecordTile(
               title: textOf(item, 'title'),
@@ -826,6 +879,11 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
         '/api/v1/projects/${widget.projectId}',
         silent: true,
       ),
+      safeGet(
+        'portals',
+        '/api/v1/projects/${widget.projectId}/external-portals',
+        silent: true,
+      ),
     ]);
 
     List<Json> deptDocs = const <Json>[];
@@ -860,12 +918,16 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
       }
     }
 
+    final portals = results[5] is Json ? results[5] as Json : null;
+    final flmRaw = portals == null ? '' : textOf(portals, 'flmUrl', '');
+
     return {
       'pulse': results[0],
       'pins': results[1],
       'deliverables': results[2],
       'projectFiles': results[3],
       'departmentDocuments': deptDocs,
+      'flmUrl': externalUri(flmRaw) != null ? flmRaw : null,
       'errors': errors,
     };
   }
@@ -944,7 +1006,7 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
               const SizedBox(height: 14),
             ],
             if (pulse != null) ...[
-              NavyHeroCard(
+              AcademicHeroCard(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -961,7 +1023,7 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
                             style: TextStyle(
                               fontSize: 17,
                               fontWeight: FontWeight.w700,
-                              color: AppColors.onNavy,
+                              color: AppColors.text,
                             ),
                           ),
                           StatusBadge(
@@ -977,7 +1039,7 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
                     Text(
                       textOf(pulse, 'summary', 'Chưa có tóm tắt sức khỏe.'),
                       style: const TextStyle(
-                        color: AppColors.onNavyMuted,
+                        color: AppColors.textSoft,
                         height: 1.5,
                       ),
                     ),
@@ -1019,10 +1081,24 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
             : rawDeliverables is Json && rawDeliverables['items'] is List
             ? recordsOf(rawDeliverables['items'])
             : const <Json>[];
+        final flmUrl = data['flmUrl'] as String?;
         final tabError = errors['deliverables'];
         return [
           if (tabError != null) ...[
             Notice(tabError, retry: refresh),
+            const SizedBox(height: 14),
+          ],
+          if (flmUrl != null) ...[
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.info,
+                backgroundColor: AppColors.infoBg,
+                side: const BorderSide(color: AppColors.infoBorder),
+              ),
+              onPressed: () => _openUrl(flmUrl),
+              icon: const Icon(Icons.description_outlined, size: 18),
+              label: const Text('Tải biểu mẫu FLM chuẩn ↗'),
+            ),
             const SizedBox(height: 14),
           ],
           const SectionHeader(
@@ -1075,27 +1151,29 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
                         textOf(file, 'name', 'Tệp #$fId'),
                       );
                       final scanStatus = file['scanStatus'] as String?;
-                      return RecordTile(
-                        title: fName,
-                        icon: Icons.visibility_outlined,
-                        subtitle: [
-                          if (textOf(file, 'contentType', '').isNotEmpty)
-                            textOf(file, 'contentType'),
-                          if (file['uploadedAt'] != null ||
-                              file['createdAt'] != null)
-                            'Tải lên: ${displayDate(file['uploadedAt'] ?? file['createdAt'])}',
-                        ].join(' · '),
-                        footer: scanStatus != null && scanStatus.isNotEmpty
-                            ? ScanStatusBadge(scanStatus)
-                            : null,
-                        onTap: () => showSafeDocumentPreviewSheet(
-                          context,
-                          auth: widget.auth,
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: AcademicFileRow(
                           fileName: fName,
                           contentType: file['contentType'] as String?,
+                          sizeBytes:
+                              (file['sizeBytes'] ?? file['fileSizeBytes'])
+                                  as num?,
                           scanStatus: scanStatus,
-                          safePreviewPath: '/api/v1/files/$fId/safe-preview',
-                          binaryDownloadPath: '/api/v1/files/$fId/download',
+                          subtitle:
+                              file['uploadedAt'] != null ||
+                                  file['createdAt'] != null
+                              ? 'Tải lên: ${displayDate(file['uploadedAt'] ?? file['createdAt'])}'
+                              : null,
+                          onTap: () => showSafeDocumentPreviewSheet(
+                            context,
+                            auth: widget.auth,
+                            fileName: fName,
+                            contentType: file['contentType'] as String?,
+                            scanStatus: scanStatus,
+                            safePreviewPath: '/api/v1/files/$fId/safe-preview',
+                            binaryDownloadPath: '/api/v1/files/$fId/download',
+                          ),
                         ),
                       );
                     },

@@ -19,6 +19,8 @@ class TaskExtrasSection extends StatefulWidget {
     required this.canEdit,
     required this.onChanged,
     this.onTaskMetadataChanged,
+    this.showCriteriaAndLabels = true,
+    this.showComments = true,
   });
 
   final AuthController auth;
@@ -27,6 +29,8 @@ class TaskExtrasSection extends StatefulWidget {
   final bool canEdit;
   final VoidCallback onChanged;
   final VoidCallback? onTaskMetadataChanged;
+  final bool showCriteriaAndLabels;
+  final bool showComments;
 
   @override
   State<TaskExtrasSection> createState() => _TaskExtrasSectionState();
@@ -404,229 +408,233 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
           FeedbackBanner(_notice!, failed: _failed),
           const SizedBox(height: 12),
         ],
-        if (labels.isNotEmpty ||
-            (widget.canEdit && _projectLabels.isNotEmpty)) ...[
+        if (widget.showCriteriaAndLabels) ...[
+          if (labels.isNotEmpty ||
+              (widget.canEdit && _projectLabels.isNotEmpty)) ...[
+            SectionHeader(
+              'Nhãn & phân loại',
+              icon: Icons.label_outline,
+              trailing: widget.canEdit && _projectLabels.isNotEmpty
+                  ? TextButton.icon(
+                      onPressed: _savingLabels ? null : _editLabels,
+                      icon: const Icon(Icons.label_outline, size: 18),
+                      label: const Text('Gắn nhãn'),
+                    )
+                  : null,
+            ),
+            const SizedBox(height: 8),
+            if (labels.isEmpty)
+              const Text(
+                'Chưa gắn nhãn.',
+                style: TextStyle(color: AppColors.textMuted),
+              )
+            else
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final slug in labels)
+                    MajorTag(
+                      _labelName(slug),
+                      code: slug,
+                      colorHex: _labelHex(slug),
+                    ),
+                ],
+              ),
+            const SizedBox(height: 20),
+          ],
           SectionHeader(
-            'Nhãn & phân loại',
-            icon: Icons.label_outline,
-            trailing: widget.canEdit && _projectLabels.isNotEmpty
-                ? TextButton.icon(
-                    onPressed: _savingLabels ? null : _editLabels,
-                    icon: const Icon(Icons.label_outline, size: 18),
-                    label: const Text('Gắn nhãn'),
+            'Tiêu chí hoàn thành',
+            icon: Icons.checklist_outlined,
+            trailing: totalCount > 0
+                ? StatusBadge(
+                    '$completedCount/$totalCount',
+                    tone: completedCount == totalCount
+                        ? StatusTone.success
+                        : StatusTone.info,
                   )
                 : null,
           ),
-          const SizedBox(height: 8),
-          if (labels.isEmpty)
-            const Text(
-              'Chưa gắn nhãn.',
-              style: TextStyle(color: AppColors.textMuted),
+          const SizedBox(height: 10),
+          if (_loading && _criteria == null)
+            const Text('Đang tải tiêu chí…')
+          else if (criteriaItems.isEmpty)
+            const EmptyStateCard(
+              icon: Icons.checklist_outlined,
+              title: 'Chưa có tiêu chí hoàn thành.',
             )
           else
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                for (final slug in labels)
-                  MajorTag(
-                    _labelName(slug),
-                    code: slug,
-                    colorHex: _labelHex(slug),
-                  ),
-              ],
-            ),
-          const SizedBox(height: 20),
-        ],
-        SectionHeader(
-          'Tiêu chí hoàn thành',
-          icon: Icons.checklist_outlined,
-          trailing: totalCount > 0
-              ? StatusBadge(
-                  '$completedCount/$totalCount',
-                  tone: completedCount == totalCount
-                      ? StatusTone.success
-                      : StatusTone.info,
-                )
-              : null,
-        ),
-        const SizedBox(height: 10),
-        if (_loading && _criteria == null)
-          const Text('Đang tải tiêu chí…')
-        else if (criteriaItems.isEmpty)
-          const EmptyStateCard(
-            icon: Icons.checklist_outlined,
-            title: 'Chưa có tiêu chí hoàn thành.',
-          )
-        else
-          Surface(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Column(
-              children: [
-                if (totalCount > 0)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-                    child: ProgressBarRow(
-                      label: 'Mức hoàn thành tiêu chí',
-                      valueLabel:
-                          '${((completedCount / totalCount) * 100).round()}%',
-                      progress: completedCount / totalCount,
-                      color: completedCount == totalCount
-                          ? AppColors.success
-                          : AppColors.info,
-                    ),
-                  ),
-                for (var i = 0; i < criteriaItems.length; i++) ...[
-                  if (i > 0 || totalCount > 0) const Divider(),
-                  CheckboxListTile(
-                    value: criteriaItems[i]['isCompleted'] == true,
-                    onChanged: canToggle && !_togglingCriterion
-                        ? (_) => _toggleCriterion(criteriaItems[i])
-                        : null,
-                    title: Text(
-                      textOf(criteriaItems[i], 'title'),
-                      style: TextStyle(
-                        decoration: criteriaItems[i]['isCompleted'] == true
-                            ? TextDecoration.lineThrough
-                            : null,
+            Surface(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Column(
+                children: [
+                  if (totalCount > 0)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                      child: ProgressBarRow(
+                        label: 'Mức hoàn thành tiêu chí',
+                        valueLabel:
+                            '${((completedCount / totalCount) * 100).round()}%',
+                        progress: completedCount / totalCount,
+                        color: completedCount == totalCount
+                            ? AppColors.success
+                            : AppColors.info,
                       ),
                     ),
-                    controlAffinity: ListTileControlAffinity.leading,
-                  ),
+                  for (var i = 0; i < criteriaItems.length; i++) ...[
+                    if (i > 0 || totalCount > 0) const Divider(),
+                    CheckboxListTile(
+                      value: criteriaItems[i]['isCompleted'] == true,
+                      onChanged: canToggle && !_togglingCriterion
+                          ? (_) => _toggleCriterion(criteriaItems[i])
+                          : null,
+                      title: Text(
+                        textOf(criteriaItems[i], 'title'),
+                        style: TextStyle(
+                          decoration: criteriaItems[i]['isCompleted'] == true
+                              ? TextDecoration.lineThrough
+                              : null,
+                        ),
+                      ),
+                      controlAffinity: ListTileControlAffinity.leading,
+                    ),
+                  ],
                 ],
+              ),
+            ),
+          if (canManage) ...[
+            const SizedBox(height: 10),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const Key('task-criterion-input'),
+                    controller: _criterionCtrl,
+                    enabled: !_togglingCriterion,
+                    maxLength: 500,
+                    decoration: const InputDecoration(
+                      hintText: 'Thêm tiêu chí hoàn thành…',
+                      counterText: '',
+                    ),
+                    onSubmitted: (_) => _addCriterion(),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: _togglingCriterion ? null : _addCriterion,
+                  child: const Text('Thêm'),
+                ),
               ],
             ),
+          ],
+          if (widget.showComments) const SizedBox(height: 24),
+        ],
+        if (widget.showComments) ...[
+          SectionHeader(
+            'Bình luận',
+            icon: Icons.chat_bubble_outline,
+            trailing: StatusBadge('${_comments.length}'),
           ),
-        if (canManage) ...[
           const SizedBox(height: 10),
+          if (_loading && _comments.isEmpty)
+            const Text('Đang tải bình luận…')
+          else if (_comments.isEmpty)
+            const EmptyStateCard(
+              icon: Icons.forum_outlined,
+              title: 'Chưa có bình luận nào cho công việc này.',
+            )
+          else
+            for (final comment in _comments)
+              Builder(
+                builder: (context) {
+                  final author = textOf(comment, 'authorName', 'Thành viên');
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Surface(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: double.infinity,
+                            child: Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 8,
+                              runSpacing: 4,
+                              children: [
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    InitialsAvatar(name: author, size: 28),
+                                    const SizedBox(width: 8),
+                                    Flexible(
+                                      child: Text(
+                                        author,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          color: AppColors.text,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                Text(
+                                  displayDate(comment['createdAt']),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: AppColors.textMuted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          SelectableBody(textOf(comment, 'content')),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+          const SizedBox(height: 8),
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Expanded(
                 child: TextField(
-                  key: const Key('task-criterion-input'),
-                  controller: _criterionCtrl,
-                  enabled: !_togglingCriterion,
-                  maxLength: 500,
-                  decoration: const InputDecoration(
-                    hintText: 'Thêm tiêu chí hoàn thành…',
+                  key: const Key('task-comment-input'),
+                  controller: _commentCtrl,
+                  enabled: !_postingComment && !offline,
+                  minLines: 1,
+                  maxLines: 4,
+                  maxLength: 1000,
+                  decoration: InputDecoration(
+                    hintText: offline
+                        ? 'Đang xem ngoại tuyến — chưa thể bình luận'
+                        : 'Viết bình luận trao đổi…',
                     counterText: '',
                   ),
-                  onSubmitted: (_) => _addCriterion(),
                 ),
               ),
               const SizedBox(width: 8),
               FilledButton(
-                onPressed: _togglingCriterion ? null : _addCriterion,
-                child: const Text('Thêm'),
+                key: const Key('task-comment-send'),
+                onPressed: _postingComment || offline ? null : _sendComment,
+                child: _postingComment
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: AppColors.onNavy,
+                        ),
+                      )
+                    : const Icon(Icons.send_outlined, size: 18),
               ),
             ],
           ),
         ],
-        const SizedBox(height: 24),
-        SectionHeader(
-          'Bình luận',
-          icon: Icons.chat_bubble_outline,
-          trailing: StatusBadge('${_comments.length}'),
-        ),
-        const SizedBox(height: 10),
-        if (_loading && _comments.isEmpty)
-          const Text('Đang tải bình luận…')
-        else if (_comments.isEmpty)
-          const EmptyStateCard(
-            icon: Icons.forum_outlined,
-            title: 'Chưa có bình luận nào cho công việc này.',
-          )
-        else
-          for (final comment in _comments)
-            Builder(
-              builder: (context) {
-                final author = textOf(comment, 'authorName', 'Thành viên');
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Surface(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SizedBox(
-                          width: double.infinity,
-                          child: Wrap(
-                            alignment: WrapAlignment.spaceBetween,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            spacing: 8,
-                            runSpacing: 4,
-                            children: [
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  InitialsAvatar(name: author, size: 28),
-                                  const SizedBox(width: 8),
-                                  Flexible(
-                                    child: Text(
-                                      author,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        color: AppColors.text,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              Text(
-                                displayDate(comment['createdAt']),
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: AppColors.textMuted,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        SelectableBody(textOf(comment, 'content')),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-        const SizedBox(height: 8),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Expanded(
-              child: TextField(
-                key: const Key('task-comment-input'),
-                controller: _commentCtrl,
-                enabled: !_postingComment && !offline,
-                minLines: 1,
-                maxLines: 4,
-                maxLength: 1000,
-                decoration: InputDecoration(
-                  hintText: offline
-                      ? 'Đang xem ngoại tuyến — chưa thể bình luận'
-                      : 'Viết bình luận trao đổi…',
-                  counterText: '',
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            FilledButton(
-              key: const Key('task-comment-send'),
-              onPressed: _postingComment || offline ? null : _sendComment,
-              child: _postingComment
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: AppColors.onNavy,
-                      ),
-                    )
-                  : const Icon(Icons.send_outlined, size: 18),
-            ),
-          ],
-        ),
       ],
     );
   }

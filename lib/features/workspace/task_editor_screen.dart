@@ -896,124 +896,196 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                             }),
                                           ),
                                           if (_creating) ...[
-                                            const SizedBox(height: 14),
-                                            DropdownButtonFormField<String>(
-                                              initialValue: _initialStatus,
-                                              isExpanded: true,
-                                              itemHeight: null,
-                                              decoration: const InputDecoration(
-                                                labelText:
-                                                    'Trạng thái khởi tạo',
-                                              ),
-                                              items: const [
-                                                DropdownMenuItem(
-                                                  value: 'TODO',
-                                                  child: Text('Cần làm'),
+                                            const SizedBox(height: 12),
+                                            Surface(
+                                              padding: EdgeInsets.zero,
+                                              color: AppColors.surfaceMuted,
+                                              child: ExpansionTile(
+                                                key: const PageStorageKey(
+                                                  'task-editor-advanced',
                                                 ),
-                                                DropdownMenuItem(
-                                                  value: 'IN_PROGRESS',
-                                                  child: Text('Đang làm ngay'),
-                                                ),
-                                              ],
-                                              onChanged: (v) => setState(() {
-                                                _initialStatus = v ?? 'TODO';
-                                                _dirty = true;
-                                              }),
-                                            ),
-                                            if (_sprints.isNotEmpty) ...[
-                                              const SizedBox(height: 14),
-                                              DropdownButtonFormField<int?>(
-                                                key: ValueKey(
-                                                  'sprint/$_sprintId',
-                                                ),
-                                                initialValue:
-                                                    _sprints.any(
-                                                      (s) =>
-                                                          s['id'] == _sprintId,
-                                                    )
-                                                    ? _sprintId
-                                                    : null,
-                                                isExpanded: true,
-                                                itemHeight: null,
-                                                decoration:
-                                                    const InputDecoration(
-                                                      labelText: 'Sprint (không bắt buộc)',
+                                                tilePadding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal: 14,
                                                     ),
-                                                items: [
-                                                  const DropdownMenuItem<int?>(
-                                                    value: null,
-                                                    child: Text(
-                                                      'Chưa gắn Sprint',
+                                                childrenPadding:
+                                                    const EdgeInsets.fromLTRB(
+                                                      14,
+                                                      0,
+                                                      14,
+                                                      14,
                                                     ),
+                                                title: const Text(
+                                                  'Tùy chọn nâng cao',
+                                                  style: TextStyle(
+                                                    fontSize: 14,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: AppColors.text,
                                                   ),
-                                                  for (final s in _sprints)
-                                                    DropdownMenuItem<int?>(
-                                                      value: idOf(s),
-                                                      child: Text(
-                                                        textOf(s, 'name'),
-                                                        maxLines: 2,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                      ),
-                                                    ),
-                                                ],
-                                                onChanged: (v) => setState(() {
-                                                  _sprintId = v;
-                                                  _dirty = true;
-                                                }),
-                                              ),
-                                            ],
-                                            const SizedBox(height: 14),
-                                            const Text(
-                                              'Story Points (không bắt buộc)',
-                                              style: TextStyle(
-                                                fontSize: 13.5,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                            const SizedBox(height: 6),
-                                            HorizontalChoices(
-                                              children: [
-                                                ChoiceChip(
-                                                  label: const Text('Chưa đặt'),
-                                                  selected:
-                                                      _storyPoints == null,
-                                                  onSelected: (_) =>
-                                                      setState(() {
-                                                        _storyPoints = null;
-                                                        _dirty = true;
-                                                      }),
                                                 ),
-                                                for (final pts in const [
-                                                  1,
-                                                  2,
-                                                  3,
-                                                  5,
-                                                  8,
-                                                  13,
-                                                ])
-                                                  ChoiceChip(
-                                                    label: Text('$pts SP'),
-                                                    selected:
-                                                        _storyPoints == pts,
-                                                    onSelected: (_) =>
+                                                subtitle: const Text(
+                                                  'Trạng thái ban đầu, Sprint, Story Points & tiêu chí',
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    color: AppColors.textMuted,
+                                                  ),
+                                                ),
+                                                children: [
+                                                  const SizedBox(height: 8),
+                                                  DropdownButtonFormField<
+                                                    String
+                                                  >(
+                                                    initialValue:
+                                                        _initialStatus,
+                                                    isExpanded: true,
+                                                    itemHeight: null,
+                                                    decoration:
+                                                        const InputDecoration(
+                                                          labelText: 'Trạng thái khởi tạo',
+                                                        ),
+                                                    items: const [
+                                                      DropdownMenuItem(
+                                                        value: 'TODO',
+                                                        child: Text('Cần làm'),
+                                                      ),
+                                                      DropdownMenuItem(
+                                                        value: 'IN_PROGRESS',
+                                                        child: Text(
+                                                          'Đang làm ngay',
+                                                        ),
+                                                      ),
+                                                    ],
+                                                    onChanged: (v) =>
                                                         setState(() {
-                                                          _storyPoints = pts;
+                                                          _initialStatus =
+                                                              v ?? 'TODO';
                                                           _dirty = true;
                                                         }),
                                                   ),
-                                              ],
-                                            ),
-                                            const SizedBox(height: 14),
-                                            TextFormField(
-                                              controller: _initialCriteria,
-                                              minLines: 2,
-                                              maxLines: 5,
-                                              onChanged: (_) =>
-                                                  setState(() => _dirty = true),
-                                              decoration: const InputDecoration(
-                                                labelText: 'Tiêu chí hoàn thành ban đầu (mỗi dòng 1 mục)',
-                                                alignLabelWithHint: true,
+                                                  if (_sprints.isNotEmpty) ...[
+                                                    const SizedBox(height: 14),
+                                                    DropdownButtonFormField<
+                                                      int?
+                                                    >(
+                                                      key: ValueKey(
+                                                        'sprint/$_sprintId',
+                                                      ),
+                                                      initialValue:
+                                                          _sprints.any(
+                                                            (s) =>
+                                                                s['id'] ==
+                                                                _sprintId,
+                                                          )
+                                                          ? _sprintId
+                                                          : null,
+                                                      isExpanded: true,
+                                                      itemHeight: null,
+                                                      decoration:
+                                                          const InputDecoration(
+                                                            labelText: 'Sprint (không bắt buộc)',
+                                                          ),
+                                                      items: [
+                                                        const DropdownMenuItem<
+                                                          int?
+                                                        >(
+                                                          value: null,
+                                                          child: Text(
+                                                            'Chưa gắn Sprint',
+                                                          ),
+                                                        ),
+                                                        for (final s
+                                                            in _sprints)
+                                                          DropdownMenuItem<
+                                                            int?
+                                                          >(
+                                                            value: idOf(s),
+                                                            child: Text(
+                                                              textOf(s, 'name'),
+                                                              maxLines: 2,
+                                                              overflow:
+                                                                  TextOverflow
+                                                                      .ellipsis,
+                                                            ),
+                                                          ),
+                                                      ],
+                                                      onChanged: (v) =>
+                                                          setState(() {
+                                                            _sprintId = v;
+                                                            _dirty = true;
+                                                          }),
+                                                    ),
+                                                  ],
+                                                  const SizedBox(height: 14),
+                                                  const Align(
+                                                    alignment:
+                                                        Alignment.centerLeft,
+                                                    child: Text(
+                                                      'Story Points (không bắt buộc)',
+                                                      style: TextStyle(
+                                                        fontSize: 13.5,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  const SizedBox(height: 6),
+                                                  HorizontalChoices(
+                                                    children: [
+                                                      ChoiceChip(
+                                                        label: const Text(
+                                                          'Chưa đặt',
+                                                        ),
+                                                        selected:
+                                                            _storyPoints ==
+                                                            null,
+                                                        onSelected: (_) =>
+                                                            setState(() {
+                                                              _storyPoints =
+                                                                  null;
+                                                              _dirty = true;
+                                                            }),
+                                                      ),
+                                                      for (final pts in const [
+                                                        1,
+                                                        2,
+                                                        3,
+                                                        5,
+                                                        8,
+                                                        13,
+                                                      ])
+                                                        ChoiceChip(
+                                                          label: Text(
+                                                            '$pts SP',
+                                                          ),
+                                                          selected:
+                                                              _storyPoints ==
+                                                              pts,
+                                                          onSelected: (_) =>
+                                                              setState(() {
+                                                                _storyPoints =
+                                                                    pts;
+                                                                _dirty = true;
+                                                              }),
+                                                        ),
+                                                    ],
+                                                  ),
+                                                  const SizedBox(height: 14),
+                                                  TextFormField(
+                                                    controller:
+                                                        _initialCriteria,
+                                                    minLines: 2,
+                                                    maxLines: 5,
+                                                    onChanged: (_) => setState(
+                                                      () => _dirty = true,
+                                                    ),
+                                                    decoration:
+                                                        const InputDecoration(
+                                                          labelText: 'Tiêu chí hoàn thành ban đầu (mỗi dòng 1 mục)',
+                                                          alignLabelWithHint:
+                                                              true,
+                                                        ),
+                                                  ),
+                                                ],
                                               ),
                                             ),
                                           ],

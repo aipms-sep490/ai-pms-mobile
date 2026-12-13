@@ -2,92 +2,137 @@ import 'package:material_ui/material_ui.dart';
 
 import 'aipms_colors.dart';
 
-/// Shared FAMS-aligned color tokens synchronized 1:1 with `ai-pms-frontend/src/index.css`.
+/// Shared geometry and spacing tokens from FPT Academic 02 (`docs/mobile/academic/tokens.json`).
+abstract final class AcademicTokens {
+  static const double space4 = 4;
+  static const double space8 = 8;
+  static const double space12 = 12;
+  static const double space16 = 16;
+  static const double space20 = 20;
+  static const double space24 = 24;
+
+  static const double radiusControl = 12;
+  static const double radiusCard = 16;
+  static const double radiusSheet = 24;
+
+  static const double strokeWidth = 1;
+  static const double minTouch = 48;
+
+  /// Horizontal screen gutter: 16dp standard, 12dp on narrow (< 360dp) screens.
+  static double edgePadding(BuildContext context) =>
+      MediaQuery.sizeOf(context).width < 360 ? space12 : space16;
+}
+
+/// Unified FPT Academic 02 color tokens synchronized 1:1 with `docs/mobile/academic/tokens.json`.
+///
+/// Color governance:
+/// - **Primary Action (Blue):** `#0066B3` (pressed `#00538F`) for navigation, save, send, submit.
+/// - **Confirmation Action (Green):** `#0B7B52` (pressed `#075F3F`) for approve, accept, confirm final.
+/// - **Danger Action (Red):** `#BE2638` (pressed `#94182A`) for return-for-revision, delete, destructive confirm.
+/// - **Waiting / Warning Status (Amber):** `#A16207` on `#FFFBEB` (never for buttons).
+/// - **FPT Brand Orange (`#F37021`):** strictly decorative brand identity (logo, tri-ribbon, wave, fox).
+///   NEVER used for CTA buttons, small text, or status warnings.
 abstract final class AppColors {
-  static const background = Color(0xFFF8F9FB); // --color-canvas
-  static const surface = Color(0xFFFFFFFF); // --color-surface
-  static const surfaceMuted = Color(0xFFF1F5F9); // --color-subtle
-  static const warmTint = Color(0xFFFFF8F4); // --color-table-header-bg
-  static const tableHeaderBg = Color(0xFFFFF8F4); // --color-table-header-bg
+  // Canvas, Surfaces & Borders
+  static const background = Color(0xFFF6F8FB); // color.canvas
+  static const surface = Color(0xFFFFFFFF); // color.surface
+  static const surfaceMuted = Color(0xFFF1F5F9); // color.subtle
+  static const warmTint = Color(0xFFF6F8FB); // calm light surface tint
+  static const tableHeaderBg = Color(0xFFF1F5F9); // neutral table header bg
 
-  static const text = Color(0xFF222836); // --color-ink
-  static const textSoft = Color(0xFF3C4757); // --color-ink-soft
-  static const textMuted = Color(0xFF647083); // --color-ink-muted
+  static const border = Color(0xFFDFE7EE); // color.border
+  static const borderStrong = Color(0xFFCED3DC); // color.borderStrong
 
-  static const primary = Color(0xFFC2410C); // --color-primary
-  static const primaryHover = Color(0xFF9A3412); // --color-primary-hover
-  static const primarySoft = Color(0xFFFFF3EB); // --color-primary-subtle
-  static const attentionBg = Color(0xFFFFF4EA); // --color-attention-bg
+  // Ink / Typography Hierarchy
+  static const text = Color(0xFF182639); // color.ink
+  static const textSoft = Color(0xFF3C4757); // color.inkSoft
+  static const textMuted = Color(0xFF526175); // color.inkMuted
+
+  // Disabled States (explicit fill + accessible ink, never opacity-only)
+  static const disabledInk = Color(0xFF526175); // color.disabledInk
+  static const disabledFill = Color(0xFFDFE7EE); // color.disabledFill
+
+  // Primary Action Intent (Academic Blue)
+  static const primary = Color(0xFF0066B3); // color.primary
+  static const primaryHover = Color(0xFF00538F); // color.primaryHover
+  static const primarySoft = Color(0xFFEFF6FF); // color.primarySubtle
+  static const attentionBg = Color(0xFFEFF6FF); // calm info attention surface
+
+  // Brand Identity & FPT Tri-Ribbon (decorative only: Blue -> Green -> Orange)
+  static const brandGreen = Color(0xFF0DB14B); // color.brandGreen
+  static const brandOrange = Color(
+    0xFFF37021,
+  ); // color.brandOrange (decorative)
   static const attentionBorder = Color(
     0xFFF37021,
-  ); // --color-attention-border (decorative only)
+  ); // decorative FPT brand orange alias
+  static const ribbon = <Color>[primary, brandGreen, brandOrange];
 
-  static const navy = Color(0xFF222836); // --color-brand-navy
-  static const navyDeep = Color(0xFF1A1F2B); // subtle deepened brand navy
-  static const navyRaised = Color(0xFF303747); // --color-brand-navy-raised
-  static const onNavy = Color(0xFFFFFFFF); // --color-on-navy
-  static const onNavyMuted = Color(0xFFC4CBD6); // --color-on-navy-muted
+  // Deep Ink & Video Call Dark Stage (`color.call`)
+  static const navy = Color(0xFF182639); // color.ink
+  static const navyDeep = Color(0xFF111622); // color.call[0]
+  static const navyRaised = Color(0xFF1C2333); // color.call[1]
+  static const callStage = Color(0xFF111622); // color.call[0]
+  static const callSurface = Color(0xFF1C2333); // color.call[1]
+  static const onNavy = Color(0xFFFFFFFF);
+  static const onNavyMuted = Color(0xFFC4CBD6);
 
-  static const border = Color(0xFFE4E7EC); // --color-hairline / --color-line
-  static const borderStrong = Color(0xFFCED3DC); // --color-line-strong
-
-  static const teal = Color(0xFF39C58F); // --color-brand-teal
-  static const tealSoft = Color(0xFFE8F9F1); // --color-brand-teal-soft
-  static const amber = Color(
-    0xFFF7AE70,
-  ); // --color-accent-amber (decorative / dark surface)
-  static const violet = Color(0xFF7C3AED); // --color-accent-violet
-  static const violetSoft = Color(0xFFFAF5FF); // --color-tag-uiux-bg
+  // Decorative Accents
+  static const teal = Color(0xFF0DB14B); // FPT Green decorative accent
+  static const tealSoft = Color(0xFFE8F9F1);
+  static const amber = Color(0xFFFDE68A); // light decorative accent on dark
+  static const violet = Color(0xFF6435A8); // MKT / creative accent
+  static const violetSoft = Color(0xFFF3EFFF);
   static const violetBorder = Color(0xFFDDD6FE);
 
-  static const success = Color(0xFF0B7B52); // --color-status-success-text
-  static const successBg = Color(0xFFE8F9F1); // --color-status-success-bg
-  static const successBorder = Color(
-    0xFFA7E7C7,
-  ); // --color-status-success-border
+  // Confirmation Action & Success Status (Academic Green)
+  static const confirm = Color(0xFF0B7B52); // color.success
+  static const confirmHover = Color(0xFF075F3F); // color.successPressed
+  static const success = Color(0xFF0B7B52); // color.success
+  static const successInk = Color(
+    0xFF086644,
+  ); // color.successInk (on successBg)
+  static const successBg = Color(0xFFE8F9F1); // color.successSurface
+  static const successBorder = Color(0xFFA7E7C7);
 
-  static const warning = Color(
-    0xFFA94808,
-  ); // --color-status-warning-text / --color-warning-strong
-  static const warningHover = Color(0xFF873909); // --color-warning-strong-hover
-  static const warningBg = Color(0xFFFFF8F1); // --color-status-warning-bg
-  static const warningBorder = Color(
-    0xFFFED7B4,
-  ); // --color-status-warning-border
+  // Waiting / Warning Status (Academic Amber — never for primary buttons)
+  static const warning = Color(0xFFA16207); // color.warning (4.75:1 on #FFFBEB)
+  static const warningHover = Color(0xFF854D0E);
+  static const warningBg = Color(0xFFFFFBEB); // color.warningSurface
+  static const warningBorder = Color(0xFFFDE68A);
 
-  static const dangerDecorative = Color(
-    0xFFF65C65,
-  ); // --color-danger (non-text only)
-  static const danger = Color(
-    0xFFBE2638,
-  ); // --color-danger-text / --color-danger-strong
-  static const dangerHover = Color(0xFF9F1D2E); // --color-danger-strong-hover
-  static const dangerSoft = Color(0xFFFFF1F2); // --color-status-error-bg
-  static const dangerBorder = Color(0xFFF8B9C0); // --color-status-error-border
+  // Danger Action & Problem Status (Academic Red)
+  static const dangerDecorative = Color(0xFFF65C65); // non-text decorative only
+  static const danger = Color(0xFFBE2638); // color.danger (5.96:1 w/ white)
+  static const dangerHover = Color(0xFF94182A); // color.dangerPressed
+  static const dangerInk = Color(0xFFB52033); // color.dangerInk (5.94:1 on bg)
+  static const dangerSoft = Color(0xFFFFF1F2); // color.dangerSurface
+  static const dangerBorder = Color(0xFFF8B9C0);
 
-  static const info = Color(0xFF1D4ED8); // --color-status-info-text
-  static const infoBg = Color(0xFFEFF6FF); // --color-status-info-bg
-  static const infoBorder = Color(0xFFBFDBFE); // --color-status-info-border
+  // Informational Status
+  static const info = Color(0xFF005B9E); // color.info (6.45:1 on #EFF6FF)
+  static const infoBg = Color(0xFFEFF6FF); // color.infoSurface
+  static const infoBorder = Color(0xFFBFDBFE);
 
-  // Multidisciplinary Major Tags synchronized with FE `index.css`
-  static const tagSe = Color(0xFF1D4ED8);
+  // Multidisciplinary Major Tags (decoupled from status colors!)
+  static const tagSe = Color(0xFF005B9E); // color.major.SE / IT
   static const tagSeBg = Color(0xFFEFF6FF);
-  static const tagUiux = Color(0xFF6D28D9);
+  static const tagMkt = Color(0xFF6435A8); // color.major.MKT (purple, 7.11:1)
+  static const tagMktBg = Color(0xFFF3EFFF); // color.majorMktSurface
+  static const tagUiux = Color(0xFF6D28D9); // color.major.UIUX
   static const tagUiuxBg = Color(0xFFFAF5FF);
-  static const tagAi = Color(0xFFA94808);
-  static const tagAiBg = Color(0xFFFFF8F1);
-  static const tagQa = Color(0xFF0B7B52);
+  static const tagAi = Color(0xFF354B86); // color.major.AI
+  static const tagAiBg = Color(0xFFEEF2FA);
+  static const tagQa = Color(0xFF0B7B52); // color.major.QA
   static const tagQaBg = Color(0xFFE8F9F1);
-  static const tagIs = Color(0xFF475569);
-  static const tagIsBg = Color(0xFFF1F5F9);
-  static const tagMkt = Color(0xFF9A3412);
-  static const tagMktBg = Color(0xFFFFF3EB);
-  static const tagSec = Color(0xFF0F766E);
+  static const tagSec = Color(0xFF0F766E); // color.major.SEC
   static const tagSecBg = Color(0xFFF0FDFA);
+  static const tagIs = Color(0xFF475569); // color.major.IS
+  static const tagIsBg = Color(0xFFF1F5F9);
 
-  // FPT Tri-Mascot Palette synchronized 1:1 with FE `src/index.css`
+  // FPT Tri-Mascot Palettes (`color.octo` & `color.froggy`)
   static const assistantPrimary = Color(0xFF0066B3);
-  static const assistantHover = Color(0xFF004E8C);
+  static const assistantHover = Color(0xFF00538F);
   static const assistantDeep = Color(0xFF0F294A);
   static const assistantAccent = Color(0xFF0EA5E9);
   static const assistantSubtle = Color(0xFFEFF6FF);
@@ -99,9 +144,222 @@ abstract final class AppColors {
   static const chatSubtle = Color(0xFFE8F9F1);
   static const chatBorder = Color(0xFFA7E7C7);
 
-  static const cardShadow = Color(0x10222836);
-  static const heroShadow = Color(0x221A1F2B);
-  static const primaryShadow = Color(0x30C2410C);
+  // Subtle academic shadows
+  static const cardShadow = Color(0x0E182639);
+  static const heroShadow = Color(0x1E111622);
+  static const primaryShadow = Color(0x280066B3);
+}
+
+/// Three semantic button intents in FPT Academic 02 (decoupled from status tones).
+enum ActionIntent {
+  /// Default primary action: login, save, create, submit, request, open portal, retry.
+  primary(AppColors.primary, AppColors.primaryHover),
+
+  /// Positive academic/workflow confirmation: approve task, accept invite, confirm MKT, confirm final.
+  confirm(AppColors.confirm, AppColors.confirmHover),
+
+  /// Destructive or return-for-revision confirmation inside a dedicated dialog/sheet.
+  danger(AppColors.danger, AppColors.dangerHover);
+
+  const ActionIntent(this.normal, this.pressed);
+
+  final Color normal;
+  final Color pressed;
+
+  ButtonStyle get style =>
+      FilledButton.styleFrom(
+        minimumSize: const Size(
+          AcademicTokens.minTouch,
+          AcademicTokens.minTouch,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        foregroundColor: AppColors.surface,
+        disabledForegroundColor: AppColors.disabledInk,
+        disabledBackgroundColor: AppColors.disabledFill,
+        textStyle: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
+        ),
+      ).copyWith(
+        backgroundColor: WidgetStateProperty.resolveWith<Color>((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return AppColors.disabledFill;
+          }
+          if (states.contains(WidgetState.pressed) ||
+              states.contains(WidgetState.hovered)) {
+            return pressed;
+          }
+          return normal;
+        }),
+        overlayColor: const WidgetStatePropertyAll<Color>(Colors.transparent),
+        side: WidgetStateProperty.resolveWith<BorderSide?>(
+          (states) => states.contains(WidgetState.focused)
+              ? const BorderSide(color: AppColors.text, width: 3)
+              : null,
+        ),
+      );
+}
+
+/// Four semantic status notice tones in FPT Academic 02 (always paired with icon + text).
+enum NoticeTone {
+  info(
+    AppColors.info,
+    AppColors.infoBg,
+    AppColors.infoBorder,
+    Icons.info_outline,
+  ),
+  waiting(
+    AppColors.warning,
+    AppColors.warningBg,
+    AppColors.warningBorder,
+    Icons.schedule,
+  ),
+  success(
+    AppColors.successInk,
+    AppColors.successBg,
+    AppColors.successBorder,
+    Icons.check_circle_outline,
+  ),
+  problem(
+    AppColors.dangerInk,
+    AppColors.dangerSoft,
+    AppColors.dangerBorder,
+    Icons.error_outline,
+  );
+
+  const NoticeTone(this.ink, this.surface, this.border, this.icon);
+
+  final Color ink;
+  final Color surface;
+  final Color border;
+  final IconData icon;
+}
+
+/// Status banner keeping status signal cleanly separate from any follow-up CTA button.
+class AcademicNotice extends StatelessWidget {
+  const AcademicNotice({
+    super.key,
+    required this.tone,
+    required this.message,
+    this.title,
+    this.glyph,
+  });
+
+  final NoticeTone tone;
+  final String? title;
+  final String message;
+  final Widget? glyph;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: tone.surface,
+          borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
+          border: Border.all(color: tone.border),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(AcademicTokens.space12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ExcludeSemantics(
+                child: glyph ?? Icon(tone.icon, size: 20, color: tone.ink),
+              ),
+              const SizedBox(width: AcademicTokens.space8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (title != null && title!.trim().isNotEmpty) ...[
+                      Text(
+                        title!,
+                        style: TextStyle(
+                          color: tone.ink,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13.5,
+                          height: 1.4,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                    ],
+                    Text(
+                      message,
+                      style: TextStyle(
+                        color: tone.ink,
+                        fontSize: 13.5,
+                        height: 1.5,
+                        fontWeight: title == null
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Primary semantic button enforcing Academic 02 intent coloring, leading checkmark
+/// for confirmation actions, accessible disabled fill, and text wrapping at 2.0x scale.
+class AcademicAction extends StatelessWidget {
+  const AcademicAction({
+    super.key,
+    this.buttonKey,
+    required this.label,
+    required this.onPressed,
+    this.intent = ActionIntent.primary,
+    this.glyph,
+    this.loading = false,
+  });
+
+  final Key? buttonKey;
+  final String label;
+  final VoidCallback? onPressed;
+  final ActionIntent intent;
+  final Widget? glyph;
+  final bool loading;
+
+  @override
+  Widget build(BuildContext context) {
+    final effectiveOnPressed = loading ? null : onPressed;
+    final leading = loading
+        ? const SizedBox.square(
+            dimension: 18,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : glyph ??
+              (intent == ActionIntent.confirm
+                  ? const Icon(Icons.check, size: 20)
+                  : null);
+    return FilledButton(
+      key: buttonKey,
+      style: intent.style,
+      onPressed: effectiveOnPressed,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          if (leading != null) ...[
+            ExcludeSemantics(child: leading),
+            const SizedBox(width: AcademicTokens.space8),
+          ],
+          Flexible(
+            child: Text(label, textAlign: TextAlign.center, softWrap: true),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 ThemeData buildAppTheme() {
@@ -112,22 +370,30 @@ ThemeData buildAppTheme() {
       ).copyWith(
         primary: AppColors.primary,
         onPrimary: AppColors.surface,
-        secondary: AppColors.navy,
-        onSecondary: AppColors.onNavy,
+        primaryContainer: AppColors.primarySoft,
+        onPrimaryContainer: AppColors.info,
+        secondary: AppColors.confirm,
+        onSecondary: AppColors.surface,
         surface: AppColors.surface,
         onSurface: AppColors.text,
         onSurfaceVariant: AppColors.textSoft,
         error: AppColors.danger,
+        onError: AppColors.surface,
+        errorContainer: AppColors.dangerSoft,
+        onErrorContainer: AppColors.dangerInk,
         outline: AppColors.border,
+        outlineVariant: AppColors.borderStrong,
       );
-  final border = OutlineInputBorder(
-    borderRadius: BorderRadius.circular(14),
-    borderSide: const BorderSide(color: AppColors.textMuted),
+  final inputBorder = OutlineInputBorder(
+    borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
+    borderSide: const BorderSide(color: AppColors.borderStrong),
   );
   return ThemeData(
     colorScheme: scheme,
     extensions: const [AipmsColors.light],
     scaffoldBackgroundColor: AppColors.background,
+    dividerColor: AppColors.border,
+    focusColor: AppColors.primarySoft,
     visualDensity: VisualDensity.standard,
     appBarTheme: const AppBarThemeData(
       backgroundColor: AppColors.surface,
@@ -137,18 +403,19 @@ ThemeData buildAppTheme() {
       shadowColor: AppColors.cardShadow,
       surfaceTintColor: Colors.transparent,
       centerTitle: false,
-      titleSpacing: 20,
+      titleSpacing: 16,
       shape: Border(bottom: BorderSide(color: AppColors.border)),
       titleTextStyle: TextStyle(
-        fontSize: 20,
-        fontWeight: FontWeight.w800,
-        letterSpacing: -0.4,
-        color: AppColors.navy,
+        fontSize: 18,
+        height: 1.33,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.25,
+        color: AppColors.text,
       ),
     ),
     dividerTheme: const DividerThemeData(
       color: AppColors.border,
-      thickness: 1,
+      thickness: AcademicTokens.strokeWidth,
       space: 1,
     ),
     dialogTheme: DialogThemeData(
@@ -156,11 +423,14 @@ ThemeData buildAppTheme() {
       surfaceTintColor: Colors.transparent,
       elevation: 6,
       shadowColor: AppColors.cardShadow,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AcademicTokens.radiusCard),
+      ),
       titleTextStyle: const TextStyle(
         fontSize: 18,
+        height: 1.33,
         fontWeight: FontWeight.w700,
-        color: AppColors.navy,
+        color: AppColors.text,
       ),
     ),
     popupMenuTheme: PopupMenuThemeData(
@@ -169,19 +439,30 @@ ThemeData buildAppTheme() {
       elevation: 4,
       shadowColor: AppColors.cardShadow,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
         side: const BorderSide(color: AppColors.border),
       ),
     ),
     iconButtonTheme: IconButtonThemeData(
-      style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+      style: IconButton.styleFrom(
+        minimumSize: const Size(
+          AcademicTokens.minTouch,
+          AcademicTokens.minTouch,
+        ),
+      ),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
-        minimumSize: const Size(48, 48),
+        minimumSize: const Size(
+          AcademicTokens.minTouch,
+          AcademicTokens.minTouch,
+        ),
         foregroundColor: AppColors.primary,
+        disabledForegroundColor: AppColors.disabledInk,
         textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
+        ),
       ),
     ),
     bottomSheetTheme: const BottomSheetThemeData(
@@ -189,7 +470,9 @@ ThemeData buildAppTheme() {
       surfaceTintColor: Colors.transparent,
       showDragHandle: true,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(AcademicTokens.radiusSheet),
+        ),
       ),
     ),
     chipTheme: ChipThemeData(
@@ -200,7 +483,9 @@ ThemeData buildAppTheme() {
       checkmarkColor: AppColors.primary,
       side: const BorderSide(color: AppColors.border),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
+      ),
       labelStyle: const TextStyle(
         fontSize: 13,
         fontWeight: FontWeight.w600,
@@ -214,48 +499,48 @@ ThemeData buildAppTheme() {
     ),
     textTheme: const TextTheme(
       headlineLarge: TextStyle(
-        fontSize: 28,
-        height: 1.25,
-        fontWeight: FontWeight.w800,
-        letterSpacing: -0.5,
-        color: AppColors.navy,
+        fontSize: 26,
+        height: 1.23,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.4,
+        color: AppColors.text,
       ),
       headlineMedium: TextStyle(
-        fontSize: 24,
-        height: 1.25,
-        fontWeight: FontWeight.w800,
-        letterSpacing: -0.4,
-        color: AppColors.navy,
-      ),
-      headlineSmall: TextStyle(
-        fontSize: 20,
-        height: 1.3,
+        fontSize: 22,
+        height: 1.27,
         fontWeight: FontWeight.w700,
         letterSpacing: -0.3,
-        color: AppColors.navy,
+        color: AppColors.text,
+      ),
+      headlineSmall: TextStyle(
+        fontSize: 18,
+        height: 1.33,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.2,
+        color: AppColors.text,
       ),
       titleLarge: TextStyle(
         fontSize: 18,
-        height: 1.32,
+        height: 1.33,
         fontWeight: FontWeight.w700,
         letterSpacing: -0.2,
-        color: AppColors.navy,
+        color: AppColors.text,
       ),
       titleMedium: TextStyle(
-        fontSize: 15.5,
+        fontSize: 15,
         height: 1.4,
         fontWeight: FontWeight.w700,
         color: AppColors.text,
       ),
-      bodyLarge: TextStyle(fontSize: 15, height: 1.55, color: AppColors.text),
+      bodyLarge: TextStyle(fontSize: 14, height: 1.5, color: AppColors.text),
       bodyMedium: TextStyle(
         fontSize: 14,
         height: 1.5,
-        color: AppColors.textMuted,
+        color: AppColors.textSoft,
       ),
       bodySmall: TextStyle(
-        fontSize: 12.5,
-        height: 1.45,
+        fontSize: 12,
+        height: 1.5,
         color: AppColors.textMuted,
       ),
     ),
@@ -264,38 +549,35 @@ ThemeData buildAppTheme() {
       errorMaxLines: 3,
       helperMaxLines: 3,
       fillColor: AppColors.surface,
-      border: border,
-      enabledBorder: border,
-      focusedBorder: border.copyWith(
-        borderSide: const BorderSide(color: AppColors.primary, width: 1.8),
+      border: inputBorder,
+      enabledBorder: inputBorder,
+      focusedBorder: inputBorder.copyWith(
+        borderSide: const BorderSide(color: AppColors.primary, width: 2),
       ),
-      errorBorder: border.copyWith(
+      errorBorder: inputBorder.copyWith(
         borderSide: const BorderSide(color: AppColors.danger),
       ),
-      focusedErrorBorder: border.copyWith(
-        borderSide: const BorderSide(color: AppColors.danger, width: 1.8),
+      focusedErrorBorder: inputBorder.copyWith(
+        borderSide: const BorderSide(color: AppColors.danger, width: 2),
       ),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
     ),
-    filledButtonTheme: FilledButtonThemeData(
-      style: FilledButton.styleFrom(
-        minimumSize: const Size(48, 50),
-        backgroundColor: AppColors.primary,
-        foregroundColor: AppColors.surface,
-        elevation: 1,
-        shadowColor: AppColors.primaryShadow,
-        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      ),
-    ),
+    filledButtonTheme: FilledButtonThemeData(style: ActionIntent.primary.style),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        minimumSize: const Size(48, 48),
+        minimumSize: const Size(
+          AcademicTokens.minTouch,
+          AcademicTokens.minTouch,
+        ),
         foregroundColor: AppColors.text,
         backgroundColor: AppColors.surface,
+        disabledForegroundColor: AppColors.disabledInk,
+        disabledBackgroundColor: AppColors.surfaceMuted,
         side: const BorderSide(color: AppColors.borderStrong),
         textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
+        ),
       ),
     ),
     navigationBarTheme: NavigationBarThemeData(
@@ -303,7 +585,7 @@ ThemeData buildAppTheme() {
       indicatorColor: AppColors.primarySoft,
       surfaceTintColor: Colors.transparent,
       indicatorShape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
       ),
       iconTheme: WidgetStateProperty.resolveWith(
         (states) => IconThemeData(
@@ -315,7 +597,8 @@ ThemeData buildAppTheme() {
       ),
       labelTextStyle: WidgetStateProperty.resolveWith(
         (states) => TextStyle(
-          fontSize: 11.5,
+          fontSize: 11,
+          height: 1.45,
           overflow: TextOverflow.ellipsis,
           fontWeight: states.contains(WidgetState.selected)
               ? FontWeight.w700
@@ -331,21 +614,40 @@ ThemeData buildAppTheme() {
       backgroundColor: AppColors.navy,
       contentTextStyle: const TextStyle(color: AppColors.onNavy, fontSize: 14),
       actionTextColor: AppColors.amber,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
+      ),
     ),
   );
 }
 
+/// Destructive text-only button style used beside a green confirmation action
+/// (e.g. `Xác nhận` + `Trả về sửa`), avoiding two heavy solid fills side by side.
+ButtonStyle dangerTextButtonStyle() => TextButton.styleFrom(
+  minimumSize: const Size(AcademicTokens.minTouch, AcademicTokens.minTouch),
+  foregroundColor: AppColors.danger,
+  disabledForegroundColor: AppColors.disabledInk,
+  textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+  shape: RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
+  ),
+);
+
 /// High-contrast button style for OutlinedButtons rendered inside dark [NavyHeroCard]
-/// containers (explicitly overrides global white outlinedButtonTheme background).
+/// or LiveKit dark call stage containers.
 ButtonStyle navyHeroOutlinedButtonStyle({bool fullWidth = false}) =>
     OutlinedButton.styleFrom(
-      minimumSize: Size(fullWidth ? double.infinity : 48, 48),
-      backgroundColor: AppColors.navyRaised.withAlpha(210),
+      minimumSize: Size(
+        fullWidth ? double.infinity : AcademicTokens.minTouch,
+        AcademicTokens.minTouch,
+      ),
+      backgroundColor: AppColors.navyRaised.withAlpha(220),
       foregroundColor: AppColors.onNavy,
       disabledBackgroundColor: AppColors.navyRaised.withAlpha(110),
       disabledForegroundColor: AppColors.onNavyMuted,
       side: BorderSide(color: AppColors.onNavy.withAlpha(115)),
       textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
+      ),
     );

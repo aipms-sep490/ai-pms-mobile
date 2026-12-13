@@ -1927,8 +1927,22 @@ void main() {
           await tester.pumpAndSettle();
 
           expect(find.byType(TriRibbonWaveBackground), findsOneWidget);
+          expect(find.byType(AipmsGoldenToadHero), findsOneWidget);
+          expect(
+            find.byKey(const Key('login-journey-stepper')),
+            findsOneWidget,
+          );
           expect(find.text('AI-PMS'), findsOneWidget);
-          expect(find.text('Chào mừng trở lại'), findsOneWidget);
+          expect(find.text('Chào mừng bạn!'), findsOneWidget);
+          expect(find.text('Cóc Vàng'), findsOneWidget);
+          expect(find.text('Chào mừng trở lại'), findsNothing);
+          expect(find.textContaining('V5.2'), findsNothing);
+          expect(find.textContaining('v1.4'), findsNothing);
+
+          // Interactive Golden Toad mascot tap celebration completes cleanly with zero error.
+          await tester.tap(find.byKey(const Key('login-golden-toad-mascot')));
+          await tester.pump(const Duration(milliseconds: 220));
+          await tester.pumpAndSettle();
 
           // Redundant marketing copy & badges stripped per user request.
           expect(

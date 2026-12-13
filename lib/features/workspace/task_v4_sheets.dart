@@ -122,6 +122,7 @@ Future<Json?> showTaskTaxonomySheet(
   required AuthController auth,
   required Json task,
   required String concurrencyToken,
+  String? projectTrack,
 }) => showModalBottomSheet<Json>(
   context: context,
   useSafeArea: true,
@@ -130,6 +131,7 @@ Future<Json?> showTaskTaxonomySheet(
     auth: auth,
     task: task,
     concurrencyToken: concurrencyToken,
+    projectTrack: projectTrack,
   ),
 );
 
@@ -138,11 +140,13 @@ class _TaskTaxonomySheet extends StatefulWidget {
     required this.auth,
     required this.task,
     required this.concurrencyToken,
+    this.projectTrack,
   });
 
   final AuthController auth;
   final Json task;
   final String concurrencyToken;
+  final String? projectTrack;
 
   @override
   State<_TaskTaxonomySheet> createState() => _TaskTaxonomySheetState();
@@ -207,6 +211,32 @@ class _TaskTaxonomySheetState extends State<_TaskTaxonomySheet> {
     }
   }
 
+  List<String> get _allowedCategories {
+    final track = (widget.projectTrack ?? '').trim().toUpperCase();
+    final base = switch (track) {
+      'IT_ONLY' => v4ItTaskCategories,
+      'MKT_ONLY' => v4MktTaskCategories,
+      _ => v4TaskCategories,
+    };
+    if (_category != null && !base.contains(_category)) {
+      return [_category!, ...base];
+    }
+    return base;
+  }
+
+  List<String> get _allowedSubStatuses {
+    final track = (widget.projectTrack ?? '').trim().toUpperCase();
+    final base = switch (track) {
+      'IT_ONLY' => v4ItSubStatuses,
+      'MKT_ONLY' => v4MktSubStatuses,
+      _ => v4AllSubStatuses,
+    };
+    if (_subStatus != null && !base.contains(_subStatus)) {
+      return [_subStatus!, ...base];
+    }
+    return base;
+  }
+
   @override
   Widget build(BuildContext context) {
     final inset = MediaQuery.viewInsetsOf(context).bottom;
@@ -262,7 +292,7 @@ class _TaskTaxonomySheetState extends State<_TaskTaxonomySheet> {
                       value: null,
                       child: Text('Chưa phân loại'),
                     ),
-                    for (final cat in v4TaskCategories)
+                    for (final cat in _allowedCategories)
                       DropdownMenuItem<String?>(
                         value: cat,
                         child: Text(taskCategoryLabel(cat)),
@@ -291,7 +321,7 @@ class _TaskTaxonomySheetState extends State<_TaskTaxonomySheet> {
                       value: null,
                       child: Text('Không đặt'),
                     ),
-                    for (final sub in v4AllSubStatuses)
+                    for (final sub in _allowedSubStatuses)
                       DropdownMenuItem<String?>(
                         value: sub,
                         child: Text(disciplineSubStatusLabel(sub)),

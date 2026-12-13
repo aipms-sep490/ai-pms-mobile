@@ -206,7 +206,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Chưa đủ dữ liệu'), findsOneWidget);
-      expect(find.text('Silent Member > 10d'), findsOneWidget);
+      expect(find.text('Ít hoạt động > 10 ngày'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       // M-12 Meeting Notes Lock + Append-only Decisions

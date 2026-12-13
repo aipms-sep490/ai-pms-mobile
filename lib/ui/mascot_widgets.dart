@@ -1,12 +1,15 @@
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'app_motion.dart';
 import 'app_theme.dart';
 
 /// Official FPT Tri-Mascot asset paths synchronized 1:1 with Web FE (`public/`).
 abstract final class MascotAssets {
   static const fox = 'assets/mascots/aipms-mascot.png';
+  static const goldenToad = 'assets/mascots/aipms-golden-toad.png';
   static const octoAvatar = 'assets/mascots/aipms-bot-avatar.png';
   static const octoMascot = 'assets/mascots/aipms-bot-mascot.png';
   static const froggy = 'assets/mascots/aipms-chat-froggy.png';
@@ -109,82 +112,85 @@ class _AipmsFoxLoaderState extends State<AipmsFoxLoader>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            AnimatedBuilder(
-              animation: _controller,
-              builder: (context, child) {
-                final t = reduced ? 0.0 : _controller.value;
-                final floatDy = reduced
-                    ? 0.0
-                    : math.sin(t * 2 * math.pi * 4) * -4.5;
-                final haloScale = reduced
-                    ? 1.0
-                    : 0.96 + 0.06 * (0.5 + 0.5 * math.sin(t * 2 * math.pi * 3));
+            RepaintBoundary(
+              child: AnimatedBuilder(
+                animation: _controller,
+                builder: (context, child) {
+                  final t = reduced ? 0.0 : _controller.value;
+                  final floatDy = reduced
+                      ? 0.0
+                      : math.sin(t * 2 * math.pi * 4) * -4.5;
+                  final haloScale = reduced
+                      ? 1.0
+                      : 0.96 +
+                            0.06 * (0.5 + 0.5 * math.sin(t * 2 * math.pi * 3));
 
-                return SizedBox(
-                  width: stageSize,
-                  height: stageSize,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      Transform.scale(
-                        scale: haloScale,
-                        child: Container(
-                          width: stageSize,
-                          height: stageSize,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: RadialGradient(
-                              colors: [
-                                AppColors.attentionBorder.withAlpha(
-                                  widget.darkSurface ? 56 : 42,
-                                ),
-                                AppColors.assistantPrimary.withAlpha(
-                                  widget.darkSurface ? 32 : 24,
-                                ),
-                                AppColors.chatAccent.withAlpha(
-                                  widget.darkSurface ? 18 : 14,
-                                ),
-                                Colors.transparent,
-                              ],
-                              stops: const [0.0, 0.45, 0.72, 1.0],
+                  return SizedBox(
+                    width: stageSize,
+                    height: stageSize,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Transform.scale(
+                          scale: haloScale,
+                          child: Container(
+                            width: stageSize,
+                            height: stageSize,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: RadialGradient(
+                                colors: [
+                                  AppColors.attentionBorder.withAlpha(
+                                    widget.darkSurface ? 56 : 42,
+                                  ),
+                                  AppColors.assistantPrimary.withAlpha(
+                                    widget.darkSurface ? 32 : 24,
+                                  ),
+                                  AppColors.chatAccent.withAlpha(
+                                    widget.darkSurface ? 18 : 14,
+                                  ),
+                                  Colors.transparent,
+                                ],
+                                stops: const [0.0, 0.45, 0.72, 1.0],
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      CustomPaint(
-                        size: Size.square(stageSize),
-                        painter: _FoxOrbitPainter(
-                          outerAngle: t * 2 * math.pi,
-                          innerAngle: -t * 2 * math.pi * 2,
-                          darkSurface: widget.darkSurface,
+                        CustomPaint(
+                          size: Size.square(stageSize),
+                          painter: _FoxOrbitPainter(
+                            outerAngle: t * 2 * math.pi,
+                            innerAngle: -t * 2 * math.pi * 2,
+                            darkSurface: widget.darkSurface,
+                          ),
                         ),
-                      ),
-                      Transform.translate(
-                        offset: Offset(0, floatDy),
-                        child: child,
-                      ),
-                    ],
-                  ),
-                );
-              },
-              child: ExcludeSemantics(
-                child: Image.asset(
-                  MascotAssets.fox,
-                  width: foxSize,
-                  height: foxSize,
-                  fit: BoxFit.contain,
-                  filterQuality: FilterQuality.medium,
-                  errorBuilder: (_, _, _) => Container(
-                    width: foxSize * 0.72,
-                    height: foxSize * 0.72,
-                    decoration: BoxDecoration(
-                      color: AppColors.primarySoft,
-                      borderRadius: BorderRadius.circular(18),
+                        Transform.translate(
+                          offset: Offset(0, floatDy),
+                          child: child,
+                        ),
+                      ],
                     ),
-                    child: const Icon(
-                      Icons.school_outlined,
-                      size: 32,
-                      color: AppColors.primary,
+                  );
+                },
+                child: ExcludeSemantics(
+                  child: Image.asset(
+                    MascotAssets.fox,
+                    width: foxSize,
+                    height: foxSize,
+                    fit: BoxFit.contain,
+                    filterQuality: FilterQuality.medium,
+                    errorBuilder: (_, _, _) => Container(
+                      width: foxSize * 0.72,
+                      height: foxSize * 0.72,
+                      decoration: BoxDecoration(
+                        color: AppColors.primarySoft,
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: const Icon(
+                        Icons.school_outlined,
+                        size: 32,
+                        color: AppColors.primary,
+                      ),
                     ),
                   ),
                 ),
@@ -415,7 +421,7 @@ class OctoAiMascot extends StatefulWidget {
 
   static const welcomeQuips = [
     'Sẵn sàng đa nhiệm cùng bạn!',
-    'Gửi PDF hay ảnh mình đọc giúp nhé!',
+    'Gửi PDF, DOCX hay TXT mình đọc giúp nhé!',
     'Gõ / để mở lệnh nhanh cực tiện!',
     'Cùng về đích các Chặng nào!',
   ];
@@ -697,4 +703,832 @@ class _FroggyChatMascotState extends State<FroggyChatMascot>
       child: GestureDetector(onTap: _cheer, child: body),
     );
   }
+}
+
+/// Animated Academic Fox hero mascot for the full-screen Login header (Mẫu 4).
+///
+/// Renders the official high-resolution Academic Fox (`MascotAssets.fox`) with:
+/// - Breathing FPT tri-color radial halo (brand identity only)
+/// - Dual counter-rotating delicate orbital arcs + glowing star particles
+/// - Smooth buoyant float, subtle playful tilt, and synced ground shadow
+/// - Interactive tap bounce + sparkle burst + light haptic feedback
+///
+/// Respects `MediaQuery.disableAnimationsOf(context)` and automatically pauses
+/// ambient infinite motion in test bindings unless [animate] is `true`.
+class AipmsLoginFoxHero extends StatefulWidget {
+  const AipmsLoginFoxHero({
+    super.key,
+    this.stageSize = 112,
+    this.animate,
+    this.onTapGreet,
+  });
+
+  final double stageSize;
+
+  /// Optional override for ambient floating/orbit animation (used in tests).
+  final bool? animate;
+
+  /// Optional callback fired whenever the user taps the Fox mascot.
+  final VoidCallback? onTapGreet;
+
+  @override
+  State<AipmsLoginFoxHero> createState() => _AipmsLoginFoxHeroState();
+}
+
+class _AipmsLoginFoxHeroState extends State<AipmsLoginFoxHero>
+    with TickerProviderStateMixin {
+  static const _ambientDuration = Duration(seconds: 10);
+
+  AnimationController? _ambient;
+  late final AnimationController _tapPulse;
+
+  @override
+  void initState() {
+    super.initState();
+    _tapPulse = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 520),
+    );
+  }
+
+  bool _shouldRunAmbient(BuildContext context) {
+    if (!AppMotion.shouldAnimate(context) ||
+        !TickerMode.valuesOf(context).enabled) {
+      return false;
+    }
+    if (widget.animate != null) return widget.animate!;
+    return WidgetsBinding.instance is WidgetsFlutterBinding;
+  }
+
+  void _syncAmbient(BuildContext context) {
+    final shouldRun = _shouldRunAmbient(context);
+    if (shouldRun) {
+      _ambient ??= AnimationController(vsync: this, duration: _ambientDuration);
+      if (!_ambient!.isAnimating) {
+        _ambient!.repeat();
+      }
+    } else if (_ambient != null && _ambient!.isAnimating) {
+      _ambient!.stop();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncAmbient(context);
+  }
+
+  @override
+  void didUpdateWidget(covariant AipmsLoginFoxHero oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.animate != widget.animate) {
+      _syncAmbient(context);
+    }
+  }
+
+  @override
+  void dispose() {
+    _ambient?.dispose();
+    _tapPulse.dispose();
+    super.dispose();
+  }
+
+  void _handleTap() {
+    HapticFeedback.lightImpact();
+    if (AppMotion.shouldAnimate(context)) {
+      _tapPulse.forward(from: 0);
+    }
+    widget.onTapGreet?.call();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final stage = widget.stageSize;
+    final foxSize = stage * 0.74;
+    final listenable = _ambient != null
+        ? Listenable.merge([_ambient!, _tapPulse])
+        : _tapPulse;
+
+    final artwork = ExcludeSemantics(
+      child: Image.asset(
+        MascotAssets.fox,
+        width: foxSize,
+        height: foxSize,
+        fit: BoxFit.contain,
+        filterQuality: FilterQuality.high,
+        errorBuilder: (_, _, _) => Container(
+          width: foxSize * 0.78,
+          height: foxSize * 0.78,
+          decoration: BoxDecoration(
+            color: AppColors.primarySoft,
+            shape: BoxShape.circle,
+            border: Border.all(color: AppColors.infoBorder),
+          ),
+          child: const Icon(
+            Icons.school_outlined,
+            size: 32,
+            color: AppColors.primary,
+          ),
+        ),
+      ),
+    );
+
+    return Semantics(
+      button: true,
+      label: 'Cáo Học Thuật AI-PMS',
+      hint: 'Chạm để tương tác',
+      child: GestureDetector(
+        key: const Key('login-fox-mascot'),
+        behavior: HitTestBehavior.opaque,
+        onTap: _handleTap,
+        child: RepaintBoundary(
+          child: AnimatedBuilder(
+            animation: listenable,
+            builder: (context, child) {
+              final t = _ambient?.value ?? 0.0;
+              final tap = _tapPulse.value;
+              final floatWave = math.sin(t * 2 * math.pi * 2);
+              final floatDy = _ambient == null ? 0.0 : floatWave * -4.2;
+              final idleTilt = _ambient == null
+                  ? 0.0
+                  : math.sin(t * 2 * math.pi) * 0.032;
+
+              // Playful elastic bounce + wiggle on tap.
+              final tapActive = tap > 0 && tap < 1;
+              final tapScale = tapActive
+                  ? 1.0 + math.sin(tap * math.pi) * 0.13
+                  : 1.0;
+              final tapLift = tapActive ? -math.sin(tap * math.pi) * 6.0 : 0.0;
+              final tapWiggle = tapActive
+                  ? math.sin(tap * math.pi * 3) * 0.08 * (1 - tap)
+                  : 0.0;
+
+              final haloScale = _ambient == null
+                  ? 1.0
+                  : 0.95 + 0.06 * (0.5 + 0.5 * math.sin(t * 2 * math.pi * 2));
+              final shadowScale = (1.0 - (floatDy.abs() / 22.0)).clamp(
+                0.76,
+                1.0,
+              );
+
+              return SizedBox(
+                width: stage,
+                height: stage,
+                child: Stack(
+                  alignment: Alignment.center,
+                  clipBehavior: Clip.none,
+                  children: [
+                    // 1. Soft breathing FPT tri-color radial halo.
+                    Transform.scale(
+                      scale: haloScale,
+                      child: Container(
+                        width: stage,
+                        height: stage,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: RadialGradient(
+                            colors: [
+                              AppColors.surface.withAlpha(235),
+                              AppColors.infoBg.withAlpha(190),
+                              AppColors.attentionBorder.withAlpha(34),
+                              Colors.transparent,
+                            ],
+                            stops: const [0.0, 0.52, 0.78, 1.0],
+                          ),
+                        ),
+                      ),
+                    ),
+                    // 2. Rotating FPT orbital arcs + twinkling star particles + tap ripple.
+                    CustomPaint(
+                      key: const Key('login-fox-orbit-paint'),
+                      size: Size.square(stage),
+                      painter: _LoginFoxOrbitPainter(
+                        phase: t,
+                        tapProgress: tap,
+                      ),
+                    ),
+                    // 3. Soft ground shadow synced with float height.
+                    Positioned(
+                      bottom: stage * 0.07,
+                      child: Transform.scale(
+                        scaleX: shadowScale,
+                        scaleY: 0.35,
+                        child: Container(
+                          width: foxSize * 0.62,
+                          height: foxSize * 0.24,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: AppColors.navy.withAlpha(
+                              (34 * shadowScale).round(),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    // 4. Floating & interactive high-res Academic Fox mascot.
+                    Transform.translate(
+                      offset: Offset(0, floatDy + tapLift - 2),
+                      child: Transform.rotate(
+                        angle: idleTilt + tapWiggle,
+                        child: Transform.scale(scale: tapScale, child: child),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+            child: artwork,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LoginFoxOrbitPainter extends CustomPainter {
+  const _LoginFoxOrbitPainter({required this.phase, required this.tapProgress});
+
+  final double phase;
+  final double tapProgress;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final outerR = size.width * 0.46;
+    final innerR = size.width * 0.39;
+    final outerAngle = phase * 2 * math.pi;
+    final innerAngle = -phase * 2 * math.pi * 1.5;
+
+    // Delicate white-glass inner badge backing.
+    canvas.drawCircle(
+      center,
+      innerR,
+      Paint()
+        ..color = AppColors.surface.withAlpha(185)
+        ..style = PaintingStyle.fill,
+    );
+    canvas.drawCircle(
+      center,
+      innerR,
+      Paint()
+        ..color = AppColors.infoBorder.withAlpha(170)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2,
+    );
+
+    // Outer dashed FPT Blue arc rotating clockwise.
+    final dashPaint = Paint()
+      ..color = AppColors.assistantPrimary.withAlpha(90)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4
+      ..strokeCap = StrokeCap.round;
+    const dashCount = 16;
+    const step = (2 * math.pi) / dashCount;
+    for (var i = 0; i < dashCount; i++) {
+      final start = outerAngle + i * step;
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: outerR),
+        start,
+        step * 0.42,
+        false,
+        dashPaint,
+      );
+    }
+
+    // Orbiting FPT brand particles (Blue, Green, Orange).
+    final blueOrb = Offset(
+      center.dx + outerR * math.cos(outerAngle - 0.5),
+      center.dy + outerR * math.sin(outerAngle - 0.5),
+    );
+    canvas.drawCircle(
+      blueOrb,
+      3.4,
+      Paint()..color = AppColors.assistantPrimary,
+    );
+
+    final greenOrb = Offset(
+      center.dx + outerR * math.cos(outerAngle + math.pi * 0.85),
+      center.dy + outerR * math.sin(outerAngle + math.pi * 0.85),
+    );
+    canvas.drawCircle(greenOrb, 3.0, Paint()..color = AppColors.chatAccent);
+
+    final orangeStar = Offset(
+      center.dx + innerR * math.cos(innerAngle + 0.4),
+      center.dy + innerR * math.sin(innerAngle + 0.4),
+    );
+    _drawFourPointStar(
+      canvas,
+      orangeStar,
+      4.4,
+      Paint()..color = AppColors.attentionBorder,
+    );
+
+    // Subtle secondary twinkling sparkle at upper-left.
+    final twinkle = 0.65 + 0.35 * math.sin(phase * 2 * math.pi * 3);
+    final topStar = Offset(
+      center.dx - outerR * 0.78,
+      center.dy - outerR * 0.68,
+    );
+    _drawFourPointStar(
+      canvas,
+      topStar,
+      3.8 * twinkle,
+      Paint()
+        ..color = AppColors.assistantPrimary.withAlpha((210 * twinkle).round()),
+    );
+
+    // Expanding interactive ripple & sparkle burst on tap.
+    if (tapProgress > 0 && tapProgress < 1) {
+      final ease = Curves.easeOut.transform(tapProgress);
+      final alpha = ((1.0 - ease) * 190).round().clamp(0, 255);
+      final rippleR = innerR + (outerR * 0.22) * ease;
+      canvas.drawCircle(
+        center,
+        rippleR,
+        Paint()
+          ..color = AppColors.assistantPrimary.withAlpha(alpha)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.0 * (1.0 - ease * 0.5),
+      );
+      for (var i = 0; i < 4; i++) {
+        final a = (i * math.pi / 2) + math.pi / 4 + ease * 0.35;
+        final dist = innerR + (outerR * 0.28) * ease;
+        final pos = Offset(
+          center.dx + dist * math.cos(a),
+          center.dy + dist * math.sin(a),
+        );
+        final color = i.isEven
+            ? AppColors.attentionBorder
+            : AppColors.chatAccent;
+        _drawFourPointStar(
+          canvas,
+          pos,
+          4.2 * (1.0 - ease * 0.45),
+          Paint()..color = color.withAlpha(alpha),
+        );
+      }
+    }
+  }
+
+  void _drawFourPointStar(
+    Canvas canvas,
+    Offset center,
+    double radius,
+    Paint paint,
+  ) {
+    final inner = radius * 0.34;
+    final path = Path();
+    for (var i = 0; i < 8; i++) {
+      final r = i.isEven ? radius : inner;
+      final angle = (i * math.pi / 4) - math.pi / 2;
+      final pt = Offset(
+        center.dx + r * math.cos(angle),
+        center.dy + r * math.sin(angle),
+      );
+      if (i == 0) {
+        path.moveTo(pt.dx, pt.dy);
+      } else {
+        path.lineTo(pt.dx, pt.dy);
+      }
+    }
+    path.close();
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _LoginFoxOrbitPainter oldDelegate) =>
+      oldDelegate.phase != phase || oldDelegate.tapProgress != tapProgress;
+}
+
+/// Animated FPT Golden Toad ("Cóc Vàng" — Best Student symbol) hero mascot for
+/// the full-screen Login header (Mẫu 2 + Kiểu 2A).
+///
+/// Renders `MascotAssets.goldenToad` with pure Flutter SDK effects:
+/// - Breathing warm golden & academic-blue radial halo
+/// - Cream-white glass disc with diagonal metallic shimmer sweep
+/// - Dual counter-rotating orbital rings + golden 4-point star & FPT particles
+/// - Smooth buoyant float, subtle playful tilt, and synced ground shadow
+/// - Interactive tap hop + expanding golden ripple + 6-star celebration burst
+///
+/// Respects `MediaQuery.disableAnimationsOf(context)` and automatically pauses
+/// ambient infinite motion in test bindings unless [animate] is `true`.
+class AipmsGoldenToadHero extends StatefulWidget {
+  const AipmsGoldenToadHero({
+    super.key,
+    this.stageSize = 112,
+    this.animate,
+    this.onTapCelebrate,
+  });
+
+  final double stageSize;
+
+  /// Optional override for ambient floating/orbit/shimmer animation (used in tests).
+  final bool? animate;
+
+  /// Optional callback fired whenever the user taps the Golden Toad mascot.
+  final VoidCallback? onTapCelebrate;
+
+  @override
+  State<AipmsGoldenToadHero> createState() => _AipmsGoldenToadHeroState();
+}
+
+class _AipmsGoldenToadHeroState extends State<AipmsGoldenToadHero>
+    with TickerProviderStateMixin {
+  static const _ambientDuration = Duration(seconds: 12);
+
+  AnimationController? _ambient;
+  late final AnimationController _tapPulse;
+
+  @override
+  void initState() {
+    super.initState();
+    _tapPulse = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 540),
+    );
+  }
+
+  bool _shouldRunAmbient(BuildContext context) {
+    if (!AppMotion.shouldAnimate(context) ||
+        !TickerMode.valuesOf(context).enabled) {
+      return false;
+    }
+    if (widget.animate != null) return widget.animate!;
+    return WidgetsBinding.instance is WidgetsFlutterBinding;
+  }
+
+  void _syncAmbient(BuildContext context) {
+    final shouldRun = _shouldRunAmbient(context);
+    if (shouldRun) {
+      _ambient ??= AnimationController(vsync: this, duration: _ambientDuration);
+      if (!_ambient!.isAnimating) {
+        _ambient!.repeat();
+      }
+    } else if (_ambient != null && _ambient!.isAnimating) {
+      _ambient!.stop();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncAmbient(context);
+  }
+
+  @override
+  void didUpdateWidget(covariant AipmsGoldenToadHero oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.animate != widget.animate) {
+      _syncAmbient(context);
+    }
+  }
+
+  @override
+  void dispose() {
+    _ambient?.dispose();
+    _tapPulse.dispose();
+    super.dispose();
+  }
+
+  void _handleTap() {
+    HapticFeedback.lightImpact();
+    if (AppMotion.shouldAnimate(context)) {
+      _tapPulse.forward(from: 0);
+    }
+    widget.onTapCelebrate?.call();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final stage = widget.stageSize;
+    final toadSize = stage * 0.74;
+    final listenable = _ambient != null
+        ? Listenable.merge([_ambient!, _tapPulse])
+        : _tapPulse;
+
+    final artwork = ExcludeSemantics(
+      child: Image.asset(
+        MascotAssets.goldenToad,
+        width: toadSize,
+        height: toadSize,
+        fit: BoxFit.contain,
+        filterQuality: FilterQuality.high,
+        errorBuilder: (_, _, _) => Container(
+          width: toadSize * 0.78,
+          height: toadSize * 0.78,
+          decoration: BoxDecoration(
+            color: AppColors.warningBg,
+            shape: BoxShape.circle,
+            border: Border.all(color: AppColors.warningBorder),
+          ),
+          child: const Icon(
+            Icons.workspace_premium_outlined,
+            size: 32,
+            color: AppColors.warning,
+          ),
+        ),
+      ),
+    );
+
+    return Semantics(
+      button: true,
+      label: 'Cóc Vàng FPT — Biểu tượng Sinh viên Xuất sắc',
+      hint: 'Chạm để tương tác',
+      child: GestureDetector(
+        key: const Key('login-golden-toad-mascot'),
+        behavior: HitTestBehavior.opaque,
+        onTap: _handleTap,
+        child: RepaintBoundary(
+          child: AnimatedBuilder(
+            animation: listenable,
+            builder: (context, child) {
+              final t = _ambient?.value ?? 0.0;
+              final tap = _tapPulse.value;
+              final floatWave = math.sin(t * 2 * math.pi * 3);
+              final floatDy = _ambient == null ? 0.0 : floatWave * -4.2;
+              final idleTilt = _ambient == null
+                  ? 0.0
+                  : math.sin(t * 2 * math.pi * 1.5) * 0.028;
+
+              final tapActive = tap > 0 && tap < 1;
+              final tapScale = tapActive
+                  ? 1.0 + math.sin(tap * math.pi) * 0.14
+                  : 1.0;
+              final tapLift = tapActive ? -math.sin(tap * math.pi) * 6.5 : 0.0;
+              final tapWiggle = tapActive
+                  ? math.sin(tap * math.pi * 3) * 0.08 * (1 - tap)
+                  : 0.0;
+
+              final haloScale = _ambient == null
+                  ? 1.0
+                  : 0.95 + 0.06 * (0.5 + 0.5 * math.sin(t * 2 * math.pi * 2));
+              final shadowScale = (1.0 - (floatDy.abs() / 22.0)).clamp(
+                0.76,
+                1.0,
+              );
+
+              return SizedBox(
+                width: stage,
+                height: stage,
+                child: Stack(
+                  alignment: Alignment.center,
+                  clipBehavior: Clip.none,
+                  children: [
+                    // 1. Warm golden + academic-blue radiant aura.
+                    Transform.scale(
+                      scale: haloScale,
+                      child: Container(
+                        width: stage,
+                        height: stage,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: RadialGradient(
+                            colors: [
+                              AppColors.warningBg.withAlpha(245),
+                              AppColors.warningBorder.withAlpha(110),
+                              AppColors.primary.withAlpha(24),
+                              Colors.transparent,
+                            ],
+                            stops: const [0.0, 0.54, 0.78, 1.0],
+                          ),
+                        ),
+                      ),
+                    ),
+                    // 2. Rotating golden orbital arcs, metallic shimmer & tap stars.
+                    CustomPaint(
+                      key: const Key('login-golden-toad-orbit-paint'),
+                      size: Size.square(stage),
+                      painter: _GoldenToadOrbitPainter(
+                        phase: t,
+                        tapProgress: tap,
+                      ),
+                    ),
+                    // 3. Soft warm ground shadow synced with floating height.
+                    Positioned(
+                      bottom: stage * 0.09,
+                      child: Transform.scale(
+                        scaleX: shadowScale,
+                        scaleY: 0.34,
+                        child: Container(
+                          width: toadSize * 0.60,
+                          height: toadSize * 0.22,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: AppColors.warningHover.withAlpha(
+                              (46 * shadowScale).round(),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    // 4. Floating & interactive Golden Toad mascot artwork.
+                    Transform.translate(
+                      offset: Offset(0, floatDy + tapLift - 2),
+                      child: Transform.rotate(
+                        angle: idleTilt + tapWiggle,
+                        child: Transform.scale(scale: tapScale, child: child),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+            child: artwork,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GoldenToadOrbitPainter extends CustomPainter {
+  const _GoldenToadOrbitPainter({
+    required this.phase,
+    required this.tapProgress,
+  });
+
+  final double phase;
+  final double tapProgress;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final outerR = size.width * 0.46;
+    final innerR = size.width * 0.39;
+    final outerAngle = phase * 2 * math.pi;
+    final innerAngle = -phase * 2 * math.pi * 1.5;
+
+    // 1. Cream-white golden emblem disc with subtle diagonal shimmer sweep.
+    final discRect = Rect.fromCircle(center: center, radius: innerR);
+    canvas.drawCircle(
+      center,
+      innerR,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [AppColors.surface, AppColors.warningBg],
+        ).createShader(discRect),
+    );
+
+    // Metallic diagonal shimmer sweeping cleanly every ~4s.
+    final shimmerCycle = (phase * 3.0) % 1.0;
+    if (shimmerCycle < 0.42) {
+      final sweep = (shimmerCycle / 0.42) * 2.2 - 1.1;
+      canvas.save();
+      canvas.clipPath(Path()..addOval(discRect));
+      canvas.translate(center.dx + sweep * innerR * 1.4, center.dy);
+      canvas.rotate(0.45);
+      canvas.drawRect(
+        Rect.fromCenter(
+          center: Offset.zero,
+          width: innerR * 0.48,
+          height: innerR * 2.6,
+        ),
+        Paint()
+          ..shader =
+              LinearGradient(
+                colors: [
+                  AppColors.surface.withAlpha(0),
+                  AppColors.surface.withAlpha(185),
+                  AppColors.surface.withAlpha(0),
+                ],
+              ).createShader(
+                Rect.fromCenter(
+                  center: Offset.zero,
+                  width: innerR * 0.48,
+                  height: innerR * 2.6,
+                ),
+              ),
+      );
+      canvas.restore();
+    }
+
+    canvas.drawCircle(
+      center,
+      innerR,
+      Paint()
+        ..color = AppColors.warningBorder
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5,
+    );
+
+    // 2. Outer dashed golden-amber orbit rotating clockwise.
+    final dashPaint = Paint()
+      ..color = AppColors.warning.withAlpha(115)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..strokeCap = StrokeCap.round;
+    const dashCount = 16;
+    const step = (2 * math.pi) / dashCount;
+    for (var i = 0; i < dashCount; i++) {
+      final start = outerAngle + i * step;
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: outerR),
+        start,
+        step * 0.42,
+        false,
+        dashPaint,
+      );
+    }
+
+    // 3. Orbiting golden & FPT identity particles.
+    final goldOrb = Offset(
+      center.dx + outerR * math.cos(outerAngle - 0.7),
+      center.dy + outerR * math.sin(outerAngle - 0.7),
+    );
+    canvas.drawCircle(
+      goldOrb,
+      5.2,
+      Paint()..color = AppColors.warningBorder.withAlpha(170),
+    );
+    canvas.drawCircle(goldOrb, 3.3, Paint()..color = AppColors.warning);
+
+    final blueOrb = Offset(
+      center.dx + outerR * math.cos(outerAngle + math.pi * 0.78),
+      center.dy + outerR * math.sin(outerAngle + math.pi * 0.78),
+    );
+    canvas.drawCircle(blueOrb, 3.0, Paint()..color = AppColors.primary);
+
+    final greenOrb = Offset(
+      center.dx + innerR * math.cos(innerAngle + math.pi * 1.15),
+      center.dy + innerR * math.sin(innerAngle + math.pi * 1.15),
+    );
+    canvas.drawCircle(greenOrb, 2.8, Paint()..color = AppColors.confirm);
+
+    final orbitStar = Offset(
+      center.dx + innerR * math.cos(innerAngle + 0.25),
+      center.dy + innerR * math.sin(innerAngle + 0.25),
+    );
+    _drawStar(canvas, orbitStar, 4.8, Paint()..color = AppColors.warning);
+
+    // Twinkling corner golden star.
+    final twinkle = 0.65 + 0.35 * math.sin(phase * 2 * math.pi * 4);
+    final cornerStar = Offset(
+      center.dx - outerR * 0.80,
+      center.dy - outerR * 0.68,
+    );
+    _drawStar(
+      canvas,
+      cornerStar,
+      4.4 * twinkle,
+      Paint()..color = AppColors.warning.withAlpha((220 * twinkle).round()),
+    );
+
+    // 4. Interactive golden ripple & 6-star celebration burst on tap.
+    if (tapProgress > 0 && tapProgress < 1) {
+      final ease = Curves.easeOut.transform(tapProgress);
+      final alpha = ((1.0 - ease) * 215).round().clamp(0, 255);
+      final rippleR = innerR + (outerR * 0.26) * ease;
+      canvas.drawCircle(
+        center,
+        rippleR,
+        Paint()
+          ..color = AppColors.warning.withAlpha(alpha)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.2 * (1.0 - ease * 0.5),
+      );
+      for (var i = 0; i < 6; i++) {
+        final a = (i * math.pi / 3) + ease * 0.35;
+        final dist = innerR + (outerR * 0.30) * ease;
+        final pos = Offset(
+          center.dx + dist * math.cos(a),
+          center.dy + dist * math.sin(a),
+        );
+        final color = i % 3 == 0
+            ? AppColors.warning
+            : (i % 3 == 1 ? AppColors.primary : AppColors.confirm);
+        _drawStar(
+          canvas,
+          pos,
+          4.6 * (1.0 - ease * 0.45),
+          Paint()..color = color.withAlpha(alpha),
+        );
+      }
+    }
+  }
+
+  void _drawStar(Canvas canvas, Offset center, double radius, Paint paint) {
+    final inner = radius * 0.34;
+    final path = Path();
+    for (var i = 0; i < 8; i++) {
+      final r = i.isEven ? radius : inner;
+      final angle = (i * math.pi / 4) - math.pi / 2;
+      final pt = Offset(
+        center.dx + r * math.cos(angle),
+        center.dy + r * math.sin(angle),
+      );
+      if (i == 0) {
+        path.moveTo(pt.dx, pt.dy);
+      } else {
+        path.lineTo(pt.dx, pt.dy);
+      }
+    }
+    path.close();
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _GoldenToadOrbitPainter oldDelegate) =>
+      oldDelegate.phase != phase || oldDelegate.tapProgress != tapProgress;
 }

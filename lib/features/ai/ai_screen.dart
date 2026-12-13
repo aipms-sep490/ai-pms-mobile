@@ -47,7 +47,7 @@ class _AiQuestion extends StatelessWidget {
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: AppColors.primarySoft,
-          border: Border.all(color: AppColors.attentionBorder.withAlpha(90)),
+          border: Border.all(color: AppColors.infoBorder),
           borderRadius: const BorderRadius.only(
             topLeft: Radius.circular(18),
             topRight: Radius.circular(18),
@@ -478,7 +478,7 @@ class _AiHomeScreenState extends State<AiHomeScreen> {
                   const SizedBox(height: 8),
                   Text(
                     isStudent
-                        ? 'Hỏi đáp theo ngữ cảnh đồ án, gõ lệnh nhanh /, gửi PDF/ảnh nhờ soát bài và luyện trả lời bảo vệ.'
+                        ? 'Hỏi đáp theo ngữ cảnh đồ án, gõ lệnh nhanh /, đính kèm PDF, DOCX, TXT, MD (≤ 10 MB) để nhờ soát bài và luyện trả lời bảo vệ.'
                         : isLecturer
                         ? 'Tra cứu quy chế, phân tích rủi ro tiến độ nhóm, soát hồ sơ trước xác nhận cuối và công bằng đóng góp.'
                         : 'Tra cứu nhanh quy chế, hướng dẫn vận hành và chính sách học vụ của hệ thống AI-PMS.',
@@ -566,7 +566,7 @@ class _AiHomeScreenState extends State<AiHomeScreen> {
                     label: isLecturer
                         ? 'Soát hồ sơ trước xác nhận'
                         : 'Kiểm tra trước khi nộp',
-                    subtitle: 'Điểm sẵn sàng & lỗi chặn',
+                    subtitle: 'Rà soát mục & điểm cần chú ý',
                     icon: Icons.fact_check_outlined,
                     tone: StatusTone.info,
                     onTap: () => open(
@@ -578,7 +578,7 @@ class _AiHomeScreenState extends State<AiHomeScreen> {
                     label: isLecturer
                         ? 'Luyện hỏi hội đồng'
                         : 'Luyện bảo vệ thử (AI)',
-                    subtitle: 'Hỏi đáp & chấm trả lời',
+                    subtitle: 'Hỏi đáp & nhận góp ý luyện tập',
                     icon: Icons.record_voice_over_outlined,
                     tone: StatusTone.primary,
                     onTap: () =>
@@ -630,14 +630,6 @@ class _AiHomeScreenState extends State<AiHomeScreen> {
                     ),
                   ),
                 ),
-              RecordTile(
-                title: 'Kết quả đồ án (FAP)',
-                subtitle: 'Tra cứu điểm công bố trên cổng FAP',
-                icon: Icons.school_outlined,
-                badgeTone: StatusTone.info,
-                onTap: () =>
-                    open(StudentResultScreen(auth: auth, projectId: id)),
-              ),
             ],
           ];
         },
@@ -2120,7 +2112,7 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
                                   runSpacing: 6,
                                   children: [
                                     StatusBadge(
-                                      'PDF · DOCX · Ảnh',
+                                      'PDF · DOCX · TXT · MD ≤ 10 MB',
                                       tone: StatusTone.info,
                                     ),
                                     StatusBadge(
@@ -2157,33 +2149,45 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
                       ),
                     for (final turn in _turns) ...[
                       _AiQuestion(textOf(turn, 'query')),
-                      const SizedBox(height: 12),
-                      const Padding(
-                        padding: EdgeInsets.only(bottom: 8),
-                        child: Row(
+                      const SizedBox(height: 10),
+                      Surface(
+                        color: AppColors.surface,
+                        borderColor: AppColors.assistantBorder,
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            OctoAiMascot(variant: OctoMascotVariant.badge),
-                            SizedBox(width: 6),
-                            Text(
-                              'Octo-AI',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.assistantPrimary,
+                            const Padding(
+                              padding: EdgeInsets.only(bottom: 8),
+                              child: Row(
+                                children: [
+                                  OctoAiMascot(
+                                    variant: OctoMascotVariant.badge,
+                                  ),
+                                  SizedBox(width: 6),
+                                  Text(
+                                    'Octo-AI',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.assistantPrimary,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
+                            ...aiContent(
+                              context,
+                              widget.auth,
+                              objectOf(turn['response']),
+                              projectId: widget.projectId,
+                              includeFooter: false,
+                            ),
+                            _turnExtras(objectOf(turn['response'])),
                           ],
                         ),
                       ),
-                      ...aiContent(
-                        context,
-                        widget.auth,
-                        objectOf(turn['response']),
-                        projectId: widget.projectId,
-                        includeFooter: false,
-                      ),
-                      _turnExtras(objectOf(turn['response'])),
-                      const Divider(height: 32),
+                      const SizedBox(height: 14),
                     ],
                     if (_streamingQuery != null) ...[
                       _AiQuestion(_streamingQuery!),
@@ -2278,24 +2282,50 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         if (_showSlashCommands)
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
-                            child: HorizontalChoices(
-                              children: [
-                                for (final cmd in _slashCommandsForUser())
-                                  ActionChip(
-                                    avatar: const Icon(
-                                      Icons.bolt_outlined,
-                                      size: 15,
-                                      color: AppColors.assistantPrimary,
-                                    ),
-                                    label: Text('${cmd.$1} · ${cmd.$2}'),
-                                    onPressed: _busy
-                                        ? null
-                                        : () => _applySlashCommand(cmd.$3),
-                                  ),
-                              ],
-                            ),
+                          Builder(
+                            builder: (_) {
+                              final raw = _query.text.trim().toLowerCase();
+                              final filter = raw.startsWith('/') ? raw : '';
+                              final all = _slashCommandsForUser();
+                              final matched = filter.length <= 1
+                                  ? all
+                                  : all
+                                        .where(
+                                          (cmd) =>
+                                              cmd.$1.toLowerCase().contains(
+                                                filter,
+                                              ) ||
+                                              cmd.$2.toLowerCase().contains(
+                                                filter.substring(1),
+                                              ),
+                                        )
+                                        .toList();
+                              final list = matched.isEmpty ? all : matched;
+                              return Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  12,
+                                  10,
+                                  12,
+                                  0,
+                                ),
+                                child: HorizontalChoices(
+                                  children: [
+                                    for (final cmd in list)
+                                      ActionChip(
+                                        avatar: const Icon(
+                                          Icons.bolt_outlined,
+                                          size: 15,
+                                          color: AppColors.assistantPrimary,
+                                        ),
+                                        label: Text('${cmd.$1} · ${cmd.$2}'),
+                                        onPressed: _busy
+                                            ? null
+                                            : () => _applySlashCommand(cmd.$3),
+                                      ),
+                                  ],
+                                ),
+                              );
+                            },
                           ),
                         if (_file != null)
                           Padding(
@@ -2343,7 +2373,8 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
                                     final wantsSlash =
                                         value.trim() == '/' ||
                                         value.startsWith('/');
-                                    if (wantsSlash != _showSlashCommands) {
+                                    if (wantsSlash ||
+                                        wantsSlash != _showSlashCommands) {
                                       setState(
                                         () => _showSlashCommands = wantsSlash,
                                       );

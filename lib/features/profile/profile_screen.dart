@@ -4,9 +4,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/api_client.dart';
+import '../../core/network/offline_cache_store.dart';
 import '../../core/update/apk_update_service.dart';
 import '../../core/web_app_config.dart';
 import '../../ui/app_theme.dart';
+import '../../ui/keyboard_safe_sheet.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
@@ -303,6 +305,81 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  Future<void> _openAvatarSheet() async {
+    if (_anyBusy) return;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheet) => KeyboardSafeSheet(
+        title: 'Ảnh đại diện',
+        subtitle: 'Hỗ trợ PNG, JPG hoặc WebP (tối đa 2.5 MB)',
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(
+                Icons.photo_camera_outlined,
+                color: AppColors.primary,
+              ),
+              title: const Text('Tải ảnh đại diện mới'),
+              onTap: () => Navigator.pop(sheet, 'upload'),
+            ),
+            if (_hasAvatar)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(
+                  Icons.delete_outline,
+                  color: AppColors.danger,
+                ),
+                title: const Text(
+                  'Xóa ảnh đại diện hiện tại',
+                  style: TextStyle(color: AppColors.danger),
+                ),
+                onTap: () => Navigator.pop(sheet, 'remove'),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'upload') {
+      await _uploadAvatar();
+    } else if (choice == 'remove') {
+      await _removeAvatar();
+    }
+  }
+
+  Future<void> _clearOfflineCache() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        scrollable: true,
+        title: const Text('Xóa bộ nhớ đệm cục bộ?'),
+        content: const Text(
+          'Dữ liệu xem ngoại tuyến đã lưu trên thiết bị sẽ bị xóa. Lần mở tiếp theo sẽ tải mới từ máy chủ.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            style: ActionIntent.danger.style,
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Xóa bộ nhớ đệm'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    OfflineCacheStore.instance.wipeAll();
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Đã xóa toàn bộ dữ liệu đệm cục bộ.')),
+    );
+  }
+
   Future<void> _signOut() async {
     if (_anyBusy) return;
     setState(() {
@@ -310,6 +387,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _error = null;
     });
     try {
+      OfflineCacheStore.instance.wipeAll();
       await widget.auth.signOut();
     } catch (_) {
       if (mounted) {
@@ -338,7 +416,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
           onRefresh: _refreshAll,
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+            padding: EdgeInsets.fromLTRB(
+              AcademicTokens.edgePadding(context),
+              14,
+              AcademicTokens.edgePadding(context),
+              28,
+            ),
             children: [
               if (widget.showHeading) ...[
                 Semantics(
@@ -347,21 +430,65 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
                 const SizedBox(height: 14),
               ],
-              NavyHeroCard(
+              AcademicHeroCard(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
-                        InitialsAvatar(
-                          name: user?.fullName ?? 'AI-PMS',
-                          size: 60,
-                          darkSurface: true,
-                          imageBytes: _avatarBytes,
-                          onImageError: () {
-                            if (mounted) setState(() => _avatarBytes = null);
-                          },
+                        Semantics(
+                          button: true,
+                          label: 'Đổi ảnh đại diện',
+                          child: InkWell(
+                            key: const Key('profile-avatar-edit-btn'),
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: _anyBusy ? null : _openAvatarSheet,
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                InitialsAvatar(
+                                  name: user?.fullName ?? 'AI-PMS',
+                                  size: 62,
+                                  imageBytes: _avatarBytes,
+                                  onImageError: () {
+                                    if (mounted) {
+                                      setState(() => _avatarBytes = null);
+                                    }
+                                  },
+                                ),
+                                Positioned(
+                                  right: -2,
+                                  bottom: -2,
+                                  child: Container(
+                                    width: 24,
+                                    height: 24,
+                                    decoration: BoxDecoration(
+                                      color: AppColors.primary,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: AppColors.surface,
+                                        width: 2,
+                                      ),
+                                    ),
+                                    child: _avatarBusy
+                                        ? const Padding(
+                                            padding: EdgeInsets.all(4),
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: AppColors.surface,
+                                            ),
+                                          )
+                                        : const Icon(
+                                            Icons.camera_alt_outlined,
+                                            size: 13,
+                                            color: AppColors.surface,
+                                          ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                         const SizedBox(width: 16),
                         Expanded(
@@ -373,7 +500,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 style: const TextStyle(
                                   fontSize: 19,
                                   fontWeight: FontWeight.w700,
-                                  color: AppColors.onNavy,
+                                  color: AppColors.text,
                                 ),
                               ),
                               const SizedBox(height: 4),
@@ -381,7 +508,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 user?.email ?? '',
                                 style: const TextStyle(
                                   fontSize: 13.5,
-                                  color: AppColors.onNavyMuted,
+                                  color: AppColors.textMuted,
                                 ),
                               ),
                             ],
@@ -405,36 +532,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ],
                   ],
                 ),
-              ),
-              const SizedBox(height: 14),
-              FormSectionCard(
-                title: 'Ảnh đại diện',
-                subtitle: 'Hỗ trợ PNG, JPG hoặc WebP (tối đa 2.5 MB)',
-                icon: Icons.photo_camera_outlined,
-                children: [
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 8,
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: _anyBusy ? null : _uploadAvatar,
-                        icon: const Icon(Icons.photo_camera_outlined, size: 18),
-                        label: Text(
-                          _avatarBusy ? 'Đang xử lý…' : 'Đổi ảnh đại diện',
-                        ),
-                      ),
-                      if (_hasAvatar)
-                        TextButton.icon(
-                          onPressed: _anyBusy ? null : _removeAvatar,
-                          style: TextButton.styleFrom(
-                            foregroundColor: AppColors.danger,
-                          ),
-                          icon: const Icon(Icons.delete_outline, size: 18),
-                          label: const Text('Xóa ảnh'),
-                        ),
-                    ],
-                  ),
-                ],
               ),
               if (user?.isStudent == true) ...[
                 const SizedBox(height: 14),
@@ -549,24 +646,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             if (release != null) ...[
-                              AttentionBanner(
+                              AcademicNotice(
+                                tone: NoticeTone.info,
                                 title:
                                     'Đã có bản APK mới v${release.versionName}',
                                 message: release.assetName != null
                                     ? 'Tệp cài đặt: ${release.assetName}. Nhấn để tải bản mới và cài đè trực tiếp.'
                                     : 'Nhấn để mở trang tải bản cập nhật APK mới nhất.',
-                                icon: Icons.system_update_outlined,
-                                action: FilledButton.icon(
-                                  key: const Key('download-apk-update-btn'),
-                                  onPressed: () => _openApkDownload(release),
-                                  icon: const Icon(
-                                    Icons.download_outlined,
-                                    size: 18,
-                                  ),
-                                  label: Text(
-                                    'Tải APK v${release.versionName}',
-                                  ),
+                              ),
+                              const SizedBox(height: 8),
+                              AcademicAction(
+                                buttonKey: const Key('download-apk-update-btn'),
+                                label: 'Tải APK v${release.versionName}',
+                                intent: ActionIntent.primary,
+                                glyph: const Icon(
+                                  Icons.download_outlined,
+                                  size: 18,
                                 ),
+                                onPressed: () => _openApkDownload(release),
                               ),
                               const SizedBox(height: 10),
                             ],
@@ -609,6 +706,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         );
                       },
                     ),
+                  OutlinedButton.icon(
+                    key: const Key('clear-offline-cache-btn'),
+                    onPressed: _anyBusy ? null : _clearOfflineCache,
+                    icon: const Icon(
+                      Icons.cleaning_services_outlined,
+                      size: 18,
+                    ),
+                    label: const Text('Xóa bộ nhớ đệm cục bộ'),
+                  ),
+                  const SizedBox(height: 10),
                   OutlinedButton.icon(
                     key: const Key('sign-out-button'),
                     onPressed: _anyBusy ? null : _signOut,

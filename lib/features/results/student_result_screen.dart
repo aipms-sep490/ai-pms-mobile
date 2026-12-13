@@ -14,12 +14,18 @@ typedef _ExternalResultData = ({
   String portalUrl,
   Object? lastSyncedAt,
   String message,
+  bool hasGatesData,
+  bool hasLockData,
+  bool stage3Passed,
+  bool boxVotingCompleted,
+  bool supervisorConfirmed,
+  bool edunextSubmitted,
 });
 
 /// V5.2 FAP Waiting Screen (`Vùng chờ kết quả FAP`).
 /// Reads `GET /api/v1/projects/$projectId/external-result` (`ExternalResultDto`)
 /// directly from live Backend V5.2; real network/API errors surface via
-/// [RemotePage] retry UI.
+/// [RemotePage] retry UI while keeping the official FAP portal link accessible.
 class StudentResultScreen extends StatelessWidget {
   const StudentResultScreen({
     super.key,
@@ -33,9 +39,73 @@ class StudentResultScreen extends StatelessWidget {
   final VoidCallback? onChanged;
 
   Future<_ExternalResultData> _load() async {
-    final raw = await auth.getJson(
-      '/api/v1/projects/$projectId/external-result',
-    );
+    final results = await Future.wait<Object?>([
+      auth.getJson('/api/v1/projects/$projectId/external-result'),
+      auth
+          .request('/api/v1/projects/$projectId/final-submission/lock-status')
+          .catchError((_) => null),
+      auth
+          .request('/api/v1/projects/$projectId/review-gates')
+          .catchError((_) => null),
+    ]);
+    final raw = objectOf(results[0]);
+    final lockStatus = results[1] is Json ? results[1] as Json : null;
+    final gatesRaw = results[2];
+    final hasGatesData = gatesRaw != null;
+    final gates = gatesRaw is Json && gatesRaw['gates'] is List
+        ? recordsOf(gatesRaw['gates'])
+        : gatesRaw is Json && gatesRaw['items'] is List
+        ? recordsOf(gatesRaw['items'])
+        : gatesRaw is List
+        ? recordsOf(gatesRaw)
+        : const <Json>[];
+
+    final stage3Passed = gates.any((g) {
+      final code = textOf(g, 'gateCode', textOf(g, 'code', '')).toUpperCase();
+      final st = textOf(g, 'status', '').toUpperCase();
+      return (code == 'G3' || code == 'STAGE_3' || g['sequence'] == 3) &&
+          const {'PASSED', 'PASS', 'APPROVED', 'DONE'}.contains(st);
+    });
+    final lockMap = lockStatus ?? const <String, dynamic>{};
+    final lockWorkflow = textOf(
+      lockMap,
+      'lockWorkflowStatus',
+      textOf(lockMap, 'status', textOf(lockMap, 'workflowStatus', '')),
+    ).toUpperCase();
+    final isLocked =
+        lockStatus?['isLocked'] == true ||
+        lockWorkflow == 'LOCKED' ||
+        lockWorkflow == 'CONFIRMED';
+    final edunextReceipt = lockStatus?['edunextReceipt'] is Json
+        ? lockStatus!['edunextReceipt'] as Json
+        : null;
+    final edunextSubmitted =
+        edunextReceipt?['submittedAt'] != null ||
+        textOf(edunextReceipt ?? const {}, 'receiptCode', '').isNotEmpty ||
+        lockStatus?['edunextReceiptSubmittedAt'] != null ||
+        textOf(lockMap, 'edunextReceiptCode', '').isNotEmpty;
+    final boxVotingStatus = textOf(
+      lockMap,
+      'boxVotingStatus',
+      '',
+    ).toUpperCase();
+    final boxVotingCompleted =
+        isLocked ||
+        const {
+          'CLOSED',
+          'CLOSED_BY_OVERRIDE',
+          'EXEMPT',
+        }.contains(boxVotingStatus) ||
+        const {
+          'PENDING_MENTOR_CHECK',
+          'PENDING_SUPERVISOR_LOCK',
+          'PENDING_MENTOR_REVIEW',
+          'PENDING_SUPERVISOR_CONFIRM',
+          'SUBMITTED',
+        }.contains(lockWorkflow) ||
+        lockStatus?['peerEvaluationCompleted'] == true ||
+        lockStatus?['boxVotingCompleted'] == true;
+
     final provider = textOf(raw, 'provider', 'FAP');
     final status = textOf(
       raw,
@@ -54,6 +124,12 @@ class StudentResultScreen extends StatelessWidget {
       portalUrl: portalUrl,
       lastSyncedAt: raw['lastSyncedAt'],
       message: message,
+      hasGatesData: hasGatesData,
+      hasLockData: lockStatus != null,
+      stage3Passed: stage3Passed,
+      boxVotingCompleted: boxVotingCompleted,
+      supervisorConfirmed: isLocked,
+      edunextSubmitted: edunextSubmitted,
     );
   }
 
@@ -83,6 +159,47 @@ class StudentResultScreen extends StatelessWidget {
     }
   }
 
+  Widget _readinessRow({
+    required String label,
+    required bool done,
+    required String detail,
+  }) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 6),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(
+          done ? Icons.check_circle : Icons.radio_button_unchecked,
+          size: 19,
+          color: done ? AppColors.confirm : AppColors.textMuted,
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: done ? AppColors.text : AppColors.textSoft,
+                ),
+              ),
+              Text(
+                detail,
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppColors.textMuted,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Kết quả đồ án (FAP)')),
@@ -90,11 +207,19 @@ class StudentResultScreen extends StatelessWidget {
       title: 'Kết quả đồ án (FAP)',
       showHeading: false,
       load: _load,
+      errorActions: [
+        const SizedBox(height: 12),
+        AcademicAction(
+          buttonKey: const Key('open-fap-portal-offline-btn'),
+          label: 'Mở cổng FAP trực tiếp ↗',
+          intent: ActionIntent.primary,
+          glyph: const Icon(Icons.open_in_new, size: 18),
+          onPressed: () => _openFap(context, defaultFapPortalUrl),
+        ),
+      ],
       content: (context, data, refresh) => [
-        Surface(
+        AcademicHeroCard(
           key: const Key('fap-waiting-card'),
-          accentColor: AppColors.info,
-          padding: const EdgeInsets.all(22),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -125,7 +250,7 @@ class StudentResultScreen extends StatelessWidget {
                           style: TextStyle(
                             fontSize: 17,
                             fontWeight: FontWeight.w800,
-                            color: AppColors.navy,
+                            color: AppColors.text,
                           ),
                         ),
                         const SizedBox(height: 4),
@@ -165,15 +290,63 @@ class StudentResultScreen extends StatelessWidget {
                 ),
               ],
               const SizedBox(height: 18),
-              FilledButton.icon(
-                key: const Key('open-fap-portal-btn'),
+              AcademicAction(
+                buttonKey: const Key('open-fap-portal-btn'),
+                label: 'Mở cổng FAP ↗',
+                intent: ActionIntent.primary,
+                glyph: const Icon(Icons.open_in_new, size: 18),
                 onPressed: () => _openFap(context, data.portalUrl),
-                icon: const Icon(Icons.open_in_new, size: 18),
-                label: const Text('Mở cổng FAP'),
               ),
             ],
           ),
         ),
+        if (data.hasGatesData || data.hasLockData) ...[
+          const SizedBox(height: 14),
+          Surface(
+            key: const Key('fap-readiness-checklist'),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const SectionHeader(
+                  'Hồ sơ hoàn tất trước công bố điểm',
+                  icon: Icons.checklist_outlined,
+                ),
+                const SizedBox(height: 6),
+                if (data.hasGatesData)
+                  _readinessRow(
+                    label: 'Chặng 3 Đạt',
+                    done: data.stage3Passed,
+                    detail: data.stage3Passed
+                        ? 'Nhóm đã hoàn tất đánh giá Chặng 3.'
+                        : 'Chưa xác nhận đạt Chặng 3.',
+                  ),
+                if (data.hasLockData) ...[
+                  _readinessRow(
+                    label: 'Hoàn tất Box Voting',
+                    done: data.boxVotingCompleted,
+                    detail: data.boxVotingCompleted
+                        ? 'Đánh giá chéo Mốc 4 đã hoàn thành.'
+                        : 'Cần hoàn tất đánh giá chéo sau Mốc 4.',
+                  ),
+                  _readinessRow(
+                    label: 'GVHD Xác nhận phiên bản cuối',
+                    done: data.supervisorConfirmed,
+                    detail: data.supervisorConfirmed
+                        ? 'Phiên bản cuối đã khóa mã băm SHA-256.'
+                        : 'Chưa có xác nhận phiên bản cuối từ GVHD Chính.',
+                  ),
+                  _readinessRow(
+                    label: 'Biên nhận nộp bài EduNext',
+                    done: data.edunextSubmitted,
+                    detail: data.edunextSubmitted
+                        ? 'Đã lưu biên nhận nộp bài lên EduNext.'
+                        : 'Dán mã biên nhận tại màn Bàn giao cuối kỳ sau khi nộp.',
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
       ],
     ),
   );

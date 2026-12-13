@@ -194,7 +194,7 @@ class _PinnedResourcesScreenState extends State<PinnedResourcesScreen> {
               icon: Icons.push_pin_outlined,
               tone: StatusTone.primary,
               title: 'Chưa có tài nguyên nào được ghim.',
-              subtitle: 'Ghim liên kết GitHub, Figma, Google Drive hoặc tài liệu SRS để nhóm và GVHD truy cập nhanh.',
+              subtitle: 'Ghim liên kết FLM, EduNext, Figma, Google Drive hoặc tài liệu SRS để nhóm và GVHD truy cập nhanh.',
               action: canMutate
                   ? FilledButton.icon(
                       onPressed: _saving ? null : _addResource,
@@ -269,7 +269,7 @@ class _AddPinnedResourceDialogState extends State<_AddPinnedResourceDialog> {
   final _form = GlobalKey<FormState>();
   final _titleCtrl = TextEditingController();
   final _urlCtrl = TextEditingController();
-  String _type = 'REPO_LINK';
+  String _type = 'DOC';
 
   @override
   void dispose() {
@@ -293,15 +293,12 @@ class _AddPinnedResourceDialogState extends State<_AddPinnedResourceDialog> {
             isExpanded: true,
             decoration: const InputDecoration(labelText: 'Loại tài nguyên'),
             items: const [
+              DropdownMenuItem(value: 'DOC', child: Text('Tài liệu (FLM/SRS)')),
+              DropdownMenuItem(value: 'DRIVE', child: Text('Thư mục Drive')),
+              DropdownMenuItem(value: 'FIGMA', child: Text('Thiết kế (Figma)')),
               DropdownMenuItem(
                 value: 'REPO_LINK',
-                child: Text('Mã nguồn (Repo)'),
-              ),
-              DropdownMenuItem(value: 'FIGMA', child: Text('Thiết kế (Figma)')),
-              DropdownMenuItem(value: 'DRIVE', child: Text('Thư mục Drive')),
-              DropdownMenuItem(
-                value: 'DOC',
-                child: Text('Tài liệu (Docs/SRS)'),
+                child: Text('Kho lưu trữ / Liên kết kỹ thuật'),
               ),
               DropdownMenuItem(value: 'OTHER', child: Text('Liên kết khác')),
             ],
@@ -316,7 +313,7 @@ class _AddPinnedResourceDialogState extends State<_AddPinnedResourceDialog> {
             maxLength: 200,
             decoration: const InputDecoration(
               labelText: 'Tiêu đề',
-              hintText: 'Ví dụ: GitHub Backend Repo',
+              hintText: 'Ví dụ: Tài liệu SRS / Biểu mẫu FLM',
             ),
             validator: (v) =>
                 (v?.trim().isEmpty ?? true) ? 'Nhập tiêu đề tài nguyên.' : null,
@@ -329,7 +326,7 @@ class _AddPinnedResourceDialogState extends State<_AddPinnedResourceDialog> {
             keyboardType: TextInputType.url,
             decoration: const InputDecoration(
               labelText: 'Liên kết (https://…)',
-              hintText: 'https://github.com/…',
+              hintText: 'https://flm.fpt.edu.vn/…',
             ),
             validator: (v) =>
                 externalUri(v) == null ? 'Nhập liên kết https hợp lệ.' : null,

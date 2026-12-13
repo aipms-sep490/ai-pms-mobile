@@ -125,7 +125,12 @@ class RemotePageState<T> extends State<RemotePage<T>> {
                   ),
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,
-                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+                  padding: EdgeInsets.fromLTRB(
+                    AcademicTokens.edgePadding(context),
+                    14,
+                    AcademicTokens.edgePadding(context),
+                    28,
+                  ),
                   children: [
                     if (widget.showHeading)
                       Row(
@@ -293,7 +298,7 @@ class Surface extends StatelessWidget {
   const Surface({
     super.key,
     required this.child,
-    this.padding = const EdgeInsets.all(18),
+    this.padding = const EdgeInsets.all(16),
     this.color = AppColors.surface,
     this.borderColor = AppColors.border,
     this.accentColor,
@@ -307,12 +312,12 @@ class Surface extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Material(
     color: color,
-    elevation: 1.5,
+    elevation: 1,
     shadowColor: AppColors.cardShadow,
     surfaceTintColor: Colors.transparent,
     shape: RoundedRectangleBorder(
       side: BorderSide(color: borderColor),
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(AcademicTokens.radiusCard),
     ),
     clipBehavior: Clip.antiAlias,
     child: accentColor == null
@@ -409,11 +414,13 @@ class RecordTile extends StatelessWidget {
         ? badgeTone
         : StatusTone.primary;
     final (iconFg, iconBg, _) = statusTonePalette(effectiveTone);
-    final cardColor = highlighted ? AppColors.warmTint : AppColors.surface;
+    final cardColor = highlighted
+        ? AppColors.primarySoft.withAlpha(110)
+        : AppColors.surface;
     final borderColor = urgent
         ? AppColors.dangerBorder
         : highlighted
-        ? AppColors.attentionBorder.withAlpha(135)
+        ? AppColors.infoBorder
         : AppColors.border;
 
     final mainRow = Row(
@@ -561,7 +568,7 @@ class RecordTile extends StatelessWidget {
               ),
               if (footer != null)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(66, 0, 14, 14),
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
                   child: footer!,
                 ),
             ],

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -31,151 +32,265 @@ String _hexRgb(Color c) {
 }
 
 void main() {
-  test('AppColors & AipmsColors.light match ai-pms-frontend/src/index.css 1:1', () {
-    final expectedTokens = <String, (Color, Color)>{
-      '--color-canvas': (AppColors.background, AipmsColors.light.canvas),
-      '--color-surface': (AppColors.surface, AipmsColors.light.surface),
-      '--color-subtle': (AppColors.surfaceMuted, AipmsColors.light.subtle),
-      '--color-table-header-bg': (
-        AppColors.tableHeaderBg,
-        AipmsColors.light.tableHeaderBg,
+  test('AppColors & AipmsColors.light match FPT Academic 02 tokens.json 1:1', () {
+    final tokenFile = File('docs/mobile/academic/tokens.json');
+    expect(
+      tokenFile.existsSync(),
+      isTrue,
+      reason: 'docs/mobile/academic/tokens.json must exist in repo',
+    );
+    final parsed =
+        jsonDecode(tokenFile.readAsStringSync()) as Map<String, dynamic>;
+    final colors = parsed['color'] as Map<String, dynamic>;
+    final majors = colors['major'] as Map<String, dynamic>;
+    final ribbon = (colors['ribbon'] as List).cast<String>();
+    final call = (colors['call'] as List).cast<String>();
+
+    final checks = <String, (Color, Color, String)>{
+      'canvas': (
+        AppColors.background,
+        AipmsColors.light.canvas,
+        colors['canvas'] as String,
       ),
-      '--color-hairline': (AppColors.border, AipmsColors.light.hairline),
-      '--color-line-strong': (
+      'surface': (
+        AppColors.surface,
+        AipmsColors.light.surface,
+        colors['surface'] as String,
+      ),
+      'subtle': (
+        AppColors.surfaceMuted,
+        AipmsColors.light.subtle,
+        colors['subtle'] as String,
+      ),
+      'border': (
+        AppColors.border,
+        AipmsColors.light.hairline,
+        colors['border'] as String,
+      ),
+      'borderStrong': (
         AppColors.borderStrong,
         AipmsColors.light.lineStrong,
+        colors['borderStrong'] as String,
       ),
-      '--color-primary': (AppColors.primary, AipmsColors.light.primary),
-      '--color-primary-hover': (
+      'ink': (AppColors.text, AipmsColors.light.ink, colors['ink'] as String),
+      'inkSoft': (
+        AppColors.textSoft,
+        AipmsColors.light.inkSoft,
+        colors['inkSoft'] as String,
+      ),
+      'inkMuted': (
+        AppColors.textMuted,
+        AipmsColors.light.inkMuted,
+        colors['inkMuted'] as String,
+      ),
+      'primary': (
+        AppColors.primary,
+        AipmsColors.light.primary,
+        colors['primary'] as String,
+      ),
+      'primaryHover': (
         AppColors.primaryHover,
         AipmsColors.light.primaryHover,
+        colors['primaryHover'] as String,
       ),
-      '--color-primary-subtle': (
+      'primarySubtle': (
         AppColors.primarySoft,
         AipmsColors.light.primarySubtle,
+        colors['primarySubtle'] as String,
       ),
-      '--color-attention-bg': (
-        AppColors.attentionBg,
-        AipmsColors.light.attentionBg,
-      ),
-      '--color-attention-border': (
-        AppColors.attentionBorder,
-        AipmsColors.light.attentionBorder,
-      ),
-      '--color-brand-navy': (AppColors.navy, AipmsColors.light.navy),
-      '--color-brand-navy-raised': (
-        AppColors.navyRaised,
-        AipmsColors.light.navyRaised,
-      ),
-      '--color-on-navy': (AppColors.onNavy, AipmsColors.light.onNavy),
-      '--color-on-navy-muted': (
-        AppColors.onNavyMuted,
-        AipmsColors.light.onNavyMuted,
-      ),
-      '--color-ink': (AppColors.text, AipmsColors.light.ink),
-      '--color-ink-soft': (AppColors.textSoft, AipmsColors.light.inkSoft),
-      '--color-ink-muted': (AppColors.textMuted, AipmsColors.light.inkMuted),
-      '--color-brand-teal': (AppColors.teal, AipmsColors.light.teal),
-      '--color-brand-teal-soft': (
-        AppColors.tealSoft,
-        AipmsColors.light.tealSoft,
-      ),
-      '--color-accent-amber': (AppColors.amber, AipmsColors.light.amber),
-      '--color-accent-violet': (AppColors.violet, AipmsColors.light.violet),
-      '--color-danger': (
-        AppColors.dangerDecorative,
-        AipmsColors.light.dangerDecorative,
-      ),
-      '--color-danger-text': (AppColors.danger, AipmsColors.light.dangerStrong),
-      '--color-danger-strong-hover': (
-        AppColors.dangerHover,
-        AipmsColors.light.dangerStrongHover,
-      ),
-      '--color-warning-strong': (
-        AppColors.warning,
-        AipmsColors.light.warningStrong,
-      ),
-      '--color-warning-strong-hover': (
-        AppColors.warningHover,
-        AipmsColors.light.warningStrongHover,
-      ),
-      '--color-status-success-text': (
-        AppColors.success,
+      'success': (
+        AppColors.confirm,
         AipmsColors.light.success,
+        colors['success'] as String,
       ),
-      '--color-status-success-bg': (
+      'successPressed': (
+        AppColors.confirmHover,
+        AipmsColors.light.successHover,
+        colors['successPressed'] as String,
+      ),
+      'successInk': (
+        AppColors.successInk,
+        AipmsColors.light.successInk,
+        colors['successInk'] as String,
+      ),
+      'successSurface': (
         AppColors.successBg,
         AipmsColors.light.successBg,
+        colors['successSurface'] as String,
       ),
-      '--color-status-success-border': (
-        AppColors.successBorder,
-        AipmsColors.light.successBorder,
+      'warning': (
+        AppColors.warning,
+        AipmsColors.light.warningStrong,
+        colors['warning'] as String,
       ),
-      '--color-status-warning-bg': (
+      'warningSurface': (
         AppColors.warningBg,
         AipmsColors.light.warningBg,
+        colors['warningSurface'] as String,
       ),
-      '--color-status-warning-border': (
-        AppColors.warningBorder,
-        AipmsColors.light.warningBorder,
+      'danger': (
+        AppColors.danger,
+        AipmsColors.light.dangerStrong,
+        colors['danger'] as String,
       ),
-      '--color-status-error-bg': (
+      'dangerPressed': (
+        AppColors.dangerHover,
+        AipmsColors.light.dangerStrongHover,
+        colors['dangerPressed'] as String,
+      ),
+      'dangerInk': (
+        AppColors.dangerInk,
+        AipmsColors.light.dangerInk,
+        colors['dangerInk'] as String,
+      ),
+      'dangerSurface': (
         AppColors.dangerSoft,
         AipmsColors.light.dangerBg,
+        colors['dangerSurface'] as String,
       ),
-      '--color-status-error-border': (
-        AppColors.dangerBorder,
-        AipmsColors.light.dangerBorder,
+      'info': (
+        AppColors.info,
+        AipmsColors.light.info,
+        colors['info'] as String,
       ),
-      '--color-status-info-text': (AppColors.info, AipmsColors.light.info),
-      '--color-status-info-bg': (AppColors.infoBg, AipmsColors.light.infoBg),
-      '--color-status-info-border': (
-        AppColors.infoBorder,
-        AipmsColors.light.infoBorder,
+      'infoSurface': (
+        AppColors.infoBg,
+        AipmsColors.light.infoBg,
+        colors['infoSurface'] as String,
       ),
-      '--color-tag-se': (AppColors.tagSe, AipmsColors.light.tagSe),
-      '--color-tag-se-bg': (AppColors.tagSeBg, AipmsColors.light.tagSeBg),
-      '--color-tag-uiux': (AppColors.tagUiux, AipmsColors.light.tagUiux),
-      '--color-tag-uiux-bg': (AppColors.tagUiuxBg, AipmsColors.light.tagUiuxBg),
-      '--color-tag-ai': (AppColors.tagAi, AipmsColors.light.tagAi),
-      '--color-tag-ai-bg': (AppColors.tagAiBg, AipmsColors.light.tagAiBg),
-      '--color-tag-qa': (AppColors.tagQa, AipmsColors.light.tagQa),
-      '--color-tag-qa-bg': (AppColors.tagQaBg, AipmsColors.light.tagQaBg),
-      '--color-tag-is': (AppColors.tagIs, AipmsColors.light.tagIs),
-      '--color-tag-is-bg': (AppColors.tagIsBg, AipmsColors.light.tagIsBg),
+      'brandOrange': (
+        AppColors.brandOrange,
+        AipmsColors.light.brandOrange,
+        colors['brandOrange'] as String,
+      ),
+      'brandGreen': (
+        AppColors.brandGreen,
+        AipmsColors.light.brandGreen,
+        colors['brandGreen'] as String,
+      ),
+      'disabledInk': (
+        AppColors.disabledInk,
+        AipmsColors.light.disabledInk,
+        colors['disabledInk'] as String,
+      ),
+      'disabledFill': (
+        AppColors.disabledFill,
+        AipmsColors.light.disabledFill,
+        colors['disabledFill'] as String,
+      ),
+      'callStage': (AppColors.callStage, AipmsColors.light.navyDeep, call[0]),
+      'callSurface': (
+        AppColors.callSurface,
+        AipmsColors.light.navyRaised,
+        call[1],
+      ),
+      'major.SE': (
+        AppColors.tagSe,
+        AipmsColors.light.tagSe,
+        majors['SE'] as String,
+      ),
+      'major.MKT': (
+        AppColors.tagMkt,
+        AipmsColors.light.tagMkt,
+        majors['MKT'] as String,
+      ),
+      'majorMktSurface': (
+        AppColors.tagMktBg,
+        AipmsColors.light.tagMktBg,
+        colors['majorMktSurface'] as String,
+      ),
+      'major.UIUX': (
+        AppColors.tagUiux,
+        AipmsColors.light.tagUiux,
+        majors['UIUX'] as String,
+      ),
+      'major.AI': (
+        AppColors.tagAi,
+        AipmsColors.light.tagAi,
+        majors['AI'] as String,
+      ),
+      'major.QA': (
+        AppColors.tagQa,
+        AipmsColors.light.tagQa,
+        majors['QA'] as String,
+      ),
+      'major.SEC': (
+        AppColors.tagSec,
+        AipmsColors.light.tagSec,
+        majors['SEC'] as String,
+      ),
+      'major.IS': (
+        AppColors.tagIs,
+        AipmsColors.light.tagIs,
+        majors['IS'] as String,
+      ),
     };
 
-    // Every AppColors static token must match AipmsColors.light exactly.
-    for (final entry in expectedTokens.entries) {
+    for (final entry in checks.entries) {
+      final (appColor, extColor, expectedHex) = entry.value;
       expect(
-        entry.value.$1,
-        entry.value.$2,
+        appColor,
+        extColor,
         reason: '${entry.key} drifted between AppColors and AipmsColors',
+      );
+      expect(
+        _hexRgb(appColor),
+        expectedHex.toUpperCase(),
+        reason:
+            '${entry.key} must match tokens.json $expectedHex (got ${_hexRgb(appColor)})',
       );
     }
 
-    // If running inside the AI-PMS monorepo, verify directly against FE CSS file!
-    final feCss = File('../ai-pms-frontend/src/index.css');
-    if (feCss.existsSync()) {
-      final content = feCss.readAsStringSync();
-      for (final entry in expectedTokens.entries) {
-        final cssRegex = RegExp(
-          '${RegExp.escape(entry.key)}\\s*:\\s*(#[0-9A-Fa-f]{6})\\s*;',
-        );
-        final match = cssRegex.firstMatch(content);
-        expect(
-          match,
-          isNotNull,
-          reason: 'Token ${entry.key} missing from FE index.css',
-        );
-        final feHex = match!.group(1)!.toUpperCase();
-        expect(
-          _hexRgb(entry.value.$1),
-          feHex,
-          reason:
-              'Token ${entry.key} must match FE $feHex (got ${_hexRgb(entry.value.$1)})',
-        );
-      }
+    // FPT Tri-Ribbon decorative sequence: Blue -> Green -> Orange.
+    expect(
+      AppColors.ribbon.map(_hexRgb).toList(),
+      ribbon.map((e) => e.toUpperCase()).toList(),
+    );
+  });
+
+  test('ActionIntent & NoticeTone separate action vs status with >= 4.5:1 contrast and zero orange CTAs', () {
+    for (final intent in ActionIntent.values) {
+      expect(
+        _contrastRatio(intent.normal, AppColors.surface),
+        greaterThanOrEqualTo(4.5),
+        reason: '$intent normal failed WCAG AA against white',
+      );
+      expect(
+        _contrastRatio(intent.pressed, AppColors.surface),
+        greaterThanOrEqualTo(4.5),
+        reason: '$intent pressed failed WCAG AA against white',
+      );
+      expect(
+        intent.normal,
+        isNot(AppColors.brandOrange),
+        reason: 'FPT Orange (#F37021) must never be used as an ActionIntent',
+      );
+      expect(
+        intent.pressed,
+        isNot(AppColors.brandOrange),
+        reason: 'FPT Orange (#F37021) must never be used as an ActionIntent',
+      );
+      expect(
+        intent.style.backgroundColor!.resolve({WidgetState.disabled}),
+        AppColors.disabledFill,
+      );
+      expect(
+        intent.style.foregroundColor!.resolve({WidgetState.disabled}),
+        AppColors.disabledInk,
+      );
+    }
+
+    // Confirmation action is Green (#0B7B52), distinct from Primary Blue (#0066B3) and Danger Red (#BE2638).
+    expect(ActionIntent.primary.normal, isNot(ActionIntent.confirm.normal));
+    expect(ActionIntent.confirm.normal, isNot(ActionIntent.danger.normal));
+    expect(ActionIntent.primary.normal, isNot(ActionIntent.danger.normal));
+
+    for (final tone in NoticeTone.values) {
+      expect(
+        _contrastRatio(tone.ink, tone.surface),
+        greaterThanOrEqualTo(4.5),
+        reason: '$tone failed WCAG AA on tinted surface',
+      );
     }
   });
 
@@ -185,12 +300,19 @@ void main() {
       ('inkSoft / surface', AppColors.textSoft, AppColors.surface),
       ('inkMuted / surface', AppColors.textMuted, AppColors.surface),
       ('ink / canvas', AppColors.text, AppColors.background),
+      (
+        'disabledInk / disabledFill',
+        AppColors.disabledInk,
+        AppColors.disabledFill,
+      ),
       ('onPrimary / primary', AppColors.surface, AppColors.primary),
+      ('onConfirm / confirm', AppColors.surface, AppColors.confirm),
+      ('onDanger / danger', AppColors.surface, AppColors.danger),
       ('onNavy / navy', AppColors.onNavy, AppColors.navy),
       ('onNavyMuted / navy', AppColors.onNavyMuted, AppColors.navy),
-      ('success / successBg', AppColors.success, AppColors.successBg),
+      ('successInk / successBg', AppColors.successInk, AppColors.successBg),
       ('warning / warningBg', AppColors.warning, AppColors.warningBg),
-      ('danger / dangerSoft', AppColors.danger, AppColors.dangerSoft),
+      ('dangerInk / dangerSoft', AppColors.dangerInk, AppColors.dangerSoft),
       ('info / infoBg', AppColors.info, AppColors.infoBg),
       ('primary / primarySoft', AppColors.primary, AppColors.primarySoft),
       ('tagSe / tagSeBg', AppColors.tagSe, AppColors.tagSeBg),
@@ -199,6 +321,7 @@ void main() {
       ('tagQa / tagQaBg', AppColors.tagQa, AppColors.tagQaBg),
       ('tagIs / tagIsBg', AppColors.tagIs, AppColors.tagIsBg),
       ('tagMkt / tagMktBg', AppColors.tagMkt, AppColors.tagMktBg),
+      ('tagSec / tagSecBg', AppColors.tagSec, AppColors.tagSecBg),
     ];
 
     for (final (label, fg, bg) in pairs) {
@@ -211,6 +334,47 @@ void main() {
       );
     }
   });
+
+  testWidgets(
+    'Chờ MKT, nút xác nhận bị vô hiệu hóa ở cỡ chữ lớn (2.0x / 288dp)',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          home: const Scaffold(
+            body: MediaQuery(
+              data: MediaQueryData(textScaler: TextScaler.linear(2)),
+              child: SizedBox(
+                width: 288,
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      AcademicNotice(
+                        tone: NoticeTone.waiting,
+                        message: 'Đang chờ Mentor MKT kiểm tra.',
+                      ),
+                      SizedBox(height: 12),
+                      AcademicAction(
+                        label: 'Xác nhận phiên bản cuối',
+                        intent: ActionIntent.confirm,
+                        onPressed: null,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(
+        tester.widget<FilledButton>(find.byType(FilledButton)).enabled,
+        isFalse,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   test('Zero raw Color(0x...) or Colors.* literals outside theme files in lib/', () {
     final libDir = Directory('lib');

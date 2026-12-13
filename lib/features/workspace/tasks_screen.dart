@@ -1,3 +1,4 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
@@ -8,6 +9,7 @@ import '../../ui/app_theme.dart';
 import '../../ui/keyboard_safe_sheet.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
+import '../../ui/safe_document_preview_sheet.dart';
 import '../auth/auth_controller.dart';
 import '../dashboard/dashboard_model.dart';
 import 'workspace_models.dart';
@@ -36,6 +38,7 @@ class TasksScreen extends StatefulWidget {
     this.projectTitle,
     this.milestoneId,
     this.showHeading = true,
+    this.initialFilter = 'all',
   });
   final AuthController auth;
   final VoidCallback onChanged;
@@ -44,13 +47,14 @@ class TasksScreen extends StatefulWidget {
   final String? projectTitle;
   final int? milestoneId;
   final bool showHeading;
+  final String initialFilter;
   @override
   State<TasksScreen> createState() => _TasksScreenState();
 }
 
 class _TasksScreenState extends State<TasksScreen> {
   int _page = 1;
-  String _filter = 'all';
+  late String _filter = widget.initialFilter;
   int? _sprintId;
   String _search = '';
   late bool _mine =
@@ -184,6 +188,8 @@ class _TasksScreenState extends State<TasksScreen> {
         if (_filter == 'done') 'status': 'DONE',
         if (_filter == 'overdue') 'isOverdue': 'true',
         if (_filter == 'blocked') 'isBlocked': 'true',
+        if (_filter == 'handoff_it') 'handoffFlag': 'WAITING_FOR_IT',
+        if (_filter == 'handoff_mkt') 'handoffFlag': 'WAITING_FOR_MKT',
         if (_search.isNotEmpty) 'search': _search,
       },
     ).query;
@@ -580,6 +586,8 @@ class _TasksScreenState extends State<TasksScreen> {
               'review': 'Chờ duyệt',
               'overdue': 'Quá hạn',
               'blocked': 'Bị chặn',
+              'handoff_it': 'Chờ IT',
+              'handoff_mkt': 'Chờ MKT',
               'done': 'Hoàn tất',
             }.entries)
               ChoiceChip(
@@ -627,7 +635,7 @@ class _TasksScreenState extends State<TasksScreen> {
               final extras = [
                 if (code.isNotEmpty) code,
                 if (pts.isNotEmpty) pts,
-                if (task['isCoreGateTask'] == true) 'Cốt lõi Gate',
+                if (task['isCoreGateTask'] == true) 'Cốt lõi Chặng',
                 if (handoff.isNotEmpty && handoff != 'NONE')
                   statusText(handoff),
               ].join(' · ');
@@ -698,12 +706,21 @@ class TaskDetailScreen extends StatefulWidget {
   State<TaskDetailScreen> createState() => _TaskDetailScreenState();
 }
 
+typedef _TaskDetailData = ({
+  TaskAccess access,
+  List<Json> history,
+  Map<int, Json> depTasks,
+  List<Json> evidence,
+});
+
 class _TaskDetailScreenState extends State<TaskDetailScreen> {
-  final _pageKey =
-      GlobalKey<RemotePageState<(TaskAccess, List<Json>, Map<int, Json>)>>();
+  final _pageKey = GlobalKey<RemotePageState<_TaskDetailData>>();
   int _revision = 0;
+  int _activeTab = 0; // 0: Tổng quan, 1: Minh chứng, 2: Thảo luận, 3: Lịch sử
   bool _saving = false;
   bool _editing = false;
+  bool _uploadingEvidence = false;
+  bool _needsEvidencePrompt = false;
   String? _message;
   bool _failed = false;
 
@@ -951,17 +968,26 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     setState(() => _revision++);
   }
 
-  Future<(TaskAccess, List<Json>, Map<int, Json>)> _load() async {
+  Future<_TaskDetailData> _load() async {
     final data = await Future.wait<Object?>([
       widget.auth.request('/api/v1/tasks/${widget.id}'),
       widget.auth.request('/api/v1/tasks/${widget.id}/execution-actions'),
       widget.auth
           .request('/api/v1/tasks/${widget.id}/history')
           .catchError((_) => <dynamic>[]),
+      widget.auth
+          .request('/api/v1/tasks/${widget.id}/evidence?page=1&pageSize=30')
+          .catchError((_) => null),
     ]);
     final task = objectOf(data[0]);
     final access = TaskAccess(task, objectOf(data[1]));
     final history = data[2] is List ? recordsOf(data[2]) : const <Json>[];
+    final rawEvidence = data[3];
+    final evidence = rawEvidence is Json && rawEvidence['items'] is List
+        ? recordsOf(rawEvidence['items'])
+        : rawEvidence is List
+        ? recordsOf(rawEvidence)
+        : const <Json>[];
 
     // Resolve actual titles of linked dependency tasks cleanly (up to 5).
     final depTasks = <int, Json>{};
@@ -987,7 +1013,112 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         }
       }
     }
-    return (access, history, depTasks);
+    return (
+      access: access,
+      history: history,
+      depTasks: depTasks,
+      evidence: evidence,
+    );
+  }
+
+  Future<void> _uploadEvidence(TaskAccess access) async {
+    if (_uploadingEvidence || _saving) return;
+    try {
+      final picked = await FilePicker.pickFile();
+      if (picked == null) return;
+      final size = await picked.length();
+      if (size == null || size <= 0) {
+        throw const ApiException('Tệp minh chứng rỗng hoặc không đọc được.');
+      }
+      if (size > 25 * 1024 * 1024) {
+        throw const ApiException('Tệp minh chứng tối đa 25 MB.');
+      }
+      final bytes = await picked.readAsBytes();
+      if (!mounted) return;
+      setState(() {
+        _uploadingEvidence = true;
+        _message = null;
+        _needsEvidencePrompt = false;
+      });
+      await widget.auth.request(
+        '/api/v1/files',
+        method: 'POST',
+        body: {'ParentType': 'TASK', 'ParentId': '${widget.id}'},
+        upload: ApiUpload(picked.name, bytes, field: 'File'),
+      );
+      widget.onChanged();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.tasks,
+        SyncTopic.project,
+      }, projectId: idOf(access.capability, 'projectId'));
+      if (mounted) {
+        setState(() {
+          _failed = false;
+          _message = 'Đã tải lên minh chứng "${picked.name}".';
+          _activeTab = 1;
+          _revision++;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _message = errorText(error);
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _uploadingEvidence = false);
+    }
+  }
+
+  Future<void> _deleteEvidence(TaskAccess access, Json file) async {
+    final fileId = idOf(file);
+    if (_uploadingEvidence || _saving || fileId <= 0) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Xóa tệp minh chứng?'),
+        content: Text(
+          'Xóa "${textOf(file, 'fileName', 'tệp này')}" khỏi công việc?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            style: ActionIntent.danger.style,
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Xóa tệp'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    setState(() {
+      _uploadingEvidence = true;
+      _message = null;
+    });
+    try {
+      await widget.auth.request('/api/v1/files/$fileId', method: 'DELETE');
+      widget.onChanged();
+      if (mounted) {
+        setState(() {
+          _failed = false;
+          _message = 'Đã xóa tệp minh chứng.';
+          _revision++;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _message = errorText(error);
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _uploadingEvidence = false);
+    }
   }
 
   Future<(String, String)?> _chooseChange(TaskAccess access) async {
@@ -1002,8 +1133,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       final rawActions = access.capability['actions'] is List
           ? recordsOf(access.capability['actions'])
           : const <Json>[];
+      // P0-5 fix: server execution-actions payload uses `code` (not `action`).
       final hasApproveAction = rawActions.any(
-        (a) => textOf(a, 'action', '') == 'approve_task',
+        (a) => textOf(a, 'code', textOf(a, 'action', '')) == 'approve_task',
       );
       final canApproveDone = !hasApproveAction || access.allows('approve_task');
       final target = await showModalBottomSheet<String>(
@@ -1023,6 +1155,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                     title: 'Quy trình phê duyệt 2 cấp',
                     message: 'Chỉ Trưởng nhóm hoặc GVHD chính được chốt Hoàn thành. Hãy chuyển công việc sang Chờ nghiệm thu để duyệt.',
                     icon: Icons.verified_user_outlined,
+                    tone: NoticeTone.info,
                   ),
                 ),
               for (final status in transitions)
@@ -1110,14 +1243,22 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       if (mounted) {
         setState(() {
           _failed = false;
+          _needsEvidencePrompt = false;
           _message = 'Đã cập nhật công việc.';
         });
       }
     } catch (error) {
       if (mounted) {
+        final evidenceRequired =
+            error is ApiException &&
+            (error.errorCode == 'EVIDENCE_REQUIRED' ||
+                error.statusCode == 422 &&
+                    error.message.toLowerCase().contains('minh chứng'));
         setState(() {
           _failed = true;
+          _needsEvidencePrompt = evidenceRequired;
           _message = errorText(error);
+          if (evidenceRequired) _activeTab = 1;
         });
       }
     } finally {
@@ -1147,15 +1288,24 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
           ),
         ],
       ),
-      body: RemotePage<(TaskAccess, List<Json>, Map<int, Json>)>(
+      body: RemotePage<_TaskDetailData>(
         key: _pageKey,
         title: 'Công việc',
         showHeading: false,
         revision: _revision,
         load: _load,
         content: (context, data, refresh) {
-          final (access, history, depTasks) = data;
+          final access = data.access;
+          final history = data.history;
+          final depTasks = data.depTasks;
+          final evidence = data.evidence;
           final task = access.task;
+          final offline = OfflineReadOnlyScope.isOfflineOf(context);
+          final canUploadEvidence =
+              !offline &&
+              (access.canChange ||
+                  access.allows('update_task') ||
+                  (widget.auth.user?.isStudent ?? false));
           final statusTone = StatusBadge.toneForStatus(
             task['status'] as String?,
           );
@@ -1209,7 +1359,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                       ),
                       if (task['isCoreGateTask'] == true)
                         const StatusBadge(
-                          'Cốt lõi Gate',
+                          'Cốt lõi Chặng',
                           tone: StatusTone.primary,
                           icon: Icons.verified_outlined,
                         ),
@@ -1344,309 +1494,502 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                 ],
               ];
             }(),
+            if (_needsEvidencePrompt) ...[
+              const SizedBox(height: 12),
+              const AcademicNotice(
+                tone: NoticeTone.problem,
+                title: 'Cần đính kèm minh chứng',
+                message: 'Công việc này yêu cầu ít nhất 1 tệp minh chứng đã tải lên trước khi chuyển trạng thái hoàn thành.',
+              ),
+            ],
             const SizedBox(height: 14),
-            InfoMetaGrid(
-              items: [
-                InfoMetaItem(
-                  label: 'Bắt đầu dự kiến',
-                  value: displayDate(task['startAt']),
-                  icon: Icons.play_circle_outline,
-                  tone: StatusTone.info,
+            HorizontalChoices(
+              children: [
+                ChoiceChip(
+                  key: const Key('task-tab-overview'),
+                  label: const Text('Tổng quan'),
+                  selected: _activeTab == 0,
+                  onSelected: (_) => setState(() => _activeTab = 0),
                 ),
-                InfoMetaItem(
-                  label: 'Hạn hoàn thành',
-                  value: displayDate(task['dueAt']),
-                  icon: Icons.event_outlined,
-                  tone: StatusTone.primary,
+                ChoiceChip(
+                  key: const Key('task-tab-evidence'),
+                  label: Text('Minh chứng (${evidence.length})'),
+                  selected: _activeTab == 1,
+                  onSelected: (_) => setState(() => _activeTab = 1),
                 ),
-                if (textOf(task, 'taskCategory', '').isNotEmpty)
+                ChoiceChip(
+                  key: const Key('task-tab-discussion'),
+                  label: const Text('Thảo luận'),
+                  selected: _activeTab == 2,
+                  onSelected: (_) => setState(() => _activeTab = 2),
+                ),
+                ChoiceChip(
+                  key: const Key('task-tab-history'),
+                  label: Text('Lịch sử (${history.length})'),
+                  selected: _activeTab == 3,
+                  onSelected: (_) => setState(() => _activeTab = 3),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            if (_activeTab == 0) ...[
+              InfoMetaGrid(
+                items: [
                   InfoMetaItem(
-                    label: 'Phân loại công việc',
-                    value: taskCategoryLabel(task['taskCategory'] as String?),
-                    icon: Icons.category_outlined,
-                    tone: StatusTone.neutral,
-                  ),
-                if (textOf(task, 'disciplineSubStatus', '').isNotEmpty)
-                  InfoMetaItem(
-                    label: 'Trạng thái chuyên môn',
-                    value: disciplineSubStatusLabel(
-                      task['disciplineSubStatus'] as String?,
-                    ),
-                    icon: Icons.code_outlined,
+                    label: 'Bắt đầu dự kiến',
+                    value: displayDate(task['startAt']),
+                    icon: Icons.play_circle_outline,
                     tone: StatusTone.info,
                   ),
-                if (task['storyPoints'] is int)
                   InfoMetaItem(
-                    label: 'Điểm độ khó',
-                    value: '${task['storyPoints']} SP',
-                    icon: Icons.speed_outlined,
-                    tone: StatusTone.neutral,
+                    label: 'Hạn hoàn thành',
+                    value: displayDate(task['dueAt']),
+                    icon: Icons.event_outlined,
+                    tone: StatusTone.primary,
                   ),
-                if (textOf(task, 'handoffFlag', '').isNotEmpty &&
-                    task['handoffFlag'] != 'NONE')
-                  InfoMetaItem(
-                    label: 'Bàn giao liên ngành',
-                    value: statusText(task['handoffFlag']),
-                    icon: Icons.swap_horiz,
-                    tone: StatusTone.warning,
-                  ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            Surface(
-              child: ContentSection(
-                'Mô tả',
-                description.isEmpty ? 'Chưa có mô tả.' : description,
-              ),
-            ),
-            const SizedBox(height: 14),
-            FormSectionCard(
-              title: 'Người thực hiện',
-              icon: Icons.people_outline,
-              trailing: StatusBadge('${assignees.length}'),
-              children: [
-                if (assignees.isEmpty)
-                  const Text(
-                    'Chưa phân công người phụ trách.',
-                    style: TextStyle(color: AppColors.textMuted),
-                  )
-                else
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final person in assignees)
-                        Container(
-                          padding: const EdgeInsets.fromLTRB(6, 5, 12, 5),
-                          decoration: BoxDecoration(
-                            color: AppColors.surfaceMuted,
-                            borderRadius: BorderRadius.circular(999),
-                            border: Border.all(color: AppColors.border),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              InitialsAvatar(
-                                name: textOf(person, 'userFullName'),
-                                size: 28,
-                              ),
-                              const SizedBox(width: 8),
-                              Flexible(
-                                child: Text(
-                                  textOf(person, 'userFullName'),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: AppColors.text,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                    ],
-                  ),
-              ],
-            ),
-            if (dependencies.isNotEmpty) ...[
-              const SizedBox(height: 18),
-              SectionHeader(
-                'Công việc phụ thuộc',
-                icon: Icons.account_tree_outlined,
-                trailing: StatusBadge('${dependencies.length}'),
-              ),
-              const SizedBox(height: 10),
-              for (final dependency in dependencies)
-                Builder(
-                  builder: (context) {
-                    final depId = dependency['dependsOnTaskId'] is int
-                        ? dependency['dependsOnTaskId'] as int
-                        : 0;
-                    final resolved = depTasks[depId];
-                    final resolvedTitle = resolved != null
-                        ? textOf(resolved, 'title', '')
-                        : textOf(dependency, 'dependsOnTaskTitle', '');
-                    final resolvedCode = resolved != null
-                        ? textOf(resolved, 'taskCode', '')
-                        : textOf(dependency, 'dependsOnTaskCode', '');
-                    final resolvedStatus = resolved != null
-                        ? textOf(resolved, 'status', '')
-                        : '';
-                    final displayTitle = resolvedTitle.isNotEmpty
-                        ? resolvedTitle
-                        : (resolvedCode.isNotEmpty
-                              ? resolvedCode
-                              : 'Công việc #$depId');
-                    final subtitleParts = <String>[
-                      if (resolvedCode.isNotEmpty && resolvedTitle.isNotEmpty)
-                        resolvedCode,
-                      if (resolvedStatus.isNotEmpty)
-                        'Trạng thái: ${statusText(resolvedStatus)}',
-                    ];
-                    return RecordTile(
-                      title: displayTitle,
-                      icon: Icons.link_outlined,
-                      badge: humanizeDependencyType(
-                        textOf(dependency, 'dependencyType'),
+                  if (textOf(task, 'taskCategory', '').isNotEmpty)
+                    InfoMetaItem(
+                      label: 'Phân loại công việc',
+                      value: taskCategoryLabel(task['taskCategory'] as String?),
+                      icon: Icons.category_outlined,
+                      tone: StatusTone.neutral,
+                    ),
+                  if (textOf(task, 'disciplineSubStatus', '').isNotEmpty)
+                    InfoMetaItem(
+                      label: 'Trạng thái chuyên môn',
+                      value: disciplineSubStatusLabel(
+                        task['disciplineSubStatus'] as String?,
                       ),
-                      badgeTone: StatusTone.warning,
-                      subtitle: subtitleParts.isNotEmpty
-                          ? subtitleParts.join(' · ')
-                          : 'Chạm để mở chi tiết công việc tiền nhiệm.',
-                      onTap: depId > 0 && !_saving
-                          ? () async {
-                              await Navigator.push(
-                                context,
-                                MaterialPageRoute<void>(
-                                  builder: (_) => TaskDetailScreen(
-                                    auth: widget.auth,
-                                    id: depId,
-                                    onChanged: widget.onChanged,
-                                  ),
-                                ),
-                              );
-                              if (mounted) await refresh();
-                            }
-                          : null,
-                    );
-                  },
-                ),
-            ],
-            const SizedBox(height: 18),
-            SectionHeader(
-              'Lịch sử trạng thái',
-              icon: Icons.history,
-              trailing: StatusBadge('${history.length}'),
-            ),
-            const SizedBox(height: 10),
-            if (history.isEmpty)
-              const EmptyStateCard(
-                icon: Icons.history,
-                title: 'Chưa có thay đổi trạng thái.',
-              )
-            else
+                      icon: Icons.code_outlined,
+                      tone: StatusTone.info,
+                    ),
+                  if (task['storyPoints'] is int)
+                    InfoMetaItem(
+                      label: 'Điểm độ khó',
+                      value: '${task['storyPoints']} SP',
+                      icon: Icons.speed_outlined,
+                      tone: StatusTone.neutral,
+                    ),
+                  if (textOf(task, 'handoffFlag', '').isNotEmpty &&
+                      task['handoffFlag'] != 'NONE')
+                    InfoMetaItem(
+                      label: 'Bàn giao liên ngành',
+                      value: statusText(task['handoffFlag']),
+                      icon: Icons.swap_horiz,
+                      tone: StatusTone.warning,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 14),
               Surface(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (var i = 0; i < history.length; i++)
-                      Builder(
-                        builder: (context) {
-                          final item = history[history.length - 1 - i];
-                          final isLast = i == history.length - 1;
-                          final reason = textOf(item, 'reason', '');
-                          final oldRaw = textOf(item, 'oldStatus', '');
-                          final transitionTitle = oldRaw.isEmpty
-                              ? 'Khởi tạo · ${statusText(item['newStatus'])}'
-                              : '${statusText(oldRaw)} → ${statusText(item['newStatus'])}';
-                          return IntrinsicHeight(
+                child: ContentSection(
+                  'Mô tả',
+                  description.isEmpty ? 'Chưa có mô tả.' : description,
+                ),
+              ),
+              const SizedBox(height: 14),
+              FormSectionCard(
+                title: 'Người thực hiện',
+                icon: Icons.people_outline,
+                trailing: StatusBadge('${assignees.length}'),
+                children: [
+                  if (assignees.isEmpty)
+                    const Text(
+                      'Chưa phân công người phụ trách.',
+                      style: TextStyle(color: AppColors.textMuted),
+                    )
+                  else
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final person in assignees)
+                          Container(
+                            padding: const EdgeInsets.fromLTRB(6, 5, 12, 5),
+                            decoration: BoxDecoration(
+                              color: AppColors.surfaceMuted,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(color: AppColors.border),
+                            ),
                             child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              mainAxisSize: MainAxisSize.min,
                               children: [
-                                SizedBox(
-                                  width: 20,
-                                  child: Column(
-                                    children: [
-                                      const SizedBox(height: 5),
-                                      Container(
-                                        width: 10,
-                                        height: 10,
-                                        decoration: BoxDecoration(
-                                          color: i == 0
-                                              ? AppColors.primary
-                                              : AppColors.borderStrong,
-                                          shape: BoxShape.circle,
-                                        ),
-                                      ),
-                                      if (!isLast)
-                                        Expanded(
-                                          child: Container(
-                                            width: 2,
-                                            margin: const EdgeInsets.symmetric(
-                                              vertical: 3,
-                                            ),
-                                            color: AppColors.border,
-                                          ),
-                                        ),
-                                    ],
-                                  ),
+                                InitialsAvatar(
+                                  name: textOf(person, 'userFullName'),
+                                  size: 28,
                                 ),
                                 const SizedBox(width: 8),
-                                Expanded(
-                                  child: Padding(
-                                    padding: EdgeInsets.only(
-                                      bottom: isLast ? 2 : 16,
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          transitionTitle,
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w700,
-                                            color: AppColors.navy,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          '${textOf(item, 'changedByFullName')} · ${displayDate(item['changedAt'])}',
-                                          style: const TextStyle(
-                                            fontSize: 12.5,
-                                            color: AppColors.textMuted,
-                                          ),
-                                        ),
-                                        if (reason.isNotEmpty) ...[
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            humanizeDisplayText(reason),
-                                            style: const TextStyle(
-                                              fontSize: 13.5,
-                                              color: AppColors.textSoft,
-                                            ),
-                                          ),
-                                        ],
-                                      ],
+                                Flexible(
+                                  child: Text(
+                                    textOf(person, 'userFullName'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppColors.text,
                                     ),
                                   ),
                                 ),
                               ],
                             ),
-                          );
-                        },
-                      ),
-                  ],
+                          ),
+                      ],
+                    ),
+                ],
+              ),
+              if (dependencies.isNotEmpty) ...[
+                const SizedBox(height: 18),
+                SectionHeader(
+                  'Công việc phụ thuộc',
+                  icon: Icons.account_tree_outlined,
+                  trailing: StatusBadge('${dependencies.length}'),
+                ),
+                const SizedBox(height: 10),
+                for (final dependency in dependencies)
+                  Builder(
+                    builder: (context) {
+                      final depId = dependency['dependsOnTaskId'] is int
+                          ? dependency['dependsOnTaskId'] as int
+                          : 0;
+                      final resolved = depTasks[depId];
+                      final resolvedTitle = resolved != null
+                          ? textOf(resolved, 'title', '')
+                          : textOf(dependency, 'dependsOnTaskTitle', '');
+                      final resolvedCode = resolved != null
+                          ? textOf(resolved, 'taskCode', '')
+                          : textOf(dependency, 'dependsOnTaskCode', '');
+                      final resolvedStatus = resolved != null
+                          ? textOf(resolved, 'status', '')
+                          : '';
+                      final displayTitle = resolvedTitle.isNotEmpty
+                          ? resolvedTitle
+                          : (resolvedCode.isNotEmpty
+                                ? resolvedCode
+                                : 'Công việc #$depId');
+                      final subtitleParts = <String>[
+                        if (resolvedCode.isNotEmpty && resolvedTitle.isNotEmpty)
+                          resolvedCode,
+                        if (resolvedStatus.isNotEmpty)
+                          'Trạng thái: ${statusText(resolvedStatus)}',
+                      ];
+                      return RecordTile(
+                        title: displayTitle,
+                        icon: Icons.link_outlined,
+                        badge: humanizeDependencyType(
+                          textOf(dependency, 'dependencyType'),
+                        ),
+                        badgeTone: StatusTone.warning,
+                        subtitle: subtitleParts.isNotEmpty
+                            ? subtitleParts.join(' · ')
+                            : 'Chạm để mở chi tiết công việc tiền nhiệm.',
+                        onTap: depId > 0 && !_saving
+                            ? () async {
+                                await Navigator.push(
+                                  context,
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => TaskDetailScreen(
+                                      auth: widget.auth,
+                                      id: depId,
+                                      onChanged: widget.onChanged,
+                                    ),
+                                  ),
+                                );
+                                if (mounted) await refresh();
+                              }
+                            : null,
+                      );
+                    },
+                  ),
+              ],
+              const SizedBox(height: 18),
+              ExcludeFocus(
+                excluding: _saving,
+                child: AbsorbPointer(
+                  absorbing: _saving,
+                  child: TaskExtrasSection(
+                    auth: widget.auth,
+                    task: task,
+                    projectId: idOf(access.capability, 'projectId'),
+                    canEdit: !offline && access.allows('update_task'),
+                    showCriteriaAndLabels: true,
+                    showComments: false,
+                    onChanged: () {
+                      widget.onChanged();
+                      WorkspaceSyncBus.instance.emit(const {
+                        SyncTopic.tasks,
+                        SyncTopic.dashboard,
+                      }, projectId: idOf(access.capability, 'projectId'));
+                    },
+                    onTaskMetadataChanged: () {
+                      widget.onChanged();
+                      if (mounted) setState(() => _revision++);
+                    },
+                  ),
                 ),
               ),
-            const SizedBox(height: 20),
-            ExcludeFocus(
-              excluding: _saving,
-              child: AbsorbPointer(
-                absorbing: _saving,
-                child: TaskExtrasSection(
-                  auth: widget.auth,
-                  task: task,
-                  projectId: idOf(access.capability, 'projectId'),
-                  canEdit:
-                      !OfflineReadOnlyScope.isOfflineOf(context) &&
-                      access.allows('update_task'),
-                  onChanged: () {
-                    widget.onChanged();
-                    WorkspaceSyncBus.instance.emit(const {
-                      SyncTopic.tasks,
-                      SyncTopic.dashboard,
-                    }, projectId: idOf(access.capability, 'projectId'));
-                  },
-                  onTaskMetadataChanged: () {
-                    widget.onChanged();
-                    if (mounted) setState(() => _revision++);
+              if (history.isNotEmpty) ...[
+                const SizedBox(height: 18),
+                SectionHeader(
+                  'Cập nhật gần nhất',
+                  icon: Icons.history_outlined,
+                  trailing: TextButton(
+                    onPressed: () => setState(() => _activeTab = 3),
+                    child: Text('Lịch sử (${history.length})'),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Builder(
+                  builder: (_) {
+                    final latest = history.last;
+                    final oldRaw = textOf(latest, 'oldStatus', '');
+                    final label = oldRaw.isEmpty
+                        ? 'Khởi tạo · ${statusText(latest['newStatus'])}'
+                        : '${statusText(oldRaw)} → ${statusText(latest['newStatus'])}';
+                    final reason = textOf(latest, 'reason', '');
+                    return RecordTile(
+                      title: label,
+                      icon: Icons.history_outlined,
+                      subtitle: [
+                        '${textOf(latest, 'changedByFullName')} · ${displayDate(latest['changedAt'])}',
+                        if (reason.isNotEmpty) 'Lý do: $reason',
+                      ].join('\n'),
+                    );
                   },
                 ),
+              ],
+            ] else if (_activeTab == 1) ...[
+              SectionHeader(
+                'Minh chứng công việc',
+                icon: Icons.attach_file_outlined,
+                trailing: canUploadEvidence
+                    ? FilledButton.icon(
+                        key: const Key('task-upload-evidence-btn'),
+                        onPressed: _uploadingEvidence || _saving
+                            ? null
+                            : () => _uploadEvidence(access),
+                        icon: _uploadingEvidence
+                            ? const SizedBox.square(
+                                dimension: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.upload_file_outlined, size: 18),
+                        label: Text(
+                          _uploadingEvidence ? 'Đang tải…' : 'Tải minh chứng',
+                        ),
+                      )
+                    : StatusBadge('${evidence.length} tệp'),
               ),
-            ),
+              const SizedBox(height: 10),
+              if (evidence.isEmpty)
+                EmptyStateCard(
+                  icon: Icons.upload_file_outlined,
+                  tone: StatusTone.info,
+                  title: 'Chưa có tệp minh chứng cho công việc này.',
+                  subtitle: 'Đính kèm tài liệu, ảnh chụp kết quả hoặc báo cáo thử nghiệm để dùng lại khi nộp báo cáo tiến độ tuần.',
+                  action: canUploadEvidence
+                      ? AcademicAction(
+                          key: const Key('task-upload-evidence-empty-btn'),
+                          label: 'Đính kèm minh chứng đầu tiên',
+                          intent: ActionIntent.primary,
+                          glyph: const Icon(
+                            Icons.upload_file_outlined,
+                            size: 18,
+                          ),
+                          loading: _uploadingEvidence,
+                          onPressed: () => _uploadEvidence(access),
+                        )
+                      : null,
+                )
+              else
+                for (final file in evidence)
+                  Builder(
+                    builder: (context) {
+                      final fileId = idOf(file);
+                      final fileName = textOf(file, 'fileName', 'Tệp #$fileId');
+                      final contentType = file['contentType'] as String?;
+                      final scanStatus = file['scanStatus'] as String?;
+                      final sizeBytes =
+                          (file['sizeBytes'] ?? file['fileSizeBytes']) as num?;
+                      final uploader = textOf(file, 'uploadedByName', '');
+                      final sub = [
+                        if (uploader.isNotEmpty) uploader,
+                        if (file['createdAt'] != null)
+                          displayDate(file['createdAt']),
+                      ].join(' · ');
+                      return AcademicFileRow(
+                        key: ValueKey('task-evidence-file-$fileId'),
+                        fileName: fileName,
+                        contentType: contentType,
+                        sizeBytes: sizeBytes,
+                        scanStatus: scanStatus,
+                        subtitle: sub.isEmpty ? null : sub,
+                        trailing: !offline && file['canDelete'] == true
+                            ? IconButton(
+                                tooltip: 'Xóa minh chứng',
+                                onPressed: _uploadingEvidence
+                                    ? null
+                                    : () => _deleteEvidence(access, file),
+                                icon: const Icon(
+                                  Icons.delete_outline,
+                                  color: AppColors.danger,
+                                  size: 20,
+                                ),
+                              )
+                            : null,
+                        onTap: fileId > 0
+                            ? () => showSafeDocumentPreviewSheet(
+                                context,
+                                auth: widget.auth,
+                                fileName: fileName,
+                                contentType: contentType,
+                                scanStatus: scanStatus,
+                                safePreviewPath:
+                                    '/api/v1/files/$fileId/safe-preview',
+                                binaryDownloadPath:
+                                    '/api/v1/files/$fileId/download',
+                              )
+                            : null,
+                      );
+                    },
+                  ),
+            ] else if (_activeTab == 2) ...[
+              ExcludeFocus(
+                excluding: _saving,
+                child: AbsorbPointer(
+                  absorbing: _saving,
+                  child: TaskExtrasSection(
+                    auth: widget.auth,
+                    task: task,
+                    projectId: idOf(access.capability, 'projectId'),
+                    canEdit: !offline && access.allows('update_task'),
+                    showCriteriaAndLabels: false,
+                    showComments: true,
+                    onChanged: () {
+                      widget.onChanged();
+                      WorkspaceSyncBus.instance.emit(const {
+                        SyncTopic.tasks,
+                        SyncTopic.dashboard,
+                      }, projectId: idOf(access.capability, 'projectId'));
+                    },
+                    onTaskMetadataChanged: () {
+                      widget.onChanged();
+                      if (mounted) setState(() => _revision++);
+                    },
+                  ),
+                ),
+              ),
+            ] else ...[
+              SectionHeader(
+                'Lịch sử trạng thái',
+                icon: Icons.history,
+                trailing: StatusBadge('${history.length}'),
+              ),
+              const SizedBox(height: 10),
+              if (history.isEmpty)
+                const EmptyStateCard(
+                  icon: Icons.history,
+                  title: 'Chưa có thay đổi trạng thái.',
+                )
+              else
+                Surface(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 0; i < history.length; i++)
+                        Builder(
+                          builder: (context) {
+                            final item = history[history.length - 1 - i];
+                            final isLast = i == history.length - 1;
+                            final reason = textOf(item, 'reason', '');
+                            final oldRaw = textOf(item, 'oldStatus', '');
+                            final transitionTitle = oldRaw.isEmpty
+                                ? 'Khởi tạo · ${statusText(item['newStatus'])}'
+                                : '${statusText(oldRaw)} → ${statusText(item['newStatus'])}';
+                            return IntrinsicHeight(
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  SizedBox(
+                                    width: 20,
+                                    child: Column(
+                                      children: [
+                                        const SizedBox(height: 5),
+                                        Container(
+                                          width: 10,
+                                          height: 10,
+                                          decoration: BoxDecoration(
+                                            color: i == 0
+                                                ? AppColors.primary
+                                                : AppColors.borderStrong,
+                                            shape: BoxShape.circle,
+                                          ),
+                                        ),
+                                        if (!isLast)
+                                          Expanded(
+                                            child: Container(
+                                              width: 2,
+                                              margin:
+                                                  const EdgeInsets.symmetric(
+                                                    vertical: 3,
+                                                  ),
+                                              color: AppColors.border,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Padding(
+                                      padding: EdgeInsets.only(
+                                        bottom: isLast ? 2 : 16,
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            transitionTitle,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              color: AppColors.navy,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            '${textOf(item, 'changedByFullName')} · ${displayDate(item['changedAt'])}',
+                                            style: const TextStyle(
+                                              fontSize: 12.5,
+                                              color: AppColors.textMuted,
+                                            ),
+                                          ),
+                                          if (reason.isNotEmpty) ...[
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              humanizeDisplayText(reason),
+                                              style: const TextStyle(
+                                                fontSize: 13.5,
+                                                color: AppColors.textSoft,
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+            ],
           ];
         },
       ),

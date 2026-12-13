@@ -104,8 +104,8 @@ class _TriRibbonWaveBackgroundState extends State<TriRibbonWaveBackground>
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [AppColors.warmTint, AppColors.background, AppColors.infoBg],
-          stops: [0.0, 0.48, 1.0],
+          colors: [AppColors.background, AppColors.surface, AppColors.infoBg],
+          stops: [0.0, 0.52, 1.0],
         ),
       ),
       child: Stack(
@@ -168,7 +168,7 @@ class TriRibbonWavePainter extends CustomPainter {
       TriRibbonVariant.workspace => 0.16,
     };
 
-    // Wave 1: FPT Orange ribbon flowing smoothly left-to-right.
+    // Wave 1: FPT Blue ribbon flowing smoothly left-to-right (Tri-Ribbon order: Blue -> Green -> Orange).
     _paintTopWave(
       canvas: canvas,
       size: size,
@@ -178,11 +178,11 @@ class TriRibbonWavePainter extends CustomPainter {
       phaseShift: phase,
       secondaryFreq: 0.70,
       secondaryShift: -phase * 1.0,
-      topColor: AppColors.attentionBorder.withAlpha((54 * intensity).round()),
-      bottomColor: AppColors.attentionBorder.withAlpha((8 * intensity).round()),
+      topColor: AppColors.primary.withAlpha((46 * intensity).round()),
+      bottomColor: AppColors.primary.withAlpha((6 * intensity).round()),
     );
 
-    // Wave 2: FPT Teal ribbon counter-flowing for soft liquid depth.
+    // Wave 2: FPT Green ribbon counter-flowing for soft liquid depth.
     _paintTopWave(
       canvas: canvas,
       size: size,
@@ -192,12 +192,12 @@ class TriRibbonWavePainter extends CustomPainter {
       phaseShift: -phase + 1.15,
       secondaryFreq: 1.80,
       secondaryShift: phase + 0.6,
-      topColor: AppColors.teal.withAlpha((46 * intensity).round()),
-      bottomColor: AppColors.teal.withAlpha((6 * intensity).round()),
-      crestColor: AppColors.teal.withAlpha((52 * intensity).round()),
+      topColor: AppColors.brandGreen.withAlpha((38 * intensity).round()),
+      bottomColor: AppColors.brandGreen.withAlpha((5 * intensity).round()),
+      crestColor: AppColors.brandGreen.withAlpha((42 * intensity).round()),
     );
 
-    // Wave 3: FPT Blue airy ribbon extending the Tri-Ribbon sweep.
+    // Wave 3: Whisper-light FPT Orange brand identity accent ribbon.
     _paintTopWave(
       canvas: canvas,
       size: size,
@@ -207,13 +207,9 @@ class TriRibbonWavePainter extends CustomPainter {
       phaseShift: phase + 2.45,
       secondaryFreq: 1.50,
       secondaryShift: -phase + 1.8,
-      topColor: AppColors.assistantPrimary.withAlpha((38 * intensity).round()),
-      bottomColor: AppColors.assistantPrimary.withAlpha(
-        (4 * intensity).round(),
-      ),
-      crestColor: AppColors.assistantPrimary.withAlpha(
-        (36 * intensity).round(),
-      ),
+      topColor: AppColors.brandOrange.withAlpha((30 * intensity).round()),
+      bottomColor: AppColors.brandOrange.withAlpha((4 * intensity).round()),
+      crestColor: AppColors.brandOrange.withAlpha((28 * intensity).round()),
     );
 
     // Bottom echoing ambient waves on splash & auth (and whisper-light on workspace).

@@ -123,12 +123,12 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
     }
   }
 
-  bool _matchesTriageRole(Json item) {
-    if (_roleFilter == 'ALL') return true;
+  bool _matchesTriageForFilter(Json item, String filter) {
+    if (filter == 'ALL') return true;
     final kind = textOf(item, 'kind', '').toUpperCase();
     final role = textOf(item, 'role', '').toUpperCase();
     final severity = textOf(item, 'severity', '').toUpperCase();
-    return switch (_roleFilter) {
+    return switch (filter) {
       'MENTOR_MKT' => kind == 'FINAL_MENTOR_CHECK' || role.contains('MENTOR'),
       'FINAL_CONFIRM' =>
         kind == 'FINAL_LOCK_APPROVAL' ||
@@ -149,19 +149,48 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
     };
   }
 
-  bool _matchesProjectRole(Json project) {
-    if (_roleFilter == 'ALL' ||
-        _roleFilter == 'STAGE_REVIEW' ||
-        _roleFilter == 'REPORT') {
+  bool _matchesTriageRole(Json item) =>
+      _matchesTriageForFilter(item, _roleFilter);
+
+  bool _matchesProjectRole(Json project, List<Json> triageItems) {
+    if (_roleFilter == 'ALL' || _roleFilter == 'STAGE_REVIEW') {
       return true;
     }
+    final projectId = idOf(project);
     final role = textOf(
       project,
       'supervisorRole',
       textOf(project, 'myRole', textOf(project, 'role', '')),
     ).toUpperCase();
     if (_roleFilter == 'MENTOR_MKT') {
-      return role.isEmpty || role.contains('MENTOR');
+      return role.contains('MENTOR') ||
+          triageItems.any(
+            (t) =>
+                (t['projectId'] as num?)?.toInt() == projectId &&
+                _matchesTriageForFilter(t, 'MENTOR_MKT'),
+          );
+    }
+    if (_roleFilter == 'FINAL_CONFIRM') {
+      final lockState = textOf(
+        project,
+        'lockWorkflowStatus',
+        textOf(project, 'finalLockStatus', ''),
+      ).toUpperCase();
+      return lockState.contains('PENDING') ||
+          triageItems.any(
+            (t) =>
+                (t['projectId'] as num?)?.toInt() == projectId &&
+                _matchesTriageForFilter(t, 'FINAL_CONFIRM'),
+          );
+    }
+    if (_roleFilter == 'REPORT') {
+      final pending = (project['pendingProgressReviews'] as num?)?.toInt() ?? 0;
+      return pending > 0 ||
+          triageItems.any(
+            (t) =>
+                (t['projectId'] as num?)?.toInt() == projectId &&
+                _matchesTriageForFilter(t, 'REPORT'),
+          );
     }
     if (_roleFilter == 'RISK') {
       final analysis = project['analysis'] is Json
@@ -201,8 +230,29 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
           ? filteredTriage
           : filteredTriage.take(8).toList();
       final filteredProjects = projectsPage.items
-          .where(_matchesProjectRole)
+          .where((p) => _matchesProjectRole(p, data.triageItems))
           .toList();
+      final hasMentorMktContext =
+          data.triageItems.any(
+            (t) => _matchesTriageForFilter(t, 'MENTOR_MKT'),
+          ) ||
+          projectsPage.items.any((p) {
+            final r = textOf(
+              p,
+              'supervisorRole',
+              textOf(p, 'myRole', textOf(p, 'role', '')),
+            ).toUpperCase();
+            return r.contains('MENTOR');
+          });
+      final filterEntries = <MapEntry<String, String>>[
+        const MapEntry('ALL', 'Tất cả'),
+        if (hasMentorMktContext || _roleFilter == 'MENTOR_MKT')
+          const MapEntry('MENTOR_MKT', 'Check MKT'),
+        const MapEntry('FINAL_CONFIRM', 'Xác nhận cuối'),
+        const MapEntry('REPORT', 'Báo cáo tuần'),
+        const MapEntry('STAGE_REVIEW', 'Phản biện Chặng'),
+        const MapEntry('RISK', 'Rủi ro AI'),
+      ];
 
       return [
         if (data.offlineSavedAt != null) ...[
@@ -214,7 +264,7 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
         ],
         StaggeredFadeSlide(
           index: 0,
-          child: NavyHeroCard(
+          child: AcademicHeroCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -227,9 +277,9 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
                       'KHÔNG GIAN GIẢNG VIÊN',
                       style: TextStyle(
                         fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
+                        fontWeight: FontWeight.w800,
                         letterSpacing: 0.6,
-                        color: AppColors.amber,
+                        color: AppColors.primary,
                       ),
                     ),
                     StatusBadge(
@@ -252,32 +302,34 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
                   style: const TextStyle(
                     fontSize: 20,
                     fontWeight: FontWeight.w700,
-                    color: AppColors.onNavy,
+                    color: AppColors.text,
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 14),
                 Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
-                    HeroMetricPill(
-                      label: 'Đồ án hướng dẫn',
-                      value: maxProjects == null
-                          ? '$assigned'
-                          : '$assigned/$maxProjects',
+                    StatusBadge(
+                      maxProjects == null
+                          ? '$assigned đồ án hướng dẫn'
+                          : '$assigned/$maxProjects đồ án hướng dẫn',
+                      tone: StatusTone.primary,
                       icon: Icons.folder_outlined,
                     ),
-                    HeroMetricPill(
-                      label: 'Báo cáo chờ nhận xét',
-                      value: '$pendingReviews',
+                    StatusBadge(
+                      '$pendingReviews báo cáo chờ nhận xét',
+                      tone: pendingReviews > 0
+                          ? StatusTone.warning
+                          : StatusTone.neutral,
                       icon: Icons.fact_check_outlined,
-                      highlight: pendingReviews > 0,
                     ),
-                    HeroMetricPill(
-                      label: 'Việc quá hạn',
-                      value: '$overdueTasks',
+                    StatusBadge(
+                      '$overdueTasks việc quá hạn',
+                      tone: overdueTasks > 0
+                          ? StatusTone.danger
+                          : StatusTone.neutral,
                       icon: Icons.schedule_outlined,
-                      highlight: overdueTasks > 0,
                     ),
                   ],
                 ),
@@ -290,19 +342,28 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
           index: 1,
           child: HorizontalChoices(
             children: [
-              for (final entry in const {
-                'ALL': 'Tất cả',
-                'MENTOR_MKT': 'Check MKT',
-                'FINAL_CONFIRM': 'Xác nhận cuối',
-                'REPORT': 'Báo cáo tuần',
-                'STAGE_REVIEW': 'Phản biện Chặng',
-                'RISK': 'Rủi ro AI',
-              }.entries)
-                ChoiceChip(
-                  key: ValueKey('lecturer-role/${entry.key}'),
-                  label: Text(entry.value),
-                  selected: _roleFilter == entry.key,
-                  onSelected: (_) => setState(() => _roleFilter = entry.key),
+              for (final entry in filterEntries)
+                Builder(
+                  builder: (_) {
+                    final count = entry.key == 'ALL'
+                        ? data.triageItems.length
+                        : data.triageItems
+                              .where(
+                                (item) =>
+                                    _matchesTriageForFilter(item, entry.key),
+                              )
+                              .length;
+                    final label = count > 0
+                        ? '${entry.value} ($count)'
+                        : entry.value;
+                    return ChoiceChip(
+                      key: ValueKey('lecturer-role/${entry.key}'),
+                      label: Text(label),
+                      selected: _roleFilter == entry.key,
+                      onSelected: (_) =>
+                          setState(() => _roleFilter = entry.key),
+                    );
+                  },
                 ),
             ],
           ),
@@ -527,8 +588,8 @@ class _SupervisorProjectCard extends StatelessWidget {
         accentColor: risk == 'HIGH' || risk == 'CRITICAL'
             ? AppColors.danger
             : pendingReviews > 0
-            ? AppColors.attentionBorder
-            : AppColors.teal,
+            ? AppColors.warning
+            : AppColors.primary,
         padding: EdgeInsets.zero,
         child: InkWell(
           onTap: onTap,
@@ -896,8 +957,21 @@ class _SupervisorProjectDetailScreenState
               if (mounted) await refresh();
             }
 
+            final myRoleRaw = textOf(
+              project,
+              'supervisorRole',
+              textOf(project, 'myRole', textOf(project, 'assignmentType', '')),
+            ).toUpperCase();
+            final myRoleLabel = myRoleRaw.contains('MENTOR')
+                ? 'Mentor chuyên ngành'
+                : myRoleRaw.contains('CO_') || myRoleRaw.contains('SECONDARY')
+                ? 'GVHD phụ'
+                : 'GVHD chính';
+            final pendingReports =
+                (project['pendingProgressReviews'] as num?)?.toInt() ?? 0;
+
             return [
-              NavyHeroCard(
+              AcademicHeroCard(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -909,14 +983,25 @@ class _SupervisorProjectDetailScreenState
                         spacing: 8,
                         runSpacing: 6,
                         children: [
-                          Text(
-                            textOf(project, 'code'),
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.4,
-                              color: AppColors.amber,
-                            ),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                textOf(project, 'code'),
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.4,
+                                  color: AppColors.primary,
+                                ),
+                              ),
+                              if (myRoleRaw.contains('MENTOR'))
+                                const MajorTag('Mentor MKT', code: 'MKT')
+                              else
+                                StatusBadge(myRoleLabel, tone: StatusTone.info),
+                            ],
                           ),
                           StatusBadge(
                             statusText(project['status']),
@@ -934,7 +1019,7 @@ class _SupervisorProjectDetailScreenState
                         fontSize: 19,
                         height: 1.35,
                         fontWeight: FontWeight.w700,
-                        color: AppColors.onNavy,
+                        color: AppColors.text,
                       ),
                     ),
                     if (majors.isNotEmpty) ...[
@@ -954,6 +1039,31 @@ class _SupervisorProjectDetailScreenState
                   ],
                 ),
               ),
+              if (pendingReports > 0) ...[
+                const SizedBox(height: 12),
+                AcademicNotice(
+                  tone: NoticeTone.waiting,
+                  title: '$pendingReports báo cáo tiến độ đang chờ nhận xét',
+                  message: 'Mở mục Báo cáo & nhận xét để phản hồi kịp thời cho nhóm.',
+                ),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    onPressed: () => openSub(
+                      ActivityScreen(
+                        auth: widget.auth,
+                        projectId: widget.projectId,
+                        meetings: false,
+                        onChanged: widget.onChanged,
+                      ),
+                      'Báo cáo & nhận xét',
+                    ),
+                    icon: const Icon(Icons.fact_check_outlined, size: 18),
+                    label: const Text('Xem báo cáo chờ nhận xét'),
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
               GroupedBentoSection(
                 title: 'Hướng dẫn & Điều phối',
@@ -1138,7 +1248,7 @@ class _SupervisorProjectDetailScreenState
                   ),
                   QuickActionItem(
                     label: 'Sức khỏe & Heatmap',
-                    subtitle: 'Silent Member & cảnh báo',
+                    subtitle: 'Thành viên ít hoạt động & cảnh báo',
                     icon: Icons.monitor_heart_outlined,
                     tone: StatusTone.warning,
                     onTap: () => Navigator.push(
@@ -1493,7 +1603,7 @@ class _SupervisorRequestsScreenState extends State<SupervisorRequestsScreen> {
           return Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: Surface(
-              accentColor: pending ? AppColors.attentionBorder : null,
+              accentColor: pending ? AppColors.warning : null,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -1559,13 +1669,21 @@ class _SupervisorRequestsScreenState extends State<SupervisorRequestsScreen> {
                       spacing: 10,
                       runSpacing: 8,
                       children: [
-                        FilledButton(
+                        AcademicAction(
+                          label: 'Chấp nhận',
+                          intent: ActionIntent.confirm,
                           onPressed: _saving
                               ? null
                               : () => _respond(idOf(row), accept: true),
-                          child: const Text('Chấp nhận'),
                         ),
                         OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.danger,
+                            side: const BorderSide(
+                              color: AppColors.dangerBorder,
+                            ),
+                            minimumSize: const Size(0, AcademicTokens.minTouch),
+                          ),
                           onPressed: _saving
                               ? null
                               : () => _respond(idOf(row), accept: false),
@@ -1615,7 +1733,7 @@ class _RespondRequestDialogState extends State<_RespondRequestDialog> {
       children: [
         if (widget.accept) ...[
           const Text(
-            'Lưu ý quy chế D17 (COI): Khi nhận hướng dẫn đồ án này, bạn sẽ không thể tham gia vai trò Phản biện Gate hoặc Hội đồng chấm của cùng đồ án.',
+            'Lưu ý quy chế D17 (COI): Khi nhận hướng dẫn đồ án này, bạn sẽ không thể tham gia vai trò Phản biện Chặng hoặc Đề xuất Hội đồng của cùng đồ án.',
             style: TextStyle(
               fontSize: 12.5,
               height: 1.45,
@@ -1643,6 +1761,10 @@ class _RespondRequestDialogState extends State<_RespondRequestDialog> {
         child: const Text('Hủy'),
       ),
       FilledButton(
+        style: FilledButton.styleFrom(
+          backgroundColor: widget.accept ? AppColors.confirm : AppColors.danger,
+          foregroundColor: AppColors.surface,
+        ),
         onPressed: () => Navigator.pop(context, _note.text.trim()),
         child: Text(widget.accept ? 'Chấp nhận' : 'Từ chối'),
       ),

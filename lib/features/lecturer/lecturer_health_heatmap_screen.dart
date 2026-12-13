@@ -171,7 +171,7 @@ class _LecturerHealthHeatmapScreenState
             : const <Json>[];
 
         return [
-          NavyHeroCard(
+          AcademicHeroCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -181,12 +181,12 @@ class _LecturerHealthHeatmapScreenState
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     const Text(
-                      'HEALTH PULSE',
+                      'SỨC KHỎE ĐỒ ÁN',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
                         letterSpacing: 0.5,
-                        color: AppColors.amber,
+                        color: AppColors.primary,
                       ),
                     ),
                     StatusBadge(
@@ -207,7 +207,7 @@ class _LecturerHealthHeatmapScreenState
                     style: const TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w700,
-                      color: AppColors.onNavy,
+                      color: AppColors.text,
                     ),
                   ),
                 ],
@@ -223,7 +223,7 @@ class _LecturerHealthHeatmapScreenState
                   style: const TextStyle(
                     fontSize: 13.5,
                     height: 1.45,
-                    color: AppColors.onNavyMuted,
+                    color: AppColors.textSoft,
                   ),
                 ),
               ],
@@ -320,7 +320,7 @@ class _LecturerHealthHeatmapScreenState
                               ),
                               if (silent)
                                 const StatusBadge(
-                                  'Silent Member > 10d',
+                                  'Ít hoạt động > 10 ngày',
                                   tone: StatusTone.danger,
                                   icon: Icons.warning_amber_rounded,
                                 ),

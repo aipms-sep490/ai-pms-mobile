@@ -51,10 +51,10 @@ class LecturerAssignmentsScreen extends StatelessWidget {
       showHeading: false,
       load: _load,
       content: (context, rows, refresh) => [
-        const AttentionBanner(
+        const AcademicNotice(
+          tone: NoticeTone.info,
           title: 'Theo dõi phân công Phản biện Chặng',
           message: 'Nhận xét chi tiết theo tiêu chí và quyết định Chặng (Đạt / Cần chỉnh sửa) được tối ưu trên Workbench Web.',
-          icon: Icons.desktop_windows_outlined,
         ),
         const SizedBox(height: 14),
         if (rows.isEmpty)
@@ -152,25 +152,9 @@ class LecturerAssignmentsScreen extends StatelessWidget {
                         ),
                         const SizedBox(height: 12),
                         if (revoked)
-                          const Row(
-                            children: [
-                              Icon(
-                                Icons.lock_outline,
-                                size: 16,
-                                color: AppColors.danger,
-                              ),
-                              SizedBox(width: 6),
-                              Expanded(
-                                child: Text(
-                                  'Phân công đã bị thu hồi.',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    color: AppColors.danger,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                            ],
+                          const AcademicNotice(
+                            tone: NoticeTone.problem,
+                            message: 'Phân công đã bị thu hồi.',
                           )
                         else
                           OutlinedButton.icon(

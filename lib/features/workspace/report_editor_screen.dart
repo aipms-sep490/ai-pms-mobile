@@ -1,3 +1,4 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
@@ -5,6 +6,7 @@ import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
+import '../../ui/safe_document_preview_sheet.dart';
 import '../auth/auth_controller.dart';
 import 'workspace_models.dart';
 
@@ -51,7 +53,13 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
   bool _dirty = false;
   bool _needsReload = false;
   bool _insufficientData = false;
+  bool _loadingEvidence = false;
+  bool _bundlingEvidence = false;
+  bool _uploadingEvidence = false;
   List<Json> _evidence = [];
+  List<Json> _evidenceCandidates = [];
+  List<Json> _attachedFiles = [];
+  final Set<int> _selectedCandidateFileIds = <int>{};
   String? _error;
   String? _notice;
 
@@ -80,9 +88,110 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
     if (existing != null) {
       _hydrateExisting(existing);
       setState(() => _loading = false);
+      await _loadReportEvidence();
       return;
     }
     await _loadPrefill();
+  }
+
+  Future<void> _loadReportEvidence() async {
+    final id = _reportId;
+    if (id == null) return;
+    setState(() => _loadingEvidence = true);
+    try {
+      final raw = await widget.auth.request(
+        '/api/v1/progress-reports/$id/evidence',
+      );
+      if (!mounted) return;
+      if (raw is Json) {
+        final candidates = raw['candidates'] is List
+            ? recordsOf(raw['candidates'])
+            : const <Json>[];
+        final attached = raw['attachedFiles'] is List
+            ? recordsOf(raw['attachedFiles'])
+            : const <Json>[];
+        setState(() {
+          _evidenceCandidates = candidates;
+          _attachedFiles = attached;
+          _selectedCandidateFileIds.retainAll(
+            candidates
+                .map((c) => (c['fileId'] as num?)?.toInt())
+                .whereType<int>(),
+          );
+          _loadingEvidence = false;
+        });
+      } else {
+        setState(() => _loadingEvidence = false);
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loadingEvidence = false);
+    }
+  }
+
+  Future<void> _bundleSelectedEvidence() async {
+    final id = _reportId;
+    if (id == null || _bundlingEvidence || _selectedCandidateFileIds.isEmpty) {
+      return;
+    }
+    setState(() {
+      _bundlingEvidence = true;
+      _error = null;
+    });
+    try {
+      await widget.auth.request(
+        '/api/v1/progress-reports/$id/evidence/bundle',
+        method: 'POST',
+        body: {
+          'fileIds': _selectedCandidateFileIds.toList(),
+          'includeReportSummary': true,
+          'replacePreviousBundles': true,
+        },
+      );
+      if (!mounted) return;
+      setState(() {
+        _notice =
+            'Đã gom ${_selectedCandidateFileIds.length} minh chứng công việc vào gói đính kèm báo cáo.';
+      });
+      await _loadReportEvidence();
+    } catch (error) {
+      if (mounted) setState(() => _error = errorText(error));
+    } finally {
+      if (mounted) setState(() => _bundlingEvidence = false);
+    }
+  }
+
+  Future<void> _uploadReportAttachment() async {
+    final id = _reportId;
+    if (id == null || _uploadingEvidence || _saving) return;
+    try {
+      final picked = await FilePicker.pickFile();
+      if (picked == null) return;
+      final size = await picked.length();
+      if (size == null || size <= 0 || size > 25 * 1024 * 1024) {
+        throw const ApiException('Tệp đính kèm báo cáo tối đa 25 MB.');
+      }
+      final bytes = await picked.readAsBytes();
+      if (!mounted) return;
+      setState(() {
+        _uploadingEvidence = true;
+        _error = null;
+      });
+      await widget.auth.request(
+        '/api/v1/files',
+        method: 'POST',
+        body: {'ParentType': 'REPORT', 'ParentId': '$id'},
+        upload: ApiUpload(picked.name, bytes, field: 'File'),
+      );
+      if (!mounted) return;
+      setState(() {
+        _notice = 'Đã đính kèm tệp "${picked.name}" vào báo cáo.';
+      });
+      await _loadReportEvidence();
+    } catch (error) {
+      if (mounted) setState(() => _error = errorText(error));
+    } finally {
+      if (mounted) setState(() => _uploadingEvidence = false);
+    }
   }
 
   void _hydrateExisting(Json existing) {
@@ -187,6 +296,33 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
 
   Future<void> _generateAiDraft() async {
     if (_saving || _loading || _draftingAi) return;
+    final hasTypedContent =
+        _summary.text.trim().isNotEmpty ||
+        _completed.text.trim().isNotEmpty ||
+        _inProgress.text.trim().isNotEmpty ||
+        _planned.text.trim().isNotEmpty;
+    if (hasTypedContent) {
+      final overwrite = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('Ghi đè nội dung bằng bản nháp AI?'),
+          content: const Text(
+            'Các mục bạn đã nhập trong biểu mẫu sẽ được thay bằng bản nháp AI tổng hợp từ công việc và cuộc họp trong kỳ.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('Giữ nguyên'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('Ghi đè bằng AI'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || overwrite != true) return;
+    }
     setState(() {
       _draftingAi = true;
       _error = null;
@@ -608,7 +744,7 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                         if (_evidence.isNotEmpty) ...[
                           const SizedBox(height: 14),
                           FormSectionCard(
-                            title: 'Dữ liệu tham chiếu',
+                            title: 'Công việc hoàn thành trong kỳ',
                             icon: Icons.link_outlined,
                             trailing: StatusBadge('${_evidence.length}'),
                             children: [
@@ -628,6 +764,207 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                             ],
                           ),
                         ],
+                        const SizedBox(height: 14),
+                        FormSectionCard(
+                          key: const Key('report-evidence-section'),
+                          title: 'Minh chứng đính kèm báo cáo',
+                          subtitle: _editing
+                              ? 'Gom minh chứng từ công việc hoàn thành hoặc tải tệp trực tiếp'
+                              : 'Lưu bản nháp trước để gom minh chứng từ các công việc và xem trước tệp',
+                          icon: Icons.attach_file_outlined,
+                          trailing: _editing
+                              ? StatusBadge('${_attachedFiles.length} tệp')
+                              : null,
+                          children: [
+                            if (!_editing)
+                              const AcademicNotice(
+                                tone: NoticeTone.info,
+                                message: 'Hãy bấm "Lưu nháp" ở thanh dưới để mở trình chọn minh chứng từ công việc và đính kèm tệp trực tiếp cho kỳ báo cáo này.',
+                              )
+                            else if (_loadingEvidence)
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 12),
+                                child: Center(
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                ),
+                              )
+                            else ...[
+                              if (_attachedFiles.isNotEmpty) ...[
+                                const Text(
+                                  'Tệp đã đính kèm vào báo cáo',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.text,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                for (final file in _attachedFiles)
+                                  Builder(
+                                    builder: (context) {
+                                      final fid = idOf(file);
+                                      final fname = textOf(
+                                        file,
+                                        'fileName',
+                                        'Tệp #$fid',
+                                      );
+                                      final ct = file['contentType'] as String?;
+                                      final scan =
+                                          file['scanStatus'] as String?;
+                                      return AcademicFileRow(
+                                        fileName: fname,
+                                        contentType: ct,
+                                        sizeBytes: file['sizeBytes'] as num?,
+                                        scanStatus: scan,
+                                        onTap: fid > 0
+                                            ? () => showSafeDocumentPreviewSheet(
+                                                context,
+                                                auth: widget.auth,
+                                                fileName: fname,
+                                                contentType: ct,
+                                                scanStatus: scan,
+                                                safePreviewPath:
+                                                    '/api/v1/files/$fid/safe-preview',
+                                                binaryDownloadPath:
+                                                    '/api/v1/files/$fid/download',
+                                              )
+                                            : null,
+                                      );
+                                    },
+                                  ),
+                                const SizedBox(height: 10),
+                              ],
+                              if (_evidenceCandidates.isNotEmpty) ...[
+                                Text(
+                                  'Chọn minh chứng từ công việc (${_selectedCandidateFileIds.length}/${_evidenceCandidates.length})',
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.text,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                for (final cand in _evidenceCandidates)
+                                  Builder(
+                                    builder: (context) {
+                                      final fid =
+                                          (cand['fileId'] as num?)?.toInt() ??
+                                          0;
+                                      final fname = textOf(
+                                        cand,
+                                        'fileName',
+                                        'Minh chứng #$fid',
+                                      );
+                                      final source = textOf(
+                                        cand,
+                                        'sourceTitle',
+                                        '',
+                                      );
+                                      return CheckboxListTile(
+                                        contentPadding: EdgeInsets.zero,
+                                        dense: true,
+                                        controlAffinity:
+                                            ListTileControlAffinity.leading,
+                                        value: _selectedCandidateFileIds
+                                            .contains(fid),
+                                        onChanged: fid <= 0
+                                            ? null
+                                            : (checked) => setState(() {
+                                                if (checked == true) {
+                                                  _selectedCandidateFileIds.add(
+                                                    fid,
+                                                  );
+                                                } else {
+                                                  _selectedCandidateFileIds
+                                                      .remove(fid);
+                                                }
+                                              }),
+                                        title: Text(
+                                          fname,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        subtitle: source.isNotEmpty
+                                            ? Text(
+                                                'Nguồn: $source',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              )
+                                            : null,
+                                        secondary: IconButton(
+                                          tooltip: 'Xem trước minh chứng',
+                                          onPressed: fid > 0
+                                              ? () => showSafeDocumentPreviewSheet(
+                                                  context,
+                                                  auth: widget.auth,
+                                                  fileName: fname,
+                                                  contentType:
+                                                      cand['contentType']
+                                                          as String?,
+                                                  safePreviewPath:
+                                                      '/api/v1/files/$fid/safe-preview',
+                                                  binaryDownloadPath:
+                                                      '/api/v1/files/$fid/download',
+                                                )
+                                              : null,
+                                          icon: const Icon(
+                                            Icons.visibility_outlined,
+                                            size: 20,
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                const SizedBox(height: 8),
+                              ],
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  if (_evidenceCandidates.isNotEmpty)
+                                    FilledButton.icon(
+                                      key: const Key(
+                                        'report-bundle-evidence-btn',
+                                      ),
+                                      onPressed:
+                                          _bundlingEvidence ||
+                                              _selectedCandidateFileIds.isEmpty
+                                          ? null
+                                          : _bundleSelectedEvidence,
+                                      icon: const Icon(
+                                        Icons.inventory_2_outlined,
+                                        size: 18,
+                                      ),
+                                      label: Text(
+                                        _bundlingEvidence
+                                            ? 'Đang gom…'
+                                            : 'Gom minh chứng đã chọn',
+                                      ),
+                                    ),
+                                  OutlinedButton.icon(
+                                    key: const Key(
+                                      'report-upload-evidence-btn',
+                                    ),
+                                    onPressed: _uploadingEvidence || _saving
+                                        ? null
+                                        : _uploadReportAttachment,
+                                    icon: const Icon(
+                                      Icons.upload_file_outlined,
+                                      size: 18,
+                                    ),
+                                    label: Text(
+                                      _uploadingEvidence
+                                          ? 'Đang tải…'
+                                          : 'Tải tệp đính kèm',
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
                       ],
                     ),
                   ),

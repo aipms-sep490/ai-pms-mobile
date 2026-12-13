@@ -45,7 +45,10 @@ class ScanStatusBadge extends StatelessWidget {
 /// Opens a unified Safe Document Preview bottom sheet (`CL-06`) supporting:
 /// - Zoomable image preview (`InteractiveViewer`) for image files
 /// - Structured Office/PDF/ZIP preview from BE `OfficePreviewDto` (`safe-preview` endpoints)
-/// - `409 FILE_QUARANTINED` & `SCANNING`/`QUARANTINED` safety blocking
+/// - Text zoom (`A-` / `A+`) and in-document text search for PDF/DOCX previews
+/// - Strict pre-fetch blocking for `PENDING`, `SCANNING`, `QUARANTINED`, `INFECTED`, `FAILED`
+///   and `409 FILE_QUARANTINED` responses (no download action shown while blocked)
+/// - Optional anchored-comment shortcut when opened from Stage Review context
 /// - Safe binary download fallback via `FilePicker.saveFile`
 Future<void> showSafeDocumentPreviewSheet(
   BuildContext context, {
@@ -55,6 +58,8 @@ Future<void> showSafeDocumentPreviewSheet(
   String? scanStatus,
   String? safePreviewPath,
   String? binaryDownloadPath,
+  VoidCallback? onOpenAnchoredComments,
+  String anchoredCommentsLabel = 'Nhận xét theo mốc',
 }) => showModalBottomSheet<void>(
   context: context,
   useSafeArea: true,
@@ -66,6 +71,8 @@ Future<void> showSafeDocumentPreviewSheet(
     scanStatus: scanStatus,
     safePreviewPath: safePreviewPath,
     binaryDownloadPath: binaryDownloadPath,
+    onOpenAnchoredComments: onOpenAnchoredComments,
+    anchoredCommentsLabel: anchoredCommentsLabel,
   ),
 );
 
@@ -78,6 +85,8 @@ class SafeDocumentPreviewSheet extends StatefulWidget {
     this.scanStatus,
     this.safePreviewPath,
     this.binaryDownloadPath,
+    this.onOpenAnchoredComments,
+    this.anchoredCommentsLabel = 'Nhận xét theo mốc',
   });
 
   final AuthController auth;
@@ -86,6 +95,8 @@ class SafeDocumentPreviewSheet extends StatefulWidget {
   final String? scanStatus;
   final String? safePreviewPath;
   final String? binaryDownloadPath;
+  final VoidCallback? onOpenAnchoredComments;
+  final String anchoredCommentsLabel;
 
   @override
   State<SafeDocumentPreviewSheet> createState() =>
@@ -93,14 +104,18 @@ class SafeDocumentPreviewSheet extends StatefulWidget {
 }
 
 class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
+  final _searchCtrl = TextEditingController();
   bool _loading = false;
   bool _downloading = false;
   bool _quarantined = false;
+  bool _scanning = false;
   String? _error;
   String? _notice;
   Json? _previewDto;
   Uint8List? _imageBytes;
   int _selectedSheet = 0;
+  double _textFontSize = 14.0;
+  String _searchQuery = '';
 
   bool get _isImage {
     final ct = (widget.contentType ?? '').toLowerCase();
@@ -113,21 +128,35 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
         lower.endsWith('.gif');
   }
 
-  bool get _initiallyQuarantined {
-    final status = (widget.scanStatus ?? '').trim().toUpperCase();
-    return status == 'QUARANTINED' ||
-        status == 'INFECTED' ||
-        status == 'SCANNING';
-  }
+  String get _normalizedScanStatus =>
+      (widget.scanStatus ?? '').trim().toUpperCase();
+
+  bool get _initiallyScanning =>
+      _normalizedScanStatus == 'SCANNING' || _normalizedScanStatus == 'PENDING';
+
+  bool get _initiallyQuarantined =>
+      _normalizedScanStatus == 'QUARANTINED' ||
+      _normalizedScanStatus == 'INFECTED' ||
+      _normalizedScanStatus == 'FAILED';
+
+  bool get _blocked => _quarantined || _scanning;
 
   @override
   void initState() {
     super.initState();
     if (_initiallyQuarantined) {
       _quarantined = true;
+    } else if (_initiallyScanning) {
+      _scanning = true;
     } else {
       _loadPreview();
     }
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _loadPreview() async {
@@ -137,6 +166,7 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
         _loading = true;
         _error = null;
         _quarantined = false;
+        _scanning = false;
       });
       try {
         final raw = await widget.auth.request(
@@ -166,6 +196,7 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
       _loading = true;
       _error = null;
       _quarantined = false;
+      _scanning = false;
     });
     try {
       final raw = await widget.auth.getJson(widget.safePreviewPath!);
@@ -189,6 +220,7 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
                 error.message.toLowerCase().contains('cách ly')));
     setState(() {
       _quarantined = isQuarantine;
+      _scanning = false;
       _error = isQuarantine ? null : errorText(error);
       _loading = false;
     });
@@ -196,7 +228,7 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
 
   Future<void> _download() async {
     final path = widget.binaryDownloadPath;
-    if (path == null || _downloading || _quarantined) return;
+    if (path == null || _downloading || _blocked) return;
     setState(() {
       _downloading = true;
       _error = null;
@@ -234,17 +266,9 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
     }
   }
 
-  String _formatBytes(num? raw) {
-    if (raw == null || raw < 0) return '—';
-    if (raw < 1024) return '${raw.round()} B';
-    if (raw < 1024 * 1024) return '${(raw / 1024).toStringAsFixed(1)} KB';
-    return '${(raw / (1024 * 1024)).toStringAsFixed(2)} MB';
-  }
-
   Widget _buildPreviewBody() {
-    if (_quarantined) {
-      final isScanning =
-          (widget.scanStatus ?? '').trim().toUpperCase() == 'SCANNING';
+    if (_blocked) {
+      final isScanning = _scanning && !_quarantined;
       return Semantics(
         container: true,
         liveRegion: true,
@@ -263,7 +287,7 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
                     isScanning
                         ? Icons.hourglass_top_outlined
                         : Icons.gpp_bad_outlined,
-                    color: isScanning ? AppColors.warning : AppColors.danger,
+                    color: isScanning ? AppColors.warning : AppColors.dangerInk,
                   ),
                   const SizedBox(width: 8),
                   Expanded(
@@ -275,7 +299,7 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
                         fontWeight: FontWeight.w700,
                         color: isScanning
                             ? AppColors.warning
-                            : AppColors.danger,
+                            : AppColors.dangerInk,
                       ),
                     ),
                   ),
@@ -284,10 +308,24 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
               const SizedBox(height: 8),
               Text(
                 isScanning
-                    ? 'Hệ thống đang kiểm tra an toàn tệp này. Vui lòng thử lại sau ít phút.'
+                    ? 'Hệ thống đang kiểm tra an toàn tệp này nên chưa thể xem trước hoặc tải xuống. Hãy kiểm tra lại sau ít phút.'
                     : 'Tệp không đạt kiểm tra bảo mật nên bị chặn xem trước và tải xuống để bảo vệ thiết bị.',
-                style: const TextStyle(fontSize: 13.5, height: 1.45),
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  height: 1.45,
+                  color: AppColors.text,
+                ),
               ),
+              if (isScanning &&
+                  (widget.safePreviewPath != null || _isImage)) ...[
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  key: const Key('safe-preview-recheck-btn'),
+                  onPressed: _loading ? null : _loadPreview,
+                  icon: const Icon(Icons.refresh, size: 18),
+                  label: const Text('Kiểm tra lại trạng thái quét'),
+                ),
+              ],
             ],
           ),
         ),
@@ -307,9 +345,9 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
 
     if (_imageBytes != null) {
       return ClipRRect(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
         child: Container(
-          color: AppColors.surfaceMuted,
+          color: AppColors.callSurface,
           constraints: const BoxConstraints(maxHeight: 380),
           child: InteractiveViewer(
             minScale: 0.8,
@@ -321,7 +359,10 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
                 fit: BoxFit.contain,
                 errorBuilder: (_, _, _) => const Padding(
                   padding: EdgeInsets.all(20),
-                  child: Text('Không thể giải mã tệp hình ảnh này.'),
+                  child: Text(
+                    'Không thể giải mã tệp hình ảnh này.',
+                    style: TextStyle(color: AppColors.onNavy),
+                  ),
                 ),
               ),
             ),
@@ -344,6 +385,11 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
           : const <Json>[];
       final truncated = dto['truncated'] == true;
 
+      final q = _searchQuery.trim().toLowerCase();
+      final filteredParagraphs = q.isEmpty
+          ? paragraphs
+          : paragraphs.where((p) => p.toLowerCase().contains(q)).toList();
+
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -354,13 +400,79 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
             ),
             const SizedBox(height: 12),
           ],
-          if (paragraphs.isNotEmpty)
-            Surface(
-              key: const Key('safe-preview-paragraphs'),
-              color: AppColors.surfaceMuted,
-              padding: const EdgeInsets.all(14),
-              child: SelectableBody(paragraphs.join('\n\n')),
+          if (paragraphs.isNotEmpty) ...[
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              alignment: WrapAlignment.spaceBetween,
+              children: [
+                SizedBox(
+                  width: 196,
+                  child: TextField(
+                    key: const Key('safe-preview-search-field'),
+                    controller: _searchCtrl,
+                    onChanged: (value) => setState(() => _searchQuery = value),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: 'Tìm trong tài liệu…',
+                      prefixIcon: const Icon(Icons.search, size: 18),
+                      suffixIcon: _searchQuery.isNotEmpty
+                          ? IconButton(
+                              tooltip: 'Xóa tìm kiếm',
+                              onPressed: () {
+                                _searchCtrl.clear();
+                                setState(() => _searchQuery = '');
+                              },
+                              icon: const Icon(Icons.close, size: 16),
+                            )
+                          : null,
+                    ),
+                  ),
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      key: const Key('safe-preview-zoom-out'),
+                      tooltip: 'Thu nhỏ cỡ chữ',
+                      onPressed: _textFontSize <= 11
+                          ? null
+                          : () => setState(() => _textFontSize -= 1.5),
+                      icon: const Icon(Icons.text_decrease_outlined, size: 20),
+                    ),
+                    IconButton(
+                      key: const Key('safe-preview-zoom-in'),
+                      tooltip: 'Phóng to cỡ chữ',
+                      onPressed: _textFontSize >= 22
+                          ? null
+                          : () => setState(() => _textFontSize += 1.5),
+                      icon: const Icon(Icons.text_increase_outlined, size: 20),
+                    ),
+                  ],
+                ),
+              ],
             ),
+            const SizedBox(height: 10),
+            if (filteredParagraphs.isEmpty)
+              const Surface(
+                child: Text('Không tìm thấy đoạn văn bản khớp từ khóa.'),
+              )
+            else
+              Surface(
+                key: const Key('safe-preview-paragraphs'),
+                color: AppColors.surfaceMuted,
+                padding: const EdgeInsets.all(14),
+                child: SelectableBody(
+                  filteredParagraphs.join('\n\n'),
+                  style: TextStyle(
+                    fontSize: _textFontSize,
+                    height: 1.55,
+                    color: AppColors.text,
+                  ),
+                ),
+              ),
+          ],
           if (sheets.isNotEmpty) ...[
             if (sheets.length > 1) ...[
               HorizontalChoices(
@@ -482,7 +594,7 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
                             if (entry['isDirectory'] != true) ...[
                               const SizedBox(width: 8),
                               Text(
-                                _formatBytes(entry['sizeBytes'] as num?),
+                                formatFileSize(entry['sizeBytes'] as num?),
                                 style: const TextStyle(
                                   fontSize: 12,
                                   color: AppColors.textMuted,
@@ -513,53 +625,79 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
   }
 
   @override
-  Widget build(BuildContext context) => KeyboardSafeSheet(
-    title: widget.fileName,
-    maxHeightFraction: 0.9,
-    footer: widget.binaryDownloadPath != null && !_quarantined
-        ? FilledButton.icon(
-            key: const Key('safe-preview-download-btn'),
-            onPressed: _downloading ? null : _download,
-            icon: _downloading
-                ? const ExcludeSemantics(
-                    child: SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+  Widget build(BuildContext context) {
+    final formatPill = humanizeFileFormat(widget.contentType, widget.fileName);
+    final canDownload = widget.binaryDownloadPath != null && !_blocked;
+    final hasFooter = canDownload || widget.onOpenAnchoredComments != null;
+
+    return KeyboardSafeSheet(
+      title: widget.fileName,
+      maxHeightFraction: 0.9,
+      footer: hasFooter
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (widget.onOpenAnchoredComments != null) ...[
+                  OutlinedButton.icon(
+                    key: const Key('safe-preview-comments-btn'),
+                    onPressed: () {
+                      Navigator.pop(context);
+                      widget.onOpenAnchoredComments!();
+                    },
+                    icon: const Icon(Icons.comment_outlined, size: 18),
+                    label: Text(widget.anchoredCommentsLabel),
+                  ),
+                  if (canDownload) const SizedBox(height: 8),
+                ],
+                if (canDownload)
+                  FilledButton.icon(
+                    key: const Key('safe-preview-download-btn'),
+                    onPressed: _downloading ? null : _download,
+                    icon: _downloading
+                        ? const ExcludeSemantics(
+                            child: SizedBox.square(
+                              dimension: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          )
+                        : const Icon(Icons.download_outlined),
+                    label: Text(
+                      _downloading ? 'Đang tải xuống…' : 'Tải tệp về máy',
                     ),
-                  )
-                : const Icon(Icons.download_outlined),
-            label: Text(_downloading ? 'Đang tải xuống…' : 'Tải tệp về máy'),
-          )
-        : null,
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          children: [
-            ScanStatusBadge(widget.scanStatus),
-            if (widget.contentType?.trim().isNotEmpty == true)
-              StatusBadge(widget.contentType!, tone: StatusTone.neutral),
-          ],
-        ),
-        const SizedBox(height: 12),
-        if (_notice != null) ...[
-          FeedbackBanner(_notice!),
-          const SizedBox(height: 12),
-        ],
-        if (_error != null) ...[
-          Notice(
-            _error!,
-            retry: _loading || (widget.safePreviewPath == null && !_isImage)
-                ? null
-                : _loadPreview,
+                  ),
+              ],
+            )
+          : null,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              ScanStatusBadge(widget.scanStatus),
+              StatusBadge(formatPill, tone: StatusTone.info),
+            ],
           ),
           const SizedBox(height: 12),
+          if (_notice != null) ...[
+            FeedbackBanner(_notice!),
+            const SizedBox(height: 12),
+          ],
+          if (_error != null) ...[
+            Notice(
+              _error!,
+              retry: _loading || (widget.safePreviewPath == null && !_isImage)
+                  ? null
+                  : _loadPreview,
+            ),
+            const SizedBox(height: 12),
+          ],
+          _buildPreviewBody(),
         ],
-        _buildPreviewBody(),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }

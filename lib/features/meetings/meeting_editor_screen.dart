@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
+import '../../ui/keyboard_safe_sheet.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
@@ -380,6 +381,142 @@ class _MeetingEditorScreenState extends State<MeetingEditorScreen> {
           ),
         ),
       ),
+    ),
+  );
+}
+
+/// Opens a full keyboard-safe bottom sheet for updating meeting notes,
+/// minutes, decisions, and blockers via `PUT /api/v1/meetings/{id}/notes`.
+Future<Json?> showMeetingNotesSheet(
+  BuildContext context, {
+  required String initialNotes,
+  required String initialMinutes,
+  required String initialDecisions,
+  required String initialBlockers,
+}) => showModalBottomSheet<Json>(
+  context: context,
+  useSafeArea: true,
+  isScrollControlled: true,
+  builder: (_) => _MeetingNotesSheet(
+    initialNotes: initialNotes,
+    initialMinutes: initialMinutes,
+    initialDecisions: initialDecisions,
+    initialBlockers: initialBlockers,
+  ),
+);
+
+class _MeetingNotesSheet extends StatefulWidget {
+  const _MeetingNotesSheet({
+    required this.initialNotes,
+    required this.initialMinutes,
+    required this.initialDecisions,
+    required this.initialBlockers,
+  });
+
+  final String initialNotes;
+  final String initialMinutes;
+  final String initialDecisions;
+  final String initialBlockers;
+
+  @override
+  State<_MeetingNotesSheet> createState() => _MeetingNotesSheetState();
+}
+
+class _MeetingNotesSheetState extends State<_MeetingNotesSheet> {
+  late final _notesCtrl = TextEditingController(text: widget.initialNotes);
+  late final _minutesCtrl = TextEditingController(text: widget.initialMinutes);
+  late final _decisionsCtrl = TextEditingController(
+    text: widget.initialDecisions,
+  );
+  late final _blockersCtrl = TextEditingController(
+    text: widget.initialBlockers,
+  );
+
+  @override
+  void dispose() {
+    _notesCtrl.dispose();
+    _minutesCtrl.dispose();
+    _decisionsCtrl.dispose();
+    _blockersCtrl.dispose();
+    super.dispose();
+  }
+
+  void _save() => Navigator.pop<Json>(context, {
+    'meetingNotes': _notesCtrl.text.trim().isEmpty
+        ? null
+        : _notesCtrl.text.trim(),
+    'minutes': _minutesCtrl.text.trim().isEmpty
+        ? null
+        : _minutesCtrl.text.trim(),
+    'decisions': _decisionsCtrl.text.trim().isEmpty
+        ? null
+        : _decisionsCtrl.text.trim(),
+    'blockers': _blockersCtrl.text.trim().isEmpty
+        ? null
+        : _blockersCtrl.text.trim(),
+  });
+
+  @override
+  Widget build(BuildContext context) => KeyboardSafeSheet(
+    title: 'Cập nhật ghi chú & biên bản',
+    subtitle: 'Nội dung được lưu theo phiên bản biên bản của cuộc họp.',
+    footer: Row(
+      children: [
+        Expanded(
+          child: OutlinedButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Hủy'),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          flex: 2,
+          child: AcademicAction(
+            buttonKey: const Key('meeting-notes-save-btn'),
+            label: 'Lưu biên bản',
+            intent: ActionIntent.primary,
+            onPressed: _save,
+          ),
+        ),
+      ],
+    ),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextField(
+          key: const Key('meeting-notes-input'),
+          controller: _notesCtrl,
+          minLines: 2,
+          maxLines: 4,
+          maxLength: 4000,
+          decoration: const InputDecoration(labelText: 'Ghi chú cuộc họp'),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _minutesCtrl,
+          minLines: 3,
+          maxLines: 6,
+          maxLength: 10000,
+          decoration: const InputDecoration(labelText: 'Biên bản chi tiết'),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _decisionsCtrl,
+          minLines: 2,
+          maxLines: 4,
+          maxLength: 4000,
+          decoration: const InputDecoration(labelText: 'Quyết định đã chốt'),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _blockersCtrl,
+          minLines: 2,
+          maxLines: 4,
+          maxLength: 4000,
+          decoration: const InputDecoration(labelText: 'Vướng mắc'),
+        ),
+      ],
     ),
   );
 }

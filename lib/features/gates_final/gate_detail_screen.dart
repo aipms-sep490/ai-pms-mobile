@@ -302,7 +302,7 @@ class _GateDetailScreenState extends State<GateDetailScreen>
             (sessionMode != 'OFFLINE' && externalUri(meetingUrl) != null);
 
         return [
-          NavyHeroCard(
+          AcademicHeroCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -316,7 +316,8 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                       style: const TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w800,
-                        color: AppColors.amber,
+                        letterSpacing: 0.4,
+                        color: AppColors.primary,
                       ),
                     ),
                     StatusBadge(
@@ -343,7 +344,7 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                   style: const TextStyle(
                     fontSize: 19,
                     fontWeight: FontWeight.w700,
-                    color: AppColors.onNavy,
+                    color: AppColors.text,
                   ),
                 ),
                 if (dueAt != null) ...[
@@ -352,7 +353,7 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                     'Hạn nộp: ${displayDate(dueAt)}${revisionDueAt != null ? ' · Hạn sửa: ${displayDate(revisionDueAt)}' : ''}',
                     style: const TextStyle(
                       fontSize: 13,
-                      color: AppColors.onNavyMuted,
+                      color: AppColors.textMuted,
                     ),
                   ),
                 ],
@@ -558,6 +559,22 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                                 '/api/v1/files/$fileId/safe-preview',
                             binaryDownloadPath:
                                 '/api/v1/files/$fileId/download',
+                            onOpenAnchoredComments: () async {
+                              final changed = await showAnchoredCommentsSheet(
+                                context,
+                                auth: widget.auth,
+                                projectId: widget.projectId,
+                                gateCode: widget.gateCode,
+                              );
+                              if (changed && mounted) {
+                                widget.onChanged?.call();
+                                WorkspaceSyncBus.instance.emit(const {
+                                  SyncTopic.gates,
+                                  SyncTopic.project,
+                                }, projectId: widget.projectId);
+                                setState(() => _revision++);
+                              }
+                            },
                           ),
                     footer: scanStatus != null && scanStatus.isNotEmpty
                         ? ScanStatusBadge(scanStatus)
@@ -594,10 +611,10 @@ class _GateDetailScreenState extends State<GateDetailScreen>
               ),
           ],
           const SizedBox(height: 14),
-          const AttentionBanner(
+          const AcademicNotice(
+            tone: NoticeTone.info,
             title: 'Tải lên gói minh chứng dung lượng lớn',
             message: 'Việc tải lên tệp dung lượng lớn và nộp gói Chặng được tối ưu trên AI-PMS Web.',
-            icon: Icons.cloud_upload_outlined,
           ),
         ];
       },

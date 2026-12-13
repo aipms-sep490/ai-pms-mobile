@@ -12,7 +12,8 @@ export 'mascot_widgets.dart';
 String roleDisplayName(String role) => switch (role.trim().toUpperCase()) {
   'STUDENT' => 'Sinh viên',
   'LECTURER' => 'Giảng viên',
-  'SUPERVISOR' => 'Giảng viên hướng dẫn',
+  'SUPERVISOR' || 'PRIMARY' || 'PRIMARY_SUPERVISOR' => 'GVHD chính',
+  'DISCIPLINE_MENTOR' => 'Mentor chuyên ngành',
   'DEPARTMENT_STAFF' => 'Cán bộ bộ môn',
   'HEAD_OF_DEPARTMENT' => 'Trưởng bộ môn',
   'MENTOR' => 'Cố vấn (Mentor)',
@@ -24,11 +25,128 @@ String roleDisplayName(String role) => switch (role.trim().toUpperCase()) {
 
 StatusTone roleStatusTone(String role) => switch (role.trim().toUpperCase()) {
   'STUDENT' => StatusTone.primary,
-  'LECTURER' || 'SUPERVISOR' => StatusTone.info,
+  'LECTURER' ||
+  'SUPERVISOR' ||
+  'PRIMARY' ||
+  'PRIMARY_SUPERVISOR' => StatusTone.info,
   'ADMIN' || 'HEAD_OF_DEPARTMENT' => StatusTone.warning,
-  'MENTOR' || 'REVIEWER' || 'DEPARTMENT_STAFF' => StatusTone.success,
+  'MENTOR' ||
+  'DISCIPLINE_MENTOR' ||
+  'REVIEWER' ||
+  'DEPARTMENT_STAFF' => StatusTone.success,
   _ => StatusTone.neutral,
 };
+
+/// Human-readable short file format pill (`PDF`, `DOCX`, `XLSX`, `ZIP`, `PNG`, ...).
+/// Never exposes raw MIME strings like `application/vnd.openxmlformats-officedocument...`.
+String humanizeFileFormat(String? contentType, String fileName) {
+  final lowerName = fileName.trim().toLowerCase();
+  if (lowerName.endsWith('.pdf')) return 'PDF';
+  if (lowerName.endsWith('.docx') || lowerName.endsWith('.doc')) return 'DOCX';
+  if (lowerName.endsWith('.xlsx') ||
+      lowerName.endsWith('.xls') ||
+      lowerName.endsWith('.csv')) {
+    return lowerName.endsWith('.csv') ? 'CSV' : 'XLSX';
+  }
+  if (lowerName.endsWith('.pptx') || lowerName.endsWith('.ppt')) return 'PPTX';
+  if (lowerName.endsWith('.zip') ||
+      lowerName.endsWith('.rar') ||
+      lowerName.endsWith('.7z')) {
+    return 'ZIP';
+  }
+  if (lowerName.endsWith('.png')) return 'PNG';
+  if (lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg')) return 'JPG';
+  if (lowerName.endsWith('.webp')) return 'WEBP';
+  if (lowerName.endsWith('.gif')) return 'GIF';
+  if (lowerName.endsWith('.md')) return 'MD';
+  if (lowerName.endsWith('.txt')) return 'TXT';
+  if (lowerName.endsWith('.json')) return 'JSON';
+
+  final ct = (contentType ?? '').trim().toLowerCase();
+  if (ct.contains('pdf')) return 'PDF';
+  if (ct.contains('wordprocessingml') || ct.contains('msword')) return 'DOCX';
+  if (ct.contains('spreadsheetml') || ct.contains('ms-excel')) return 'XLSX';
+  if (ct.contains('presentationml') || ct.contains('powerpoint')) return 'PPTX';
+  if (ct.contains('zip') || ct.contains('compressed')) return 'ZIP';
+  if (ct.startsWith('image/png')) return 'PNG';
+  if (ct.startsWith('image/jpeg') || ct.startsWith('image/jpg')) return 'JPG';
+  if (ct.startsWith('image/webp')) return 'WEBP';
+  if (ct.startsWith('image/')) return 'ẢNH';
+  if (ct.contains('markdown')) return 'MD';
+  if (ct.startsWith('text/plain')) return 'TXT';
+  if (ct.contains('json')) return 'JSON';
+  final dot = lowerName.lastIndexOf('.');
+  if (dot > 0 && dot < lowerName.length - 1) {
+    final ext = lowerName.substring(dot + 1).toUpperCase();
+    if (ext.length <= 5) return ext;
+  }
+  return 'TỆP';
+}
+
+/// Formats byte sizes concisely (`12 KB`, `2.4 MB`).
+String formatFileSize(num? raw) {
+  if (raw == null || raw < 0) return '';
+  if (raw < 1024) return '${raw.round()} B';
+  if (raw < 1024 * 1024) return '${(raw / 1024).toStringAsFixed(1)} KB';
+  return '${(raw / (1024 * 1024)).toStringAsFixed(2)} MB';
+}
+
+/// Official decorative FPT Tri-Ribbon bar (`#0066B3` -> `#0DB14B` -> `#F37021`).
+/// Decorative brand identity only; carries no semantic status meaning.
+class FptTriRibbonBar extends StatelessWidget {
+  const FptTriRibbonBar({super.key, this.height = 3});
+
+  final double height;
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: SizedBox(
+      height: height,
+      child: Row(
+        children: [
+          for (final color in AppColors.ribbon)
+            Expanded(child: ColoredBox(color: color)),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Light-first FPT Academic 02 hero card (white surface, 1dp hairline border,
+/// optional decorative FPT Tri-Ribbon top accent).
+class AcademicHeroCard extends StatelessWidget {
+  const AcademicHeroCard({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(16),
+    this.showRibbon = true,
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final bool showRibbon;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: AppColors.surface,
+    elevation: 1,
+    shadowColor: AppColors.cardShadow,
+    surfaceTintColor: Colors.transparent,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(AcademicTokens.radiusCard),
+      side: const BorderSide(color: AppColors.border),
+    ),
+    clipBehavior: Clip.antiAlias,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (showRibbon) const FptTriRibbonBar(),
+        Padding(padding: padding, child: child),
+      ],
+    ),
+  );
+}
 
 /// Native horizontal scrolling keeps category controls out of the reading axis.
 class HorizontalChoices extends StatelessWidget {
@@ -66,10 +184,10 @@ enum StatusTone { neutral, primary, success, warning, danger, info }
   StatusTone.primary => (
     AppColors.primary,
     AppColors.primarySoft,
-    AppColors.attentionBorder,
+    AppColors.infoBorder,
   ),
   StatusTone.success => (
-    AppColors.success,
+    AppColors.successInk,
     AppColors.successBg,
     AppColors.successBorder,
   ),
@@ -79,7 +197,7 @@ enum StatusTone { neutral, primary, success, warning, danger, info }
     AppColors.warningBorder,
   ),
   StatusTone.danger => (
-    AppColors.danger,
+    AppColors.dangerInk,
     AppColors.dangerSoft,
     AppColors.dangerBorder,
   ),
@@ -280,66 +398,72 @@ class MajorTag extends StatelessWidget {
   }
 }
 
-/// FAMS Brand Navy authority hero panel with subtle depth gradient and burnt-orange accent stripe.
+/// Authority hero panel with subtle depth gradient and FPT Tri-Ribbon top accent.
 class NavyHeroCard extends StatelessWidget {
   const NavyHeroCard({
     super.key,
     required this.child,
-    this.padding = const EdgeInsets.all(20),
-    this.accentColor = AppColors.attentionBorder,
+    this.padding = const EdgeInsets.all(18),
+    this.accentColor,
   });
 
   final Widget child;
   final EdgeInsetsGeometry padding;
-  final Color accentColor;
+  final Color? accentColor;
 
   @override
-  Widget build(BuildContext context) => Container(
-    decoration: BoxDecoration(
-      gradient: const LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [AppColors.navyRaised, AppColors.navy, AppColors.navyDeep],
-        stops: [0.0, 0.55, 1.0],
-      ),
-      borderRadius: BorderRadius.circular(22),
-      border: Border.all(color: AppColors.onNavy.withAlpha(24)),
-      boxShadow: const [
-        BoxShadow(
-          color: AppColors.heroShadow,
-          blurRadius: 20,
-          offset: Offset(0, 8),
+  Widget build(BuildContext context) {
+    final haloColor = accentColor ?? AppColors.primary;
+    return Container(
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [AppColors.navyRaised, AppColors.navy, AppColors.navyDeep],
+          stops: [0.0, 0.55, 1.0],
         ),
-      ],
-    ),
-    clipBehavior: Clip.antiAlias,
-    child: Stack(
-      children: [
-        Positioned(
-          top: -36,
-          right: -28,
-          child: IgnorePointer(
-            child: Container(
-              width: 136,
-              height: 136,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: accentColor.withAlpha(26),
+        borderRadius: BorderRadius.circular(AcademicTokens.radiusCard),
+        border: Border.all(color: AppColors.onNavy.withAlpha(24)),
+        boxShadow: const [
+          BoxShadow(
+            color: AppColors.heroShadow,
+            blurRadius: 16,
+            offset: Offset(0, 6),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        children: [
+          Positioned(
+            top: -36,
+            right: -28,
+            child: IgnorePointer(
+              child: Container(
+                width: 136,
+                height: 136,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: haloColor.withAlpha(28),
+                ),
               ),
             ),
           ),
-        ),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(height: 3.5, color: accentColor),
-            Padding(padding: padding, child: child),
-          ],
-        ),
-      ],
-    ),
-  );
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (accentColor == null)
+                const FptTriRibbonBar()
+              else
+                Container(height: 3, color: accentColor),
+              Padding(padding: padding, child: child),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Compact KPI pill inside a `NavyHeroCard` for consistent Student / Lecturer / Role headers.
@@ -366,10 +490,10 @@ class HeroMetricPill extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
       decoration: BoxDecoration(
         color: AppColors.onNavy.withAlpha(highlight ? 26 : 16),
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
         border: Border.all(
           color: highlight
-              ? AppColors.attentionBorder.withAlpha(190)
+              ? AppColors.amber.withAlpha(185)
               : AppColors.onNavy.withAlpha(26),
         ),
       ),
@@ -809,23 +933,24 @@ class SkeletonList extends StatelessWidget {
       children: [
         if (includeHero) ...[
           Container(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: AppColors.navy.withAlpha(220),
-              borderRadius: BorderRadius.circular(22),
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(AcademicTokens.radiusCard),
+              border: Border.all(color: AppColors.border),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _bar(0.35, height: 11, color: AppColors.onNavy.withAlpha(32)),
+                _bar(0.35, height: 11, color: AppColors.surfaceMuted),
                 const SizedBox(height: 12),
-                _bar(0.75, height: 18, color: AppColors.onNavy.withAlpha(46)),
-                const SizedBox(height: 16),
-                _bar(1.0, height: 8, color: AppColors.onNavy.withAlpha(24)),
+                _bar(0.75, height: 18, color: AppColors.border),
+                const SizedBox(height: 14),
+                _bar(1.0, height: 8, color: AppColors.surfaceMuted),
               ],
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
         ],
         for (var i = 0; i < itemCount; i++) ...[
           Container(
@@ -1235,11 +1360,9 @@ class DateBadge extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
         decoration: BoxDecoration(
           color: urgent ? AppColors.dangerSoft : AppColors.primarySoft,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
           border: Border.all(
-            color: urgent
-                ? AppColors.dangerBorder
-                : AppColors.attentionBorder.withAlpha(110),
+            color: urgent ? AppColors.dangerBorder : AppColors.infoBorder,
           ),
         ),
         child: Column(
@@ -1278,71 +1401,262 @@ class DateBadge extends StatelessWidget {
   );
 }
 
-/// Warm FAMS attention banner (`--color-attention-bg` + `--color-attention-border`).
+/// Semantic attention banner following Academic 02 status tones (default waiting amber).
 class AttentionBanner extends StatelessWidget {
   const AttentionBanner({
     super.key,
     required this.title,
     required this.message,
     this.icon = Icons.info_outline,
+    this.tone = NoticeTone.waiting,
     this.action,
   });
 
   final String title;
   final String message;
   final IconData icon;
+  final NoticeTone tone;
   final Widget? action;
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(14),
-    decoration: BoxDecoration(
-      color: AppColors.attentionBg,
-      borderRadius: BorderRadius.circular(16),
-      border: Border.all(color: AppColors.attentionBorder.withAlpha(140)),
-    ),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Container(
-          width: 32,
-          height: 32,
-          decoration: BoxDecoration(
-            color: AppColors.primary.withAlpha(22),
-            borderRadius: BorderRadius.circular(9),
-          ),
-          alignment: Alignment.center,
-          child: Icon(icon, color: AppColors.primary, size: 18),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.text,
-                ),
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    liveRegion: true,
+    child: Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: tone.surface,
+        borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
+        border: Border.all(color: tone.border),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ExcludeSemantics(
+            child: Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(
+                color: tone.ink.withAlpha(20),
+                borderRadius: BorderRadius.circular(9),
               ),
-              const SizedBox(height: 4),
-              Text(
-                message,
-                style: const TextStyle(
-                  fontSize: 13,
-                  height: 1.45,
-                  color: AppColors.textSoft,
-                ),
-              ),
-              if (action != null) ...[const SizedBox(height: 10), action!],
-            ],
+              alignment: Alignment.center,
+              child: Icon(icon, color: tone.ink, size: 18),
+            ),
           ),
-        ),
-      ],
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: tone.ink,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  message,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    height: 1.48,
+                    color: AppColors.textSoft,
+                  ),
+                ),
+                if (action != null) ...[const SizedBox(height: 10), action!],
+              ],
+            ),
+          ),
+        ],
+      ),
     ),
   );
+}
+
+/// Reusable Academic 02 file attachment card with short format badge (`PDF`, `DOCX`, ...)
+/// and antivirus scan status badge, avoiding raw MIME strings and providing a >=48dp tap target.
+class AcademicFileRow extends StatelessWidget {
+  const AcademicFileRow({
+    super.key,
+    required this.fileName,
+    this.contentType,
+    this.sizeBytes,
+    this.scanStatus,
+    this.subtitle,
+    this.trailing,
+    this.onTap,
+  });
+
+  final String fileName;
+  final String? contentType;
+  final num? sizeBytes;
+  final String? scanStatus;
+  final String? subtitle;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final format = humanizeFileFormat(contentType, fileName);
+    final sizeLabel = formatFileSize(sizeBytes);
+    final normalizedScan = (scanStatus ?? '').trim().toUpperCase();
+    final blocked =
+        normalizedScan == 'QUARANTINED' ||
+        normalizedScan == 'INFECTED' ||
+        normalizedScan == 'FAILED';
+    final scanning =
+        normalizedScan == 'SCANNING' || normalizedScan == 'PENDING';
+    final iconData = switch (format) {
+      'PDF' => Icons.picture_as_pdf_outlined,
+      'DOCX' || 'TXT' || 'MD' => Icons.description_outlined,
+      'XLSX' || 'CSV' => Icons.table_chart_outlined,
+      'ZIP' => Icons.folder_zip_outlined,
+      'PNG' || 'JPG' || 'WEBP' || 'GIF' || 'ẢNH' => Icons.image_outlined,
+      _ => Icons.insert_drive_file_outlined,
+    };
+    final iconColor = blocked
+        ? AppColors.dangerInk
+        : scanning
+        ? AppColors.warning
+        : AppColors.primary;
+    final iconBg = blocked
+        ? AppColors.dangerSoft
+        : scanning
+        ? AppColors.warningBg
+        : AppColors.primarySoft;
+
+    final scanBadge = normalizedScan.isEmpty
+        ? null
+        : switch (normalizedScan) {
+            'READY' || 'CLEAN' => const StatusBadge(
+              'Đã quét an toàn',
+              tone: StatusTone.success,
+              icon: Icons.verified_user_outlined,
+            ),
+            'SCANNING' || 'PENDING' => const StatusBadge(
+              'Đang quét bảo mật',
+              tone: StatusTone.warning,
+              icon: Icons.hourglass_top_outlined,
+            ),
+            'QUARANTINED' || 'INFECTED' || 'FAILED' => const StatusBadge(
+              'Đã cách ly',
+              tone: StatusTone.danger,
+              icon: Icons.gpp_bad_outlined,
+            ),
+            _ => null,
+          };
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: AppColors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
+          side: BorderSide(
+            color: blocked ? AppColors.dangerBorder : AppColors.border,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minHeight: AcademicTokens.minTouch,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ExcludeSemantics(
+                    child: Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: iconBg,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(iconData, size: 20, color: iconColor),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          fileName,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            height: 1.35,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.text,
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            StatusBadge(format, tone: StatusTone.info),
+                            if (sizeLabel.isNotEmpty)
+                              Text(
+                                sizeLabel,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.textMuted,
+                                ),
+                              ),
+                            ?scanBadge,
+                          ],
+                        ),
+                        if (subtitle != null &&
+                            subtitle!.trim().isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            subtitle!,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppColors.textMuted,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  if (trailing != null) ...[
+                    const SizedBox(width: 4),
+                    trailing!,
+                  ] else if (onTap != null) ...[
+                    const SizedBox(width: 4),
+                    const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: ExcludeSemantics(
+                        child: Icon(
+                          Icons.visibility_outlined,
+                          size: 18,
+                          color: AppColors.primary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Compact section header row with optional trailing count/action.

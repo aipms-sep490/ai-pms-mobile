@@ -39,11 +39,53 @@ class _ProjectChannelsScreenState extends State<ProjectChannelsScreen> {
   bool _accessDenied = false;
   String? _error;
   int _loadSeq = 0;
+  List<String> _availableScopes = const ['GENERAL', 'IT', 'MKT'];
 
   @override
   void initState() {
     super.initState();
+    _detectProjectScopes();
     _load();
+  }
+
+  Future<void> _detectProjectScopes() async {
+    try {
+      final project = await widget.auth.getJson(
+        '/api/v1/projects/${widget.projectId}',
+      );
+      if (!mounted) return;
+      final majors = project['majors'] is List
+          ? recordsOf(project['majors'])
+          : const <Json>[];
+      if (majors.isEmpty) return;
+      final codes = majors
+          .map((m) => textOf(m, 'code', '').toUpperCase())
+          .where((c) => c.isNotEmpty)
+          .toSet();
+      if (codes.isEmpty) return;
+      final hasMkt = codes.any(
+        (c) => c.contains('MKT') || c.contains('MAR') || c.contains('IB'),
+      );
+      final hasIt = codes.any(
+        (c) =>
+            c.contains('SE') ||
+            c.contains('IT') ||
+            c.contains('AI') ||
+            c.contains('IA') ||
+            c.contains('CS'),
+      );
+      final scopes = <String>['GENERAL', if (hasIt) 'IT', if (hasMkt) 'MKT'];
+      if (scopes.length > 1) {
+        setState(() {
+          _availableScopes = scopes;
+          if (!_availableScopes.contains(_scope)) {
+            _scope = 'GENERAL';
+          }
+        });
+      }
+    } catch (_) {
+      // Preserve default 3 scopes if project detail lookup is unavailable.
+    }
   }
 
   @override
@@ -312,14 +354,15 @@ class _ProjectChannelsScreenState extends State<ProjectChannelsScreen> {
                                 'IT': 'Kỹ thuật (IT)',
                                 'MKT': 'Marketing (MKT)',
                               }.entries)
-                                ChoiceChip(
-                                  key: ValueKey('channel/${entry.key}'),
-                                  label: Text(entry.value),
-                                  selected: _scope == entry.key,
-                                  onSelected: _sending
-                                      ? null
-                                      : (_) => _switchScope(entry.key),
-                                ),
+                                if (_availableScopes.contains(entry.key))
+                                  ChoiceChip(
+                                    key: ValueKey('channel/${entry.key}'),
+                                    label: Text(entry.value),
+                                    selected: _scope == entry.key,
+                                    onSelected: _sending
+                                        ? null
+                                        : (_) => _switchScope(entry.key),
+                                  ),
                             ],
                           ),
                         ),
@@ -396,16 +439,13 @@ class _ProjectChannelsScreenState extends State<ProjectChannelsScreen> {
                                           onLongPress: _sending
                                               ? null
                                               : () => _messageActions(msg),
-                                          onTap: _sending
-                                              ? null
-                                              : () => _messageActions(msg),
                                           child: Surface(
                                             color: msg['senderId'] == selfId
                                                 ? AppColors.primarySoft
                                                 : AppColors.surface,
                                             borderColor:
                                                 msg['senderId'] == selfId
-                                                ? AppColors.attentionBorder
+                                                ? AppColors.infoBorder
                                                 : AppColors.border,
                                             padding: const EdgeInsets.all(14),
                                             child: Column(
@@ -444,6 +484,24 @@ class _ProjectChannelsScreenState extends State<ProjectChannelsScreen> {
                                                         ),
                                                         style: const TextStyle(
                                                           fontSize: 12,
+                                                          color: AppColors
+                                                              .textMuted,
+                                                        ),
+                                                      ),
+                                                      IconButton(
+                                                        tooltip: 'Chuyển thành công việc hoặc quyết định',
+                                                        visualDensity:
+                                                            VisualDensity
+                                                                .compact,
+                                                        onPressed: _sending
+                                                            ? null
+                                                            : () =>
+                                                                  _messageActions(
+                                                                    msg,
+                                                                  ),
+                                                        icon: const Icon(
+                                                          Icons.more_horiz,
+                                                          size: 18,
                                                           color: AppColors
                                                               .textMuted,
                                                         ),

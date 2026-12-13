@@ -11,21 +11,26 @@ import '../../ui/impact_diff_sheet.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/motion_widgets.dart';
 import '../../ui/remote_page.dart';
+import '../../ui/safe_document_preview_sheet.dart';
 import '../auth/auth_controller.dart';
 import '../peer_eval/champion_box_voting_screen.dart';
 import '../workspace/workspace_models.dart';
 
-typedef _FinalHandoverData = ({Json lockStatus, Json? checklist});
+typedef _FinalHandoverData = ({
+  Json lockStatus,
+  Json? checklist,
+  Map<int, Json> deliverablesById,
+});
 
 /// V5.2 Final Handover screen (`Bàn giao cuối kỳ: Box Voting → Mentor MKT → GVHD Xác nhận → EduNext`).
 ///
 /// - **Student:** Checks Box Voting readiness, submits final draft (`POST .../request-lock`),
-///   then once `LOCKED`, opens EduNext and records receipt (`PATCH .../edunext-receipt`).
-/// - **Mentor MKT (`DISCIPLINE_MENTOR`):** On `PENDING_MENTOR_CHECK`, approves MKT portion
-///   or returns to open (`POST .../mentor-review`).
-/// - **Primary Supervisor:** Sees locked confirm button while `PENDING_MENTOR_CHECK`
-///   (still allows returning to group); confirms final version (`POST .../supervisor-lock`)
-///   once `PENDING_SUPERVISOR_LOCK`.
+///   copies full SHA-256 verification digest, opens EduNext, and records receipt (`PATCH .../edunext-receipt`).
+/// - **Mentor MKT (`DISCIPLINE_MENTOR`):** Reviews grouped `Chung & Tích hợp` / `MKT` / `IT` files via
+///   `SafeDocumentPreviewSheet`, then approves MKT portion (`ActionIntent.confirm` green) or returns to open.
+/// - **Primary Supervisor:** Sees disabled green confirm button paired with waiting notice while
+///   `PENDING_MENTOR_CHECK` (still allowing return to open); confirms final version (`ActionIntent.confirm`
+///   green) once `PENDING_SUPERVISOR_LOCK`.
 class FinalLockScreen extends StatefulWidget {
   const FinalLockScreen({
     super.key,
@@ -50,6 +55,7 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
   bool _saving = false;
   bool _savingReceipt = false;
   bool _receiptPrefilled = false;
+  bool _copiedSha = false;
   String? _notice;
   bool _failed = false;
   List<String> _serverBlockers = const [];
@@ -76,6 +82,11 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
                 )
                 .catchError((_) => null)
           : Future<Object?>.value(null),
+      widget.auth
+          .request(
+            '/api/v1/projects/${widget.projectId}/deliverables?page=1&pageSize=100',
+          )
+          .catchError((_) => null),
     ]);
     final lockStatus = objectOf(results[0]);
     if (!_receiptPrefilled && lockStatus['edunextReceipt'] is Json) {
@@ -84,10 +95,34 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
       _receiptUrlCtrl.text = textOf(receipt, 'submissionUrl', '');
       _receiptPrefilled = true;
     }
+    final deliverablesById = <int, Json>{};
+    final rawDeliverables = results[2];
+    final deliverableList =
+        rawDeliverables is Json && rawDeliverables['items'] is List
+        ? recordsOf(rawDeliverables['items'])
+        : rawDeliverables is List
+        ? recordsOf(rawDeliverables)
+        : const <Json>[];
+    for (final d in deliverableList) {
+      final did = idOf(d);
+      if (did > 0) deliverablesById[did] = d;
+    }
     return (
       lockStatus: lockStatus,
       checklist: results[1] is Json ? results[1] as Json : null,
+      deliverablesById: deliverablesById,
     );
+  }
+
+  Future<void> _copySha256(String sha256) async {
+    await Clipboard.setData(ClipboardData(text: sha256));
+    HapticFeedback.selectionClick();
+    if (!mounted) return;
+    setState(() {
+      _copiedSha = true;
+      _failed = false;
+      _notice = 'Đã sao chép đầy đủ mã kiểm chứng SHA-256 (64 ký tự).';
+    });
   }
 
   Future<void> _requestConfirmation(Json lockStatus) async {
@@ -103,6 +138,7 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
         'Đồ án cần đạt Chặng 3 và hoàn tất Champion Box Voting (Mốc 4).',
       ],
       confirmLabel: 'Gửi duyệt phiên bản cuối',
+      confirmIntent: ActionIntent.primary,
     );
     if (!mounted || decision == null || !decision.confirmed) return;
 
@@ -175,6 +211,7 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
             ],
       confirmLabel: approve ? 'Xác nhận phần MKT đạt' : 'Trả về sửa',
       dangerous: !approve,
+      confirmIntent: approve ? ActionIntent.confirm : ActionIntent.danger,
       requireReason: !approve,
       minReasonLength: 10,
       reasonLabel: approve ? 'Ghi chú kiểm tra MKT' : 'Lý do trả về sửa',
@@ -266,7 +303,8 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
               'Trưởng nhóm gửi duyệt lại sau khi bổ sung xong.',
             ],
       confirmLabel: confirmFinal ? 'Xác nhận phiên bản cuối' : 'Trả về sửa',
-      dangerous: confirmFinal,
+      dangerous: !confirmFinal,
+      confirmIntent: confirmFinal ? ActionIntent.confirm : ActionIntent.danger,
       requireReason: !confirmFinal,
       minReasonLength: 10,
       reasonLabel: confirmFinal ? 'Ghi chú xác nhận' : 'Lý do trả về sửa',
@@ -428,6 +466,150 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
     return out;
   }
 
+  /// Classifies a final handover item into `COMMON`, `MKT`, or `IT` based on
+  /// backend scope/major metadata with safe keyword fallback.
+  String _classifyDisciplineGroup(Json item, Map<int, Json> deliverablesById) {
+    final delivId = (item['deliverableId'] as num?)?.toInt() ?? 0;
+    final delivMeta = deliverablesById[delivId];
+    final combined = [
+      textOf(item, 'evidenceScope', ''),
+      textOf(item, 'scope', ''),
+      textOf(item, 'majorCode', ''),
+      textOf(item, 'discipline', ''),
+      if (delivMeta != null) textOf(delivMeta, 'evidenceScope', ''),
+      if (delivMeta != null) textOf(delivMeta, 'deliverableType', ''),
+    ].join(' ').toUpperCase();
+
+    if (combined.contains('MKT') || combined.contains('MARKETING')) {
+      return 'MKT';
+    }
+    if (combined.contains('SE') ||
+        combined.contains('IT') ||
+        combined.contains('SOFTWARE') ||
+        combined.contains('TECH')) {
+      return 'IT';
+    }
+    if (combined.contains('COMMON') || combined.contains('INTEGRATION')) {
+      return 'COMMON';
+    }
+    // Check item title when explicit scope isn't present in payload.
+    final title = textOf(item, 'title', '').toUpperCase();
+    if (title.contains('MKT') ||
+        title.contains('MARKETING') ||
+        title.contains('TRUYỀN THÔNG') ||
+        title.contains('CHIẾN DỊCH') ||
+        title.contains('THỊ TRƯỜNG')) {
+      return 'MKT';
+    }
+    if (title.contains('SRS') ||
+        title.contains('SOURCE') ||
+        title.contains('MÃ NGUỒN') ||
+        title.contains('KIẾN TRÚC') ||
+        title.contains('DATABASE') ||
+        title.contains('API') ||
+        title.contains('TEST')) {
+      return 'IT';
+    }
+    return 'COMMON';
+  }
+
+  Widget _buildDraftItemCard(Json item, String groupKey) {
+    final files = item['files'] is List
+        ? recordsOf(item['files'])
+        : const <Json>[];
+    final versionLabel =
+        'v${item['versionNumber'] ?? 1} · ${statusText(item['versionStatus'])}';
+    final scopeMeta = [
+      if (item['wasRequired'] == true) 'Bắt buộc',
+      if (textOf(item, 'scope', '').isNotEmpty) textOf(item, 'scope'),
+      '${files.length} tệp đính kèm',
+    ].join(' · ');
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Surface(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (groupKey == 'MKT')
+                  const MajorTag('MKT', code: 'MKT')
+                else if (groupKey == 'IT')
+                  const MajorTag('IT', code: 'SE')
+                else
+                  const StatusBadge('Chung', tone: StatusTone.info),
+                StatusBadge(
+                  versionLabel,
+                  tone: StatusBadge.toneForStatus(
+                    item['versionStatus'] as String?,
+                  ),
+                ),
+                if (item['wasRequired'] == true)
+                  const StatusBadge('Bắt buộc', tone: StatusTone.neutral),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              textOf(item, 'title', 'Sản phẩm bàn giao'),
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: AppColors.text,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              scopeMeta,
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: AppColors.textMuted,
+              ),
+            ),
+            if (files.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              for (final file in files)
+                Builder(
+                  builder: (context) {
+                    final fileId = idOf(file);
+                    final fileName = textOf(file, 'fileName', 'Tệp #$fileId');
+                    final contentType = file['contentType'] as String?;
+                    final scanStatus = file['scanStatus'] as String?;
+                    final sizeBytes =
+                        (file['sizeBytes'] ?? file['fileSizeBytes']) as num?;
+                    return AcademicFileRow(
+                      key: ValueKey('final-lock-file-$fileId'),
+                      fileName: fileName,
+                      contentType: contentType,
+                      sizeBytes: sizeBytes,
+                      scanStatus: scanStatus,
+                      onTap: fileId > 0
+                          ? () => showSafeDocumentPreviewSheet(
+                              context,
+                              auth: widget.auth,
+                              fileName: fileName,
+                              contentType: contentType,
+                              scanStatus: scanStatus,
+                              safePreviewPath:
+                                  '/api/v1/files/$fileId/safe-preview',
+                              binaryDownloadPath:
+                                  '/api/v1/files/$fileId/download',
+                            )
+                          : null,
+                    );
+                  },
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Bàn giao cuối kỳ')),
@@ -552,12 +734,29 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
             lockStatus['canRequestLock'] != false &&
             checklistAllowsSubmit;
 
+        final commonItems = <Json>[];
+        final mktItems = <Json>[];
+        final itItems = <Json>[];
+        for (final item in draftItems) {
+          switch (_classifyDisciplineGroup(item, data.deliverablesById)) {
+            case 'MKT':
+              mktItems.add(item);
+            case 'IT':
+              itItems.add(item);
+            default:
+              commonItems.add(item);
+          }
+        }
+        final hasMultipleGroups =
+            [commonItems, mktItems, itItems].where((g) => g.isNotEmpty).length >
+            1;
+
         return [
           AnimatedSwitcher(
             duration: AppMotion.duration(context, AppMotion.standard),
             switchInCurve: AppMotion.enter,
             switchOutCurve: AppMotion.exit,
-            child: NavyHeroCard(
+            child: AcademicHeroCard(
               key: ValueKey('handover-stepper-$status-$hasMentorStep'),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -572,8 +771,8 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
-                          letterSpacing: 0.5,
-                          color: AppColors.amber,
+                          letterSpacing: 0.4,
+                          color: AppColors.primary,
                         ),
                       ),
                       StatusBadge(
@@ -605,22 +804,80 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
                     done: isConfirmed,
                     active: isPendingSupervisor,
                   ),
-                  if (sha256.isNotEmpty) ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      'Mã kiểm chứng SHA-256: $sha256',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AppColors.onNavyMuted,
-                      ),
-                    ),
-                  ],
                 ],
               ),
             ),
           ),
+          if (sha256.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Surface(
+              key: const Key('final-sha256-card'),
+              color: AppColors.surface,
+              borderColor: AppColors.infoBorder,
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.fingerprint,
+                            size: 18,
+                            color: AppColors.primary,
+                          ),
+                          SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              'Mã kiểm chứng SHA-256 (64 ký tự)',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.text,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      OutlinedButton.icon(
+                        key: const Key('copy-sha256-btn'),
+                        onPressed: () => _copySha256(sha256),
+                        icon: Icon(
+                          _copiedSha ? Icons.check : Icons.copy_outlined,
+                          size: 16,
+                        ),
+                        label: Text(_copiedSha ? 'Đã sao chép' : 'Sao chép mã'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceMuted,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: SelectableBody(
+                      sha256,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        height: 1.45,
+                        fontFamily: 'monospace',
+                        color: AppColors.text,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 14),
           if (_notice != null) ...[
             FeedbackBanner(_notice!, failed: _failed),
@@ -631,15 +888,16 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
               title: 'Gói bàn giao vừa được trả về chỉnh sửa',
               message: lastReturnReason,
               icon: Icons.reply_outlined,
+              tone: NoticeTone.waiting,
             ),
             const SizedBox(height: 12),
           ],
           if (_isStudent && boxVotingIncomplete && status == 'OPEN') ...[
             Surface(
               key: const Key('box-voting-gate-card'),
-              color: AppColors.attentionBg,
-              borderColor: AppColors.attentionBorder,
-              accentColor: AppColors.primary,
+              color: AppColors.warningBg,
+              borderColor: AppColors.warningBorder,
+              accentColor: AppColors.warning,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -647,8 +905,8 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
                     'Chưa hoàn tất Champion Box Voting',
                     style: TextStyle(
                       fontSize: 15,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.navy,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.warning,
                     ),
                   ),
                   const SizedBox(height: 4),
@@ -661,8 +919,11 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  FilledButton.icon(
-                    key: const Key('goto-box-voting-btn'),
+                  AcademicAction(
+                    buttonKey: const Key('goto-box-voting-btn'),
+                    label: 'Đi bỏ phiếu Box Voting',
+                    intent: ActionIntent.primary,
+                    glyph: const Icon(Icons.how_to_vote_outlined, size: 18),
                     onPressed: () async {
                       await Navigator.push(
                         context,
@@ -676,8 +937,6 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
                       );
                       if (mounted) await refresh();
                     },
-                    icon: const Icon(Icons.how_to_vote_outlined, size: 18),
-                    label: const Text('Đi bỏ phiếu Box Voting'),
                   ),
                 ],
               ),
@@ -718,60 +977,67 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
             const SizedBox(height: 8),
           ],
           if (canStudentRequest) ...[
-            FilledButton.icon(
-              key: const Key('student-request-lock-btn'),
-              onPressed: _saving
-                  ? null
-                  : () => _requestConfirmation(lockStatus),
-              icon: const Icon(Icons.send_outlined),
-              label: Text(
-                _saving ? 'Đang gửi duyệt…' : 'Gửi duyệt phiên bản cuối',
-              ),
+            AcademicAction(
+              buttonKey: const Key('student-request-lock-btn'),
+              label: _saving ? 'Đang gửi duyệt…' : 'Gửi duyệt phiên bản cuối',
+              intent: ActionIntent.primary,
+              glyph: const Icon(Icons.send_outlined, size: 18),
+              loading: _saving,
+              onPressed: () => _requestConfirmation(lockStatus),
             ),
             const SizedBox(height: 16),
           ],
           if (isMentorMktActor) ...[
             Surface(
               key: const Key('mentor-mkt-action-card'),
-              accentColor: AppColors.primary,
+              accentColor: AppColors.tagMkt,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text(
-                    'Kiểm tra phần MKT (Mentor MKT)',
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                  const Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        'Kiểm tra phần MKT (Mentor MKT)',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 15,
+                        ),
+                      ),
+                      MajorTag('MKT', code: 'MKT'),
+                    ],
                   ),
                   const SizedBox(height: 6),
                   const Text(
-                    'Xem phần tài liệu Chung & MKT bên dưới rồi xác nhận đạt hoặc trả về nhóm sửa.',
+                    'Mở xem trước các tệp Chung & MKT bên dưới rồi xác nhận đạt hoặc trả về nhóm sửa.',
                     style: TextStyle(
                       fontSize: 13.5,
                       color: AppColors.textMuted,
                     ),
                   ),
                   const SizedBox(height: 14),
-                  FilledButton.icon(
-                    key: const Key('mentor-approve-mkt-btn'),
-                    onPressed: _saving
-                        ? null
-                        : () => _mentorReviewDecision(
-                            lockStatus,
-                            approve: true,
-                            reviewConcurrencyToken:
-                                myPendingMentorReview?['concurrencyToken']
-                                    as String?,
-                          ),
-                    icon: const Icon(Icons.verified_outlined),
-                    label: Text(
-                      _saving ? 'Đang xử lý…' : 'Xác nhận phần MKT đạt',
+                  AcademicAction(
+                    buttonKey: const Key('mentor-approve-mkt-btn'),
+                    label: _saving ? 'Đang xử lý…' : 'Xác nhận phần MKT đạt',
+                    intent: ActionIntent.confirm,
+                    loading: _saving,
+                    onPressed: () => _mentorReviewDecision(
+                      lockStatus,
+                      approve: true,
+                      reviewConcurrencyToken:
+                          myPendingMentorReview?['concurrencyToken'] as String?,
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 8),
                   OutlinedButton.icon(
                     key: const Key('mentor-return-open-btn'),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: AppColors.danger,
+                      backgroundColor: Colors.transparent,
                       side: const BorderSide(color: AppColors.dangerBorder),
+                      minimumSize: const Size(0, AcademicTokens.minTouch),
                     ),
                     onPressed: _saving
                         ? null
@@ -782,7 +1048,7 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
                                 myPendingMentorReview?['concurrencyToken']
                                     as String?,
                           ),
-                    icon: const Icon(Icons.undo_outlined),
+                    icon: const Icon(Icons.undo_outlined, size: 18),
                     label: const Text('Trả về sửa'),
                   ),
                 ],
@@ -795,49 +1061,49 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
               key: const Key('supervisor-confirm-card'),
               accentColor: supervisorBlockedByMentor
                   ? AppColors.warning
-                  : AppColors.primary,
+                  : AppColors.confirm,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   const Text(
                     'Quyết định của GVHD Chính',
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
                   ),
-                  const SizedBox(height: 6),
-                  Text(
-                    supervisorBlockedByMentor
-                        ? 'Đang chờ Mentor MKT xác nhận phần MKT trước khi GVHD Chính xác nhận phiên bản cuối.'
-                        : 'Kiểm tra danh mục bàn giao bên dưới trước khi xác nhận phiên bản cuối hoặc trả về sửa.',
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      color: supervisorBlockedByMentor
-                          ? AppColors.warning
-                          : AppColors.textMuted,
-                      fontWeight: supervisorBlockedByMentor
-                          ? FontWeight.w600
-                          : FontWeight.w400,
+                  const SizedBox(height: 8),
+                  if (supervisorBlockedByMentor)
+                    const AcademicNotice(
+                      tone: NoticeTone.waiting,
+                      message: 'Đang chờ Mentor MKT xác nhận phần MKT trước khi GVHD Chính xác nhận phiên bản cuối.',
+                    )
+                  else
+                    const Text(
+                      'Mở xem trước hồ sơ bên dưới trước khi xác nhận phiên bản cuối hoặc trả về sửa.',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        color: AppColors.textMuted,
+                      ),
                     ),
-                  ),
                   const SizedBox(height: 14),
-                  FilledButton.icon(
-                    key: const Key('supervisor-lock-final-btn'),
-                    onPressed: _saving || supervisorBlockedByMentor
+                  AcademicAction(
+                    buttonKey: const Key('supervisor-lock-final-btn'),
+                    label: _saving ? 'Đang xử lý…' : 'Xác nhận phiên bản cuối',
+                    intent: ActionIntent.confirm,
+                    loading: _saving,
+                    onPressed: supervisorBlockedByMentor
                         ? null
                         : () => _supervisorDecision(
                             lockStatus,
                             confirmFinal: true,
                           ),
-                    icon: const Icon(Icons.verified_user_outlined),
-                    label: Text(
-                      _saving ? 'Đang xử lý…' : 'Xác nhận phiên bản cuối',
-                    ),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 8),
                   OutlinedButton.icon(
                     key: const Key('supervisor-return-open-btn'),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: AppColors.danger,
+                      backgroundColor: Colors.transparent,
                       side: const BorderSide(color: AppColors.dangerBorder),
+                      minimumSize: const Size(0, AcademicTokens.minTouch),
                     ),
                     onPressed: _saving
                         ? null
@@ -845,7 +1111,7 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
                             lockStatus,
                             confirmFinal: false,
                           ),
-                    icon: const Icon(Icons.undo_outlined),
+                    icon: const Icon(Icons.undo_outlined, size: 18),
                     label: const Text('Trả về sửa'),
                   ),
                 ],
@@ -872,8 +1138,8 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.success,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.successInk,
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -887,11 +1153,12 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
                     ),
                   ),
                   const SizedBox(height: 14),
-                  FilledButton.icon(
-                    key: const Key('open-edunext-btn'),
+                  AcademicAction(
+                    buttonKey: const Key('open-edunext-btn'),
+                    label: 'Mở EduNext nộp bài chính thức ↗',
+                    intent: ActionIntent.primary,
+                    glyph: const Icon(Icons.open_in_new, size: 18),
                     onPressed: () => _openEduNext(edunextUrl),
-                    icon: const Icon(Icons.open_in_new, size: 18),
-                    label: const Text('Mở EduNext nộp bài chính thức ↗'),
                   ),
                 ],
               ),
@@ -1005,24 +1272,47 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
               icon: Icons.inventory_2_outlined,
               title: 'Chưa có sản phẩm trong gói bàn giao cuối.',
             )
-          else
+          else if (!hasMultipleGroups) ...[
             for (final item in draftItems)
-              RecordTile(
-                title: textOf(item, 'title', 'Sản phẩm bàn giao'),
-                icon: Icons.inventory_2_outlined,
-                badge:
-                    'v${item['versionNumber'] ?? 1} · ${statusText(item['versionStatus'])}',
-                badgeTone: StatusBadge.toneForStatus(
-                  item['versionStatus'] as String?,
-                ),
-                subtitle: [
-                  if (item['wasRequired'] == true) 'Bắt buộc',
-                  if (textOf(item, 'scope', '').isNotEmpty)
-                    textOf(item, 'scope'),
-                  if (item['files'] is List)
-                    '${(item['files'] as List).length} tệp đính kèm',
-                ].join(' · '),
+              _buildDraftItemCard(
+                item,
+                _classifyDisciplineGroup(item, data.deliverablesById),
               ),
+          ] else ...[
+            if (commonItems.isNotEmpty) ...[
+              const Padding(
+                padding: EdgeInsets.only(bottom: 8),
+                child: SectionHeader(
+                  'Chung & Tích hợp',
+                  icon: Icons.layers_outlined,
+                ),
+              ),
+              for (final item in commonItems)
+                _buildDraftItemCard(item, 'COMMON'),
+              const SizedBox(height: 8),
+            ],
+            if (mktItems.isNotEmpty) ...[
+              const Padding(
+                padding: EdgeInsets.only(bottom: 8),
+                child: SectionHeader(
+                  'Phần Marketing (MKT)',
+                  icon: Icons.campaign_outlined,
+                ),
+              ),
+              for (final item in mktItems) _buildDraftItemCard(item, 'MKT'),
+              const SizedBox(height: 8),
+            ],
+            if (itItems.isNotEmpty) ...[
+              const Padding(
+                padding: EdgeInsets.only(bottom: 8),
+                child: SectionHeader(
+                  'Phần Kỹ thuật (IT)',
+                  icon: Icons.code_outlined,
+                ),
+              ),
+              for (final item in itItems) _buildDraftItemCard(item, 'IT'),
+            ],
+          ],
         ];
       },
     ),
@@ -1054,10 +1344,10 @@ class _StepIndicator extends StatelessWidget {
             : Icons.radio_button_unchecked,
         size: 18,
         color: done
-            ? AppColors.teal
+            ? AppColors.confirm
             : active
-            ? AppColors.amber
-            : AppColors.onNavyMuted,
+            ? AppColors.primary
+            : AppColors.textMuted,
       ),
       const SizedBox(width: 10),
       Expanded(
@@ -1067,7 +1357,11 @@ class _StepIndicator extends StatelessWidget {
             fontSize: 13.5,
             height: 1.4,
             fontWeight: active || done ? FontWeight.w600 : FontWeight.w400,
-            color: active || done ? AppColors.onNavy : AppColors.onNavyMuted,
+            color: active
+                ? AppColors.primary
+                : done
+                ? AppColors.text
+                : AppColors.textMuted,
           ),
         ),
       ),

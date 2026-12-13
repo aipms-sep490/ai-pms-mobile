@@ -499,9 +499,7 @@ class _ConversationRow extends StatelessWidget {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
           side: BorderSide(
-            color: unread > 0
-                ? AppColors.attentionBorder.withAlpha(135)
-                : AppColors.border,
+            color: unread > 0 ? AppColors.infoBorder : AppColors.border,
           ),
         ),
         clipBehavior: Clip.antiAlias,
@@ -677,14 +675,34 @@ class _ChatContactsScreenState extends State<ChatContactsScreen> {
             title: 'Không tìm thấy người nhận trong phạm vi của bạn.',
           ),
         for (final person in rows)
-          RecordTile(
-            title: textOf(person, 'fullName'),
-            subtitle: 'Nhắn tin trực tiếp',
-            leadingWidget: InitialsAvatar(
-              name: textOf(person, 'fullName'),
-              size: 40,
-            ),
-            onTap: () => Navigator.pop(context, person),
+          Builder(
+            builder: (_) {
+              final roleRaw = textOf(
+                person,
+                'role',
+                textOf(person, 'roleName', ''),
+              );
+              final email = textOf(person, 'email', '');
+              final subtitleParts = <String>[
+                if (roleRaw.isNotEmpty) roleDisplayName(roleRaw),
+                if (email.isNotEmpty) email,
+              ];
+              return RecordTile(
+                title: textOf(person, 'fullName'),
+                subtitle: subtitleParts.isEmpty
+                    ? 'Nhắn tin trực tiếp'
+                    : subtitleParts.join(' · '),
+                badge: roleRaw.isNotEmpty ? roleDisplayName(roleRaw) : null,
+                badgeTone: roleRaw.isNotEmpty
+                    ? roleStatusTone(roleRaw)
+                    : StatusTone.neutral,
+                leadingWidget: InitialsAvatar(
+                  name: textOf(person, 'fullName'),
+                  size: 40,
+                ),
+                onTap: () => Navigator.pop(context, person),
+              );
+            },
           ),
         if (_nextCursor != null)
           OutlinedButton(
@@ -1031,6 +1049,19 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
     );
   }
 
+  String? _dayKey(Object? rawDate) {
+    final dt = parseApiUtcTimestamp(rawDate is String ? rawDate : null)
+        ?.toLocal();
+    if (dt == null) return null;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final target = DateTime(dt.year, dt.month, dt.day);
+    final diff = today.difference(target).inDays;
+    if (diff == 0) return 'Hôm nay';
+    if (diff == 1) return 'Hôm qua';
+    return '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}/${dt.year}';
+  }
+
   bool _hasMessageActions(Json message) {
     final canSend = _chat.conversation?['canSend'] == true;
     return canSend ||
@@ -1298,9 +1329,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                           bottomRight: Radius.circular(own ? 6 : 18),
                         ),
                         side: BorderSide(
-                          color: own
-                              ? AppColors.attentionBorder.withAlpha(90)
-                              : AppColors.border,
+                          color: own ? AppColors.infoBorder : AppColors.border,
                         ),
                       ),
                       clipBehavior: Clip.antiAlias,
@@ -1374,67 +1403,63 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                                 ))
                                   Builder(
                                     builder: (context) {
-                                      final ct = textOf(
-                                        attachment,
-                                        'contentType',
-                                        '',
-                                      ).toLowerCase();
                                       final fname = textOf(
                                         attachment,
                                         'fileName',
+                                        'Tệp đính kèm',
                                       );
-                                      final isImg =
-                                          ct.startsWith('image/') ||
-                                          fname.toLowerCase().endsWith(
-                                            '.png',
-                                          ) ||
-                                          fname.toLowerCase().endsWith(
-                                            '.jpg',
-                                          ) ||
-                                          fname.toLowerCase().endsWith(
-                                            '.jpeg',
-                                          ) ||
-                                          fname.toLowerCase().endsWith('.webp');
-                                      return TextButton.icon(
-                                        onPressed: () => _openAttachment(
-                                          message,
-                                          attachment,
-                                        ),
-                                        icon: Icon(
-                                          isImg
-                                              ? Icons.image_outlined
-                                              : Icons.attach_file,
-                                          size: 18,
-                                        ),
-                                        label: Text(
-                                          fname,
-                                          maxLines: 3,
-                                          overflow: TextOverflow.ellipsis,
+                                      return Padding(
+                                        padding: const EdgeInsets.only(top: 6),
+                                        child: AcademicFileRow(
+                                          fileName: fname,
+                                          contentType:
+                                              attachment['contentType']
+                                                  as String?,
+                                          sizeBytes:
+                                              (attachment['sizeBytes'] ??
+                                                      attachment['fileSizeBytes'])
+                                                  as num?,
+                                          scanStatus:
+                                              attachment['scanStatus']
+                                                  as String?,
+                                          onTap: () => _openAttachment(
+                                            message,
+                                            attachment,
+                                          ),
                                         ),
                                       );
                                     },
                                   ),
                               if (!recalled && reactions.isNotEmpty) ...[
                                 const SizedBox(height: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 3,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: own
-                                        ? AppColors.surface.withAlpha(180)
-                                        : AppColors.surfaceMuted,
-                                    borderRadius: BorderRadius.circular(999),
-                                    border: Border.all(color: AppColors.border),
-                                  ),
-                                  child: Text(
-                                    reactions
-                                        .map(
-                                          (r) => '${r['emoji']} ${r['count']}',
-                                        )
-                                        .join('  '),
-                                    style: const TextStyle(fontSize: 12.5),
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(999),
+                                  onTap: _busy || _sending
+                                      ? null
+                                      : () => _messageMenu(message),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: own
+                                          ? AppColors.surface.withAlpha(200)
+                                          : AppColors.surfaceMuted,
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(
+                                        color: AppColors.border,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      reactions
+                                          .map(
+                                            (r) =>
+                                                '${r['emoji']} ${r['count']}',
+                                          )
+                                          .join('  '),
+                                      style: const TextStyle(fontSize: 12.5),
+                                    ),
                                   ),
                                 ),
                               ],
@@ -1459,10 +1484,11 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
               if (!recalled && _hasMessageActions(message))
                 IconButton(
                   tooltip: 'Thao tác tin nhắn',
+                  color: AppColors.textMuted,
                   onPressed: _busy || _sending
                       ? null
                       : () => _messageMenu(message),
-                  icon: const Icon(Icons.more_horiz, size: 20),
+                  icon: const Icon(Icons.more_horiz, size: 18),
                 ),
             ],
           ),
@@ -1679,9 +1705,45 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                                   ),
                           );
                         }
-                        final message =
-                            _chat.messages[_chat.messages.length - 1 - index];
-                        return _messageBubble(message);
+                        final msgIdx = _chat.messages.length - 1 - index;
+                        final message = _chat.messages[msgIdx];
+                        final currentDay = _dayKey(message['createdAt']);
+                        final prevDay = msgIdx > 0
+                            ? _dayKey(_chat.messages[msgIdx - 1]['createdAt'])
+                            : null;
+                        final showDayHeader =
+                            currentDay != null && currentDay != prevDay;
+                        if (!showDayHeader) return _messageBubble(message);
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              child: Center(
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.surfaceMuted,
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(color: AppColors.border),
+                                  ),
+                                  child: Text(
+                                    currentDay,
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppColors.textMuted,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            _messageBubble(message),
+                          ],
+                        );
                       },
                     ),
                   ),

@@ -74,6 +74,9 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
   bool _speakerOn = true;
   String? _error;
   Timer? _timer;
+  Timer? _callClockTimer;
+  DateTime? _connectedAt;
+  Duration _elapsed = Duration.zero;
   int _sessionVersion = 0;
   String get _path => '/api/v1/meetings/${widget.meetingId}/video';
   Json get _capabilities => _session?['capabilities'] is Json
@@ -238,6 +241,7 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
         await _cleanupRoom(room);
         return;
       }
+      _startCallClock();
       setState(() {});
     } on ApiException catch (error) {
       if (connecting != null && _room == connecting) {
@@ -273,7 +277,37 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
     if (mounted) setState(() {});
   }
 
+  void _startCallClock() {
+    _callClockTimer?.cancel();
+    _connectedAt = DateTime.now();
+    _elapsed = Duration.zero;
+    _callClockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || _connectedAt == null || _room == null) return;
+      setState(() {
+        _elapsed = DateTime.now().difference(_connectedAt!);
+      });
+    });
+  }
+
+  void _stopCallClock() {
+    _callClockTimer?.cancel();
+    _callClockTimer = null;
+    _connectedAt = null;
+    _elapsed = Duration.zero;
+  }
+
+  String get _elapsedLabel {
+    final totalSec = _elapsed.inSeconds;
+    final hrs = totalSec ~/ 3600;
+    final mins = (totalSec % 3600) ~/ 60;
+    final secs = totalSec % 60;
+    final mm = mins.toString().padLeft(2, '0');
+    final ss = secs.toString().padLeft(2, '0');
+    return hrs > 0 ? '${hrs.toString().padLeft(2, '0')}:$mm:$ss' : '$mm:$ss';
+  }
+
   Future<void> _leave() async {
+    _stopCallClock();
     final room = _room;
     _room = null;
     final events = _events;
@@ -457,6 +491,7 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
     WidgetsBinding.instance.removeObserver(this);
     _sessionVersion++;
     _timer?.cancel();
+    _callClockTimer?.cancel();
     unawaited(_leave());
     super.dispose();
   }
@@ -497,6 +532,8 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
     required IconData icon,
     required VoidCallback? onPressed,
     bool leave = false,
+    bool active = false,
+    bool darkStage = false,
     bool expanded = true,
   }) {
     final content = Column(
@@ -518,7 +555,7 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
       ),
       minimumSize: const WidgetStatePropertyAll(Size(48, 70)),
       textStyle: const WidgetStatePropertyAll(
-        TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
       ),
     );
     final button = Tooltip(
@@ -526,10 +563,33 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
       child: leave
           ? FilledButton(
               style: style.copyWith(
+                foregroundColor: const WidgetStatePropertyAll(
+                  AppColors.surface,
+                ),
                 backgroundColor: WidgetStateProperty.resolveWith(
                   (states) => states.contains(WidgetState.disabled)
-                      ? null
+                      ? AppColors.disabledFill
                       : AppColors.danger,
+                ),
+              ),
+              onPressed: onPressed,
+              child: content,
+            )
+          : darkStage
+          ? OutlinedButton(
+              style: style.copyWith(
+                foregroundColor: WidgetStateProperty.resolveWith(
+                  (states) => states.contains(WidgetState.disabled)
+                      ? AppColors.onNavyMuted
+                      : AppColors.onNavy,
+                ),
+                backgroundColor: WidgetStatePropertyAll(
+                  active ? AppColors.primary : AppColors.callSurface,
+                ),
+                side: WidgetStatePropertyAll(
+                  BorderSide(
+                    color: active ? AppColors.primary : AppColors.textMuted,
+                  ),
                 ),
               ),
               onPressed: onPressed,
@@ -562,12 +622,39 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
         .toList();
     final microphoneOn = local?.isMicrophoneEnabled() == true;
     final cameraOn = local?.isCameraEnabled() == true;
+    final inCallStage = room != null;
     return PopScope(
       canPop: !_busy && room == null,
       onPopInvokedWithResult: (didPop, _) => _handlePop(didPop),
       child: Scaffold(
+        backgroundColor: inCallStage
+            ? AppColors.callStage
+            : AppColors.background,
         appBar: AppBar(
-          title: const Text('Phòng họp'),
+          backgroundColor: inCallStage ? AppColors.callStage : null,
+          foregroundColor: inCallStage ? AppColors.onNavy : null,
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                widget.meetingTitle?.isNotEmpty == true
+                    ? widget.meetingTitle!
+                    : 'Phòng họp',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              if (inCallStage && connected)
+                Text(
+                  'Đang họp · $_elapsedLabel',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.onNavyMuted,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+            ],
+          ),
           automaticallyImplyLeading: !_busy,
           actions: [
             IconButton(
@@ -668,7 +755,7 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
                             ),
                           ),
                         if (room == null) ...[
-                          NavyHeroCard(
+                          AcademicHeroCard(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
@@ -681,9 +768,9 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
                                       'PHÒNG HỌP VIDEO',
                                       style: TextStyle(
                                         fontSize: 11.5,
-                                        fontWeight: FontWeight.w700,
+                                        fontWeight: FontWeight.w800,
                                         letterSpacing: 0.9,
-                                        color: AppColors.amber,
+                                        color: AppColors.primary,
                                       ),
                                     ),
                                     StatusBadge(
@@ -708,16 +795,16 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
                                     height: 1.3,
                                     fontWeight: FontWeight.w800,
                                     letterSpacing: -0.3,
-                                    color: AppColors.onNavy,
+                                    color: AppColors.text,
                                   ),
                                 ),
                                 const SizedBox(height: 6),
                                 const Text(
-                                  'Mic và camera mặc định tắt. Bạn có thể bật sau khi vào phòng.',
+                                  'Micro và camera mặc định tắt trước khi vào phòng. Bạn có thể bật sau khi kết nối.',
                                   style: TextStyle(
                                     fontSize: 13.5,
                                     height: 1.45,
-                                    color: AppColors.onNavyMuted,
+                                    color: AppColors.textMuted,
                                   ),
                                 ),
                                 const SizedBox(height: 14),
@@ -725,15 +812,15 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
                                   spacing: 8,
                                   runSpacing: 8,
                                   children: [
-                                    HeroMetricPill(
+                                    StatusBadge(
+                                      'Micro: Tắt sẵn',
                                       icon: Icons.mic_off_outlined,
-                                      label: 'Micro',
-                                      value: 'Tắt sẵn',
+                                      tone: StatusTone.neutral,
                                     ),
-                                    HeroMetricPill(
+                                    StatusBadge(
+                                      'Camera: Tắt sẵn',
                                       icon: Icons.videocam_off_outlined,
-                                      label: 'Camera',
-                                      value: 'Tắt sẵn',
+                                      tone: StatusTone.neutral,
                                     ),
                                   ],
                                 ),
@@ -755,30 +842,38 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
                           ],
                           if (reasons.isNotEmpty) ...[
                             const SizedBox(height: 14),
-                            AttentionBanner(
+                            AcademicNotice(
+                              tone: NoticeTone.info,
                               title: 'Điều kiện tham gia',
                               message: reasons.map(videoDenial).join('\n'),
-                              icon: Icons.info_outline,
                             ),
                           ] else if (_session != null &&
                               !canJoin &&
                               !canStart) ...[
                             const SizedBox(height: 14),
-                            const AttentionBanner(
+                            const AcademicNotice(
+                              tone: NoticeTone.waiting,
                               title: 'Chưa thể vào phòng',
                               message: 'Hiện bạn chưa thể tham gia. Cập nhật quyền hoặc đợi người chủ trì mở phòng.',
-                              icon: Icons.hourglass_empty_outlined,
                             ),
                           ],
                         ] else ...[
                           Semantics(
                             container: true,
                             liveRegion: true,
-                            child: Surface(
-                              padding: const EdgeInsets.all(16),
-                              accentColor: connected
-                                  ? AppColors.success
-                                  : AppColors.warning,
+                            child: Container(
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: AppColors.callSurface,
+                                borderRadius: BorderRadius.circular(
+                                  AcademicTokens.radiusCard,
+                                ),
+                                border: Border.all(
+                                  color: connected
+                                      ? AppColors.confirm
+                                      : AppColors.warning,
+                                ),
+                              ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
@@ -790,24 +885,26 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
                                             : Icons.sync_problem_outlined,
                                         size: 20,
                                         color: connected
-                                            ? AppColors.success
-                                            : AppColors.warning,
+                                            ? AppColors.brandGreen
+                                            : AppColors.amber,
                                       ),
                                       const SizedBox(width: 8),
                                       Expanded(
                                         child: Text(
                                           switch (room.connectionState) {
                                             lk.ConnectionState.connected =>
-                                              'Đã kết nối',
+                                              'Đã kết nối · $_elapsedLabel',
                                             lk.ConnectionState.reconnecting =>
                                               'Đang kết nối lại…',
                                             lk.ConnectionState.connecting =>
                                               'Đang kết nối…',
                                             _ => 'Kết nối đã đóng',
                                           },
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .titleMedium,
+                                          style: const TextStyle(
+                                            fontSize: 14.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppColors.onNavy,
+                                          ),
                                         ),
                                       ),
                                       StatusBadge(
@@ -838,7 +935,7 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
                                           ? 'Đang khôi phục kết nối. Chờ một chút để dùng mic và camera.'
                                           : 'Rời phòng rồi tham gia lại để kết nối.',
                                       style: const TextStyle(
-                                        color: AppColors.textSoft,
+                                        color: AppColors.onNavyMuted,
                                       ),
                                     ),
                                   ],
@@ -846,22 +943,101 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
                               ),
                             ),
                           ),
-                          const SizedBox(height: 18),
-                          SectionHeader(
-                            'Người trong phòng (${participants.length})',
-                            icon: Icons.groups_outlined,
+                          const SizedBox(height: 16),
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.groups_outlined,
+                                size: 18,
+                                color: AppColors.onNavyMuted,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                'Người trong phòng (${participants.length})',
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.onNavy,
+                                ),
+                              ),
+                            ],
                           ),
                           const SizedBox(height: 10),
                           if (participants.isEmpty)
                             const EmptyStateCard(
                               icon: Icons.person_outline,
                               title: 'Đang tải người tham gia…',
-                            ),
-                          for (final participant in participants)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 14),
-                              child: _ParticipantView(participant: participant),
-                            ),
+                            )
+                          else if (participants.length >= 2)
+                            LayoutBuilder(
+                              builder: (context, gridBox) {
+                                final twoCols = gridBox.maxWidth >= 320;
+                                if (!twoCols) {
+                                  return Column(
+                                    children: [
+                                      for (final participant in participants)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            bottom: 12,
+                                          ),
+                                          child: _ParticipantView(
+                                            participant: participant,
+                                            darkStage: true,
+                                          ),
+                                        ),
+                                    ],
+                                  );
+                                }
+                                final rows = <Widget>[];
+                                for (
+                                  var i = 0;
+                                  i < participants.length;
+                                  i += 2
+                                ) {
+                                  rows.add(
+                                    Padding(
+                                      padding: const EdgeInsets.only(
+                                        bottom: 10,
+                                      ),
+                                      child: Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Expanded(
+                                            child: _ParticipantView(
+                                              participant: participants[i],
+                                              darkStage: true,
+                                              compact: true,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: i + 1 < participants.length
+                                                ? _ParticipantView(
+                                                    participant:
+                                                        participants[i + 1],
+                                                    darkStage: true,
+                                                    compact: true,
+                                                  )
+                                                : const SizedBox.shrink(),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  );
+                                }
+                                return Column(children: rows);
+                              },
+                            )
+                          else
+                            for (final participant in participants)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 14),
+                                child: _ParticipantView(
+                                  participant: participant,
+                                  darkStage: true,
+                                ),
+                              ),
                         ],
                       ],
                     ),
@@ -903,41 +1079,61 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
                     Container(
                       padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
                       decoration: const BoxDecoration(
-                        color: AppColors.surface,
+                        color: AppColors.callSurface,
                         border: Border(
-                          top: BorderSide(color: AppColors.border),
+                          top: BorderSide(color: AppColors.textSoft),
                         ),
                       ),
                       child: LayoutBuilder(
                         builder: (context, constraints) {
                           final stacked =
-                              constraints.maxWidth < 340 ||
+                              constraints.maxWidth < 360 ||
                               MediaQuery.textScalerOf(context).scale(13) > 20;
                           final micBtn = _dockControl(
                             label: microphoneOn ? 'Mic bật' : 'Mic tắt',
                             tooltip: microphoneOn ? 'Tắt mic' : 'Bật mic',
                             icon: microphoneOn ? Icons.mic : Icons.mic_off,
+                            active: microphoneOn,
+                            darkStage: true,
                             expanded: !stacked,
                             onPressed: _busy || !connected || !_publishAudio
                                 ? null
                                 : () => _toggleMedia(video: false),
                           );
                           final camBtn = _dockControl(
-                            label: cameraOn ? 'Camera bật' : 'Camera tắt',
+                            label: cameraOn ? 'Cam bật' : 'Cam tắt',
                             tooltip: cameraOn ? 'Tắt camera' : 'Bật camera',
                             icon: cameraOn
                                 ? Icons.videocam
                                 : Icons.videocam_off,
+                            active: cameraOn,
+                            darkStage: true,
                             expanded: !stacked,
                             onPressed: _busy || !connected || !_publishVideo
                                 ? null
                                 : () => _toggleMedia(video: true),
+                          );
+                          final speakerBtn = _dockControl(
+                            label: _speakerOn ? 'Loa ngoài' : 'Tai nghe',
+                            tooltip: _speakerOn
+                                ? 'Chuyển sang tai nghe'
+                                : 'Bật loa ngoài',
+                            icon: _speakerOn
+                                ? Icons.volume_up_outlined
+                                : Icons.hearing_outlined,
+                            active: _speakerOn,
+                            darkStage: true,
+                            expanded: !stacked,
+                            onPressed: _busy || !connected
+                                ? null
+                                : _toggleSpeaker,
                           );
                           final leaveBtn = _dockControl(
                             label: 'Rời phòng',
                             tooltip: 'Rời phòng họp',
                             icon: Icons.call_end,
                             leave: true,
+                            darkStage: true,
                             expanded: !stacked,
                             onPressed: _busy ? null : _leaveAndRefresh,
                           );
@@ -946,7 +1142,7 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
                               spacing: 8,
                               runSpacing: 8,
                               alignment: WrapAlignment.center,
-                              children: [micBtn, camBtn, leaveBtn],
+                              children: [micBtn, camBtn, speakerBtn, leaveBtn],
                             );
                           }
                           return Row(
@@ -955,6 +1151,8 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
                               micBtn,
                               const SizedBox(width: 8),
                               camBtn,
+                              const SizedBox(width: 8),
+                              speakerBtn,
                               const SizedBox(width: 8),
                               leaveBtn,
                             ],
@@ -973,8 +1171,15 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
 }
 
 class _ParticipantView extends StatelessWidget {
-  const _ParticipantView({required this.participant});
+  const _ParticipantView({
+    required this.participant,
+    this.darkStage = false,
+    this.compact = false,
+  });
   final lk.Participant participant;
+  final bool darkStage;
+  final bool compact;
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: participant,
@@ -987,35 +1192,57 @@ class _ParticipantView extends StatelessWidget {
           ? 'Người tham gia'
           : participant.name;
       final micOn = participant.isMicrophoneEnabled();
-      return Surface(
-        padding: const EdgeInsets.all(14),
+      final speaking = participant.isSpeaking;
+      return Container(
+        padding: EdgeInsets.all(compact ? 10 : 14),
+        decoration: BoxDecoration(
+          color: darkStage ? AppColors.callSurface : AppColors.surface,
+          borderRadius: BorderRadius.circular(AcademicTokens.radiusCard),
+          border: Border.all(
+            color: speaking
+                ? AppColors.brandGreen
+                : darkStage
+                ? AppColors.textSoft
+                : AppColors.border,
+            width: speaking ? 2 : 1,
+          ),
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Wrap(
-              spacing: 10,
-              runSpacing: 8,
+              spacing: 8,
+              runSpacing: 6,
               crossAxisAlignment: WrapCrossAlignment.center,
               alignment: WrapAlignment.spaceBetween,
               children: [
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    InitialsAvatar(name: displayName, size: 34),
-                    const SizedBox(width: 10),
+                    InitialsAvatar(
+                      name: displayName,
+                      size: compact ? 28 : 34,
+                      darkSurface: darkStage,
+                    ),
+                    const SizedBox(width: 8),
                     Flexible(
                       child: Text(
                         '$displayName${participant is lk.LocalParticipant ? ' · Bạn' : ''}',
-                        maxLines: 2,
+                        maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleMedium,
+                        style: TextStyle(
+                          fontSize: compact ? 13 : 14.5,
+                          fontWeight: FontWeight.w700,
+                          color: darkStage ? AppColors.onNavy : AppColors.text,
+                        ),
                       ),
                     ),
                   ],
                 ),
-                StatusBadge(
-                  micOn ? 'Mic đang bật' : 'Mic đang tắt',
-                  tone: micOn ? StatusTone.success : StatusTone.neutral,
+                Icon(
+                  micOn ? Icons.mic : Icons.mic_off,
+                  size: 16,
+                  color: micOn ? AppColors.brandGreen : AppColors.onNavyMuted,
                 ),
               ],
             ),
@@ -1031,21 +1258,22 @@ class _ParticipantView extends StatelessWidget {
                 children: [
                   if (tracks.isEmpty)
                     Container(
-                      height: 112,
+                      height: compact ? 96 : 120,
                       decoration: BoxDecoration(
-                        color: AppColors.navyDeep,
-                        borderRadius: BorderRadius.circular(14),
+                        color: AppColors.callStage,
+                        borderRadius: BorderRadius.circular(12),
                       ),
                       alignment: Alignment.center,
                       child: InitialsAvatar(
                         name: displayName,
-                        size: 52,
-                        highlighted: true,
+                        size: compact ? 44 : 52,
+                        darkSurface: true,
+                        highlighted: speaking,
                       ),
                     ),
                   for (final track in tracks)
                     ClipRRect(
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(12),
                       child: AspectRatio(
                         aspectRatio: 16 / 9,
                         child: lk.VideoTrackRenderer(track),

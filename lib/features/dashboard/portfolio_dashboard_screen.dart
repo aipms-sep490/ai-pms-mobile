@@ -120,7 +120,7 @@ class _DepartmentExecutiveBriefScreenState
                     Notice(_error!, retry: _generating ? null : _loadLatest),
                     const SizedBox(height: 14),
                   ],
-                  NavyHeroCard(
+                  AcademicHeroCard(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -134,9 +134,9 @@ class _DepartmentExecutiveBriefScreenState
                                 ).toUpperCase(),
                           style: const TextStyle(
                             fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
+                            fontWeight: FontWeight.w800,
                             letterSpacing: 0.9,
-                            color: AppColors.amber,
+                            color: AppColors.primary,
                           ),
                         ),
                         const SizedBox(height: 8),
@@ -147,51 +147,64 @@ class _DepartmentExecutiveBriefScreenState
                           style: const TextStyle(
                             fontSize: 19,
                             fontWeight: FontWeight.w800,
-                            color: AppColors.onNavy,
+                            color: AppColors.text,
                           ),
                         ),
+                        if (brief != null &&
+                            (brief['generatedAt'] != null ||
+                                brief['createdAt'] != null)) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            'Cập nhật: ${displayDate(brief['generatedAt'] ?? brief['createdAt'])}',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: AppColors.textMuted,
+                            ),
+                          ),
+                        ],
                         if (brief != null) ...[
                           const SizedBox(height: 12),
                           Wrap(
                             spacing: 8,
                             runSpacing: 8,
                             children: [
-                              HeroMetricPill(
+                              StatusBadge(
+                                '${brief['totalActiveProjects'] ?? 0} đồ án hoạt động',
                                 icon: Icons.folder_outlined,
-                                label: 'Đồ án hoạt động',
-                                value: '${brief['totalActiveProjects'] ?? 0}',
+                                tone: StatusTone.primary,
                               ),
-                              HeroMetricPill(
+                              StatusBadge(
+                                '${brief['atRiskProjectCount'] ?? 0} nguy cơ cao',
                                 icon: Icons.warning_amber_rounded,
-                                label: 'Nguy cơ cao',
-                                value: '${brief['atRiskProjectCount'] ?? 0}',
-                                highlight:
+                                tone:
                                     (brief['atRiskProjectCount'] as num? ?? 0) >
-                                    0,
+                                        0
+                                    ? StatusTone.danger
+                                    : StatusTone.neutral,
                               ),
-                              HeroMetricPill(
+                              StatusBadge(
+                                '${brief['silentTeamCount'] ?? 0} nhóm ít họp',
                                 icon: Icons.volume_off_outlined,
-                                label: 'Nhóm ít họp',
-                                value: '${brief['silentTeamCount'] ?? 0}',
+                                tone: StatusTone.warning,
                               ),
                             ],
                           ),
                         ],
                         const SizedBox(height: 14),
-                        FilledButton.icon(
-                          key: const Key('dept-brief-generate-btn'),
-                          onPressed: _generating ? null : _generate,
-                          icon: const Icon(
+                        AcademicAction(
+                          buttonKey: const Key('dept-brief-generate-btn'),
+                          label: _generating
+                              ? 'AI đang tổng hợp bản tin…'
+                              : brief == null
+                              ? 'Tạo bản tin điều hành tuần'
+                              : 'Cập nhật bản tin mới',
+                          intent: ActionIntent.primary,
+                          glyph: const Icon(
                             Icons.auto_awesome_outlined,
                             size: 18,
                           ),
-                          label: Text(
-                            _generating
-                                ? 'AI đang tổng hợp bản tin…'
-                                : brief == null
-                                ? 'Tạo bản tin điều hành tuần'
-                                : 'Cập nhật bản tin mới',
-                          ),
+                          loading: _generating,
+                          onPressed: _generate,
                         ),
                       ],
                     ),
@@ -236,71 +249,103 @@ class _DepartmentExecutiveBriefScreenState
                       ),
                       const SizedBox(height: 10),
                       for (final p in riskProjects)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: Surface(
-                            padding: const EdgeInsets.all(14),
-                            accentColor: statusTonePalette(
-                              StatusBadge.toneForStatus(
-                                p['riskLevel'] as String?,
+                        Builder(
+                          builder: (context) {
+                            final pid = (p['projectId'] ?? p['id']) as num?;
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: Surface(
+                                padding: EdgeInsets.zero,
+                                accentColor: statusTonePalette(
+                                  StatusBadge.toneForStatus(
+                                    p['riskLevel'] as String?,
+                                  ),
+                                ).$1,
+                                child: InkWell(
+                                  onTap: pid != null && pid.toInt() > 0
+                                      ? () => Navigator.push(
+                                          context,
+                                          MaterialPageRoute<void>(
+                                            builder: (_) => Scaffold(
+                                              appBar: AppBar(
+                                                title: Text(
+                                                  textOf(p, 'projectCode'),
+                                                ),
+                                              ),
+                                              body: ProjectScreen(
+                                                auth: widget.auth,
+                                                id: pid.toInt(),
+                                                showHeading: false,
+                                                onChanged: _loadLatest,
+                                              ),
+                                            ),
+                                          ),
+                                        )
+                                      : null,
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(14),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Wrap(
+                                          spacing: 8,
+                                          runSpacing: 4,
+                                          crossAxisAlignment:
+                                              WrapCrossAlignment.center,
+                                          children: [
+                                            Text(
+                                              '${textOf(p, 'projectCode')} · ${textOf(p, 'projectTitle')}',
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w700,
+                                                color: AppColors.text,
+                                              ),
+                                            ),
+                                            StatusBadge(
+                                              statusText(p['riskLevel']),
+                                              tone: StatusBadge.toneForStatus(
+                                                p['riskLevel'] as String?,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Text(
+                                          '${p['overdueTaskCount'] ?? 0} quá hạn · ${p['blockedTaskCount'] ?? 0} bị chặn · ${p['daysSinceLastMeeting'] ?? 0} ngày chưa họp',
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            color: AppColors.textMuted,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Text(
+                                          textOf(p, 'reason'),
+                                          style: const TextStyle(
+                                            color: AppColors.textSoft,
+                                          ),
+                                        ),
+                                        if (textOf(
+                                          p,
+                                          'recommendedAction',
+                                          '',
+                                        ).isNotEmpty) ...[
+                                          const SizedBox(height: 6),
+                                          Text(
+                                            'Đề xuất: ${p['recommendedAction']}',
+                                            style: const TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w600,
+                                              color: AppColors.primary,
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ),
                               ),
-                            ).$1,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Wrap(
-                                  spacing: 8,
-                                  runSpacing: 4,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  children: [
-                                    Text(
-                                      '${textOf(p, 'projectCode')} · ${textOf(p, 'projectTitle')}',
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        color: AppColors.navy,
-                                      ),
-                                    ),
-                                    StatusBadge(
-                                      statusText(p['riskLevel']),
-                                      tone: StatusBadge.toneForStatus(
-                                        p['riskLevel'] as String?,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  '${p['overdueTaskCount'] ?? 0} quá hạn · ${p['blockedTaskCount'] ?? 0} bị chặn · ${p['daysSinceLastMeeting'] ?? 0} ngày chưa họp',
-                                  style: const TextStyle(
-                                    fontSize: 12.5,
-                                    color: AppColors.textMuted,
-                                  ),
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  textOf(p, 'reason'),
-                                  style: const TextStyle(
-                                    color: AppColors.textSoft,
-                                  ),
-                                ),
-                                if (textOf(
-                                  p,
-                                  'recommendedAction',
-                                  '',
-                                ).isNotEmpty) ...[
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    'Đề xuất: ${p['recommendedAction']}',
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                      color: AppColors.primary,
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
+                            );
+                          },
                         ),
                     ],
                     if (supAlerts.isNotEmpty) ...[
@@ -359,8 +404,13 @@ class PortfolioOverviewSection extends StatefulWidget {
 
 class _PortfolioOverviewSectionState extends State<PortfolioOverviewSection> {
   bool _loading = true;
+  bool _loadingMore = false;
   int _loadVersion = 0;
+  int _page = 1;
+  int _totalPages = 1;
+  String _riskFilter = '';
   Json? _portfolio;
+  final List<Json> _projects = <Json>[];
   String? _error;
 
   @override
@@ -378,27 +428,46 @@ class _PortfolioOverviewSectionState extends State<PortfolioOverviewSection> {
     }
   }
 
-  Future<void> _load() async {
+  Future<void> _load({int page = 1, bool append = false}) async {
     final version = ++_loadVersion;
     setState(() {
-      _loading = true;
-      _error = null;
+      if (append) {
+        _loadingMore = true;
+      } else {
+        _loading = true;
+        _error = null;
+      }
     });
-    final path = widget.isAdmin
-        ? '/api/v1/dashboards/admin?page=1&pageSize=6'
-        : '/api/v1/dashboards/department?page=1&pageSize=6';
+    final basePath = widget.isAdmin
+        ? '/api/v1/dashboards/admin'
+        : '/api/v1/dashboards/department';
+    final path = '$basePath?page=$page&pageSize=10';
     try {
       final raw = await widget.auth.request(path);
       if (!mounted || version != _loadVersion) return;
+      final map = raw is Map ? objectOf(raw) : null;
+      final projectsPage = map != null && map['projects'] is Map
+          ? objectOf(map['projects'])
+          : const <String, dynamic>{};
+      final incoming = projectsPage['items'] is List
+          ? recordsOf(projectsPage['items'])
+          : const <Json>[];
+      final totalPages = (projectsPage['totalPages'] as num?)?.toInt() ?? 1;
       setState(() {
-        _portfolio = raw is Map ? objectOf(raw) : null;
+        _portfolio = map;
+        _page = page;
+        _totalPages = totalPages;
+        if (!append) _projects.clear();
+        _projects.addAll(incoming);
         _loading = false;
+        _loadingMore = false;
       });
     } catch (error) {
       if (mounted && version == _loadVersion) {
         setState(() {
           _error = errorText(error);
           _loading = false;
+          _loadingMore = false;
         });
       }
     }
@@ -431,12 +500,17 @@ class _PortfolioOverviewSectionState extends State<PortfolioOverviewSection> {
     final risks = summary['riskLevels'] is List
         ? recordsOf(summary['riskLevels'])
         : const <Json>[];
-    final projectsPage = _portfolio!['projects'] is Map
-        ? objectOf(_portfolio!['projects'])
-        : const <String, dynamic>{};
-    final projects = projectsPage['items'] is List
-        ? recordsOf(projectsPage['items'])
-        : const <Json>[];
+    final projects = _riskFilter.isEmpty
+        ? _projects
+        : _projects.where((p) {
+            final analysis = p['analysis'] is Map
+                ? objectOf(p['analysis'])
+                : const <String, dynamic>{};
+            final risk = textOf(analysis, 'riskLevel', '').toUpperCase();
+            return _riskFilter == 'HIGH'
+                ? (risk == 'HIGH' || risk == 'CRITICAL')
+                : risk == _riskFilter;
+          }).toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -503,12 +577,28 @@ class _PortfolioOverviewSectionState extends State<PortfolioOverviewSection> {
             ],
           ),
         ),
-        if (projects.isNotEmpty) ...[
+        if (_projects.isNotEmpty) ...[
           const SizedBox(height: 16),
           SectionHeader(
             'Đồ án cần chú ý',
             icon: Icons.folder_outlined,
             trailing: StatusBadge('${projects.length}'),
+          ),
+          const SizedBox(height: 8),
+          HorizontalChoices(
+            children: [
+              for (final entry in const {
+                '': 'Tất cả',
+                'HIGH': 'Rủi ro cao',
+                'MEDIUM': 'Trung bình',
+                'LOW': 'Ổn định',
+              }.entries)
+                ChoiceChip(
+                  label: Text(entry.value),
+                  selected: _riskFilter == entry.key,
+                  onSelected: (_) => setState(() => _riskFilter = entry.key),
+                ),
+            ],
           ),
           const SizedBox(height: 10),
           for (final p in projects)
@@ -523,7 +613,9 @@ class _PortfolioOverviewSectionState extends State<PortfolioOverviewSection> {
                 final rawPct =
                     progressSummary?['progressPercentage'] ??
                     analysis['progressPercentage'];
-                final pct = rawPct is num ? rawPct.toDouble() : 0.0;
+                final progress = rawPct is num
+                    ? (rawPct.toDouble() / 100).clamp(0.0, 1.0)
+                    : null;
                 final risk = textOf(analysis, 'riskLevel', '');
                 final sup = p['supervisor'] is Map
                     ? textOf(objectOf(p['supervisor']), 'name', '')
@@ -541,8 +633,8 @@ class _PortfolioOverviewSectionState extends State<PortfolioOverviewSection> {
                   badgeTone: StatusBadge.toneForStatus(p['status'] as String?),
                   secondaryBadge: risk.isEmpty ? null : statusText(risk),
                   secondaryBadgeTone: StatusBadge.toneForStatus(risk),
-                  progress: (pct / 100).clamp(0.0, 1.0),
-                  progressLabel: 'Tiến độ',
+                  progress: progress,
+                  progressLabel: progress == null ? null : 'Tiến độ',
                   onTap: projectId > 0
                       ? () => Navigator.push(
                           context,
@@ -566,6 +658,19 @@ class _PortfolioOverviewSectionState extends State<PortfolioOverviewSection> {
                 );
               },
             ),
+          if (_page < _totalPages) ...[
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: _loadingMore
+                  ? null
+                  : () => _load(page: _page + 1, append: true),
+              child: Text(
+                _loadingMore
+                    ? 'Đang tải thêm…'
+                    : 'Xem thêm đồ án (Trang $_page/$_totalPages)',
+              ),
+            ),
+          ],
         ],
       ],
     );
@@ -598,6 +703,7 @@ class _AdminPlatformOverviewSectionState
   Json? _emailSummary;
   int? _rolesCount;
   List<Json> _auditLogs = const [];
+  final Map<String, String> _endpointErrors = <String, String>{};
   int _loadVersion = 0;
 
   @override
@@ -614,11 +720,11 @@ class _AdminPlatformOverviewSectionState
     }
   }
 
-  Future<Object?> _safeGet(String path) async {
+  Future<(Object?, String?)> _fetchWithError(String path) async {
     try {
-      return await widget.auth.request(path);
-    } catch (_) {
-      return null;
+      return (await widget.auth.request(path), null);
+    } catch (error) {
+      return (null, errorText(error));
     }
   }
 
@@ -627,37 +733,45 @@ class _AdminPlatformOverviewSectionState
     setState(() {
       _loading = true;
       _error = null;
+      _endpointErrors.clear();
     });
     try {
-      final results = await Future.wait<Object?>([
-        _safeGet('/api/v1/system'),
-        _safeGet('/api/v1/dashboards/me'),
-        _safeGet('/api/v1/notifications/email-deliveries/summary'),
-        _safeGet('/api/v1/security/roles?page=1&pageSize=100'),
-        _safeGet('/api/v1/security/audit-logs?page=1&pageSize=5'),
+      final results = await Future.wait<(Object?, String?)>([
+        _fetchWithError('/api/v1/system'),
+        _fetchWithError('/api/v1/dashboards/me'),
+        _fetchWithError('/api/v1/notifications/email-deliveries/summary'),
+        _fetchWithError('/api/v1/security/roles?page=1&pageSize=100'),
+        _fetchWithError('/api/v1/security/audit-logs?page=1&pageSize=5'),
       ]);
       if (!mounted || version != _loadVersion) return;
 
-      final system = results[0] is Map ? objectOf(results[0]) : null;
-      final me = results[1] is Map ? objectOf(results[1]) : null;
-      final email = results[2] is Map ? objectOf(results[2]) : null;
+      final errors = <String, String>{};
+      if (results[0].$2 != null) errors['system'] = results[0].$2!;
+      if (results[1].$2 != null) errors['me'] = results[1].$2!;
+      if (results[2].$2 != null) errors['email'] = results[2].$2!;
+      if (results[3].$2 != null) errors['roles'] = results[3].$2!;
+      if (results[4].$2 != null) errors['audit'] = results[4].$2!;
+
+      final system = results[0].$1 is Map ? objectOf(results[0].$1) : null;
+      final me = results[1].$1 is Map ? objectOf(results[1].$1) : null;
+      final email = results[2].$1 is Map ? objectOf(results[2].$1) : null;
       int? rolesCount;
-      if (results[3] is Map) {
-        final map = objectOf(results[3]);
+      if (results[3].$1 is Map) {
+        final map = objectOf(results[3].$1);
         final items = map['items'] is List ? recordsOf(map['items']) : null;
         rolesCount = (map['totalCount'] as num?)?.toInt() ?? items?.length;
-      } else if (results[3] is List) {
-        rolesCount = (results[3] as List).length;
+      } else if (results[3].$1 is List) {
+        rolesCount = (results[3].$1 as List).length;
       }
 
       List<Json> audits = const [];
-      if (results[4] is Map) {
-        final map = objectOf(results[4]);
+      if (results[4].$1 is Map) {
+        final map = objectOf(results[4].$1);
         if (map['items'] is List) {
           audits = recordsOf(map['items']);
         }
-      } else if (results[4] is List) {
-        audits = recordsOf(results[4]);
+      } else if (results[4].$1 is List) {
+        audits = recordsOf(results[4].$1);
       }
 
       final hasAnyData =
@@ -673,6 +787,9 @@ class _AdminPlatformOverviewSectionState
         _emailSummary = email;
         _rolesCount = rolesCount;
         _auditLogs = audits;
+        _endpointErrors
+          ..clear()
+          ..addAll(errors);
         _error = hasAnyData
             ? null
             : 'Chưa kết nối được dịch vụ giám sát nền tảng.';
@@ -709,21 +826,27 @@ class _AdminPlatformOverviewSectionState
       );
     }
 
+    final sysFailed = _system == null && _endpointErrors.containsKey('system');
+    final meFailed = _meSummary == null && _endpointErrors.containsKey('me');
+    final emailFailed =
+        _emailSummary == null && _endpointErrors.containsKey('email');
+    final rolesFailed =
+        _rolesCount == null && _endpointErrors.containsKey('roles');
+    final auditFailed =
+        _auditLogs.isEmpty && _endpointErrors.containsKey('audit');
+
     final sysStatus = textOf(_system ?? const {}, 'status', 'Đang hoạt động');
     final sysVersion = textOf(_system ?? const {}, 'version', '');
-    final activeUsers = (_meSummary?['activeUsersCount'] as num?)?.toInt() ?? 0;
+    final activeUsers = (_meSummary?['activeUsersCount'] as num?)?.toInt();
     final sentEmails =
         (_emailSummary?['sentCount'] as num?)?.toInt() ??
-        (_emailSummary?['sent'] as num?)?.toInt() ??
-        0;
+        (_emailSummary?['sent'] as num?)?.toInt();
     final failedEmails =
         (_emailSummary?['failedCount'] as num?)?.toInt() ??
-        (_emailSummary?['failed'] as num?)?.toInt() ??
-        0;
+        (_emailSummary?['failed'] as num?)?.toInt();
     final pendingEmails =
         (_emailSummary?['pendingCount'] as num?)?.toInt() ??
-        (_emailSummary?['pending'] as num?)?.toInt() ??
-        0;
+        (_emailSummary?['pending'] as num?)?.toInt();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -733,48 +856,81 @@ class _AdminPlatformOverviewSectionState
           'Trạng thái nền tảng',
           icon: Icons.monitor_heart_outlined,
           trailing: StatusBadge(
-            sysStatus.toUpperCase() == 'HEALTHY' ||
-                    sysStatus.toUpperCase() == 'OK' ||
-                    sysStatus.toUpperCase() == 'RUNNING'
+            sysFailed
+                ? 'Chưa tải được'
+                : sysStatus.toUpperCase() == 'HEALTHY' ||
+                      sysStatus.toUpperCase() == 'OK' ||
+                      sysStatus.toUpperCase() == 'RUNNING'
                 ? 'Đang hoạt động'
                 : humanizeDisplayText(sysStatus),
-            tone: StatusTone.success,
+            tone: sysFailed ? StatusTone.danger : StatusTone.success,
           ),
         ),
+        if (_endpointErrors.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Notice(
+            'Một số chỉ số nền tảng chưa tải được từ máy chủ (${_endpointErrors.length} dịch vụ). Không hiển thị số 0 giả.',
+            retry: _load,
+          ),
+        ],
         const SizedBox(height: 10),
         InfoMetaGrid(
           items: [
             InfoMetaItem(
               label: 'Tài khoản hoạt động',
-              value: '$activeUsers người dùng',
+              value: meFailed || activeUsers == null
+                  ? 'Lỗi tải dữ liệu'
+                  : '$activeUsers người dùng',
               icon: Icons.people_outline,
-              tone: StatusTone.info,
+              tone: meFailed || activeUsers == null
+                  ? StatusTone.danger
+                  : StatusTone.info,
             ),
             InfoMetaItem(
               label: 'Vai trò RBAC',
-              value: _rolesCount != null
-                  ? '$_rolesCount vai trò'
-                  : 'Đã đồng bộ',
+              value: rolesFailed || _rolesCount == null
+                  ? 'Lỗi tải dữ liệu'
+                  : '$_rolesCount vai trò',
               icon: Icons.verified_user_outlined,
-              tone: StatusTone.primary,
+              tone: rolesFailed || _rolesCount == null
+                  ? StatusTone.danger
+                  : StatusTone.primary,
             ),
             InfoMetaItem(
               label: 'Hàng đợi Email SMTP',
-              value: failedEmails > 0
-                  ? '$failedEmails lỗi · $pendingEmails chờ'
-                  : '$sentEmails đã gửi · $pendingEmails chờ',
+              value:
+                  emailFailed ||
+                      (sentEmails == null &&
+                          failedEmails == null &&
+                          pendingEmails == null)
+                  ? 'Lỗi tải dữ liệu'
+                  : (failedEmails ?? 0) > 0
+                  ? '${failedEmails ?? 0} lỗi · ${pendingEmails ?? 0} chờ'
+                  : '${sentEmails ?? 0} đã gửi · ${pendingEmails ?? 0} chờ',
               icon: Icons.mark_email_read_outlined,
-              tone: failedEmails > 0 ? StatusTone.danger : StatusTone.success,
+              tone: emailFailed || (failedEmails ?? 0) > 0
+                  ? StatusTone.danger
+                  : StatusTone.success,
             ),
             InfoMetaItem(
               label: 'Phiên bản máy chủ',
-              value: sysVersion.isNotEmpty ? sysVersion : 'Trực tuyến',
+              value: sysFailed
+                  ? 'Lỗi tải dữ liệu'
+                  : sysVersion.isNotEmpty
+                  ? sysVersion
+                  : 'Trực tuyến',
               icon: Icons.dns_outlined,
-              tone: StatusTone.neutral,
+              tone: sysFailed ? StatusTone.danger : StatusTone.neutral,
             ),
           ],
         ),
-        if (_auditLogs.isNotEmpty) ...[
+        if (auditFailed) ...[
+          const SizedBox(height: 14),
+          Notice(
+            'Không tải được nhật ký bảo mật: ${_endpointErrors['audit']}',
+            retry: _load,
+          ),
+        ] else if (_auditLogs.isNotEmpty) ...[
           const SizedBox(height: 18),
           SectionHeader(
             'Hoạt động bảo mật gần đây',

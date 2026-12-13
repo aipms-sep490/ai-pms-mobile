@@ -40,6 +40,7 @@ class _InboxScreenState extends State<InboxScreen> {
   late bool _invites =
       widget.initialInvites && (widget.auth.user?.isStudent ?? false);
   bool _unread = false;
+  String _category = '';
   bool _saving = false;
   bool _offline = false;
   int _revision = 0;
@@ -80,6 +81,35 @@ class _InboxScreenState extends State<InboxScreen> {
   void dispose() {
     _notifSub?.cancel();
     super.dispose();
+  }
+
+  bool _matchesCategory(Json item) {
+    if (_category.isEmpty) return true;
+    final combined =
+        '${textOf(item, 'type', '')} ${textOf(item, 'entityType', '')} ${textOf(item, 'title', '')}'
+            .toUpperCase();
+    return switch (_category) {
+      'TASK' => combined.contains('TASK') || combined.contains('CÔNG VIỆC'),
+      'STAGE' =>
+        combined.contains('GATE') ||
+            combined.contains('CHẶNG') ||
+            combined.contains('FINAL') ||
+            combined.contains('BÀN GIAO') ||
+            combined.contains('PEER') ||
+            combined.contains('VOTING'),
+      'MEETING' =>
+        combined.contains('MEETING') ||
+            combined.contains('HỌP') ||
+            combined.contains('REPORT') ||
+            combined.contains('BÁO CÁO'),
+      'ALERT' =>
+        combined.contains('RISK') ||
+            combined.contains('RỦI RO') ||
+            combined.contains('OVERDUE') ||
+            combined.contains('QUÁ HẠN') ||
+            combined.contains('DEADLINE'),
+      _ => true,
+    };
   }
 
   Future<void> _mutate(String path, {String? confirm}) async {
@@ -210,7 +240,26 @@ class _InboxScreenState extends State<InboxScreen> {
                       ),
                   ],
                 ),
-                if (!showInvites)
+                if (!showInvites) ...[
+                  const SizedBox(height: 8),
+                  HorizontalChoices(
+                    children: [
+                      for (final entry in const {
+                        '': 'Tất cả',
+                        'TASK': 'Công việc',
+                        'STAGE': 'Chặng & Bàn giao',
+                        'MEETING': 'Họp & Báo cáo',
+                        'ALERT': 'Cảnh báo',
+                      }.entries)
+                        ChoiceChip(
+                          label: Text(entry.value),
+                          selected: _category == entry.key,
+                          onSelected: _saving
+                              ? null
+                              : (_) => setState(() => _category = entry.key),
+                        ),
+                    ],
+                  ),
                   Wrap(
                     spacing: 8,
                     runSpacing: 4,
@@ -231,6 +280,7 @@ class _InboxScreenState extends State<InboxScreen> {
                       ),
                     ],
                   ),
+                ],
                 if (_saving)
                   const Padding(
                     padding: EdgeInsets.only(top: 10),
@@ -243,6 +293,9 @@ class _InboxScreenState extends State<InboxScreen> {
               ],
               item: (context, item, refresh) {
                 if (!showInvites) {
+                  if (!_matchesCategory(item)) {
+                    return const SizedBox.shrink();
+                  }
                   final isRead = item['isRead'] == true;
                   final createdUtc = parseUtcTimestamp(
                     textOf(item, 'createdAt', ''),
@@ -303,11 +356,22 @@ class _InboxScreenState extends State<InboxScreen> {
                   'Nhóm #${item['teamId']}',
                 );
                 final status = item['status'] as String?;
+                final expiresUtc = parseUtcTimestamp(
+                  textOf(item, 'expiresAt', ''),
+                );
+                final isExpired =
+                    expiresUtc != null &&
+                    expiresUtc.isBefore(widget.auth.api.serverNowUtc());
+                final effectiveCanRespond = canRespond && !isExpired;
                 final inviteMsg = textOf(item, 'message', '');
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: Surface(
-                    accentColor: canRespond ? AppColors.primary : null,
+                    accentColor: effectiveCanRespond
+                        ? AppColors.primary
+                        : isExpired
+                        ? AppColors.warning
+                        : null,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -340,9 +404,20 @@ class _InboxScreenState extends State<InboxScreen> {
                                     ),
                                   ),
                                   const SizedBox(height: 6),
-                                  StatusBadge(
-                                    statusText(status),
-                                    tone: StatusBadge.toneForStatus(status),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    children: [
+                                      StatusBadge(
+                                        statusText(status),
+                                        tone: StatusBadge.toneForStatus(status),
+                                      ),
+                                      if (isExpired && status == 'PENDING')
+                                        const StatusBadge(
+                                          'Hết hạn phản hồi (N1)',
+                                          tone: StatusTone.danger,
+                                        ),
+                                    ],
                                   ),
                                 ],
                               ),
@@ -381,23 +456,33 @@ class _InboxScreenState extends State<InboxScreen> {
                             ),
                           ],
                         ),
-                        if (canRespond) ...[
+                        if (effectiveCanRespond) ...[
                           const SizedBox(height: 14),
                           Wrap(
                             spacing: 10,
                             runSpacing: 8,
                             children: [
-                              FilledButton.icon(
+                              AcademicAction(
+                                label: 'Chấp nhận',
+                                intent: ActionIntent.confirm,
                                 onPressed: _saving || _offline
                                     ? null
                                     : () => _mutate(
                                         '/api/v1/teams/invitations/${idOf(item)}/accept',
                                         confirm: 'Tham gia $teamName?',
                                       ),
-                                icon: const Icon(Icons.check, size: 18),
-                                label: const Text('Chấp nhận'),
                               ),
                               OutlinedButton(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: AppColors.danger,
+                                  side: const BorderSide(
+                                    color: AppColors.dangerBorder,
+                                  ),
+                                  minimumSize: const Size(
+                                    0,
+                                    AcademicTokens.minTouch,
+                                  ),
+                                ),
                                 onPressed: _saving || _offline
                                     ? null
                                     : () => _mutate(

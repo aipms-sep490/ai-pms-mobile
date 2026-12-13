@@ -77,6 +77,8 @@ class DashboardProject {
     this.riskSummary,
     this.edunextSubmitted = false,
     this.boxVotingOpen = false,
+    this.lockWorkflowStatus,
+    this.majors = const [],
   });
 
   final int id;
@@ -89,6 +91,8 @@ class DashboardProject {
   final String? riskSummary;
   final bool edunextSubmitted;
   final bool boxVotingOpen;
+  final String? lockWorkflowStatus;
+  final List<(String label, String? code, String? hex)> majors;
 
   bool get isHighRisk {
     final level = riskLevel?.trim().toUpperCase();
@@ -129,6 +133,37 @@ class DashboardProject {
     final boxVotingStatus = (json['boxVotingStatus'] as String?)
         ?.trim()
         .toUpperCase();
+    final rawLockStatus =
+        json['lockWorkflowStatus'] ??
+        json['finalLockStatus'] ??
+        (json['finalSubmission'] is Map<String, dynamic>
+            ? (json['finalSubmission']
+                  as Map<String, dynamic>)['lockWorkflowStatus']
+            : null);
+    final lockWorkflowStatus =
+        rawLockStatus is String && rawLockStatus.trim().isNotEmpty
+        ? rawLockStatus.trim().toUpperCase()
+        : null;
+    final parsedMajors = <(String, String?, String?)>[];
+    final rawMajors = json['majors'] ?? json['participatingMajors'];
+    if (rawMajors is List) {
+      for (final item in rawMajors) {
+        if (item is String && item.trim().isNotEmpty) {
+          parsedMajors.add((item.trim(), item.trim(), null));
+        } else if (item is Map<String, dynamic>) {
+          final code = (item['code'] ?? item['majorCode'] ?? '')
+              .toString()
+              .trim();
+          final name = (item['name'] ?? item['majorName'] ?? code)
+              .toString()
+              .trim();
+          final hex = item['colorHex'] as String?;
+          if (name.isNotEmpty) {
+            parsedMajors.add((code.isNotEmpty ? code : name, code, hex));
+          }
+        }
+      }
+    }
     return DashboardProject(
       id: _count(json['id']),
       code: _string(json['code']),
@@ -142,6 +177,8 @@ class DashboardProject {
       riskSummary: riskSummary,
       edunextSubmitted: edunextSubmitted,
       boxVotingOpen: boxVotingStatus == 'OPEN',
+      lockWorkflowStatus: lockWorkflowStatus,
+      majors: List.unmodifiable(parsedMajors),
     );
   }
 }

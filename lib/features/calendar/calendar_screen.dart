@@ -10,6 +10,7 @@ import '../../core/network/offline_cache_store.dart';
 import '../../core/realtime_hub_manager.dart';
 import '../../core/routing/deep_link_router.dart';
 import '../../core/sync/workspace_sync_bus.dart';
+import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
@@ -44,6 +45,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
   String? _sessionFrom;
   String? _sessionTo;
   DateTime? _offlineSavedAt;
+  DateTime? _selectedDay;
   bool _exportingIcs = false;
   final _items = <Json>[];
   StreamSubscription<SyncEvent>? _syncSub;
@@ -225,6 +227,139 @@ class _CalendarScreenState extends State<CalendarScreen> {
     }
   }
 
+  DateTime? _itemLocalDate(Json item) {
+    final type = textOf(item, 'sourceType', '').toUpperCase();
+    final rawWhen = type == 'MEETING' || type == 'STAGE_REVIEW_SESSION'
+        ? (item['startAt'] ?? item['dueAt'])
+        : (item['dueAt'] ?? item['startAt']);
+    return rawWhen is String ? parseApiUtcTimestamp(rawWhen)?.toLocal() : null;
+  }
+
+  String _daySectionLabel(DateTime dt) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final d = DateTime(dt.year, dt.month, dt.day);
+    final diff = d.difference(today).inDays;
+    final dd = dt.day.toString().padLeft(2, '0');
+    final mm = dt.month.toString().padLeft(2, '0');
+    if (diff == 0) return 'Hôm nay · $dd/$mm';
+    if (diff == 1) return 'Ngày mai · $dd/$mm';
+    if (diff == -1) return 'Hôm qua · $dd/$mm';
+    const weekdays = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+    return '${weekdays[dt.weekday - 1]} · $dd/$mm/${dt.year}';
+  }
+
+  Widget _buildWeekStrip(List<Json> items) {
+    final now = DateTime.now();
+    final monday = DateTime(
+      now.year,
+      now.month,
+      now.day,
+    ).subtract(Duration(days: now.weekday - 1));
+    const labels = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+    final eventDays = <String>{};
+    for (final item in items) {
+      final dt = _itemLocalDate(item);
+      if (dt != null) {
+        eventDays.add('${dt.year}-${dt.month}-${dt.day}');
+      }
+    }
+    return Surface(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      child: Row(
+        children: [
+          for (var i = 0; i < 7; i++)
+            Expanded(
+              child: Builder(
+                builder: (_) {
+                  final day = monday.add(Duration(days: i));
+                  final isToday =
+                      day.year == now.year &&
+                      day.month == now.month &&
+                      day.day == now.day;
+                  final isSelected =
+                      _selectedDay != null &&
+                      _selectedDay!.year == day.year &&
+                      _selectedDay!.month == day.month &&
+                      _selectedDay!.day == day.day;
+                  final hasEvents = eventDays.contains(
+                    '${day.year}-${day.month}-${day.day}',
+                  );
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => setState(() {
+                      _selectedDay = isSelected ? null : day;
+                    }),
+                    child: Container(
+                      constraints: const BoxConstraints(
+                        minHeight: AcademicTokens.minTouch,
+                      ),
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      decoration: BoxDecoration(
+                        color: isSelected
+                            ? AppColors.primary
+                            : isToday
+                            ? AppColors.primarySoft
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              labels[i],
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: isSelected
+                                    ? AppColors.surface
+                                    : isToday
+                                    ? AppColors.primary
+                                    : AppColors.textMuted,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              '${day.day}',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                                color: isSelected
+                                    ? AppColors.surface
+                                    : AppColors.text,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Container(
+                            width: 5,
+                            height: 5,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: hasEvents
+                                  ? (isSelected
+                                        ? AppColors.surface
+                                        : AppColors.primary)
+                                  : Colors.transparent,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
@@ -303,21 +438,46 @@ class _CalendarScreenState extends State<CalendarScreen> {
         ),
         const SizedBox(height: 16),
       ],
-      content: (context, items, refresh) => [
-        if (_offlineSavedAt != null) ...[
-          OfflineCacheBanner(savedAtUtc: _offlineSavedAt!, onRetry: refresh),
+      content: (context, items, refresh) {
+        final visibleItems = _selectedDay == null
+            ? items
+            : items.where((item) {
+                final dt = _itemLocalDate(item);
+                return dt != null &&
+                    dt.year == _selectedDay!.year &&
+                    dt.month == _selectedDay!.month &&
+                    dt.day == _selectedDay!.day;
+              }).toList();
+        String? lastDayHeader;
+        return [
+          if (_offlineSavedAt != null) ...[
+            OfflineCacheBanner(savedAtUtc: _offlineSavedAt!, onRetry: refresh),
+            const SizedBox(height: 12),
+          ],
+          _buildWeekStrip(items),
+          if (_selectedDay != null) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => setState(() => _selectedDay = null),
+                icon: const Icon(Icons.clear, size: 16),
+                label: Text(
+                  'Đang lọc ${_daySectionLabel(_selectedDay!)} · Xem tất cả',
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
-        ],
-        if (items.isEmpty)
-          const EmptyStateCard(
-            icon: Icons.calendar_today_outlined,
-            tone: StatusTone.info,
-            title: 'Không có lịch họp hoặc hạn công việc trong khoảng thời gian đã chọn.',
-            subtitle: 'Thử mở rộng khoảng ngày hoặc đổi bộ lọc loại sự kiện.',
-          ),
-        for (final item in items)
-          Builder(
-            builder: (context) {
+          if (visibleItems.isEmpty)
+            const EmptyStateCard(
+              icon: Icons.calendar_today_outlined,
+              tone: StatusTone.info,
+              title: 'Không có lịch họp hoặc hạn công việc trong khoảng thời gian đã chọn.',
+              subtitle: 'Thử mở rộng khoảng ngày hoặc đổi bộ lọc loại sự kiện.',
+            ),
+          for (final item in visibleItems)
+            ...() {
               final type = textOf(item, 'sourceType', '').toUpperCase();
               final target = _targetFor(item);
               final rawWhen =
@@ -327,62 +487,82 @@ class _CalendarScreenState extends State<CalendarScreen> {
               final parsedWhen = rawWhen is String
                   ? parseApiUtcTimestamp(rawWhen)?.toLocal()
                   : null;
+              final dayHeader = parsedWhen != null
+                  ? _daySectionLabel(parsedWhen)
+                  : null;
+              final showHeader =
+                  dayHeader != null && dayHeader != lastDayHeader;
+              if (showHeader) lastDayHeader = dayHeader;
               final status = textOf(item, 'status', '');
               final urgent = const {
                 'OVERDUE',
                 'BLOCKED',
               }.contains(status.toUpperCase());
-              return RecordTile(
-                title: textOf(item, 'title'),
-                leadingWidget: parsedWhen == null
-                    ? null
-                    : DateBadge(
-                        day: parsedWhen.day.toString().padLeft(2, '0'),
-                        month: 'Th${parsedWhen.month}',
-                        urgent: urgent,
+              return <Widget>[
+                if (showHeader)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6, bottom: 8),
+                    child: Text(
+                      dayHeader,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.textMuted,
                       ),
-                icon: DeepLinkRouter.iconForKind(type),
-                urgent: urgent,
-                badge: DeepLinkRouter.labelForKind(type),
-                badgeTone: switch (type) {
-                  'MEETING' || 'STAGE_REVIEW_SESSION' => StatusTone.info,
-                  'MILESTONE' || 'REVIEW_GATE' => StatusTone.primary,
-                  'FINAL_SUBMISSION' => StatusTone.warning,
-                  _ => StatusTone.neutral,
-                },
-                secondaryBadge: statusText(item['status']),
-                secondaryBadgeTone: StatusBadge.toneForStatus(
-                  item['status'] as String?,
+                    ),
+                  ),
+                RecordTile(
+                  title: textOf(item, 'title'),
+                  leadingWidget: parsedWhen == null
+                      ? null
+                      : DateBadge(
+                          day: parsedWhen.day.toString().padLeft(2, '0'),
+                          month: 'Th${parsedWhen.month}',
+                          urgent: urgent,
+                        ),
+                  icon: DeepLinkRouter.iconForKind(type),
+                  urgent: urgent,
+                  badge: DeepLinkRouter.labelForKind(type),
+                  badgeTone: switch (type) {
+                    'MEETING' || 'STAGE_REVIEW_SESSION' => StatusTone.info,
+                    'MILESTONE' || 'REVIEW_GATE' => StatusTone.primary,
+                    'FINAL_SUBMISSION' => StatusTone.warning,
+                    _ => StatusTone.neutral,
+                  },
+                  secondaryBadge: statusText(item['status']),
+                  secondaryBadgeTone: StatusBadge.toneForStatus(
+                    item['status'] as String?,
+                  ),
+                  subtitle:
+                      '${textOf(item, 'projectCode')} · ${displayDate(rawWhen)}',
+                  onTap: target == null
+                      ? null
+                      : () async {
+                          await DeepLinkRouter.openTarget(
+                            context,
+                            auth: widget.auth,
+                            target: target,
+                            onChanged: widget.onChanged,
+                            realtime: widget.realtime,
+                          );
+                          if (mounted) await refresh();
+                        },
                 ),
-                subtitle:
-                    '${textOf(item, 'projectCode')} · ${displayDate(rawWhen)}',
-                onTap: target == null
-                    ? null
-                    : () async {
-                        await DeepLinkRouter.openTarget(
-                          context,
-                          auth: widget.auth,
-                          target: target,
-                          onChanged: widget.onChanged,
-                          realtime: widget.realtime,
-                        );
-                        if (mounted) await refresh();
-                      },
-              );
-            },
-          ),
-        if (_nextCursor != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: OutlinedButton(
-              onPressed: () => setState(() {
-                _cursor = _nextCursor;
-                _revision++;
-              }),
-              child: const Text('Tải thêm lịch'),
+              ];
+            }(),
+          if (_nextCursor != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: OutlinedButton(
+                onPressed: () => setState(() {
+                  _cursor = _nextCursor;
+                  _revision++;
+                }),
+                child: const Text('Tải thêm lịch'),
+              ),
             ),
-          ),
-      ],
+        ];
+      },
     ),
   );
 }

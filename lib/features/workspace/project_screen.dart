@@ -5,6 +5,7 @@ import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/motion_widgets.dart';
 import '../../ui/remote_page.dart';
+import '../../ui/safe_document_preview_sheet.dart';
 import '../ai/ai_screen.dart';
 import '../ai/ai_suite_screens.dart';
 import '../auth/auth_controller.dart';
@@ -27,6 +28,7 @@ typedef _ProjectData = ({
   Json? team,
   List<Json> milestones,
   List<Json> progress,
+  List<Json> recentFiles,
 });
 
 class ProjectScreen extends StatefulWidget {
@@ -85,6 +87,11 @@ class _ProjectScreenState extends State<ProjectScreen> {
           : widget.auth
                 .request('/api/v1/milestones/project/$projectId/progress')
                 .catchError((_) => <dynamic>[]),
+      projectId == null
+          ? Future<Object?>.value(null)
+          : widget.auth
+                .request('/api/v1/projects/$projectId/files?page=1&pageSize=3')
+                .catchError((_) => null),
     ]);
     final milestones = recordsOf(data[1]);
     Json? team;
@@ -104,12 +111,19 @@ class _ProjectScreenState extends State<ProjectScreen> {
       ),
     );
     final progress = data[2] is List ? recordsOf(data[2]) : const <Json>[];
+    final rawFiles = data[3];
+    final recentFiles = rawFiles is Json && rawFiles['items'] is List
+        ? recordsOf(rawFiles['items'])
+        : rawFiles is List
+        ? recordsOf(rawFiles)
+        : const <Json>[];
     return (
       overview: overview,
       project: project,
       team: team,
       milestones: milestones,
       progress: progress,
+      recentFiles: recentFiles,
     );
   }
 
@@ -165,6 +179,47 @@ class _ProjectScreenState extends State<ProjectScreen> {
       final majors = project != null && project['majors'] is List
           ? recordsOf(project['majors'])
           : const <Json>[];
+      final resolvedSupervisor =
+          current?.supervisorName ??
+          (project != null
+              ? textOf(
+                  project,
+                  'supervisorName',
+                  textOf(
+                    project,
+                    'primarySupervisorName',
+                    project['supervisor'] is Json
+                        ? textOf(project['supervisor'] as Json, 'name', '')
+                        : '',
+                  ),
+                )
+              : '');
+      double? resolvedProgress = current?.progressPercentage;
+      if (resolvedProgress == null && project != null) {
+        final rawPct = project['progressPercentage'];
+        if (rawPct is num && rawPct.isFinite) {
+          resolvedProgress = rawPct.clamp(0, 100).toDouble();
+        } else if (data.progress.isNotEmpty) {
+          var done = 0;
+          var total = 0;
+          for (final row in data.progress) {
+            done += (row['doneTasks'] as num?)?.toInt() ?? 0;
+            total += (row['totalTasks'] as num?)?.toInt() ?? 0;
+          }
+          if (total > 0) resolvedProgress = (done * 100.0) / total;
+        }
+      }
+      final projectStatus = project == null
+          ? ''
+          : textOf(project, 'status', '').toUpperCase();
+      final isPreActive =
+          projectStatus.isNotEmpty &&
+          !const {
+            'ACTIVE',
+            'FINAL_SUBMISSION',
+            'COMPLETED',
+            'ARCHIVED',
+          }.contains(projectStatus);
       Future<void> open(Widget screen, String title) async {
         await Navigator.push(
           context,
@@ -188,7 +243,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
           ),
           const SizedBox(height: 20),
         ] else ...[
-          NavyHeroCard(
+          AcademicHeroCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -200,14 +255,9 @@ class _ProjectScreenState extends State<ProjectScreen> {
                     spacing: 8,
                     runSpacing: 6,
                     children: [
-                      Text(
+                      StatusBadge(
                         textOf(project, 'code'),
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.4,
-                          color: AppColors.amber,
-                        ),
+                        tone: StatusTone.primary,
                       ),
                       StatusBadge(
                         statusText(project['status']),
@@ -224,28 +274,29 @@ class _ProjectScreenState extends State<ProjectScreen> {
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 19,
+                    fontSize: 18.5,
                     height: 1.35,
                     fontWeight: FontWeight.w700,
-                    color: AppColors.onNavy,
+                    color: AppColors.text,
                   ),
                 ),
-                if (current?.supervisorName != null) ...[
+                if (resolvedSupervisor.trim().isNotEmpty) ...[
                   const SizedBox(height: 8),
                   Row(
                     children: [
                       const Icon(
                         Icons.school_outlined,
                         size: 16,
-                        color: AppColors.amber,
+                        color: AppColors.primary,
                       ),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          'GVHD: ${current!.supervisorName}',
+                          'GVHD: $resolvedSupervisor',
                           style: const TextStyle(
                             fontSize: 13.5,
-                            color: AppColors.onNavyMuted,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textSoft,
                           ),
                         ),
                       ),
@@ -266,23 +317,81 @@ class _ProjectScreenState extends State<ProjectScreen> {
                     ],
                   ),
                 ],
-                const SizedBox(height: 16),
-                if (current?.progressPercentage != null)
+                const SizedBox(height: 14),
+                if (resolvedProgress != null)
                   ProgressBarRow(
                     label: 'Tiến độ công việc',
-                    valueLabel: '${current!.progressPercentage!.round()}%',
-                    progress: current.progressPercentage! / 100,
-                    darkSurface: true,
-                    color: AppColors.teal,
+                    valueLabel: '${resolvedProgress.round()}%',
+                    progress: resolvedProgress / 100,
+                    color: resolvedProgress >= 100
+                        ? AppColors.confirm
+                        : AppColors.primary,
                   )
                 else
                   const Text(
                     'Chưa đủ dữ liệu tiến độ.',
-                    style: TextStyle(color: AppColors.onNavyMuted),
+                    style: TextStyle(color: AppColors.textMuted),
                   ),
               ],
             ),
           ),
+          if (isPreActive) ...[
+            const SizedBox(height: 12),
+            const AcademicNotice(
+              tone: NoticeTone.waiting,
+              title: 'Đồ án chưa kích hoạt thực thi (Quy chế D18)',
+              message: 'Các thao tác Sprint, Công việc, Cuộc họp và Báo cáo sẽ tự động mở khóa ngay khi đồ án chuyển sang trạng thái Đang thực hiện (ACTIVE).',
+            ),
+          ],
+          if (data.recentFiles.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            SectionHeader(
+              'Tài liệu gần đây',
+              icon: Icons.folder_open_outlined,
+              trailing: TextButton(
+                onPressed: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => ProjectTrackingScreen(
+                        auth: widget.auth,
+                        projectId: idOf(project),
+                      ),
+                    ),
+                  );
+                  if (mounted) await refresh();
+                },
+                child: const Text('Xem tất cả'),
+              ),
+            ),
+            const SizedBox(height: 8),
+            for (final file in data.recentFiles)
+              Builder(
+                builder: (context) {
+                  final fid = idOf(file);
+                  final fname = textOf(file, 'fileName', 'Tài liệu #$fid');
+                  final ct = file['contentType'] as String?;
+                  final scan = file['scanStatus'] as String?;
+                  return AcademicFileRow(
+                    fileName: fname,
+                    contentType: ct,
+                    sizeBytes: file['sizeBytes'] as num?,
+                    scanStatus: scan,
+                    onTap: fid > 0
+                        ? () => showSafeDocumentPreviewSheet(
+                            context,
+                            auth: widget.auth,
+                            fileName: fname,
+                            contentType: ct,
+                            scanStatus: scan,
+                            safePreviewPath: '/api/v1/files/$fid/safe-preview',
+                            binaryDownloadPath: '/api/v1/files/$fid/download',
+                          )
+                        : null,
+                  );
+                },
+              ),
+          ],
           const SizedBox(height: 16),
           GroupedBentoSection(
             title: 'Thực thi & Phối hợp',
