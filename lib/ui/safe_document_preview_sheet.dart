@@ -60,6 +60,8 @@ Future<void> showSafeDocumentPreviewSheet(
   String? binaryDownloadPath,
   VoidCallback? onOpenAnchoredComments,
   String anchoredCommentsLabel = 'Nhận xét theo mốc',
+  VoidCallback? onOpenDocumentAnnotations,
+  String documentAnnotationsLabel = 'Nhận xét tài liệu',
 }) => showModalBottomSheet<void>(
   context: context,
   useSafeArea: true,
@@ -73,6 +75,8 @@ Future<void> showSafeDocumentPreviewSheet(
     binaryDownloadPath: binaryDownloadPath,
     onOpenAnchoredComments: onOpenAnchoredComments,
     anchoredCommentsLabel: anchoredCommentsLabel,
+    onOpenDocumentAnnotations: onOpenDocumentAnnotations,
+    documentAnnotationsLabel: documentAnnotationsLabel,
   ),
 );
 
@@ -87,6 +91,8 @@ class SafeDocumentPreviewSheet extends StatefulWidget {
     this.binaryDownloadPath,
     this.onOpenAnchoredComments,
     this.anchoredCommentsLabel = 'Nhận xét theo mốc',
+    this.onOpenDocumentAnnotations,
+    this.documentAnnotationsLabel = 'Nhận xét tài liệu',
   });
 
   final AuthController auth;
@@ -97,6 +103,8 @@ class SafeDocumentPreviewSheet extends StatefulWidget {
   final String? binaryDownloadPath;
   final VoidCallback? onOpenAnchoredComments;
   final String anchoredCommentsLabel;
+  final VoidCallback? onOpenDocumentAnnotations;
+  final String documentAnnotationsLabel;
 
   @override
   State<SafeDocumentPreviewSheet> createState() =>
@@ -628,7 +636,10 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
   Widget build(BuildContext context) {
     final formatPill = humanizeFileFormat(widget.contentType, widget.fileName);
     final canDownload = widget.binaryDownloadPath != null && !_blocked;
-    final hasFooter = canDownload || widget.onOpenAnchoredComments != null;
+    final hasFooter =
+        canDownload ||
+        widget.onOpenAnchoredComments != null ||
+        widget.onOpenDocumentAnnotations != null;
 
     return KeyboardSafeSheet(
       title: widget.fileName,
@@ -638,6 +649,19 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (widget.onOpenDocumentAnnotations != null) ...[
+                  OutlinedButton.icon(
+                    key: const Key('safe-preview-annotations-btn'),
+                    onPressed: () {
+                      Navigator.pop(context);
+                      widget.onOpenDocumentAnnotations!();
+                    },
+                    icon: const Icon(Icons.rate_review_outlined, size: 18),
+                    label: Text(widget.documentAnnotationsLabel),
+                  ),
+                  if (widget.onOpenAnchoredComments != null || canDownload)
+                    const SizedBox(height: 8),
+                ],
                 if (widget.onOpenAnchoredComments != null) ...[
                   OutlinedButton.icon(
                     key: const Key('safe-preview-comments-btn'),

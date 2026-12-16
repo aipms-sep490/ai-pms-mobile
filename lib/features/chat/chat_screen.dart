@@ -16,6 +16,7 @@ import '../../ui/remote_page.dart';
 import '../../ui/safe_document_preview_sheet.dart';
 import '../auth/auth_controller.dart';
 import '../dashboard/dashboard_model.dart';
+import '../workspace/tasks_screen.dart';
 import '../workspace/workspace_models.dart';
 import '../ai/ai_screen.dart';
 import 'chat_controller.dart';
@@ -826,6 +827,10 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
         setState(() => _onlineCount = event.onlineUserIds.length);
         return;
       }
+      if (event.type == 'MessageLinksChanged' && event.payload != null) {
+        _chat.applyMessageLinkUpdate(event.payload!);
+        return;
+      }
       _chat.refresh(quiet: true, markRead: _isAtBottom);
     });
   }
@@ -966,7 +971,10 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
     }
   }
 
-  Future<void> _action(Future<void> Function() action) async {
+  Future<void> _action(
+    Future<void> Function() action, {
+    bool refreshAfter = true,
+  }) async {
     if (_busy || _sending) return;
     setState(() {
       _busy = true;
@@ -974,7 +982,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
     });
     try {
       await action();
-      await _chat.refresh();
+      if (refreshAfter) await _chat.refresh();
     } catch (error) {
       if (mounted) setState(() => _error = errorText(error));
     } finally {
@@ -1069,9 +1077,468 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
         message['canRecall'] == true;
   }
 
+  int? _conversationProjectId() {
+    final raw = _chat.conversation?['projectId'];
+    if (raw is int && raw > 0) return raw;
+    if (raw is num && raw.toInt() > 0) return raw.toInt();
+    if (raw is String) {
+      final parsed = int.tryParse(raw.trim());
+      if (parsed != null && parsed > 0) return parsed;
+    }
+    return null;
+  }
+
+  bool get _isV53ProjectChat {
+    final kind = textOf(
+      _chat.conversation ?? const {},
+      'kind',
+      '',
+    ).toUpperCase();
+    return kind == 'PROJECT' && _conversationProjectId() != null;
+  }
+
+  bool get _isLegacyProjectChat {
+    final kind = textOf(
+      _chat.conversation ?? const {},
+      'kind',
+      '',
+    ).toUpperCase();
+    return kind.isEmpty && _conversationProjectId() != null;
+  }
+
+  Future<void> _promoteToTask(Json message, int projectId) async {
+    List<Json> milestones;
+    try {
+      final raw = await widget.auth.request(
+        '/api/v1/projects/$projectId/milestones',
+      );
+      milestones = recordsOf(raw);
+    } catch (error) {
+      if (mounted) setState(() => _error = errorText(error));
+      return;
+    }
+    if (!mounted) return;
+    if (milestones.isEmpty) {
+      setState(
+        () => _error =
+            'Đồ án chưa có Milestone nào để gắn công việc mới từ tin nhắn.',
+      );
+      return;
+    }
+
+    final bodyText = textOf(message, 'body', '').trim();
+    final initialTitle = bodyText.runes.length > 120
+        ? String.fromCharCodes(bodyText.runes.take(120))
+        : bodyText;
+    int selectedMilestoneId = idOf(milestones.first);
+    String priority = 'MEDIUM';
+    bool pinWeeklyFocus = true;
+    String? formError;
+
+    final payload = await showModalBottomSheet<Json>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetCtx) => TextControllerScope(
+        initialValues: [initialTitle],
+        builder: (sheetCtx, ctrls) {
+          final titleCtrl = ctrls[0];
+          return StatefulBuilder(
+            builder: (sheetCtx, setSheet) => KeyboardSafeSheet(
+              title: 'Tạo công việc từ tin nhắn',
+              footer: Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(sheetCtx),
+                      child: const Text('Hủy'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton(
+                      key: const Key('promote-task-submit-btn'),
+                      onPressed: () {
+                        final title = titleCtrl.text.trim();
+                        if (title.isEmpty || title.length > 250) {
+                          setSheet(
+                            () => formError =
+                                'Tiêu đề công việc cần từ 1 đến 250 ký tự.',
+                          );
+                          return;
+                        }
+                        Navigator.pop(sheetCtx, <String, dynamic>{
+                          'title': title,
+                          'milestoneId': selectedMilestoneId,
+                          if (bodyText.isNotEmpty) 'description': bodyText,
+                          'priority': priority,
+                          'pinWeeklyFocus': pinWeeklyFocus,
+                        });
+                      },
+                      child: const Text('Tạo công việc'),
+                    ),
+                  ),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (formError != null) ...[
+                    AcademicNotice(
+                      message: formError!,
+                      tone: NoticeTone.problem,
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  TextField(
+                    key: const Key('promote-task-title-field'),
+                    controller: titleCtrl,
+                    maxLength: 250,
+                    decoration: const InputDecoration(
+                      labelText: 'Tên công việc *',
+                      hintText: 'Nhập tiêu đề công việc...',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<int>(
+                    initialValue: selectedMilestoneId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Thuộc Milestone *',
+                    ),
+                    items: [
+                      for (final m in milestones)
+                        DropdownMenuItem<int>(
+                          value: idOf(m),
+                          child: Text(
+                            textOf(m, 'title', 'Milestone #${idOf(m)}'),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setSheet(() => selectedMilestoneId = v);
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: priority,
+                    decoration: const InputDecoration(labelText: 'Độ ưu tiên'),
+                    items: const [
+                      DropdownMenuItem(value: 'LOW', child: Text('Thấp')),
+                      DropdownMenuItem(
+                        value: 'MEDIUM',
+                        child: Text('Trung bình'),
+                      ),
+                      DropdownMenuItem(value: 'HIGH', child: Text('Cao')),
+                      DropdownMenuItem(
+                        value: 'URGENT',
+                        child: Text('Khẩn cấp'),
+                      ),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setSheet(() => priority = v);
+                    },
+                  ),
+                  const SizedBox(height: 6),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(
+                      'Ghim vào Trọng tâm tuần',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    value: pinWeeklyFocus,
+                    onChanged: (v) => setSheet(() => pinWeeklyFocus = v),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    if (!mounted || payload == null) return;
+
+    await _action(() async {
+      final created = objectOf(
+        await widget.auth.request(
+          '/api/v1/chat/conversations/${widget.id}/messages/${chatId(message)}/promote-task',
+          method: 'POST',
+          body: payload,
+        ),
+      );
+      _chat.applyMessageLinkUpdate({
+        ...created,
+        'messageId': chatId(message),
+        'linkId': created['id'],
+      });
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.tasks,
+        SyncTopic.dashboard,
+        SyncTopic.project,
+      }, projectId: projectId);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Đã tạo công việc ${textOf(created, 'targetCode', '')}: ${textOf(created, 'targetLabel', payload['title'] as String)}',
+            ),
+          ),
+        );
+      }
+    }, refreshAfter: false);
+  }
+
+  Future<void> _promoteToDecision(Json message, int projectId) async {
+    final bodyText = textOf(message, 'body', '').trim();
+    final initialTitle = bodyText.runes.length > 140
+        ? String.fromCharCodes(bodyText.runes.take(140))
+        : bodyText;
+    String? formError;
+
+    final payload = await showModalBottomSheet<Json>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetCtx) => TextControllerScope(
+        initialValues: [initialTitle, bodyText],
+        builder: (sheetCtx, ctrls) {
+          final titleCtrl = ctrls[0];
+          final contentCtrl = ctrls[1];
+          return StatefulBuilder(
+            builder: (sheetCtx, setSheet) => KeyboardSafeSheet(
+              title: 'Ghi nhận Quyết định đồ án',
+              footer: Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(sheetCtx),
+                      child: const Text('Hủy'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton(
+                      key: const Key('promote-decision-submit-btn'),
+                      onPressed: () {
+                        final title = titleCtrl.text.trim();
+                        if (title.isEmpty || title.length > 300) {
+                          setSheet(
+                            () => formError =
+                                'Tiêu đề quyết định cần từ 1 đến 300 ký tự.',
+                          );
+                          return;
+                        }
+                        final content = contentCtrl.text.trim();
+                        Navigator.pop(sheetCtx, <String, dynamic>{
+                          'title': title,
+                          if (content.isNotEmpty) 'content': content,
+                        });
+                      },
+                      child: const Text('Ghi nhận'),
+                    ),
+                  ),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (formError != null) ...[
+                    AcademicNotice(
+                      message: formError!,
+                      tone: NoticeTone.problem,
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  TextField(
+                    key: const Key('promote-decision-title-field'),
+                    controller: titleCtrl,
+                    maxLength: 300,
+                    decoration: const InputDecoration(
+                      labelText: 'Tiêu đề quyết định *',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: contentCtrl,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                      labelText: 'Chi tiết quyết định (tùy chọn)',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    if (!mounted || payload == null) return;
+
+    await _action(() async {
+      final created = objectOf(
+        await widget.auth.request(
+          '/api/v1/chat/conversations/${widget.id}/messages/${chatId(message)}/promote-decision',
+          method: 'POST',
+          body: payload,
+        ),
+      );
+      _chat.applyMessageLinkUpdate({
+        ...created,
+        'messageId': chatId(message),
+        'linkId': created['id'],
+      });
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.meetings,
+        SyncTopic.project,
+      }, projectId: projectId);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Đã ghi nhận Quyết định đồ án từ tin nhắn.'),
+          ),
+        );
+      }
+    }, refreshAfter: false);
+  }
+
+  Future<void> _promoteToEvidence(Json message, int projectId) async {
+    final attachments = recordsOf(message['attachments'] ?? []);
+    if (attachments.isEmpty) return;
+
+    List<Json> tasks;
+    try {
+      final raw = await widget.auth.request(
+        '/api/v1/tasks/project/$projectId?page=1&pageSize=50',
+      );
+      tasks = PageData.fromJson(raw).items;
+    } catch (error) {
+      if (mounted) setState(() => _error = errorText(error));
+      return;
+    }
+    if (!mounted) return;
+    if (tasks.isEmpty) {
+      setState(
+        () => _error =
+            'Đồ án chưa có Công việc nào để gắn tệp minh chứng từ tin nhắn.',
+      );
+      return;
+    }
+
+    String selectedAttachmentId = '${attachments.first['id']}';
+    int selectedTaskId = idOf(tasks.first);
+
+    final payload = await showModalBottomSheet<Json>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sheetCtx, setSheet) => KeyboardSafeSheet(
+          title: 'Đẩy tệp vào minh chứng Task',
+          footer: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => Navigator.pop(sheetCtx),
+                  child: const Text('Hủy'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton(
+                  key: const Key('promote-evidence-submit-btn'),
+                  onPressed: () => Navigator.pop(sheetCtx, <String, dynamic>{
+                    'attachmentId': selectedAttachmentId,
+                    'taskId': selectedTaskId,
+                  }),
+                  child: const Text('Đẩy vào Task'),
+                ),
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: selectedAttachmentId,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Tệp đính kèm'),
+                items: [
+                  for (final att in attachments)
+                    DropdownMenuItem<String>(
+                      value: '${att['id']}',
+                      child: Text(
+                        textOf(att, 'fileName', 'Tệp #${att['id']}'),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (v) {
+                  if (v != null) setSheet(() => selectedAttachmentId = v);
+                },
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<int>(
+                initialValue: selectedTaskId,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Gắn vào Công việc',
+                ),
+                items: [
+                  for (final t in tasks)
+                    DropdownMenuItem<int>(
+                      value: idOf(t),
+                      child: Text(
+                        '${textOf(t, 'title', 'Task #${idOf(t)}')} (${statusText(t['status'])})',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (v) {
+                  if (v != null) setSheet(() => selectedTaskId = v);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || payload == null) return;
+
+    await _action(() async {
+      final created = objectOf(
+        await widget.auth.request(
+          '/api/v1/chat/conversations/${widget.id}/messages/${chatId(message)}/promote-evidence',
+          method: 'POST',
+          body: payload,
+        ),
+      );
+      _chat.applyMessageLinkUpdate({
+        ...created,
+        'messageId': chatId(message),
+        'linkId': created['id'],
+      });
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.tasks,
+        SyncTopic.project,
+      }, projectId: projectId);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Đã đẩy tệp đính kèm vào minh chứng Công việc.'),
+          ),
+        );
+      }
+    }, refreshAfter: false);
+  }
+
   Future<void> _messageMenu(Json message) async {
     final canSend = _chat.conversation?['canSend'] == true;
     if (!_hasMessageActions(message)) return;
+    final hasAttachments = recordsOf(message['attachments'] ?? []).isNotEmpty;
     const quickEmojis = ['👍', '❤️', '😂', '🎉', '👀', '🙏'];
     final choice = await showModalBottomSheet<String>(
       context: context,
@@ -1120,9 +1587,41 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                 title: const Text('Thu hồi'),
                 onTap: () => Navigator.pop(sheet, 'recall'),
               ),
-            if (canSend &&
-                _chat.conversation?['projectId'] is int &&
-                (_chat.conversation!['projectId'] as int) > 0) ...[
+            if (canSend && _isV53ProjectChat) ...[
+              const Divider(),
+              ListTile(
+                key: const Key('chat-promote-task-btn'),
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(
+                  Icons.add_task_outlined,
+                  color: AppColors.primary,
+                ),
+                title: const Text('Tạo công việc từ tin nhắn'),
+                subtitle: const Text('Chọn Milestone & ghim Trọng tâm tuần'),
+                onTap: () => Navigator.pop(sheet, 'promote_task'),
+              ),
+              ListTile(
+                key: const Key('chat-promote-decision-btn'),
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(
+                  Icons.gavel_outlined,
+                  color: AppColors.primary,
+                ),
+                title: const Text('Ghi nhận Quyết định đồ án'),
+                onTap: () => Navigator.pop(sheet, 'promote_decision'),
+              ),
+              if (hasAttachments)
+                ListTile(
+                  key: const Key('chat-promote-evidence-btn'),
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(
+                    Icons.attach_file,
+                    color: AppColors.primary,
+                  ),
+                  title: const Text('Đẩy tệp vào minh chứng Task'),
+                  onTap: () => Navigator.pop(sheet, 'promote_evidence'),
+                ),
+            ] else if (canSend && _isLegacyProjectChat) ...[
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.add_task_outlined),
@@ -1141,8 +1640,23 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
       ),
     );
     if (!mounted || choice == null) return;
+    if (choice == 'promote_task') {
+      final projectId = _conversationProjectId();
+      if (projectId != null) await _promoteToTask(message, projectId);
+      return;
+    }
+    if (choice == 'promote_decision') {
+      final projectId = _conversationProjectId();
+      if (projectId != null) await _promoteToDecision(message, projectId);
+      return;
+    }
+    if (choice == 'promote_evidence') {
+      final projectId = _conversationProjectId();
+      if (projectId != null) await _promoteToEvidence(message, projectId);
+      return;
+    }
     if (choice == 'to_task') {
-      final projectId = _chat.conversation?['projectId'] as int?;
+      final projectId = _conversationProjectId();
       if (projectId == null || projectId <= 0) return;
       final bodyText = textOf(message, 'body', '').trim();
       String? taskTitle;
@@ -1186,7 +1700,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
       return;
     }
     if (choice == 'to_decision') {
-      final projectId = _chat.conversation?['projectId'] as int?;
+      final projectId = _conversationProjectId();
       if (projectId == null || projectId <= 0) return;
       final bodyText = textOf(message, 'body', '').trim();
       String? content = bodyText.isNotEmpty ? bodyText : null;
@@ -1286,10 +1800,115 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
     }
   }
 
+  Widget _buildLinkPill(Json link, int? projectId) {
+    final type = textOf(link, 'linkType', '').toUpperCase();
+    final targetId = (link['targetId'] as num?)?.toInt() ?? 0;
+    final secondaryTaskId = (link['secondaryTaskId'] as num?)?.toInt();
+    final targetCode = textOf(link, 'targetCode', '');
+    final targetLabel = textOf(link, 'targetLabel', '');
+    final liveStatus = textOf(link, 'liveStatus', '');
+    final navTaskId = type == 'TASK'
+        ? targetId
+        : (type == 'EVIDENCE' ? secondaryTaskId : null);
+    final canOpenTask =
+        projectId != null &&
+        projectId > 0 &&
+        navTaskId != null &&
+        navTaskId > 0;
+
+    final icon = switch (type) {
+      'TASK' => Icons.task_alt_outlined,
+      'DECISION' => Icons.gavel_outlined,
+      'EVIDENCE' => Icons.attach_file,
+      _ => Icons.link_outlined,
+    };
+    final prefix = switch (type) {
+      'TASK' => targetCode.isNotEmpty ? targetCode : 'Task #$targetId',
+      'DECISION' => 'Quyết định',
+      'EVIDENCE' => 'Minh chứng',
+      _ => type,
+    };
+    final labelParts = <String>[
+      prefix,
+      if (targetLabel.isNotEmpty) targetLabel,
+      if (liveStatus.isNotEmpty) statusText(liveStatus),
+    ];
+
+    final tone = liveStatus.isNotEmpty
+        ? StatusBadge.toneForStatus(liveStatus)
+        : StatusTone.info;
+    final bgColor = switch (tone) {
+      StatusTone.success => AppColors.successBg,
+      StatusTone.warning => AppColors.warningBg,
+      StatusTone.danger => AppColors.dangerSoft,
+      StatusTone.info || StatusTone.primary => AppColors.infoBg,
+      StatusTone.neutral => AppColors.surfaceMuted,
+    };
+    final fgColor = switch (tone) {
+      StatusTone.success => AppColors.success,
+      StatusTone.warning => AppColors.warning,
+      StatusTone.danger => AppColors.danger,
+      StatusTone.info || StatusTone.primary => AppColors.primary,
+      StatusTone.neutral => AppColors.textMuted,
+    };
+
+    return Material(
+      color: bgColor,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(999),
+        side: BorderSide(color: fgColor.withAlpha(80)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: Key('chat-link-${link['id']}'),
+        onTap: canOpenTask
+            ? () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => TaskDetailScreen(
+                    auth: widget.auth,
+                    id: navTaskId,
+                    onChanged: () => _chat.refresh(quiet: true),
+                  ),
+                ),
+              )
+            : null,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 14, color: fgColor),
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(
+                  labelParts.join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: fgColor,
+                  ),
+                ),
+              ),
+              if (canOpenTask) ...[
+                const SizedBox(width: 4),
+                Icon(Icons.chevron_right, size: 14, color: fgColor),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _messageBubble(Json message) {
     final own = message['senderId'] == '${widget.auth.user?.id}';
     final recalled = message['recalledAt'] != null;
     final reactions = recordsOf(message['reactions'] ?? []);
+    final links = recordsOf(message['links'] ?? []);
+    final projectId = _conversationProjectId();
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Align(
@@ -1430,6 +2049,17 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                                       );
                                     },
                                   ),
+                              if (!recalled && links.isNotEmpty) ...[
+                                const SizedBox(height: 8),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    for (final link in links)
+                                      _buildLinkPill(link, projectId),
+                                  ],
+                                ),
+                              ],
                               if (!recalled && reactions.isNotEmpty) ...[
                                 const SizedBox(height: 6),
                                 InkWell(

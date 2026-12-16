@@ -875,6 +875,44 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     if (action != null) await _edit(access, assignment: action == 'assignment');
   }
 
+  Future<void> _pinWeeklyFocus(Json task) async {
+    final projectId = (task['projectId'] as num?)?.toInt();
+    if (projectId == null || projectId <= 0 || _saving) return;
+    setState(() {
+      _saving = true;
+      _failed = false;
+      _message = null;
+    });
+    try {
+      await widget.auth.request(
+        '/api/v1/projects/$projectId/weekly-focus',
+        method: 'POST',
+        body: {'taskId': widget.id},
+      );
+      widget.onChanged();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.tasks,
+        SyncTopic.project,
+        SyncTopic.dashboard,
+      }, projectId: projectId);
+      if (mounted) {
+        setState(() {
+          _failed = false;
+          _message = 'Đã ghim công việc vào Trọng tâm tuần.';
+          _saving = false;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _message = errorText(error);
+          _saving = false;
+        });
+      }
+    }
+  }
+
   Future<void> _selfAssign(TaskAccess access) async {
     final user = widget.auth.user;
     if (_saving ||
@@ -1454,6 +1492,23 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                         size: 18,
                       ),
                       label: const Text('Tự nhận việc'),
+                    ),
+                  ],
+                  if ((widget.auth.user?.isStudent == true ||
+                          widget.auth.user?.isLecturer == true) &&
+                      !['DONE', 'CANCELLED'].contains(task['status']) &&
+                      ((task['projectId'] as num?)?.toInt() ?? 0) > 0) ...[
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      key: const Key('task-pin-weekly-focus-btn'),
+                      onPressed:
+                          _saving ||
+                              _editing ||
+                              OfflineReadOnlyScope.isOfflineOf(context)
+                          ? null
+                          : () => _pinWeeklyFocus(task),
+                      icon: const Icon(Icons.star_outline, size: 18),
+                      label: const Text('Ghim Trọng tâm tuần'),
                     ),
                   ],
                 ],

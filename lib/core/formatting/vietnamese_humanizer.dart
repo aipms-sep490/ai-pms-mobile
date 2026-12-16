@@ -53,6 +53,22 @@ const Map<String, String> _blockerCodeDictionary = {
   'MAJOR_QUOTA_FULL': 'Chuyên ngành này đã đủ số lượng thành viên cho phép.',
   'DEFENSE_NOT_ELIGIBLE': 'Đồ án chưa đủ điều kiện bảo vệ sau Chặng 3.',
 
+  // V5.3 Seamless Execution blockers
+  'BROADCAST_PROJECT_OUT_OF_SCOPE':
+      'Có đồ án nằm ngoài phạm vi hướng dẫn đang hoạt động của giảng viên.',
+  'ANNOTATION_ALREADY_PUBLISHED':
+      'Điểm nhận xét đã công bố nên không thể sửa nội dung gốc.',
+  'CHAT_MESSAGE_NOT_PROMOTABLE': 'Tin nhắn này không đủ điều kiện chuyển thành công việc, quyết định hoặc minh chứng.',
+  'WEEKLY_FOCUS_LIMIT_EXCEEDED': 'Đã đạt giới hạn công việc trọng tâm trong tuần (tối đa 5 việc sinh viên / 7 việc tổng cộng).',
+  'STREAM_PDF_UNSUPPORTED':
+      'Định dạng tệp không hỗ trợ chuyển đổi xem PDF trực tuyến.',
+  'OFFICE_PDF_PREVIEW_DISABLED':
+      'Dịch vụ xem trước PDF trực tuyến tạm thời chưa khả dụng.',
+  'ACADEMIC_PROFILE_NOT_VERIFIED':
+      'Hồ sơ học vụ đang chờ Khoa / Bộ môn xác minh.',
+  'STUDENT_PROFILE_INELIGIBLE':
+      'Hồ sơ sinh viên chưa đầy đủ phạm vi Khoa / Chuyên ngành hợp lệ.',
+
   // Final submission & confirmation rules
   'GATE_3_NOT_PASSED': 'Đồ án chưa đạt Chặng 3 (cần trạng thái Đạt).',
   'REVIEW_GATE_3_NOT_PASSED': 'Đồ án chưa đạt Chặng 3 (cần trạng thái Đạt).',

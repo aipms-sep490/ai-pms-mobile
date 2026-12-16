@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../features/ai/ai_screen.dart';
 import '../../features/auth/auth_controller.dart';
+import '../../features/broadcasts/supervisor_broadcasts_screen.dart';
 import '../../features/chat/chat_screen.dart';
 import '../../features/collaboration/project_channels_screen.dart';
 import '../../features/gates_final/final_lock_screen.dart';
@@ -15,6 +16,7 @@ import '../../features/workspace/inbox_screen.dart';
 import '../../features/workspace/project_quick_actions_screen.dart';
 import '../../features/workspace/project_screen.dart';
 import '../../features/workspace/tasks_screen.dart';
+import '../../features/workspace/weekly_focus_screen.dart';
 import '../../features/workspace/workspace_models.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
@@ -58,6 +60,17 @@ abstract final class DeepLinkRouter {
 
   static IconData iconForKind(String rawKind) {
     final kind = rawKind.trim().toUpperCase();
+    if (kind.contains('SUPERVISOR_BROADCAST') ||
+        kind.contains('BROADCAST_SUBMISSION')) {
+      return Icons.campaign_outlined;
+    }
+    if (kind.contains('DOCUMENT_ANNOTATION') ||
+        kind.contains('ANNOTATION_REVISION')) {
+      return Icons.rate_review_outlined;
+    }
+    if (kind.contains('WEEKLY_FOCUS')) {
+      return Icons.star_outline_rounded;
+    }
     if (kind.contains('SUPERVISOR_REQUEST')) {
       return Icons.mark_email_unread_outlined;
     }
@@ -73,6 +86,7 @@ abstract final class DeepLinkRouter {
     if (kind.contains('MEETING') || kind.contains('SIGN_OFF')) {
       return Icons.event_outlined;
     }
+    if (kind.contains('ACTION_ITEM')) return Icons.checklist_outlined;
     if (kind.contains('TASK')) return Icons.assignment_late_outlined;
     if (kind.contains('MILESTONE')) return Icons.flag_outlined;
     if (kind.contains('STAGE_REVIEW_SESSION')) {
@@ -111,7 +125,16 @@ abstract final class DeepLinkRouter {
       'SUPERVISOR_REQUEST' => 'Yêu cầu hướng dẫn',
       'MEETING_SIGN_OFF' || 'MEETING' => 'Cuộc họp',
       'VIDEO' => 'Phòng họp Video',
-      'MEETING_ACTION_ITEM' || 'ACTION_ITEM' => 'Action Item',
+      'MEETING_ACTION_ITEM' ||
+      'ACTION_ITEM' ||
+      'ACTION_ITEM_OPEN' => 'Action Item',
+      'WEEKLY_FOCUS_TASK' => 'Trọng tâm tuần',
+      'SUPERVISOR_BROADCAST' ||
+      'SUPERVISOR_BROADCAST_PENDING' ||
+      'BROADCAST_SUBMISSION_REVIEW' => 'Mốc kiểm tra chung',
+      'DOCUMENT_ANNOTATION' ||
+      'DOCUMENT_ANNOTATION_OPEN' ||
+      'ANNOTATION_REVISION_READY' => 'Nhận xét tài liệu',
       'TASK_BLOCKED_48H' => 'Công việc bị chặn >48h',
       'TASK' => 'Công việc',
       'MILESTONE' => 'Mốc tiến độ',
@@ -217,9 +240,54 @@ abstract final class DeepLinkRouter {
         }
       case 'MEETING_ACTION_ITEM':
       case 'ACTION_ITEM':
+      case 'ACTION_ITEM_OPEN':
         final pid = await _resolveProjectId(auth, explicitProjectId);
         if (pid != null && pid > 0) {
           screen = ActionItemsScreen(
+            auth: auth,
+            projectId: pid,
+            onChanged: onChanged,
+          );
+        }
+      case 'WEEKLY_FOCUS_TASK':
+        final pid = await _resolveProjectId(auth, explicitProjectId);
+        if (pid != null && pid > 0) {
+          screen = WeeklyFocusScreen(
+            auth: auth,
+            projectId: pid,
+            onChanged: onChanged,
+          );
+        } else if (target.id > 0) {
+          screen = TaskDetailScreen(
+            auth: auth,
+            id: target.id,
+            onChanged: onChanged,
+          );
+        }
+      case 'SUPERVISOR_BROADCAST':
+      case 'SUPERVISOR_BROADCAST_PENDING':
+      case 'BROADCAST_SUBMISSION_REVIEW':
+        if (isLecturerOnly ||
+            (type == 'BROADCAST_SUBMISSION_REVIEW' && isLecturer)) {
+          screen = LecturerBroadcastsScreen(auth: auth, onChanged: onChanged);
+        } else {
+          final pid = await _resolveProjectId(auth, explicitProjectId);
+          if (pid != null && pid > 0) {
+            screen = ProjectBroadcastsScreen(
+              auth: auth,
+              projectId: pid,
+              onChanged: onChanged,
+            );
+          } else if (isLecturer) {
+            screen = LecturerBroadcastsScreen(auth: auth, onChanged: onChanged);
+          }
+        }
+      case 'DOCUMENT_ANNOTATION':
+      case 'DOCUMENT_ANNOTATION_OPEN':
+      case 'ANNOTATION_REVISION_READY':
+        final pid = await _resolveProjectId(auth, explicitProjectId);
+        if (pid != null && pid > 0) {
+          screen = GateTimelineScreen(
             auth: auth,
             projectId: pid,
             onChanged: onChanged,
@@ -481,6 +549,31 @@ abstract final class DeepLinkRouter {
         );
         return;
       }
+    }
+    if (kind == 'BROADCAST_SUBMISSION_REVIEW' ||
+        kind == 'SUPERVISOR_BROADCAST') {
+      await openEntity(
+        context,
+        auth,
+        EntityTarget(kind, id, projectId: projectId),
+        onChanged,
+        realtime: realtime,
+        projectId: projectId,
+      );
+      return;
+    }
+    if (kind == 'ANNOTATION_REVISION_READY' ||
+        kind == 'DOCUMENT_ANNOTATION_OPEN' ||
+        kind == 'DOCUMENT_ANNOTATION') {
+      await openEntity(
+        context,
+        auth,
+        EntityTarget(kind, id, projectId: projectId),
+        onChanged,
+        realtime: realtime,
+        projectId: projectId,
+      );
+      return;
     }
     if (kind == 'GATE_REVIEW_ASSIGNMENT') {
       await openEntity(

@@ -9,10 +9,12 @@ import '../../ui/safe_document_preview_sheet.dart';
 import '../ai/ai_screen.dart';
 import '../ai/ai_suite_screens.dart';
 import '../auth/auth_controller.dart';
+import '../broadcasts/supervisor_broadcasts_screen.dart';
 import '../chat/chat_controller.dart';
 import '../chat/chat_screen.dart';
 import '../collaboration/project_channels_screen.dart';
 import '../dashboard/dashboard_model.dart';
+import '../gates_final/document_annotations_sheet.dart';
 import '../gates_final/final_lock_screen.dart';
 import '../gates_final/gate_timeline_screen.dart';
 import '../results/student_result_screen.dart';
@@ -20,6 +22,7 @@ import 'activity_screen.dart';
 import 'pinned_resources_screen.dart';
 import 'project_quick_actions_screen.dart';
 import 'tasks_screen.dart';
+import 'weekly_focus_screen.dart';
 import 'workspace_models.dart';
 
 typedef _ProjectData = ({
@@ -386,6 +389,15 @@ class _ProjectScreenState extends State<ProjectScreen> {
                             scanStatus: scan,
                             safePreviewPath: '/api/v1/files/$fid/safe-preview',
                             binaryDownloadPath: '/api/v1/files/$fid/download',
+                            onOpenDocumentAnnotations: () =>
+                                showDocumentAnnotationsSheet(
+                                  context,
+                                  auth: widget.auth,
+                                  projectId: idOf(project),
+                                  targetType: 'PROJECT_FILE',
+                                  targetId: fid,
+                                  documentTitle: fname,
+                                ),
                           )
                         : null,
                   );
@@ -435,6 +447,46 @@ class _ProjectScreenState extends State<ProjectScreen> {
                 onTap: _openingChat
                     ? null
                     : () => _openGroupChat(idOf(project), refresh),
+              ),
+              QuickActionItem(
+                key: const Key('project-weekly-focus-action'),
+                label: 'Trọng tâm tuần',
+                subtitle: 'Ghim đầu việc ưu tiên',
+                icon: Icons.star_outline_rounded,
+                tone: StatusTone.primary,
+                onTap: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => WeeklyFocusScreen(
+                        auth: widget.auth,
+                        projectId: idOf(project),
+                        onChanged: widget.onChanged,
+                      ),
+                    ),
+                  );
+                  if (mounted) await refresh();
+                },
+              ),
+              QuickActionItem(
+                key: const Key('project-broadcasts-action'),
+                label: 'Mốc kiểm tra chung',
+                subtitle: 'Yêu cầu từ GVHD & cố vấn',
+                icon: Icons.campaign_outlined,
+                tone: StatusTone.info,
+                onTap: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => ProjectBroadcastsScreen(
+                        auth: widget.auth,
+                        projectId: idOf(project),
+                        onChanged: widget.onChanged,
+                      ),
+                    ),
+                  );
+                  if (mounted) await refresh();
+                },
               ),
               QuickActionItem(
                 label: 'Hành động sau họp',

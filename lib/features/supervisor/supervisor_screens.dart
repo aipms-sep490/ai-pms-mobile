@@ -13,6 +13,7 @@ import '../../ui/remote_page.dart';
 import '../ai/ai_screen.dart';
 import '../ai/ai_suite_screens.dart';
 import '../auth/auth_controller.dart';
+import '../broadcasts/supervisor_broadcasts_screen.dart';
 import '../calendar/calendar_screen.dart';
 import '../chat/chat_controller.dart';
 import '../chat/chat_screen.dart';
@@ -27,6 +28,7 @@ import '../workspace/inbox_screen.dart';
 import '../workspace/pinned_resources_screen.dart';
 import '../workspace/project_quick_actions_screen.dart';
 import '../workspace/tasks_screen.dart';
+import '../workspace/weekly_focus_screen.dart';
 import '../workspace/workspace_models.dart';
 
 typedef _SupervisorHomeData = ({
@@ -138,8 +140,10 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
         kind == 'PROGRESS_REVIEW' ||
             kind == 'PROGRESS_REPORT_REVIEW' ||
             kind == 'PROGRESS_REPORT' ||
-            kind == 'MEETING_SIGN_OFF',
-      'STAGE_REVIEW' => kind == 'GATE_REVIEW_ASSIGNMENT',
+            kind == 'MEETING_SIGN_OFF' ||
+            kind == 'BROADCAST_SUBMISSION_REVIEW',
+      'STAGE_REVIEW' =>
+        kind == 'GATE_REVIEW_ASSIGNMENT' || kind == 'ANNOTATION_REVISION_READY',
       'RISK' =>
         kind == 'PROJECT_RISK_ALERT' ||
             kind == 'TASK_BLOCKED_48H' ||
@@ -424,6 +428,25 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
                       builder: (_) => CalendarScreen(
                         auth: widget.auth,
                         realtime: widget.realtime,
+                        onChanged: widget.onChanged,
+                      ),
+                    ),
+                  );
+                  if (mounted) await refresh();
+                },
+              ),
+              QuickActionItem(
+                key: const Key('open-lecturer-broadcasts-chip'),
+                label: 'Mốc kiểm tra chung',
+                subtitle: 'Giao & duyệt đa nhóm',
+                icon: Icons.campaign_outlined,
+                tone: StatusTone.info,
+                onTap: () async {
+                  await Navigator.push(
+                    context,
+                    AppPageRoute<void>(
+                      builder: (_) => LecturerBroadcastsScreen(
+                        auth: widget.auth,
                         onChanged: widget.onChanged,
                       ),
                     ),
@@ -1259,6 +1282,40 @@ class _SupervisorProjectDetailScreenState
                           projectId: widget.projectId,
                           projectTitle: textOf(project, 'title'),
                           realtime: widget.realtime,
+                        ),
+                      ),
+                    ),
+                  ),
+                  QuickActionItem(
+                    key: const Key('supervisor-weekly-focus-action'),
+                    label: 'Trọng tâm tuần',
+                    subtitle: 'Ghim việc ưu tiên tuần',
+                    icon: Icons.star_outline_rounded,
+                    tone: StatusTone.primary,
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => WeeklyFocusScreen(
+                          auth: widget.auth,
+                          projectId: widget.projectId,
+                          onChanged: widget.onChanged,
+                        ),
+                      ),
+                    ),
+                  ),
+                  QuickActionItem(
+                    key: const Key('supervisor-project-broadcasts-action'),
+                    label: 'Mốc kiểm tra chung',
+                    subtitle: 'Phản hồi & xác nhận',
+                    icon: Icons.campaign_outlined,
+                    tone: StatusTone.info,
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => ProjectBroadcastsScreen(
+                          auth: widget.auth,
+                          projectId: widget.projectId,
+                          onChanged: widget.onChanged,
                         ),
                       ),
                     ),

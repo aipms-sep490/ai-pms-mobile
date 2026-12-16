@@ -14,6 +14,7 @@ class ChatHubEvent {
     this.userId,
     this.isTyping,
     this.onlineUserIds = const [],
+    this.payload,
   });
 
   final String type;
@@ -21,6 +22,7 @@ class ChatHubEvent {
   final String? userId;
   final bool? isTyping;
   final List<String> onlineUserIds;
+  final Map<String, dynamic>? payload;
 }
 
 class LiveNotificationEvent {
@@ -344,6 +346,19 @@ class RealtimeHubManager extends ChangeNotifier {
           ),
         );
       });
+      chat.on('MessageLinksChanged', (args) {
+        if (_disposed || epoch != _hubEpoch || _chatEvents.isClosed) return;
+        final map = args.isNotEmpty && args.first is Map<String, dynamic>
+            ? Map<String, dynamic>.from(args.first as Map<String, dynamic>)
+            : const <String, dynamic>{};
+        _chatEvents.add(
+          ChatHubEvent(
+            type: 'MessageLinksChanged',
+            conversationId: map['conversationId']?.toString(),
+            payload: map,
+          ),
+        );
+      });
       _chatHub = chat;
       unawaited(chat.start());
     }
@@ -422,12 +437,18 @@ class RealtimeHubManager extends ChangeNotifier {
         SyncTopic.project,
         SyncTopic.calendar,
       });
-    } else if (type.contains('GATE') || type.contains('FINAL')) {
+    } else if (type.contains('GATE') ||
+        type.contains('FINAL') ||
+        type.contains('DOCUMENT_ANNOTATION')) {
       topics.addAll(const {
         SyncTopic.gates,
         SyncTopic.project,
         SyncTopic.calendar,
       });
+    } else if (type.contains('SUPERVISOR_BROADCAST')) {
+      topics.addAll(const {SyncTopic.project, SyncTopic.tasks});
+    } else if (type.contains('WEEKLY_FOCUS')) {
+      topics.addAll(const {SyncTopic.tasks, SyncTopic.project});
     } else if (type.contains('RESULT') ||
         type.contains('APPEAL') ||
         type.contains('CORRECTION')) {

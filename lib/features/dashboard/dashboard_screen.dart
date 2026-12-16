@@ -551,13 +551,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     badgeTone: StatusBadge.toneForStatus(
                       item['status'] as String?,
                     ),
-                    secondaryBadge: _countdownBadge(
-                      item['dueAt'],
-                      dashboard.asOfUtc,
-                    )?.$1,
-                    secondaryBadgeTone:
-                        _countdownBadge(item['dueAt'], dashboard.asOfUtc)?.$2 ??
-                        StatusTone.neutral,
+                    secondaryBadge: item['isWeeklyFocus'] == true
+                        ? 'Trọng tâm tuần'
+                        : _countdownBadge(item['dueAt'], dashboard.asOfUtc)?.$1,
+                    secondaryBadgeTone: item['isWeeklyFocus'] == true
+                        ? StatusTone.warning
+                        : _countdownBadge(
+                                item['dueAt'],
+                                dashboard.asOfUtc,
+                              )?.$2 ??
+                              StatusTone.neutral,
                     subtitle: item['dueAt'] != null
                         ? '${DeepLinkRouter.labelForKind(textOf(item, 'kind', ''))} · Hạn ${displayDate(item['dueAt'])}'
                         : DeepLinkRouter.labelForKind(textOf(item, 'kind', '')),
@@ -1116,11 +1119,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
               style: _body,
             ),
             const SizedBox(height: 12),
+            if (!hasTeam && dashboard.isAcademicProfileUnverified) ...[
+              const AcademicNotice(
+                key: Key('student-unverified-academic-banner'),
+                tone: NoticeTone.waiting,
+                message: 'Hồ sơ học vụ của bạn đang chờ Khoa / Bộ môn xác minh trước khi tạo hoặc tham gia nhóm đồ án. Bạn vẫn có thể kiểm tra và cập nhật thông tin hồ sơ ngay bên dưới.',
+              ),
+              const SizedBox(height: 12),
+            ],
             _OnboardingStepRow(
               step: '1',
               title: 'Xác minh hồ sơ học vụ',
-              subtitle: 'Kiểm tra MSSV và chuyên ngành trong hồ sơ của bạn.',
-              done: hasTeam,
+              subtitle: dashboard.isAcademicProfileUnverified
+                  ? 'Đang chờ Khoa / Bộ môn xác minh. Chạm để xem hoặc bổ sung MSSV, chuyên ngành.'
+                  : 'Kiểm tra MSSV và chuyên ngành trong hồ sơ của bạn.',
+              done: hasTeam && !dashboard.isAcademicProfileUnverified,
               onTap: () => showModalBottomSheet<void>(
                 context: context,
                 useSafeArea: true,

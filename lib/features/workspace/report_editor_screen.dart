@@ -8,6 +8,7 @@ import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../../ui/safe_document_preview_sheet.dart';
 import '../auth/auth_controller.dart';
+import 'weekly_focus_screen.dart';
 import 'workspace_models.dart';
 
 /// Quick progress report composer backed by `/progress-reports/prefill`,
@@ -59,6 +60,7 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
   List<Json> _evidence = [];
   List<Json> _evidenceCandidates = [];
   List<Json> _attachedFiles = [];
+  Json? _weeklyFocusComparison;
   final Set<int> _selectedCandidateFileIds = <int>{};
   String? _error;
   String? _notice;
@@ -212,6 +214,9 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
       textOf(existing, 'issuesAndRisks', ''),
     );
     _nextActions.text = textOf(existing, 'nextActions', '');
+    _weeklyFocusComparison = existing['weeklyFocusComparison'] is Map
+        ? Json.from(existing['weeklyFocusComparison'] as Map)
+        : null;
   }
 
   Future<void> _reloadExistingAfterConflict() async {
@@ -266,6 +271,9 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
         _periodId = data['progressReportPeriodId'] as int?;
         _insufficientData = data['insufficientData'] == true;
         _evidence = data['evidence'] is List ? recordsOf(data['evidence']) : [];
+        _weeklyFocusComparison = data['weeklyFocusComparison'] is Json
+            ? data['weeklyFocusComparison'] as Json
+            : null;
         _summary.text = textOf(suggested, 'summary', '');
         _completed.text = textOf(suggested, 'completedWork', '');
         _inProgress.text = textOf(suggested, 'inProgressWork', '');
@@ -598,6 +606,12 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                             retry: _needsReload && !_saving
                                 ? _reloadExistingAfterConflict
                                 : null,
+                          ),
+                          const SizedBox(height: 14),
+                        ],
+                        if (_weeklyFocusComparison != null) ...[
+                          WeeklyFocusComparisonSection(
+                            comparison: _weeklyFocusComparison!,
                           ),
                           const SizedBox(height: 14),
                         ],

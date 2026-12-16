@@ -74,6 +74,56 @@ class ChatController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Applies an incremental V5.3 `MessageLinksChanged` event (or local promote result)
+  /// directly onto the matching message without refetching conversation history.
+  bool applyMessageLinkUpdate(Json payload) {
+    if (_disposed) return false;
+    final messageId = '${payload['messageId'] ?? ''}'.trim();
+    if (messageId.isEmpty) return false;
+    final index = messages.indexWhere((m) => '${m['id']}' == messageId);
+    if (index < 0) return false;
+
+    final linkId = payload['linkId'] ?? payload['id'];
+    final targetId = payload['targetId'];
+    final linkType = '${payload['linkType'] ?? ''}'.trim().toUpperCase();
+    if (linkId == null || linkType.isEmpty) return false;
+
+    final updatedLink = <String, dynamic>{
+      'id': linkId,
+      'linkType': linkType,
+      'targetId': targetId,
+      if (payload['secondaryTaskId'] != null)
+        'secondaryTaskId': payload['secondaryTaskId'],
+      if (payload['targetLabel'] != null) 'targetLabel': payload['targetLabel'],
+      if (payload['liveStatus'] != null) 'liveStatus': payload['liveStatus'],
+      if (payload['targetCode'] != null) 'targetCode': payload['targetCode'],
+    };
+
+    final messageCopy = Json.from(messages[index]);
+    final existingLinks = messageCopy['links'] is List
+        ? recordsOf(messageCopy['links'])
+        : <Json>[];
+    final nextLinks = <Json>[];
+    var replaced = false;
+    for (final link in existingLinks) {
+      if ('${link['id']}' == '$linkId') {
+        nextLinks.add({...link, ...updatedLink});
+        replaced = true;
+      } else {
+        nextLinks.add(link);
+      }
+    }
+    if (!replaced) {
+      nextLinks.add(updatedLink);
+    }
+    messageCopy['links'] = nextLinks;
+    final nextMessages = List<Json>.from(messages);
+    nextMessages[index] = messageCopy;
+    messages = nextMessages;
+    notifyListeners();
+    return true;
+  }
+
   Future<void> refresh({
     bool older = false,
     bool quiet = false,

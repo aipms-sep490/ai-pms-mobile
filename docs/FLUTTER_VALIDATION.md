@@ -336,6 +336,36 @@ Triển khai trực tiếp toàn bộ bộ thiết kế chính thức **FPT Acad
 | Live Android Emulator Visual & Logcat Check | **Đạt (0 crash)** | Cài và mở `vn.edu.aipms.ai_pms_mobile/.MainActivity` trên `emulator-5554`; xác minh trực quan màn `Đăng nhập` (Cóc Vàng FPT + Kiểu 2A) và `Quên mật khẩu` (0 PII); `adb logcat -d -s AndroidRuntime:E flutter:E ActivityManager:E` ghi nhận **0 lỗi / 0 crash**. |
 | Phụ thuộc Backend & Thiết bị vật lý | **Ghi nhận trung thực** | Các luồng cần tài khoản thật trên Staging (`api-staging.khaidz.com`), LiveKit media 2 thiết bị vật lý, push FCM/APNs nền, Google Sign-In OAuth thật, và build iOS (cần macOS/Xcode) chưa nghiệm thu vật lý; mọi màn đều có trạng thái lỗi/dự phòng an toàn, không dùng dữ liệu mock hay số `0` giả trong production. |
 
+## Nâng cấp Đồng bộ Backend V5.3 Seamless Execution (`v1.4.3+19`) — 16/12/2026
+
+Đối chiếu trực tiếp mã nguồn Backend mới nhất trên `ai-pms-backend` `origin/develop` (`244a4f7`: merge V5.3 Seamless Execution `e096c10` / `63d1f9e`, fix SQL `6b05d86`, bật `PeerEvaluation__Enabled=true` trên staging `244a4f7`) và tham chiếu `ai-pms-frontend` (`eb1e2d8f`), triển khai đầy đủ 4 trụ cột V5.3 + banner hướng dẫn tài khoản sinh viên chưa xác minh (`PENDING`) trên `ai-pms-mobile` (baseline `240ead7`, giữ nguyên 0 dependency ngoài mới, 100% tuân thủ FPT Academic Edition 02).
+
+- **Pha 1 — Error Mappers V5.3, Trạng thái & Tài khoản SV chưa xác minh (`PENDING`):**
+  - `lib/core/network/v4_error_mapper.dart`, `lib/core/formatting/vietnamese_humanizer.dart`, `lib/features/workspace/workspace_models.dart`: Bổ sung đầy đủ 6 mã lỗi V5.3 (`BROADCAST_PROJECT_OUT_OF_SCOPE`, `ANNOTATION_ALREADY_PUBLISHED`, `CHAT_MESSAGE_NOT_PROMOTABLE`, `WEEKLY_FOCUS_LIMIT_EXCEEDED`, `STREAM_PDF_UNSUPPORTED`, `OFFICE_PDF_PREVIEW_DISABLED`), 2 mã hồ sơ học vụ (`ACADEMIC_PROFILE_NOT_VERIFIED`, `STUDENT_PROFILE_INELIGIBLE`), bảng trạng thái V5.3 (giữ nguyên `'VERIFIED' => 'Đã xác minh'`), và mở rộng `EntityTarget.supportedTypes` cho mọi thông báo V5.3.
+  - `lib/features/dashboard/dashboard_model.dart`, `lib/features/dashboard/dashboard_screen.dart`: Đọc an toàn `context.academic.issues` (tương thích ngược khi `academic` vắng mặt), hiển thị banner hướng dẫn (`Key('student-unverified-academic-banner')`) cho sinh viên chưa xác minh chưa có nhóm, và gắn nhãn `Trọng tâm tuần` lên thẻ Next Actions có `isWeeklyFocus: true`.
+- **Pha 2 — Trụ cột 4: Trọng tâm tuần (`WeeklyFocusScreen`) & Đối chiếu Báo cáo tuần:**
+  - Tạo `lib/features/workspace/weekly_focus_screen.dart` (`GET/POST/DELETE /api/v1/projects/{id}/weekly-focus`, giới hạn `studentLimit`/`totalLimit`, tôn trọng quyền bỏ ghim theo vai trò `SUPERVISOR` vs `STUDENT`, lối tắt 1 chạm từ `TaskDetailScreen`, đồng bộ `WorkspaceSyncBus`).
+  - Nhúng `WeeklyFocusComparisonSection` (`WeeklyFocusComparisonDto`) chỉ khi BE trả dữ liệu thật vào `ReportDetailScreen` (`activity_screen.dart`) và `ReportEditorScreen` (`report_editor_screen.dart` cả bản prefill lẫn bản nháp cũ).
+- **Pha 3 — Trụ cột 3: Mốc kiểm tra chung Đa nhóm (`SupervisorBroadcastsScreen`):**
+  - Tạo `lib/features/broadcasts/supervisor_broadcasts_screen.dart`: `LecturerBroadcastsScreen` (`GET/POST /api/v1/lecturer/broadcasts`, chọn 1..30 đồ án `ACTIVE`, duyệt `VERIFIED`/`NEEDS_REVISION` kèm `concurrencyToken` + tự tải lại khi `409`, nhắc nhở kèm xử lý `429 RATE_LIMITED`) và `ProjectBroadcastsScreen` (`GET /api/v1/projects/{id}/broadcasts`, `StudentOnly` Tiếp nhận kèm tạo Task/ghim Trọng tâm tuần & Gửi phản hồi chọn tệp thuộc đồ án từ `/api/v1/projects/{id}/files` hoặc tải tệp mới lên `linkedTaskId` qua `ParentType: 'TASK'`).
+- **Pha 4 — Trụ cột 2: Chat-to-Action & SignalR `MessageLinksChanged`:**
+  - `lib/core/realtime_hub_manager.dart`, `lib/features/chat/chat_controller.dart`, `lib/features/chat/chat_screen.dart`: Lắng nghe sự kiện SignalR `MessageLinksChanged` trên `/hubs/chat` để cập nhật `links` (`TASK`/`DECISION`/`EVIDENCE`) trực tiếp trên bong bóng tin nhắn mà không refetch lịch sử; hỗ trợ `promote-task`, `promote-decision`, `promote-evidence` trên hội thoại `kind == 'PROJECT'` (parse `projectId` cả dạng `String` lẫn `int` theo đúng `ChatConversationDto` BE), ẩn tuyệt đối trên hội thoại `DIRECT` và giữ nguyên tương thích ngược các luồng hiện hữu.
+- **Pha 5 — Trụ cột 1: Nhận xét trực tiếp trên tài liệu (`DocumentAnnotationsSheet`) & Tích hợp Xem trước:**
+  - Tạo `lib/features/gates_final/document_annotations_sheet.dart` (`GET/POST/PATCH/DELETE /api/v1/projects/{id}/document-annotations`, `publish-batch`, `replies`, `convert-to-task`, chuẩn hóa `targetId` theo `GATE_EVIDENCE`/`PROJECT_FILE`, kiểm tra giải trình khắc phục `5..1000` ký tự của SV và xử lý `409` concurrency).
+  - Mở rộng `SafeDocumentPreviewSheet` với nút `Nhận xét tài liệu` trên `GateDetailScreen`, `FinalLockScreen`, `ProjectScreen`; bổ sung `TextControllerScope` (`lib/ui/keyboard_safe_sheet.dart`) đảm bảo mọi `TextEditingController` trong bottom sheet chỉ giải phóng sau khi kết thúc hoạt ảnh đóng (triệt tiêu hoàn toàn lỗi `used after being disposed`).
+  - Kết nối đầy đủ `DeepLinkRouter`, bộ lọc `InboxScreen`, `ProjectScreen`, `SupervisorDashboardScreen` và `SupervisorProjectDetailScreen`.
+
+| Cổng kiểm chứng V5.3 (`v1.4.3+19`) | Trạng thái | Bằng chứng thực tế |
+| --- | --- | --- |
+| Dart format (CI Gate) | **Đạt** | `dart format --output=none --set-exit-if-changed lib test integration_test` (**114 files, 0 changed**) |
+| Static analysis (`flutter analyze`) | **Đạt** | **No issues found** (`0 errors, 0 warnings, 0 infos`) |
+| Full Automated Test Suite (`flutter test`) | **Đạt (189 / 189)** | 175 test hồi quy + 14 test mới `test/v53_seamless_execution_test.dart` (positive + negative `403`/`409`/`422`/`429`, Unverified Student banner, Weekly Focus + Report Comparison, Supervisor Broadcasts, Chat-to-Action `PROJECT` vs `DIRECT` + SignalR `MessageLinksChanged`, Document Annotations Lecturer/Student, `320×667@2.0x` zero-overflow). |
+| Android Instrumented E2E (`emulator-5554`) | **Đạt (6 / 6)** | `flutter test integration_test/app_e2e_test.dart -d emulator-5554` (`Pixel_10_Pro`): `E2E-01` → `E2E-06` PASS (`49s`). |
+| Web Release Build (Staging) | **Đạt** | `flutter build web --release --dart-define-from-file=config/staging.json` → `√ Built build\web` + Wasm dry run succeeded (`66.2s`, 98.1% icon tree-shake). |
+| Android Release APK (R8 Minify + Shrink) | **Đạt** | `flutter build apk --release --dart-define-from-file=config/staging.json` → `build/app/outputs/flutter-apk/app-release.apk` (**102.7 MB**, 0 lỗi R8/ProGuard). |
+| Android Staging Debug APK & Emulator Smoke | **Đạt (0 crash)** | Cài sạch `app-debug.apk` bản Staging (`v1.4.3+19`) lên `emulator-5554`, khởi chạy `MainActivity` và kiểm tra `adb logcat` ghi nhận **0 lỗi / 0 crash**. |
+| Phụ thuộc Backend & Môi trường thực tế | **Ghi nhận trung thực** | Các tương tác ghi dữ liệu live trên Staging (`api-staging.khaidz.com`), LiveKit 2 thiết bị vật lý, OAuth Google thật và build iOS cần xác minh trực tiếp với tài khoản/môi trường mục tiêu; nếu người dùng chạy thêm LDPlayer trên Windows (cần quyền mở cửa sổ LDPlayer), có thể cài trực tiếp cùng file APK vừa build tại `build/app/outputs/flutter-apk/app-debug.apk` hoặc `app-release.apk`. |
+
 
 
 

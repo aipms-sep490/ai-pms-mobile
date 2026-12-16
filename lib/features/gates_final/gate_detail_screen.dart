@@ -13,6 +13,7 @@ import '../../ui/safe_document_preview_sheet.dart';
 import '../auth/auth_controller.dart';
 import '../workspace/workspace_models.dart';
 import 'anchored_comments_sheet.dart';
+import 'document_annotations_sheet.dart';
 import 'reference_rubric_sheet.dart';
 
 typedef _StageDetailData = ({
@@ -559,6 +560,38 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                                 '/api/v1/files/$fileId/safe-preview',
                             binaryDownloadPath:
                                 '/api/v1/files/$fileId/download',
+                            onOpenDocumentAnnotations: () async {
+                              final evId =
+                                  (req['latestEvidenceId'] as num?)?.toInt() ??
+                                  idOf(req);
+                              final useGateEv = evId > 0;
+                              final changed =
+                                  await showDocumentAnnotationsSheet(
+                                    context,
+                                    auth: widget.auth,
+                                    projectId: widget.projectId,
+                                    targetType: useGateEv
+                                        ? 'GATE_EVIDENCE'
+                                        : 'PROJECT_FILE',
+                                    targetId: useGateEv ? evId : fileId,
+                                    documentTitle: fileName.isNotEmpty
+                                        ? fileName
+                                        : title,
+                                    fileVersion:
+                                        (req['latestVersion'] as num?)
+                                            ?.toInt() ??
+                                        1,
+                                    gateCode: widget.gateCode,
+                                  );
+                              if (changed && mounted) {
+                                widget.onChanged?.call();
+                                WorkspaceSyncBus.instance.emit(const {
+                                  SyncTopic.gates,
+                                  SyncTopic.project,
+                                }, projectId: widget.projectId);
+                                setState(() => _revision++);
+                              }
+                            },
                             onOpenAnchoredComments: () async {
                               final changed = await showAnchoredCommentsSheet(
                                 context,

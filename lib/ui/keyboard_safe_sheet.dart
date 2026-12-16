@@ -2,6 +2,44 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_theme.dart';
 
+/// Owns [TextEditingController] instances for a modal bottom sheet or dialog
+/// and disposes them strictly in [State.dispose] after route exit animations
+/// complete, preventing `TextEditingController was used after being disposed`.
+class TextControllerScope extends StatefulWidget {
+  const TextControllerScope({
+    super.key,
+    required this.initialValues,
+    required this.builder,
+  });
+
+  final List<String> initialValues;
+  final Widget Function(
+    BuildContext context,
+    List<TextEditingController> controllers,
+  )
+  builder;
+
+  @override
+  State<TextControllerScope> createState() => _TextControllerScopeState();
+}
+
+class _TextControllerScopeState extends State<TextControllerScope> {
+  late final List<TextEditingController> _controllers = [
+    for (final text in widget.initialValues) TextEditingController(text: text),
+  ];
+
+  @override
+  void dispose() {
+    for (final c in _controllers) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _controllers);
+}
+
 /// Shared keyboard-safe bottom sheet scaffold guaranteeing zero overflow on
 /// 320dp viewports, landscape orientation, and 2.0x text scaling with open IME.
 class KeyboardSafeSheet extends StatelessWidget {

@@ -15,6 +15,7 @@ import '../../ui/safe_document_preview_sheet.dart';
 import '../auth/auth_controller.dart';
 import '../peer_eval/champion_box_voting_screen.dart';
 import '../workspace/workspace_models.dart';
+import 'document_annotations_sheet.dart';
 
 typedef _FinalHandoverData = ({
   Json lockStatus,
@@ -598,6 +599,15 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
                                   '/api/v1/files/$fileId/safe-preview',
                               binaryDownloadPath:
                                   '/api/v1/files/$fileId/download',
+                              onOpenDocumentAnnotations: () =>
+                                  showDocumentAnnotationsSheet(
+                                    context,
+                                    auth: widget.auth,
+                                    projectId: widget.projectId,
+                                    targetType: 'PROJECT_FILE',
+                                    targetId: fileId,
+                                    documentTitle: fileName,
+                                  ),
                             )
                           : null,
                     );

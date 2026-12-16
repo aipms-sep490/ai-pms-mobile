@@ -89,14 +89,23 @@ class _InboxScreenState extends State<InboxScreen> {
         '${textOf(item, 'type', '')} ${textOf(item, 'entityType', '')} ${textOf(item, 'title', '')}'
             .toUpperCase();
     return switch (_category) {
-      'TASK' => combined.contains('TASK') || combined.contains('CÔNG VIỆC'),
+      'TASK' =>
+        combined.contains('TASK') ||
+            combined.contains('CÔNG VIỆC') ||
+            combined.contains('WEEKLY_FOCUS') ||
+            combined.contains('TRỌNG TÂM') ||
+            combined.contains('BROADCAST') ||
+            combined.contains('MỐC KIỂM TRA'),
       'STAGE' =>
         combined.contains('GATE') ||
             combined.contains('CHẶNG') ||
             combined.contains('FINAL') ||
             combined.contains('BÀN GIAO') ||
             combined.contains('PEER') ||
-            combined.contains('VOTING'),
+            combined.contains('VOTING') ||
+            combined.contains('ANNOTATION') ||
+            combined.contains('NHẬN XÉT') ||
+            combined.contains('TÀI LIỆU'),
       'MEETING' =>
         combined.contains('MEETING') ||
             combined.contains('HỌP') ||

@@ -9,6 +9,7 @@ class StudentDashboard {
     required this.assignedOverdueTasks,
     required this.deadlines,
     this.teamId,
+    this.academicIssues = const [],
   });
 
   final DateTime asOfUtc;
@@ -20,11 +21,26 @@ class StudentDashboard {
   final int assignedOverdueTasks;
   final List<DashboardDeadline> deadlines;
   final int? teamId;
+  final List<String> academicIssues;
+
+  bool get isAcademicProfileUnverified =>
+      academicIssues.contains('ACADEMIC_PROFILE_NOT_VERIFIED') ||
+      academicIssues.contains('STUDENT_PROFILE_INELIGIBLE');
 
   factory StudentDashboard.fromJson(Map<String, dynamic> json) {
     final context = _object(json['context']);
     final semester = context['selectedSemester'];
     final team = context['currentTeam'];
+    final academic = context['academic'] is Map<String, dynamic>
+        ? context['academic'] as Map<String, dynamic>
+        : const <String, dynamic>{};
+    final academicIssues = academic['issues'] is List
+        ? (academic['issues'] as List)
+              .whereType<String>()
+              .map((e) => e.trim().toUpperCase())
+              .where((e) => e.isNotEmpty)
+              .toList()
+        : const <String>[];
     final timestamp = parseUtcTimestamp(_string(json['asOfUtc']));
     if (timestamp == null) {
       throw const FormatException('Invalid dashboard time.');
@@ -61,6 +77,7 @@ class StudentDashboard {
       assignedOpenTasks: _count(json['assignedOpenTasks']),
       assignedOverdueTasks: _count(json['assignedOverdueTasks']),
       deadlines: List.unmodifiable(deadlines),
+      academicIssues: List.unmodifiable(academicIssues),
     );
   }
 }

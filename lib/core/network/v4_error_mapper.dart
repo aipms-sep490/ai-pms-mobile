@@ -193,6 +193,16 @@ String? mapV4ErrorCode(String? code) => switch (code) {
     'Chuyên ngành này trong nhóm đã đủ số lượng thành viên cho phép.',
   'DEFENSE_NOT_ELIGIBLE' => 'Đồ án chưa đủ điều kiện bảo vệ sau Chặng 3.',
 
+  // V5.3 Seamless Execution (4 Pillars) workflow codes
+  'BROADCAST_PROJECT_OUT_OF_SCOPE' => 'Một hoặc nhiều đồ án được chọn không thuộc phạm vi hướng dẫn đang hoạt động của bạn.',
+  'ANNOTATION_ALREADY_PUBLISHED' =>
+    'Điểm nhận xét này đã được công bố nên không thể chỉnh sửa nội dung gốc.',
+  'CHAT_MESSAGE_NOT_PROMOTABLE' => 'Chỉ tin nhắn hợp lệ chưa thu hồi trong phòng Chat của đồ án mới có thể chuyển đổi.',
+  'WEEKLY_FOCUS_LIMIT_EXCEEDED' => 'Đã đạt giới hạn công việc trọng tâm tuần (tối đa 5 việc của nhóm và 7 việc tổng cộng). Hãy bỏ ghim bớt 1 việc trước khi thêm mới.',
+  'STREAM_PDF_UNSUPPORTED' =>
+    'Định dạng tệp này không hỗ trợ chuyển đổi sang bản xem PDF trực tuyến.',
+  'OFFICE_PDF_PREVIEW_DISABLED' => 'Dịch vụ chuyển đổi xem trước PDF trực tuyến tạm thời chưa được bật trên máy chủ.',
+
   // Auth & Security
   'INVALID_CURRENT_PASSWORD' => 'Mật khẩu hiện tại không đúng.',
   'UNAUTHORIZED' =>

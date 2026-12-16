@@ -16,6 +16,7 @@ import '../meetings/meeting_editor_screen.dart';
 import '../meetings/video_meeting_screen.dart';
 import 'project_quick_actions_screen.dart';
 import 'report_editor_screen.dart';
+import 'weekly_focus_screen.dart';
 import 'workspace_models.dart';
 
 class ActivityScreen extends StatefulWidget {
@@ -1511,6 +1512,12 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
                 ],
               ),
             ),
+            if (report['weeklyFocusComparison'] is Json) ...[
+              const SizedBox(height: 14),
+              WeeklyFocusComparisonSection(
+                comparison: report['weeklyFocusComparison'] as Json,
+              ),
+            ],
             if (evidenceFiles.isNotEmpty) ...[
               const SizedBox(height: 14),
               Surface(
