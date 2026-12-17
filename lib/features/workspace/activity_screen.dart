@@ -16,6 +16,7 @@ import '../gates_final/document_annotations_sheet.dart';
 import '../meetings/meeting_ai_copilot_screen.dart';
 import '../meetings/meeting_editor_screen.dart';
 import '../meetings/video_meeting_screen.dart';
+import '../meetings/video_presence_sheet.dart';
 import 'project_quick_actions_screen.dart';
 import 'report_editor_screen.dart';
 import 'weekly_focus_screen.dart';
@@ -857,7 +858,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                   ),
                   if (hasVideo || externalMeetingUri != null) ...[
                     const SizedBox(height: 14),
-                    if (hasVideo)
+                    if (hasVideo) ...[
                       AcademicAction(
                         label: meeting['status'] == 'SCHEDULED'
                             ? 'Vào phòng họp video'
@@ -875,12 +876,26 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                                 meetingTitle: textOf(meeting, 'title'),
                                 concurrencyToken:
                                     meeting['concurrencyToken'] as String?,
+                                participants: participants,
                               ),
                             ),
                           );
                           if (mounted) await refresh();
                         },
                       ),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        key: const Key('meeting-video-presence-btn'),
+                        onPressed: () => showVideoPresenceSheet(
+                          context,
+                          auth: widget.auth,
+                          meetingId: widget.id,
+                          knownParticipants: participants,
+                        ),
+                        icon: const Icon(Icons.sensors_outlined, size: 18),
+                        label: const Text('Dữ liệu hiện diện phòng họp'),
+                      ),
+                    ],
                     if (hasVideo && externalMeetingUri != null)
                       const SizedBox(height: 10),
                     if (externalMeetingUri != null)

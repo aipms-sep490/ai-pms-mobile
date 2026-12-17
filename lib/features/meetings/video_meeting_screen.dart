@@ -11,6 +11,7 @@ import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
 import '../workspace/workspace_models.dart';
 import 'meeting_ai_copilot_screen.dart';
+import 'video_presence_sheet.dart';
 
 class VideoCredential {
   VideoCredential(Json data, {DateTime? nowUtc}) {
@@ -50,12 +51,16 @@ class VideoMeetingScreen extends StatefulWidget {
     this.projectId,
     this.meetingTitle,
     this.concurrencyToken,
+    this.participants = const <Json>[],
+    this.roomFactory,
   });
   final AuthController auth;
   final int meetingId;
   final int? projectId;
   final String? meetingTitle;
   final String? concurrencyToken;
+  final List<Json> participants;
+  final lk.Room Function()? roomFactory;
   @override
   State<VideoMeetingScreen> createState() => _VideoMeetingScreenState();
 }
@@ -70,6 +75,8 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
   bool _confirmingLeave = false;
   bool _publishAudio = false;
   bool _publishVideo = false;
+  bool _joinWithMic = false;
+  bool _joinWithCamera = false;
   bool _frontCamera = true;
   bool _speakerOn = true;
   String? _error;
@@ -214,9 +221,14 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
         nowUtc: widget.auth.api.serverNowUtc(),
       );
       if (!mounted) return;
-      final room = lk.Room(
-        roomOptions: const lk.RoomOptions(adaptiveStream: true, dynacast: true),
-      );
+      final room =
+          widget.roomFactory?.call() ??
+          lk.Room(
+            roomOptions: const lk.RoomOptions(
+              adaptiveStream: true,
+              dynacast: true,
+            ),
+          );
       connecting = room;
       _room = room;
       _publishAudio = credential.publishAudio;
@@ -233,16 +245,44 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
               await _refresh(quiet: true);
             }
           }());
-        });
+        })
+        ..on<lk.RoomReconnectingEvent>((_) => _roomChanged())
+        ..on<lk.RoomReconnectedEvent>((_) => _roomChanged())
+        ..on<lk.ParticipantConnectedEvent>((_) => _roomChanged())
+        ..on<lk.ParticipantDisconnectedEvent>((_) => _roomChanged())
+        ..on<lk.TrackSubscribedEvent>((_) => _roomChanged())
+        ..on<lk.TrackUnsubscribedEvent>((_) => _roomChanged())
+        ..on<lk.TrackMutedEvent>((_) => _roomChanged())
+        ..on<lk.TrackUnmutedEvent>((_) => _roomChanged())
+        ..on<lk.ActiveSpeakersChangedEvent>((_) => _roomChanged());
       room.addListener(_roomChanged);
-      // Credentials stay in this request/SDK session; devices start muted.
+      // Credentials stay in this request/SDK session.
       await room.connect(credential.serverUrl, credential.token);
       if (!mounted || _room != room) {
         await _cleanupRoom(room);
         return;
       }
       _startCallClock();
-      setState(() {});
+      final mediaWarnings = <String>[];
+      if (_joinWithMic && _publishAudio) {
+        try {
+          await room.localParticipant?.setMicrophoneEnabled(true);
+        } catch (_) {
+          mediaWarnings.add('micro');
+        }
+      }
+      if (_joinWithCamera && _publishVideo) {
+        try {
+          await room.localParticipant?.setCameraEnabled(true);
+        } catch (_) {
+          mediaWarnings.add('camera');
+        }
+      }
+      if (mounted && mediaWarnings.isNotEmpty) {
+        _error =
+            'Đã vào phòng nhưng chưa thể tự bật ${mediaWarnings.join(' và ')}. Kiểm tra quyền thiết bị rồi bật lại ở thanh điều khiển.';
+      }
+      if (mounted) setState(() {});
     } on ApiException catch (error) {
       if (connecting != null && _room == connecting) {
         await _leave();
@@ -391,7 +431,9 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
     } catch (_) {
       if (mounted) {
         setState(
-          () => _error = 'Chưa thể bật thiết bị. Kiểm tra quyền camera/micro trong cài đặt của thiết bị hoặc trình duyệt.',
+          () => _error = video
+              ? 'Chưa thể bật camera. Kiểm tra quyền Camera hoặc phần cứng trên thiết bị.'
+              : 'Chưa thể bật micro. Kiểm tra quyền Micro trên thiết bị.',
         );
       }
     } finally {
@@ -633,6 +675,13 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
         appBar: AppBar(
           backgroundColor: inCallStage ? AppColors.callStage : null,
           foregroundColor: inCallStage ? AppColors.onNavy : null,
+          shape: inCallStage
+              ? const Border(bottom: BorderSide(color: AppColors.callSurface))
+              : null,
+          titleTextStyle: inCallStage
+              ? Theme.of(context).appBarTheme.titleTextStyle
+                    ?.copyWith(color: AppColors.onNavy)
+              : null,
           title: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -642,6 +691,13 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
                     : 'Phòng họp',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
+                style: inCallStage
+                    ? const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.onNavy,
+                      )
+                    : null,
               ),
               if (inCallStage && connected)
                 Text(
@@ -657,6 +713,17 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
           ),
           automaticallyImplyLeading: !_busy,
           actions: [
+            IconButton(
+              key: const Key('video-presence-btn'),
+              tooltip: 'Dữ liệu hiện diện phòng họp',
+              onPressed: () => showVideoPresenceSheet(
+                context,
+                auth: widget.auth,
+                meetingId: widget.meetingId,
+                knownParticipants: widget.participants,
+              ),
+              icon: const Icon(Icons.sensors_outlined),
+            ),
             IconButton(
               tooltip: 'AI Copilot cuộc họp',
               onPressed: () => showMeetingAiCopilotSheet(
@@ -800,7 +867,7 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
                                 ),
                                 const SizedBox(height: 6),
                                 const Text(
-                                  'Micro và camera mặc định tắt trước khi vào phòng. Bạn có thể bật sau khi kết nối.',
+                                  'Micro và camera mặc định tắt trước khi vào phòng. Bạn có thể chọn bật sẵn bên dưới hoặc bật sau khi kết nối.',
                                   style: TextStyle(
                                     fontSize: 13.5,
                                     height: 1.45,
@@ -808,19 +875,49 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
                                   ),
                                 ),
                                 const SizedBox(height: 14),
-                                const Wrap(
+                                Wrap(
                                   spacing: 8,
                                   runSpacing: 8,
                                   children: [
-                                    StatusBadge(
-                                      'Micro: Tắt sẵn',
-                                      icon: Icons.mic_off_outlined,
-                                      tone: StatusTone.neutral,
+                                    FilterChip(
+                                      key: const Key('video-prejoin-mic-chip'),
+                                      avatar: Icon(
+                                        _joinWithMic
+                                            ? Icons.mic_outlined
+                                            : Icons.mic_off_outlined,
+                                        size: 16,
+                                      ),
+                                      label: Text(
+                                        _joinWithMic
+                                            ? 'Micro: Bật khi vào'
+                                            : 'Micro: Tắt sẵn',
+                                      ),
+                                      selected: _joinWithMic,
+                                      onSelected: _busy
+                                          ? null
+                                          : (v) => setState(
+                                              () => _joinWithMic = v,
+                                            ),
                                     ),
-                                    StatusBadge(
-                                      'Camera: Tắt sẵn',
-                                      icon: Icons.videocam_off_outlined,
-                                      tone: StatusTone.neutral,
+                                    FilterChip(
+                                      key: const Key('video-prejoin-cam-chip'),
+                                      avatar: Icon(
+                                        _joinWithCamera
+                                            ? Icons.videocam_outlined
+                                            : Icons.videocam_off_outlined,
+                                        size: 16,
+                                      ),
+                                      label: Text(
+                                        _joinWithCamera
+                                            ? 'Camera: Bật khi vào'
+                                            : 'Camera: Tắt sẵn',
+                                      ),
+                                      selected: _joinWithCamera,
+                                      onSelected: _busy
+                                          ? null
+                                          : (v) => setState(
+                                              () => _joinWithCamera = v,
+                                            ),
                                     ),
                                   ],
                                 ),
@@ -944,6 +1041,37 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
                             ),
                           ),
                           const SizedBox(height: 16),
+                          ...() {
+                            final screenShares = <(String, lk.VideoTrack)>[];
+                            for (final p in participants) {
+                              final pName = p.name.isEmpty
+                                  ? 'Người tham gia'
+                                  : p.name;
+                              for (final pub in p.videoTrackPublications) {
+                                if (pub.source ==
+                                        lk.TrackSource.screenShareVideo &&
+                                    pub.track is lk.VideoTrack &&
+                                    !pub.muted) {
+                                  screenShares.add((
+                                    pName,
+                                    pub.track as lk.VideoTrack,
+                                  ));
+                                }
+                              }
+                            }
+                            if (screenShares.isEmpty) {
+                              return const <Widget>[];
+                            }
+                            return <Widget>[
+                              for (final share in screenShares) ...[
+                                _ScreenShareStageCard(
+                                  presenterName: share.$1,
+                                  track: share.$2,
+                                ),
+                                const SizedBox(height: 14),
+                              ],
+                            ];
+                          }(),
                           Row(
                             children: [
                               const Icon(
@@ -1185,7 +1313,12 @@ class _ParticipantView extends StatelessWidget {
     listenable: participant,
     builder: (context, _) {
       final tracks = participant.videoTrackPublications
-          .where((p) => p.track is lk.VideoTrack && !p.muted)
+          .where(
+            (p) =>
+                p.source != lk.TrackSource.screenShareVideo &&
+                p.track is lk.VideoTrack &&
+                !p.muted,
+          )
           .map((p) => p.track as lk.VideoTrack)
           .toList();
       final displayName = participant.name.isEmpty
@@ -1272,11 +1405,22 @@ class _ParticipantView extends StatelessWidget {
                       ),
                     ),
                   for (final track in tracks)
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: AspectRatio(
-                        aspectRatio: 16 / 9,
-                        child: lk.VideoTrackRenderer(track),
+                    GestureDetector(
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => _FullscreenVideoTrackPage(
+                            title: displayName,
+                            track: track,
+                          ),
+                        ),
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: AspectRatio(
+                          aspectRatio: 16 / 9,
+                          child: lk.VideoTrackRenderer(track),
+                        ),
                       ),
                     ),
                 ],
@@ -1286,6 +1430,127 @@ class _ParticipantView extends StatelessWidget {
         ),
       );
     },
+  );
+}
+
+/// Dedicated pinch-to-zoom spotlight card for remote/local screen shares.
+class _ScreenShareStageCard extends StatelessWidget {
+  const _ScreenShareStageCard({
+    required this.presenterName,
+    required this.track,
+  });
+
+  final String presenterName;
+  final lk.VideoTrack track;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    key: const Key('video-screenshare-stage'),
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: AppColors.callSurface,
+      borderRadius: BorderRadius.circular(AcademicTokens.radiusCard),
+      border: Border.all(color: AppColors.primary),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            const Icon(
+              Icons.present_to_all_outlined,
+              size: 18,
+              color: AppColors.onNavy,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Chia sẻ màn hình · $presenterName',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.onNavy,
+                ),
+              ),
+            ),
+            IconButton(
+              key: const Key('video-screenshare-fullscreen-btn'),
+              tooltip: 'Xem toàn màn hình',
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => _FullscreenVideoTrackPage(
+                    title: 'Chia sẻ màn hình · $presenterName',
+                    track: track,
+                  ),
+                ),
+              ),
+              icon: const Icon(
+                Icons.fullscreen_outlined,
+                color: AppColors.onNavy,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: AspectRatio(
+            aspectRatio: 16 / 9,
+            child: InteractiveViewer(
+              minScale: 1.0,
+              maxScale: 3.0,
+              child: lk.VideoTrackRenderer(track),
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        const Text(
+          'Chụm hai ngón để phóng to slide/mã nguồn hoặc bấm Toàn màn hình.',
+          style: TextStyle(fontSize: 11.5, color: AppColors.onNavyMuted),
+        ),
+      ],
+    ),
+  );
+}
+
+class _FullscreenVideoTrackPage extends StatelessWidget {
+  const _FullscreenVideoTrackPage({required this.title, required this.track});
+
+  final String title;
+  final lk.VideoTrack track;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: AppColors.callStage,
+    appBar: AppBar(
+      backgroundColor: AppColors.callStage,
+      foregroundColor: AppColors.onNavy,
+      shape: const Border(bottom: BorderSide(color: AppColors.callSurface)),
+      titleTextStyle: Theme.of(context).appBarTheme.titleTextStyle
+          ?.copyWith(color: AppColors.onNavy),
+      title: Text(
+        title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(
+          fontSize: 16,
+          fontWeight: FontWeight.w700,
+          color: AppColors.onNavy,
+        ),
+      ),
+    ),
+    body: SafeArea(
+      child: Center(
+        child: InteractiveViewer(
+          minScale: 1.0,
+          maxScale: 4.0,
+          child: lk.VideoTrackRenderer(track),
+        ),
+      ),
+    ),
   );
 }
 

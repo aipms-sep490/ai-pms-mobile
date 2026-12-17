@@ -393,6 +393,30 @@ Triển khai trực tiếp toàn bộ bộ thiết kế chính thức **FPT Acad
 | Android Release APK (R8 Minify + Shrink) | **Đạt** | `flutter build apk --release --dart-define-from-file=config/staging.json` → `build/app/outputs/flutter-apk/app-release.apk` (**102.9 MB**, 98.0% icon tree-shake, 0 lỗi R8/ProGuard). |
 | Android Staging Debug APK & Emulator Smoke | **Đạt (0 crash)** | Build sạch cả `app-release.apk` & `app-debug.apk` (`v1.4.4+20`), cài đặt và khởi chạy trực tiếp `vn.edu.aipms.ai_pms_mobile/.MainActivity` trên `emulator-5554`, kiểm tra `dumpsys package` & `adb logcat` ghi nhận **0 lỗi / 0 crash**. |
 
+## Hoàn thiện Phòng họp Video LiveKit & Kiểm chứng E2E Live trên Staging (`v1.4.4+20`) — 17/12/2026
+
+Đối chiếu toàn diện hợp đồng Backend `MeetingVideoController` (5 route: `GET session`, `POST start`, `POST join`, `POST end`, `GET presence`) & `MeetingVideoAiController` (9 route) cùng Web `MeetingVideoPresencePanel.tsx` trên nhánh `develop` (từ `7a88452`, 0 dependency ngoài mới, không chạm BE/FE):
+
+- **Dữ liệu hiện diện phòng họp (`lib/features/meetings/video_presence_sheet.dart`, `activity_screen.dart`, `video_meeting_screen.dart`):**
+  - Bổ sung `showVideoPresenceSheet` & `formatVideoPresenceDuration` nối `GET /api/v1/meetings/{id}/video/presence`, hiển thị số người đã tham gia, số người đang kết nối realtime, thời lượng kết nối, số lần vào, thời điểm vào/rời cuối và đối chiếu trạng thái điểm danh (khớp 1:1 Web `MeetingVideoPresencePanel.tsx`), mở theo yêu cầu (on-demand) từ cả `MeetingDetailScreen` (`Dữ liệu hiện diện phòng họp`) và nút AppBar `Hiện diện` trên `VideoMeetingScreen`.
+- **Nâng cấp Phòng họp Video LiveKit (`lib/features/meetings/video_meeting_screen.dart`):**
+  - Bổ sung 2 chip tùy chọn trước khi vào phòng tại Lobby (`Micro: Tắt sẵn`, `Camera: Tắt sẵn`, mặc định tắt và bật best-effort sau khi kết nối mà không làm gián đoạn phiên họp khi thiết bị không có phần cứng).
+  - Lắng nghe đầy đủ sự kiện LiveKit thời gian thực (`RoomReconnectingEvent`, `RoomReconnectedEvent`, `ParticipantConnectedEvent`, `ParticipantDisconnectedEvent`, `TrackSubscribedEvent`, `TrackUnsubscribedEvent`, `TrackMutedEvent`, `TrackUnmutedEvent`, `ActiveSpeakersChangedEvent`).
+  - Bổ sung sân khấu riêng cho luồng chia sẻ màn hình từ Web (`TrackSource.screenShareVideo`) trong `_ScreenShareStageCard` hỗ trợ phóng to chụm 2 ngón (`InteractiveViewer 1.0x–3.0x`) + trang xem toàn màn hình `_FullscreenVideoTrackPage` (`1.0x–4.0x`, cũng hỗ trợ chạm mở rộng từ ô camera).
+  - Khắc phục lỗi tương phản tiêu đề `AppBar` bị tối trên nền Dark Call Stage (`#111622`) phát hiện trực tiếp trong quá trình kiểm thử live trên LDPlayer 9 (cập nhật `titleTextStyle` & `shape` dùng `AppColors.onNavy` / `AppColors.callSurface` cho cả `VideoMeetingScreen` và `_FullscreenVideoTrackPage`).
+- **Đồng bộ cấu hình phiên bản:** Cập nhật `"APP_VERSION": "1.4.4"` trong `config/staging.json` và `config/production.json`.
+
+| Cổng kiểm chứng Video LiveKit (`v1.4.4+20`) | Trạng thái | Bằng chứng thực tế |
+| --- | --- | --- |
+| Dart format (CI Gate) | **Đạt** | `dart format --output=none --set-exit-if-changed lib test integration_test` (**120 files, 0 changed**) |
+| Static analysis (`flutter analyze`) | **Đạt** | **No issues found** (`0 errors, 0 warnings, 0 infos`) |
+| Full Automated Test Suite (`flutter test`) | **Đạt (206 / 206)** | 200 test hồi quy + 6 test mới `test/video_meeting_v532_test.dart` (format thời lượng hiện diện, kiểm tra positive/negative `VideoCredential`, `showVideoPresenceSheet` xử lý `403` + thử lại thành công, Lobby pre-join chips + `POST /start` + on-demand Presence, nút Presence trên `MeetingDetailScreen`, và không tràn ở `320×667@2.0x`). `design_tokens_guard_test.dart` & `task_interaction_test.dart` pass 100%. |
+| Live Staging LiveKit E2E (LDPlayer 9 `emulator-5554`) | **Đạt (0 crash)** | Kiểm chứng trực tiếp với Staging thật (`https://api-staging.khaidz.com`, `Meeting #100019`): `MeetingDetailScreen` → `Dữ liệu hiện diện` → `Lobby` → `Mở phòng họp` (`POST /video/start`) → `Tham gia phòng` (`POST /video/join` + bắt tay LiveKit WSS thực tế: `Đã kết nối · 00:04 · Trực tiếp`, đồng hồ đếm thực) → `Hiện diện trực tiếp` (webhook LiveKit cập nhật `1 đang kết nối` realtime) → `Meeting AI Copilot` (`Transcript` & `Tỷ lệ phát biểu`) → `Kết thúc phòng cho mọi người` (`POST /video/end`, khôi phục sạch trạng thái `ENDED`). Xác minh trực quan fix tương phản tiêu đề Dark Call Stage; `adb logcat -d -s AndroidRuntime:E flutter:E ActivityManager:E` ghi nhận **0 lỗi / 0 crash**. |
+| Android Release APK (R8 Minify + Shrink) | **Đạt** | `flutter build apk --release --dart-define-from-file=config/staging.json` → `build/app/outputs/flutter-apk/app-release.apk` (**102.94 MB**, 98.0% icon tree-shake, 0 lỗi R8/ProGuard). |
+| Web Release Build (Staging) | **Đạt** | `flutter build web --release --dart-define-from-file=config/staging.json` → `√ Built build\web` + Wasm dry run succeeded (`76.3s`, 98.0% icon tree-shake). |
+| Ghi nhận giới hạn môi trường emulator | **Trung thực** | Luồng kết nối 1 máy trên LDPlayer 9 xác minh trọn vẹn LiveKit WSS signaling, presence webhook, AI Copilot và điều khiển phòng; kiểm thử camera/micro 2 thiết bị thật (cùng Web/Mobile chia sẻ màn hình song song) nên chạy thêm trên thiết bị vật lý có phần cứng camera/mic. |
+
+
 
 
 
