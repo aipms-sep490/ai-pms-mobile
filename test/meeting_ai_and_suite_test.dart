@@ -344,16 +344,9 @@ void main() {
         }
         if (path == '/api/v1/ai-suite/projects/1/defense/evaluate-answer' &&
             request.method == 'POST') {
-          return json({
-            'projectId': 1,
-            'score': 88,
-            'verdict': 'STRONG',
-            'feedback': 'Trả lời rõ cơ chế ConcurrencyToken và reload an toàn.',
-            'strengths': ['Nêu đúng HTTP 409'],
-            'missingPoints': [],
-            'improvedAnswerSample': 'Bổ sung ví dụ thực tế ở màn TaskDetail.',
-            'followUpProbe': 'Nếu retry bị mất mạng giữa chừng thì sao?',
-          });
+          fail(
+            'V5.2 decommissioned evaluate-answer endpoint must never be called',
+          );
         }
         return json({}, 404);
       });
@@ -388,25 +381,24 @@ void main() {
         answerField,
         'Hệ thống gửi ConcurrencyToken, nếu stale BE trả 409 để tải lại.',
       );
-      final evalBtn = find.byKey(const Key('defense-eval-btn-0'));
+      expect(find.byKey(const Key('defense-eval-btn-0')), findsNothing);
+      final outlineBtn = find.byKey(const Key('defense-outline-btn-0'));
       await tester.scrollUntilVisible(
-        evalBtn,
+        outlineBtn,
         200,
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
-      await tester.tap(evalBtn);
+      await tester.tap(outlineBtn);
       await tester.pumpAndSettle();
 
-      final feedbackFinder = find.text(
-        'Trả lời rõ cơ chế ConcurrencyToken và reload an toàn.',
-      );
+      final outlineFinder = find.text('Dùng ConcurrencyToken và HTTP 409.');
       await tester.scrollUntilVisible(
-        feedbackFinder,
+        outlineFinder,
         200,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(feedbackFinder, findsOneWidget);
+      expect(outlineFinder, findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -563,7 +555,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('preflight-run-btn')));
       await tester.pumpAndSettle();
-      expect(find.text('76/100'), findsOneWidget);
+      expect(find.text('1/2 mục'), findsOneWidget);
+      expect(find.text('76/100'), findsNothing);
       await tester.scrollUntilVisible(
         find.text('Video demo sản phẩm'),
         240,

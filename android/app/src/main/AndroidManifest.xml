@@ -70,6 +70,10 @@
             android:name=".AipmsBackgroundSyncService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <service
+            android:name=".MeetingAlarmRingService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

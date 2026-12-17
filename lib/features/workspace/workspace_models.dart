@@ -71,6 +71,7 @@ String statusText(Object? value) {
     'CLARIFY' => 'Cần làm rõ',
     'SUGGESTION' => 'Gợi ý',
     'PASS' || 'PASSED' => 'Đạt',
+    'DECIDED' => 'Đã kết luận',
     'FAIL' || 'FAILED' => 'Không đạt',
     'REVISE_REQUIRED' => 'Cần chỉnh sửa',
     'UNDER_REVIEW' => 'Đang thẩm định',

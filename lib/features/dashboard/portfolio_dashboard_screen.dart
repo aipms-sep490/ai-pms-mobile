@@ -4,9 +4,10 @@ import '../../core/formatting/vietnamese_humanizer.dart';
 import '../../core/realtime_hub_manager.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
+import '../../ui/motion_widgets.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
-import '../workspace/project_screen.dart';
+import '../supervisor/supervisor_screens.dart';
 import '../workspace/workspace_models.dart';
 
 const _briefTimeout = Duration(seconds: 90);
@@ -265,20 +266,13 @@ class _DepartmentExecutiveBriefScreenState
                                   onTap: pid != null && pid.toInt() > 0
                                       ? () => Navigator.push(
                                           context,
-                                          MaterialPageRoute<void>(
-                                            builder: (_) => Scaffold(
-                                              appBar: AppBar(
-                                                title: Text(
-                                                  textOf(p, 'projectCode'),
+                                          AppPageRoute<void>(
+                                            builder: (_) =>
+                                                SupervisorProjectDetailScreen(
+                                                  auth: widget.auth,
+                                                  projectId: pid.toInt(),
+                                                  onChanged: _loadLatest,
                                                 ),
-                                              ),
-                                              body: ProjectScreen(
-                                                auth: widget.auth,
-                                                id: pid.toInt(),
-                                                showHeading: false,
-                                                onChanged: _loadLatest,
-                                              ),
-                                            ),
                                           ),
                                         )
                                       : null,
@@ -441,7 +435,14 @@ class _PortfolioOverviewSectionState extends State<PortfolioOverviewSection> {
     final basePath = widget.isAdmin
         ? '/api/v1/dashboards/admin'
         : '/api/v1/dashboards/department';
-    final path = '$basePath?page=$page&pageSize=10';
+    final query = Uri(
+      queryParameters: {
+        'page': '$page',
+        'pageSize': '10',
+        if (_riskFilter.isNotEmpty) 'riskLevel': _riskFilter,
+      },
+    ).query;
+    final path = '$basePath?$query';
     try {
       final raw = await widget.auth.request(path);
       if (!mounted || version != _loadVersion) return;
@@ -527,49 +528,46 @@ class _PortfolioOverviewSectionState extends State<PortfolioOverviewSection> {
         const SizedBox(height: 10),
         Surface(
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (states.isNotEmpty) ...[
-                const Text(
-                  'Theo trạng thái',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textMuted,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
+                SegmentedDistributionBar(
+                  key: const Key('portfolio-status-distribution-bar'),
+                  title: 'Phân bổ theo trạng thái',
+                  segments: [
                     for (final s in states)
-                      StatusBadge(
-                        '${statusText(s['status'])}: ${s['count'] ?? 0}',
-                        tone: StatusBadge.toneForStatus(s['status'] as String?),
+                      DistributionSegment(
+                        label: statusText(s['status']),
+                        count: (s['count'] as num?)?.toInt() ?? 0,
+                        color: chartColorForTone(
+                          StatusBadge.toneForStatus(s['status'] as String?),
+                        ),
                       ),
                   ],
                 ),
               ],
               if (risks.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                const Text(
-                  'Mức độ rủi ro',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textMuted,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
+                if (states.isNotEmpty) const SizedBox(height: 16),
+                SegmentedDistributionBar(
+                  key: const Key('portfolio-risk-distribution-bar'),
+                  title: 'Phân bố mức độ rủi ro (chạm để lọc)',
+                  segments: [
                     for (final r in risks)
-                      StatusBadge(
-                        '${statusText(r['status'])}: ${r['count'] ?? 0}',
-                        tone: StatusBadge.toneForStatus(r['status'] as String?),
+                      DistributionSegment(
+                        label: statusText(r['status']),
+                        count: (r['count'] as num?)?.toInt() ?? 0,
+                        color: chartColorForTone(
+                          StatusBadge.toneForStatus(r['status'] as String?),
+                        ),
+                        selected:
+                            _riskFilter ==
+                            textOf(r, 'status', '').toUpperCase(),
+                        onTap: () {
+                          final code = textOf(r, 'status', '').toUpperCase();
+                          final next = _riskFilter == code ? '' : code;
+                          setState(() => _riskFilter = next);
+                          _load(page: 1, append: false);
+                        },
                       ),
                   ],
                 ),
@@ -577,7 +575,7 @@ class _PortfolioOverviewSectionState extends State<PortfolioOverviewSection> {
             ],
           ),
         ),
-        if (_projects.isNotEmpty) ...[
+        if (_projects.isNotEmpty || _riskFilter.isNotEmpty) ...[
           const SizedBox(height: 16),
           SectionHeader(
             'Đồ án cần chú ý',
@@ -596,11 +594,22 @@ class _PortfolioOverviewSectionState extends State<PortfolioOverviewSection> {
                 ChoiceChip(
                   label: Text(entry.value),
                   selected: _riskFilter == entry.key,
-                  onSelected: (_) => setState(() => _riskFilter = entry.key),
+                  onSelected: (_) {
+                    if (_riskFilter == entry.key) return;
+                    setState(() => _riskFilter = entry.key);
+                    _load(page: 1, append: false);
+                  },
                 ),
             ],
           ),
           const SizedBox(height: 10),
+          if (projects.isEmpty)
+            const EmptyStateCard(
+              icon: Icons.check_circle_outline,
+              tone: StatusTone.success,
+              title: 'Không có đồ án nào thuộc mức rủi ro này.',
+              subtitle: 'Chọn "Tất cả" để xem toàn bộ danh sách đồ án.',
+            ),
           for (final p in projects)
             Builder(
               builder: (context) {
@@ -638,19 +647,15 @@ class _PortfolioOverviewSectionState extends State<PortfolioOverviewSection> {
                   onTap: projectId > 0
                       ? () => Navigator.push(
                           context,
-                          MaterialPageRoute<void>(
-                            builder: (_) => Scaffold(
-                              appBar: AppBar(title: Text(textOf(p, 'code'))),
-                              body: ProjectScreen(
-                                auth: widget.auth,
-                                id: projectId,
-                                showHeading: false,
-                                onChanged: () {
-                                  widget.onChanged?.call();
-                                  _load();
-                                },
-                                realtime: widget.realtime,
-                              ),
+                          AppPageRoute<void>(
+                            builder: (_) => SupervisorProjectDetailScreen(
+                              auth: widget.auth,
+                              projectId: projectId,
+                              onChanged: () {
+                                widget.onChanged?.call();
+                                _load();
+                              },
+                              realtime: widget.realtime,
                             ),
                           ),
                         )
@@ -869,7 +874,7 @@ class _AdminPlatformOverviewSectionState
         if (_endpointErrors.isNotEmpty) ...[
           const SizedBox(height: 10),
           Notice(
-            'Một số chỉ số nền tảng chưa tải được từ máy chủ (${_endpointErrors.length} dịch vụ). Không hiển thị số 0 giả.',
+            'Một số chỉ số nền tảng chưa đồng bộ được từ máy chủ (${_endpointErrors.length} dịch vụ). Không hiển thị số 0 giả — chạm Thử lại để cập nhật.',
             retry: _load,
           ),
         ],
@@ -924,7 +929,7 @@ class _AdminPlatformOverviewSectionState
             ),
           ],
         ),
-        if (auditFailed) ...[
+        if (auditFailed && _endpointErrors.length <= 1) ...[
           const SizedBox(height: 14),
           Notice(
             'Không tải được nhật ký bảo mật: ${_endpointErrors['audit']}',

@@ -27,17 +27,30 @@ class MeetingReminderReceiver : BroadcastReceiver() {
         val reminderKey = intent.getStringExtra(AipmsNotificationHelper.EXTRA_REMINDER_KEY)
             ?: "${sourceType}_${meetingId}_${startAtMs}"
 
+        if (AipmsNotificationPrefs.isMeetingMuted(context, meetingId)) return
         if (AipmsNotificationPrefs.isMeetingFired(context, reminderKey)) return
         AipmsNotificationPrefs.markMeetingFired(context, reminderKey)
 
-        AipmsNotificationHelper.showMeetingReminderNotification(
-            context = context,
-            meetingId = meetingId,
-            title = title,
-            projectCode = projectCode,
-            startAtMs = startAtMs,
-            projectId = if (projectId > 0L) projectId else null,
-            sourceType = sourceType,
-        )
+        if (AipmsNotificationPrefs.isMeetingAlarmSoundEnabled(context)) {
+            MeetingAlarmRingService.startAlarm(
+                context = context,
+                meetingId = meetingId,
+                title = title,
+                projectCode = projectCode,
+                startAtMs = startAtMs,
+                projectId = if (projectId > 0L) projectId else null,
+                sourceType = sourceType,
+            )
+        } else {
+            AipmsNotificationHelper.showMeetingReminderNotification(
+                context = context,
+                meetingId = meetingId,
+                title = title,
+                projectCode = projectCode,
+                startAtMs = startAtMs,
+                projectId = if (projectId > 0L) projectId else null,
+                sourceType = sourceType,
+            )
+        }
     }
 }

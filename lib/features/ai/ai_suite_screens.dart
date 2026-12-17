@@ -11,8 +11,8 @@ import '../workspace/workspace_models.dart';
 
 const _suiteTimeout = Duration(seconds: 90);
 
-/// Interactive AI Defense Mock Q&A & Answer Evaluator backed by
-/// `/api/v1/ai-suite/projects/{id}/defense/mock-questions` and `/evaluate-answer`.
+/// Interactive AI Defense Mock Q&A practice screen backed by
+/// `/api/v1/ai-suite/projects/{id}/defense/mock-questions`.
 class DefenseMockScreen extends StatefulWidget {
   const DefenseMockScreen({
     super.key,
@@ -30,7 +30,6 @@ class DefenseMockScreen extends StatefulWidget {
 class _DefenseMockScreenState extends State<DefenseMockScreen> {
   final _topicCtrl = TextEditingController();
   final _answerCtrls = <String, TextEditingController>{};
-  final _evaluations = <String, Json>{};
   final _revealedOutlines = <String>{};
 
   String _roleFocus = 'ALL';
@@ -39,7 +38,6 @@ class _DefenseMockScreenState extends State<DefenseMockScreen> {
   bool _showAllQuestions = false;
   bool _loading = true;
   bool _generating = false;
-  String? _evaluatingId;
   Json? _mock;
   String? _error;
 
@@ -93,7 +91,7 @@ class _DefenseMockScreenState extends State<DefenseMockScreen> {
   }
 
   Future<void> _generate() async {
-    if (_generating || _evaluatingId != null) return;
+    if (_generating) return;
     FocusScope.of(context).unfocus();
     setState(() {
       _generating = true;
@@ -121,52 +119,12 @@ class _DefenseMockScreenState extends State<DefenseMockScreen> {
       setState(() {
         _mock = result;
         _activeQuestionIndex = 0;
-        _evaluations.clear();
         _revealedOutlines.clear();
       });
     } catch (error) {
       if (mounted) setState(() => _error = errorText(error));
     } finally {
       if (mounted) setState(() => _generating = false);
-    }
-  }
-
-  Future<void> _evaluate(Json question) async {
-    final qId = textOf(question, 'id', textOf(question, 'question'));
-    final answer = _controllerFor(qId).text.trim();
-    if (_generating || _evaluatingId != null) return;
-    if (answer.isEmpty) {
-      setState(() {
-        _error =
-            'Hãy nhập câu trả lời thử của bạn trước khi nhận góp ý luyện tập.';
-      });
-      return;
-    }
-    FocusScope.of(context).unfocus();
-    setState(() {
-      _evaluatingId = qId;
-      _error = null;
-    });
-    try {
-      final eval = objectOf(
-        await widget.auth.request(
-          '/api/v1/ai-suite/projects/${widget.projectId}/defense/evaluate-answer',
-          method: 'POST',
-          body: {
-            'question': textOf(question, 'question'),
-            'studentAnswer': answer,
-            'committeeRole': question['committeeRole'],
-            'suggestedOutline': question['suggestedAnswerOutline'],
-          },
-          requestTimeout: _suiteTimeout,
-        ),
-      );
-      if (!mounted) return;
-      setState(() => _evaluations[qId] = eval);
-    } catch (error) {
-      if (mounted) setState(() => _error = errorText(error));
-    } finally {
-      if (mounted) setState(() => _evaluatingId = null);
     }
   }
 
@@ -218,7 +176,7 @@ class _DefenseMockScreenState extends State<DefenseMockScreen> {
                       ),
                       const SizedBox(height: 6),
                       const Text(
-                        'AI sinh bộ câu hỏi sát đồ án theo vai trò hội đồng và gợi ý cải thiện lập luận (chỉ mang tính luyện tập, không phải điểm chính thức).',
+                        'AI sinh bộ câu hỏi phản biện sát đồ án kèm dàn ý gợi ý để nhóm tự luyện tập (chỉ mang tính luyện tập, không phải điểm chính thức).',
                         style: TextStyle(
                           fontSize: 13.5,
                           height: 1.45,
@@ -341,11 +299,6 @@ class _DefenseMockScreenState extends State<DefenseMockScreen> {
                       items: weakSpots.map(humanizeDisplayText).toList(),
                     ),
                   ],
-                  const SizedBox(height: 14),
-                  const AcademicNotice(
-                    tone: NoticeTone.info,
-                    message: 'Đây là công cụ luyện tập phản biện cùng AI, không phải kết quả chấm điểm chính thức của hội đồng.',
-                  ),
                   const SizedBox(height: 16),
                   SectionHeader(
                     'Bộ câu hỏi phản biện',
@@ -432,7 +385,6 @@ class _DefenseMockScreenState extends State<DefenseMockScreen> {
     final role = textOf(q, 'committeeRole', '');
     final category = textOf(q, 'category', '');
     final revealed = _revealedOutlines.contains(qId);
-    final eval = _evaluations[qId];
     final keyPoints = q['keyPointsToMention'] is List
         ? (q['keyPointsToMention'] as List).whereType<String>().toList()
         : const <String>[];
@@ -492,47 +444,36 @@ class _DefenseMockScreenState extends State<DefenseMockScreen> {
             TextField(
               key: Key('defense-answer-input-$index'),
               controller: _controllerFor(qId),
-              enabled: _evaluatingId != qId,
               minLines: 2,
               maxLines: 5,
               maxLength: 2000,
               decoration: const InputDecoration(
-                labelText: 'Câu trả lời thử của bạn',
-                hintText: 'Trình bày ngắn gọn lập luận và dẫn chứng…',
+                labelText: 'Ghi nháp ý trả lời tự luyện (tùy chọn)',
+                hintText: 'Ghi nhanh lập luận chính rồi mở dàn ý gợi ý để tự đối chiếu…',
               ),
             ),
             const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                FilledButton.icon(
-                  key: Key('defense-eval-btn-$index'),
-                  onPressed: _evaluatingId != null ? null : () => _evaluate(q),
-                  icon: const Icon(Icons.fact_check_outlined, size: 18),
-                  label: Text(
-                    _evaluatingId == qId
-                        ? 'Đang phân tích góp ý…'
-                        : 'Nhận góp ý luyện tập',
-                  ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FilledButton.tonalIcon(
+                key: Key('defense-outline-btn-$index'),
+                onPressed: () => setState(() {
+                  if (revealed) {
+                    _revealedOutlines.remove(qId);
+                  } else {
+                    _revealedOutlines.add(qId);
+                  }
+                }),
+                icon: Icon(
+                  revealed
+                      ? Icons.visibility_off_outlined
+                      : Icons.lightbulb_outline,
+                  size: 18,
                 ),
-                OutlinedButton.icon(
-                  onPressed: () => setState(() {
-                    if (revealed) {
-                      _revealedOutlines.remove(qId);
-                    } else {
-                      _revealedOutlines.add(qId);
-                    }
-                  }),
-                  icon: Icon(
-                    revealed
-                        ? Icons.visibility_off_outlined
-                        : Icons.lightbulb_outline,
-                    size: 18,
-                  ),
-                  label: Text(revealed ? 'Ẩn gợi ý' : 'Xem dàn ý gợi ý'),
+                label: Text(
+                  revealed ? 'Ẩn dàn ý gợi ý' : 'Xem dàn ý gợi ý & ý cần nêu',
                 ),
-              ],
+              ),
             ),
             if (revealed) ...[
               const SizedBox(height: 12),
@@ -563,7 +504,7 @@ class _DefenseMockScreenState extends State<DefenseMockScreen> {
                       const SizedBox(height: 8),
                     ],
                     const Text(
-                      'Dàn ý trả lời chuẩn:',
+                      'Dàn ý trả lời gợi ý:',
                       style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w700,
@@ -586,112 +527,8 @@ class _DefenseMockScreenState extends State<DefenseMockScreen> {
                 ),
               ),
             ],
-            if (eval != null) ...[
-              const SizedBox(height: 12),
-              _buildEvaluationBox(eval),
-            ],
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildEvaluationBox(Json eval) {
-    final rawScore = eval['score'] as num?;
-    final score = rawScore?.toDouble();
-    final verdict = textOf(eval, 'verdict', '').toUpperCase();
-    final tone = verdict == 'STRONG'
-        ? StatusTone.success
-        : verdict == 'ADEQUATE'
-        ? StatusTone.info
-        : StatusTone.warning;
-    final (fg, bg, border) = statusTonePalette(tone);
-    final strengths = eval['strengths'] is List
-        ? (eval['strengths'] as List).whereType<String>().toList()
-        : const <String>[];
-    final missing = eval['missingPoints'] is List
-        ? (eval['missingPoints'] as List).whereType<String>().toList()
-        : const <String>[];
-    final improved = textOf(eval, 'improvedAnswerSample', '');
-    final probe = textOf(eval, 'followUpProbe', '');
-
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(
-                'Góp ý luyện tập (tham khảo)',
-                style: TextStyle(fontWeight: FontWeight.w700, color: fg),
-              ),
-              StatusBadge(
-                score == null
-                    ? _verdictLabel(verdict)
-                    : '${score.round()}/100 · ${_verdictLabel(verdict)}',
-                tone: tone,
-              ),
-            ],
-          ),
-          if (score != null) ...[
-            const SizedBox(height: 8),
-            ProgressBarRow(
-              label: 'Mức thuyết phục',
-              valueLabel: '${score.round()}%',
-              progress: (score / 100).clamp(0.0, 1.0),
-              color: fg,
-            ),
-          ],
-          const SizedBox(height: 10),
-          SelectableBody(textOf(eval, 'feedback')),
-          if (strengths.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(
-              'Điểm tốt:\n${strengths.map((s) => '• $s').join('\n')}',
-              style: const TextStyle(fontSize: 13, color: AppColors.success),
-            ),
-          ],
-          if (missing.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(
-              'Cần bổ sung:\n${missing.map((m) => '• $m').join('\n')}',
-              style: const TextStyle(fontSize: 13, color: AppColors.danger),
-            ),
-          ],
-          if (improved.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            const Text(
-              'Câu trả lời mẫu nâng cao:',
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
-                color: AppColors.navy,
-              ),
-            ),
-            const SizedBox(height: 2),
-            SelectableBody(improved),
-          ],
-          if (probe.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(
-              'Câu hỏi xoáy tiếp theo: $probe',
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: AppColors.navy,
-              ),
-            ),
-          ],
-        ],
       ),
     );
   }
@@ -756,8 +593,6 @@ class _SubmissionPreflightScreenState extends State<SubmissionPreflightScreen> {
     final fixes = _result != null && _result!['priorityFixes'] is List
         ? (_result!['priorityFixes'] as List).whereType<String>().toList()
         : const <String>[];
-    final rawScore = _result?['readinessScore'] as num?;
-    final score = rawScore?.toDouble();
     final verdict = textOf(_result ?? const {}, 'verdict', '').toUpperCase();
     final verdictTone = verdict == 'COMPLETE_SECTION' || verdict == 'READY'
         ? StatusTone.success
@@ -907,19 +742,21 @@ class _SubmissionPreflightScreenState extends State<SubmissionPreflightScreen> {
                                 ),
                               ],
                             ),
-                            if (score != null) ...[
+                            if (checks.isNotEmpty) ...[
                               const SizedBox(height: 12),
                               ProgressBarRow(
-                                label: 'Mức độ đầy đủ hồ sơ',
-                                valueLabel: '${score.round()}/100',
-                                progress: (score / 100).clamp(0.0, 1.0),
+                                label: 'Tỉ lệ mục hồ sơ đầy đủ',
+                                valueLabel:
+                                    '$completeCount/${checks.length} mục',
+                                progress: (completeCount / checks.length).clamp(
+                                  0.0,
+                                  1.0,
+                                ),
                                 color: verdictTone == StatusTone.danger
                                     ? AppColors.danger
                                     : AppColors.teal,
                                 darkSurface: true,
                               ),
-                            ],
-                            if (checks.isNotEmpty) ...[
                               const SizedBox(height: 12),
                               Wrap(
                                 spacing: 8,
@@ -1709,12 +1546,6 @@ String _difficultyLabel(String raw) => switch (raw.toUpperCase()) {
   'EASY' => 'Cơ bản',
   'HARD' => 'Khó',
   _ => 'Trung bình',
-};
-
-String _verdictLabel(String raw) => switch (raw.toUpperCase()) {
-  'STRONG' => 'Thuyết phục',
-  'ADEQUATE' => 'Đạt yêu cầu',
-  _ => 'Cần cải thiện',
 };
 
 String _preflightVerdictLabel(String raw) => switch (raw.toUpperCase()) {

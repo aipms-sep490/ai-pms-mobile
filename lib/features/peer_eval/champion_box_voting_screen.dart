@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/auth/project_role_context.dart';
 import '../../core/formatting/vietnamese_humanizer.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_motion.dart';
@@ -58,11 +59,21 @@ class _PeerEvaluationScreenState extends State<PeerEvaluationScreen> {
     );
   }
 
-  Future<PageData> _loadRounds() async {
-    final raw = await widget.auth.request(
-      '/api/v1/projects/${widget.projectId}/peer-evaluations/rounds?page=$_page&pageSize=20',
+  Future<({PageData page, ProjectRoleContext? roleContext})>
+  _loadRounds() async {
+    final results = await Future.wait<Object?>([
+      widget.auth.request(
+        '/api/v1/projects/${widget.projectId}/peer-evaluations/rounds?page=$_page&pageSize=20',
+      ),
+      ProjectRoleContext.resolve(
+        widget.auth,
+        widget.projectId,
+      ).catchError((_) => ProjectRoleContext(projectId: widget.projectId)),
+    ]);
+    return (
+      page: PageData.fromJson(results[0]),
+      roleContext: results[1] as ProjectRoleContext?,
     );
-    return PageData.fromJson(raw);
   }
 
   Future<void> _openMilestone4() async {
@@ -169,7 +180,7 @@ class _PeerEvaluationScreenState extends State<PeerEvaluationScreen> {
         setState(() {
           _failed = true;
           _notice = errorText(error);
-          if (error.statusCode == 409 || error.requiresReload) {
+          if (error.requiresReload) {
             _revision++;
           }
         });
@@ -189,12 +200,14 @@ class _PeerEvaluationScreenState extends State<PeerEvaluationScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Champion Box Voting')),
-    body: RemotePage<PageData>(
+    body: RemotePage<({PageData page, ProjectRoleContext? roleContext})>(
       title: 'Đánh giá chéo',
       showHeading: false,
       revision: _revision,
       load: _loadRounds,
-      content: (context, data, refresh) {
+      content: (context, bundle, refresh) {
+        final data = bundle.page;
+        final roleCtx = bundle.roleContext;
         final rounds = data.items;
         final hasMilestone4Round = rounds.any((r) {
           final st = textOf(r, 'status', '').toUpperCase();
@@ -206,7 +219,20 @@ class _PeerEvaluationScreenState extends State<PeerEvaluationScreen> {
             'EXEMPT',
           }.contains(st);
         });
-        final canOpenMilestone4 = !_isStudent && !hasMilestone4Round;
+        final hasResolvedAuthority =
+            roleCtx != null &&
+            (roleCtx.isPrimarySupervisor ||
+                roleCtx.isDisciplineMentor ||
+                roleCtx.isStageReviewer ||
+                roleCtx.teamMembers.isNotEmpty ||
+                roleCtx.isTeamLeader ||
+                roleCtx.isDepartmentStaff ||
+                roleCtx.isAdmin);
+        final canOpenMilestone4 =
+            !hasMilestone4Round &&
+            (hasResolvedAuthority
+                ? roleCtx.canOpenMilestone4Voting
+                : !_isStudent);
 
         return [
           if (_notice != null) ...[

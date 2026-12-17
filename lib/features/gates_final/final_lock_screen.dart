@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/api_client.dart';
+import '../../core/auth/project_role_context.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../core/web_app_config.dart';
 import '../../ui/app_motion.dart';
@@ -22,6 +23,7 @@ typedef _FinalHandoverData = ({
   Json? checklist,
   Map<int, Json> deliverablesById,
   Map<int, Json> fileAnnotationSummaries,
+  ProjectRoleContext roleContext,
 });
 
 /// V5.2 Final Handover screen (`Bàn giao cuối kỳ: Box Voting → Mentor MKT → GVHD Xác nhận → EduNext`).
@@ -89,6 +91,10 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
             '/api/v1/projects/${widget.projectId}/deliverables?page=1&pageSize=100',
           )
           .catchError((_) => null),
+      ProjectRoleContext.resolve(
+        widget.auth,
+        widget.projectId,
+      ).catchError((_) => ProjectRoleContext(projectId: widget.projectId)),
     ]);
     final lockStatus = objectOf(results[0]);
     if (!_receiptPrefilled && lockStatus['edunextReceipt'] is Json) {
@@ -133,6 +139,9 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
       checklist: results[1] is Json ? results[1] as Json : null,
       deliverablesById: deliverablesById,
       fileAnnotationSummaries: fileAnnotationSummaries,
+      roleContext: results[3] is ProjectRoleContext
+          ? results[3]! as ProjectRoleContext
+          : ProjectRoleContext(projectId: widget.projectId),
     );
   }
 
@@ -396,10 +405,12 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
       });
       return;
     }
-    if (url.isNotEmpty && externalUri(url) == null) {
+    if (url.isNotEmpty &&
+        (externalUri(url) == null ||
+            !url.toLowerCase().startsWith('https://'))) {
       setState(() {
         _failed = true;
-        _notice = 'Đường dẫn EduNext phải bắt đầu bằng https:// hoặc http://.';
+        _notice = 'Đường dẫn EduNext phải dùng giao thức bảo mật https://.';
       });
       return;
     }
@@ -545,11 +556,7 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
         : const <Json>[];
     final versionLabel =
         'v${item['versionNumber'] ?? 1} · ${statusText(item['versionStatus'])}';
-    final scopeMeta = [
-      if (item['wasRequired'] == true) 'Bắt buộc',
-      if (textOf(item, 'scope', '').isNotEmpty) textOf(item, 'scope'),
-      '${files.length} tệp đính kèm',
-    ].join(' · ');
+    final scopeMeta = '${files.length} tệp đính kèm';
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
@@ -716,10 +723,17 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
             myPendingMentorReview = r;
           }
         }
+        final roleCtx = data.roleContext;
+        final hasResolvedSup =
+            roleCtx.isPrimarySupervisor ||
+            roleCtx.isDisciplineMentor ||
+            roleCtx.isStageReviewer ||
+            roleCtx.primarySupervisorName != null;
         final isMentorMktActor =
             _isLecturer &&
             isPendingMentor &&
-            (lockStatus['canMentorReview'] == true ||
+            (roleCtx.isDisciplineMentor ||
+                lockStatus['canMentorReview'] == true ||
                 lockStatus['isDisciplineMentor'] == true ||
                 myPendingMentorReview != null);
 
@@ -727,7 +741,9 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
             _isLecturer &&
             !isMentorMktActor &&
             !isAssignedMentorReviewer &&
-            lockStatus['isPrimarySupervisor'] != false;
+            (hasResolvedSup
+                ? roleCtx.isPrimarySupervisor
+                : lockStatus['isPrimarySupervisor'] != false);
         final canSupervisorConfirm =
             isPrimarySupervisor &&
             isPendingSupervisor &&
@@ -770,8 +786,10 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
             data.checklist == null ||
             (data.checklist!['canSubmit'] != false &&
                 data.checklist!['canRequestLock'] != false);
+        final hasResolvedTeam = roleCtx.teamMembers.isNotEmpty;
         final canStudentRequest =
             _isStudent &&
+            (!hasResolvedTeam || roleCtx.isTeamLeader) &&
             projectActive &&
             status == 'OPEN' &&
             !boxVotingIncomplete &&
@@ -826,27 +844,38 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
                     ],
                   ),
                   const SizedBox(height: 12),
-                  _StepIndicator(
-                    step: 'Bước 1',
-                    label: 'Hoàn tất Box Voting Mốc 4 & Gửi gói bàn giao',
-                    done: isPendingMentor || isPendingSupervisor || isConfirmed,
-                    active: status == 'OPEN',
-                  ),
-                  if (hasMentorStep) ...[
-                    const SizedBox(height: 8),
-                    _StepIndicator(
-                      step: 'Bước 2',
-                      label: 'Mentor MKT kiểm tra & xác nhận phần MKT',
-                      done: isPendingSupervisor || isConfirmed,
-                      active: isPendingMentor,
-                    ),
-                  ],
-                  const SizedBox(height: 8),
-                  _StepIndicator(
-                    step: hasMentorStep ? 'Bước 3' : 'Bước 2',
-                    label: 'GVHD Chính Xác nhận phiên bản cuối → Nộp bài lên EduNext',
-                    done: isConfirmed,
-                    active: isPendingSupervisor,
+                  VisualFlowStepper(
+                    key: const Key('final-handover-visual-stepper'),
+                    steps: [
+                      FlowStepNode(
+                        label: 'Box Voting & Gửi gói',
+                        state:
+                            isPendingMentor ||
+                                isPendingSupervisor ||
+                                isConfirmed
+                            ? FlowStepState.completed
+                            : boxVotingIncomplete
+                            ? FlowStepState.blocked
+                            : FlowStepState.active,
+                      ),
+                      if (hasMentorStep)
+                        FlowStepNode(
+                          label: 'Mentor MKT kiểm tra',
+                          state: isPendingSupervisor || isConfirmed
+                              ? FlowStepState.completed
+                              : isPendingMentor
+                              ? FlowStepState.active
+                              : FlowStepState.pending,
+                        ),
+                      FlowStepNode(
+                        label: 'GVHD Xác nhận & EduNext',
+                        state: isConfirmed
+                            ? FlowStepState.completed
+                            : isPendingSupervisor
+                            ? FlowStepState.active
+                            : FlowStepState.pending,
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -1208,7 +1237,7 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            if (_isStudent) ...[
+            if (_isStudent || isPrimarySupervisor) ...[
               FormSectionCard(
                 title: 'Biên nhận nộp bài EduNext',
                 subtitle: receiptSubmittedAt != null
@@ -1367,55 +1396,5 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
         ];
       },
     ),
-  );
-}
-
-class _StepIndicator extends StatelessWidget {
-  const _StepIndicator({
-    required this.step,
-    required this.label,
-    required this.done,
-    required this.active,
-  });
-
-  final String step;
-  final String label;
-  final bool done;
-  final bool active;
-
-  @override
-  Widget build(BuildContext context) => Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Icon(
-        done
-            ? Icons.check_circle
-            : active
-            ? Icons.radio_button_checked
-            : Icons.radio_button_unchecked,
-        size: 18,
-        color: done
-            ? AppColors.confirm
-            : active
-            ? AppColors.primary
-            : AppColors.textMuted,
-      ),
-      const SizedBox(width: 10),
-      Expanded(
-        child: Text(
-          '$step: $label',
-          style: TextStyle(
-            fontSize: 13.5,
-            height: 1.4,
-            fontWeight: active || done ? FontWeight.w600 : FontWeight.w400,
-            color: active
-                ? AppColors.primary
-                : done
-                ? AppColors.text
-                : AppColors.textMuted,
-          ),
-        ),
-      ),
-    ],
   );
 }

@@ -11,6 +11,7 @@ class NativeNotificationStatus {
     this.overlayGranted = false,
     this.notificationsEnabled = true,
     this.meetingRemindersEnabled = true,
+    this.meetingAlarmSoundEnabled = true,
     this.chatBubbleEnabled = true,
     this.backgroundSyncEnabled = true,
     this.scheduledMeetingsCount = 0,
@@ -22,6 +23,7 @@ class NativeNotificationStatus {
   final bool overlayGranted;
   final bool notificationsEnabled;
   final bool meetingRemindersEnabled;
+  final bool meetingAlarmSoundEnabled;
   final bool chatBubbleEnabled;
   final bool backgroundSyncEnabled;
   final int scheduledMeetingsCount;
@@ -33,6 +35,7 @@ class NativeNotificationStatus {
     bool? overlayGranted,
     bool? notificationsEnabled,
     bool? meetingRemindersEnabled,
+    bool? meetingAlarmSoundEnabled,
     bool? chatBubbleEnabled,
     bool? backgroundSyncEnabled,
     int? scheduledMeetingsCount,
@@ -44,6 +47,8 @@ class NativeNotificationStatus {
     notificationsEnabled: notificationsEnabled ?? this.notificationsEnabled,
     meetingRemindersEnabled:
         meetingRemindersEnabled ?? this.meetingRemindersEnabled,
+    meetingAlarmSoundEnabled:
+        meetingAlarmSoundEnabled ?? this.meetingAlarmSoundEnabled,
     chatBubbleEnabled: chatBubbleEnabled ?? this.chatBubbleEnabled,
     backgroundSyncEnabled: backgroundSyncEnabled ?? this.backgroundSyncEnabled,
     scheduledMeetingsCount:
@@ -58,6 +63,7 @@ class NativeNotificationStatus {
         overlayGranted: map['overlayGranted'] == true,
         notificationsEnabled: map['notificationsEnabled'] != false,
         meetingRemindersEnabled: map['meetingRemindersEnabled'] != false,
+        meetingAlarmSoundEnabled: map['meetingAlarmSoundEnabled'] != false,
         chatBubbleEnabled: map['chatBubbleEnabled'] != false,
         backgroundSyncEnabled: map['backgroundSyncEnabled'] != false,
         scheduledMeetingsCount: map['scheduledMeetingsCount'] is num
@@ -65,6 +71,45 @@ class NativeNotificationStatus {
             : 0,
         sdkInt: map['sdkInt'] is num ? (map['sdkInt'] as num).toInt() : 0,
       );
+}
+
+/// Active ringing 30-minute meeting alarm bell state pushed from native Android.
+class ActiveMeetingAlarm {
+  const ActiveMeetingAlarm({
+    required this.meetingId,
+    required this.title,
+    required this.startAtUtc,
+    this.projectCode = '',
+    this.projectId,
+    this.sourceType = 'MEETING',
+  });
+
+  final int meetingId;
+  final String title;
+  final DateTime startAtUtc;
+  final String projectCode;
+  final int? projectId;
+  final String sourceType;
+
+  static ActiveMeetingAlarm? fromMap(Map<Object?, Object?>? map) {
+    if (map == null || map['ringing'] != true) return null;
+    final id = map['meetingId'] is num ? (map['meetingId'] as num).toInt() : 0;
+    final startMs = map['startAtMs'] is num
+        ? (map['startAtMs'] as num).toInt()
+        : DateTime.now()
+              .toUtc()
+              .add(const Duration(minutes: 30))
+              .millisecondsSinceEpoch;
+    final pid = map['projectId'] is num ? (map['projectId'] as num).toInt() : 0;
+    return ActiveMeetingAlarm(
+      meetingId: id > 0 ? id : 0,
+      title: '${map['title'] ?? 'Cuộc họp đồ án'}'.trim(),
+      projectCode: '${map['projectCode'] ?? ''}'.trim(),
+      startAtUtc: DateTime.fromMillisecondsSinceEpoch(startMs, isUtc: true),
+      projectId: pid > 0 ? pid : null,
+      sourceType: '${map['sourceType'] ?? 'MEETING'}'.trim().toUpperCase(),
+    );
+  }
 }
 
 /// Meeting payload sent to Android AlarmManager for exact 30-minute prior reminders.
@@ -118,6 +163,7 @@ class NativeChatBubblePayload {
 abstract class PlatformNotificationBridge {
   bool get isSupported;
   Stream<Map<String, dynamic>> get tapEvents;
+  Stream<ActiveMeetingAlarm?> get alarmStateEvents => const Stream.empty();
 
   Future<NativeNotificationStatus> initialize();
   Future<NativeNotificationStatus> getStatus();
@@ -128,6 +174,7 @@ abstract class PlatformNotificationBridge {
   Future<NativeNotificationStatus> updatePreferences({
     bool? notificationsEnabled,
     bool? meetingRemindersEnabled,
+    bool? meetingAlarmSoundEnabled,
     bool? chatBubbleEnabled,
     bool? backgroundSyncEnabled,
   });
@@ -158,7 +205,16 @@ abstract class PlatformNotificationBridge {
     required DateTime startAtUtc,
     int? projectId,
     String sourceType = 'MEETING',
+    bool? ringAlarm,
   });
+
+  Future<void> stopMeetingAlarm() async {}
+
+  Future<ActiveMeetingAlarm?> getActiveMeetingAlarm() async => null;
+
+  Future<Set<int>> setMeetingMuted(int meetingId, bool muted) async => const {};
+
+  Future<Set<int>> getMutedMeetingIds() async => const {};
 
   Future<void> showChatNotification({
     required String conversationId,
@@ -201,6 +257,7 @@ class MethodChannelNotificationBridge implements PlatformNotificationBridge {
   final MethodChannel _channel;
   final bool? forceSupported;
   final _tapController = StreamController<Map<String, dynamic>>.broadcast();
+  final _alarmController = StreamController<ActiveMeetingAlarm?>.broadcast();
   bool _disposed = false;
 
   @override
@@ -211,12 +268,23 @@ class MethodChannelNotificationBridge implements PlatformNotificationBridge {
   @override
   Stream<Map<String, dynamic>> get tapEvents => _tapController.stream;
 
+  @override
+  Stream<ActiveMeetingAlarm?> get alarmStateEvents => _alarmController.stream;
+
   Future<void> _handleIncomingCall(MethodCall call) async {
     if (_disposed) return;
     if (call.method == 'onNotificationTap' && call.arguments is Map) {
       final map = Map<String, dynamic>.from(call.arguments as Map);
       if (!_tapController.isClosed) {
         _tapController.add(map);
+      }
+    } else if (call.method == 'onMeetingAlarmChanged' &&
+        call.arguments is Map) {
+      final alarm = ActiveMeetingAlarm.fromMap(
+        call.arguments as Map<Object?, Object?>,
+      );
+      if (!_alarmController.isClosed) {
+        _alarmController.add(alarm);
       }
     }
   }
@@ -262,12 +330,14 @@ class MethodChannelNotificationBridge implements PlatformNotificationBridge {
   Future<NativeNotificationStatus> updatePreferences({
     bool? notificationsEnabled,
     bool? meetingRemindersEnabled,
+    bool? meetingAlarmSoundEnabled,
     bool? chatBubbleEnabled,
     bool? backgroundSyncEnabled,
   }) async {
     final map = await _invoke<Map<Object?, Object?>>('updatePreferences', {
       'notificationsEnabled': ?notificationsEnabled,
       'meetingRemindersEnabled': ?meetingRemindersEnabled,
+      'meetingAlarmSoundEnabled': ?meetingAlarmSoundEnabled,
       'chatBubbleEnabled': ?chatBubbleEnabled,
       'backgroundSyncEnabled': ?backgroundSyncEnabled,
     });
@@ -324,6 +394,7 @@ class MethodChannelNotificationBridge implements PlatformNotificationBridge {
     required DateTime startAtUtc,
     int? projectId,
     String sourceType = 'MEETING',
+    bool? ringAlarm,
   }) async {
     await _invoke<bool>('showMeetingReminder', {
       'meetingId': meetingId,
@@ -332,7 +403,36 @@ class MethodChannelNotificationBridge implements PlatformNotificationBridge {
       'startAtMs': startAtUtc.millisecondsSinceEpoch,
       'projectId': ?projectId,
       'sourceType': sourceType,
+      'ringAlarm': ?ringAlarm,
     });
+  }
+
+  @override
+  Future<void> stopMeetingAlarm() async {
+    await _invoke<bool>('stopMeetingAlarm');
+  }
+
+  @override
+  Future<ActiveMeetingAlarm?> getActiveMeetingAlarm() async {
+    final raw = await _invoke<Map<Object?, Object?>>('getActiveMeetingAlarm');
+    return ActiveMeetingAlarm.fromMap(raw);
+  }
+
+  @override
+  Future<Set<int>> setMeetingMuted(int meetingId, bool muted) async {
+    final raw = await _invoke<List<Object?>>('setMeetingMuted', {
+      'meetingId': meetingId,
+      'muted': muted,
+    });
+    if (raw == null) return const {};
+    return raw.whereType<num>().map((e) => e.toInt()).toSet();
+  }
+
+  @override
+  Future<Set<int>> getMutedMeetingIds() async {
+    final raw = await _invoke<List<Object?>>('getMutedMeetingIds');
+    if (raw == null) return const {};
+    return raw.whereType<num>().map((e) => e.toInt()).toSet();
   }
 
   @override
@@ -404,5 +504,6 @@ class MethodChannelNotificationBridge implements PlatformNotificationBridge {
       _channel.setMethodCallHandler(null);
     }
     unawaited(_tapController.close());
+    unawaited(_alarmController.close());
   }
 }

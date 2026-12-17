@@ -782,13 +782,9 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
       await _load();
     } catch (error) {
       if (mounted) {
-        final isConflict = error is ApiException && error.statusCode == 409;
-        setState(
-          () => _error = isConflict
-              ? 'Nhận xét vừa được cập nhật bởi người khác. Đang tải lại bản mới nhất.'
-              : errorText(error),
-        );
-        if (isConflict) await _load();
+        final shouldReload = error is ApiException && error.requiresReload;
+        setState(() => _error = errorText(error));
+        if (shouldReload) await _load();
       }
     } finally {
       if (mounted) setState(() => _mutating = false);
@@ -903,7 +899,7 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
     try {
       final results = await Future.wait<Object?>([
         widget.auth
-            .request('/api/v1/projects/${widget.projectId}/milestones')
+            .request('/api/v1/milestones/project/${widget.projectId}')
             .catchError((_) => const <Json>[]),
         widget.auth
             .getJson('/api/v1/projects/${widget.projectId}')
@@ -917,6 +913,16 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
         final team = proj['team'];
         if (team is Json && team['members'] is List) {
           members = recordsOf(team['members']);
+        } else {
+          final teamId = (proj['teamId'] as num?)?.toInt() ?? 0;
+          if (teamId > 0) {
+            final rawTeam = await widget.auth
+                .request('/api/v1/teams/$teamId')
+                .catchError((_) => null);
+            if (rawTeam is Json && rawTeam['members'] is List) {
+              members = recordsOf(rawTeam['members']);
+            }
+          }
         }
       }
     } catch (error) {

@@ -678,7 +678,7 @@ void main() {
             if (request.url.path == '/api/v1/projects/1/broadcasts') {
               return json([item]);
             }
-            if (request.url.path == '/api/v1/projects/1/milestones') {
+            if (request.url.path == '/api/v1/milestones/project/1') {
               return json([
                 {'id': 5, 'title': 'Mốc 2 - Đặc tả'},
               ]);
@@ -886,7 +886,7 @@ void main() {
             if (request.url.path == '/api/v1/chat/conversations/10/read') {
               return http.Response('', 204);
             }
-            if (request.url.path == '/api/v1/projects/12/milestones') {
+            if (request.url.path == '/api/v1/milestones/project/12') {
               return json([
                 {'id': 5, 'title': 'Mốc 3 - Hoàn thiện'},
               ]);
@@ -1180,7 +1180,7 @@ void main() {
                 'items': items,
               });
             }
-            if (request.url.path == '/api/v1/projects/1/milestones') {
+            if (request.url.path == '/api/v1/milestones/project/1') {
               return json([
                 {'id': 5, 'title': 'Mốc 3'},
               ]);

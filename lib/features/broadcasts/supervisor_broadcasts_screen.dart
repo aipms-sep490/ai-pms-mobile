@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/auth/project_role_context.dart';
 import '../../core/sync/sync_bus_mixin.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
@@ -93,13 +94,11 @@ class _LecturerBroadcastsScreenState extends State<LecturerBroadcastsScreen>
     if (_mutating) return;
     List<Json> activeProjects;
     try {
-      final dash = await widget.auth.getJson(
-        '/api/v1/dashboards/supervisor?page=1&pageSize=30',
+      final roster = await LecturerProjectRoster.load(
+        widget.auth,
+        pageSize: 30,
       );
-      final page = dash['projects'] is Json
-          ? PageData.fromJson(dash['projects'])
-          : const PageData([], 1, 0, 0);
-      activeProjects = page.items.where((p) {
+      activeProjects = roster.supervisionProjects.where((p) {
         final st = textOf(p, 'status', 'ACTIVE').toUpperCase();
         return st == 'ACTIVE' || st.isEmpty;
       }).toList();
@@ -522,13 +521,13 @@ class _LecturerBroadcastsScreenState extends State<LecturerBroadcastsScreen>
       }
     } catch (error) {
       if (mounted) {
-        final isConflict = error is ApiException && error.statusCode == 409;
+        final shouldReload = error is ApiException && error.requiresReload;
         setState(() {
           _failed = true;
-          _notice = isConflict
-              ? 'Dữ liệu đã thay đổi trên máy chủ. Đang tải lại trạng thái mới nhất.'
+          _notice = shouldReload
+              ? 'Dữ liệu vừa được cập nhật ở thiết bị khác — đã tải lại bản mới nhất.'
               : errorText(error);
-          if (isConflict) _revision++;
+          if (shouldReload) _revision++;
         });
       }
     } finally {
@@ -1018,7 +1017,7 @@ class _ProjectBroadcastsScreenState extends State<ProjectBroadcastsScreen>
     List<Json> milestones = const [];
     try {
       final raw = await widget.auth.request(
-        '/api/v1/projects/${widget.projectId}/milestones',
+        '/api/v1/milestones/project/${widget.projectId}',
       );
       milestones = recordsOf(raw);
     } catch (_) {
@@ -1411,13 +1410,13 @@ class _ProjectBroadcastsScreenState extends State<ProjectBroadcastsScreen>
       }
     } catch (error) {
       if (mounted) {
-        final isConflict = error is ApiException && error.statusCode == 409;
+        final shouldReload = error is ApiException && error.requiresReload;
         setState(() {
           _failed = true;
-          _notice = isConflict
-              ? 'Trạng thái mốc kiểm tra vừa được cập nhật. Đang tải lại bản mới nhất.'
+          _notice = shouldReload
+              ? 'Dữ liệu vừa được cập nhật ở thiết bị khác — đã tải lại bản mới nhất.'
               : errorText(error);
-          if (isConflict) _revision++;
+          if (shouldReload) _revision++;
         });
       }
     } finally {

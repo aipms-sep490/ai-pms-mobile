@@ -542,6 +542,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ],
                 ),
               ),
+              if (_notice != null) ...[
+                const SizedBox(height: 12),
+                FeedbackBanner(
+                  _notice!,
+                  onDismiss: () => setState(() => _notice = null),
+                ),
+              ],
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                FeedbackBanner(
+                  _error!,
+                  failed: true,
+                  onDismiss: () => setState(() => _error = null),
+                ),
+              ],
               if (user?.isStudent == true) ...[
                 const SizedBox(height: 14),
                 AcademicProfileCard(
@@ -551,46 +566,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ],
               const SizedBox(height: 14),
               FormSectionCard(
-                title: 'Bảo mật tài khoản',
-                subtitle: 'Đổi mật khẩu định kỳ để bảo vệ tài khoản học vụ.',
-                icon: Icons.lock_reset_outlined,
+                title: 'Bảo mật & Đăng nhập',
+                subtitle:
+                    'Đổi mật khẩu định kỳ và quản lý liên kết Google FPTU.',
+                icon: Icons.verified_user_outlined,
+                trailing: _externalLogins != null
+                    ? StatusBadge(
+                        googleLogin != null ? 'Đã liên kết' : 'Chưa liên kết',
+                        tone: googleLogin != null
+                            ? StatusTone.success
+                            : StatusTone.neutral,
+                      )
+                    : null,
                 children: [
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: OutlinedButton.icon(
-                      key: const Key('open-change-password-btn'),
-                      onPressed: _anyBusy
-                          ? null
-                          : () async {
-                              final changed = await showChangePasswordSheet(
-                                context,
-                                widget.auth,
-                              );
-                              if (changed && mounted) {
-                                setState(() {
-                                  _error = null;
-                                  _notice = 'Đã đổi mật khẩu thành công.';
-                                });
-                              }
-                            },
-                      icon: const Icon(Icons.lock_reset_outlined, size: 18),
-                      label: const Text('Đổi mật khẩu'),
-                    ),
-                  ),
-                ],
-              ),
-              if (_externalLogins != null) ...[
-                const SizedBox(height: 14),
-                FormSectionCard(
-                  title: 'Đăng nhập bằng Google',
-                  icon: Icons.verified_user_outlined,
-                  trailing: StatusBadge(
-                    googleLogin != null ? 'Đã liên kết' : 'Chưa liên kết',
-                    tone: googleLogin != null
-                        ? StatusTone.success
-                        : StatusTone.neutral,
-                  ),
-                  children: [
+                  if (_externalLogins != null) ...[
                     Text(
                       googleLogin != null
                           ? textOf(
@@ -602,42 +591,56 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       style: textTheme.bodyMedium,
                     ),
                     const SizedBox(height: 12),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: OutlinedButton(
+                  ],
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        key: const Key('open-change-password-btn'),
                         onPressed: _anyBusy
                             ? null
-                            : () => _manageGoogleLink(
-                                linked: googleLogin != null,
-                              ),
-                        child: Text(
-                          _googleBusy
-                              ? 'Đang xử lý…'
-                              : googleLogin != null
-                              ? 'Hủy liên kết Google'
-                              : 'Liên kết Google',
-                        ),
+                            : () async {
+                                final changed = await showChangePasswordSheet(
+                                  context,
+                                  widget.auth,
+                                );
+                                if (changed && mounted) {
+                                  setState(() {
+                                    _error = null;
+                                    _notice = 'Đã đổi mật khẩu thành công.';
+                                  });
+                                }
+                              },
+                        icon: const Icon(Icons.lock_reset_outlined, size: 18),
+                        label: const Text('Đổi mật khẩu'),
                       ),
-                    ),
-                  ],
-                ),
-              ] else if (_externalLoginsError != null) ...[
+                      if (_externalLogins != null)
+                        OutlinedButton(
+                          onPressed: _anyBusy
+                              ? null
+                              : () => _manageGoogleLink(
+                                  linked: googleLogin != null,
+                                ),
+                          child: Text(
+                            _googleBusy
+                                ? 'Đang xử lý…'
+                                : googleLogin != null
+                                ? 'Hủy liên kết Google'
+                                : 'Liên kết Google',
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+              if (_externalLogins == null && _externalLoginsError != null) ...[
                 const SizedBox(height: 14),
                 Notice(
                   _externalLoginsError!,
                   retry: _loadingExtras ? null : _loadAccountExtras,
                 ),
               ],
-              if (_notice != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 14),
-                  child: FeedbackBanner(_notice!),
-                ),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 14),
-                  child: FeedbackBanner(_error!, failed: true),
-                ),
               if (_notifCoord != null) ...[
                 const SizedBox(height: 16),
                 ListenableBuilder(
@@ -707,13 +710,37 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           subtitle: Text(
                             st.scheduledMeetingsCount > 0
                                 ? 'Đã đặt báo nhắc cho ${st.scheduledMeetingsCount} lịch họp sắp tới.'
-                                : 'Tự động báo trước 30 phút cho mọi lịch họp & Review Chặng.',
+                                : 'Tự động báo trước 30 phút cho mọi lịch họp & phản biện Chặng.',
                           ),
                           value: st.meetingRemindersEnabled,
                           onChanged: st.notificationsEnabled
                               ? (v) => unawaited(
                                   coord.updatePreferences(
                                     meetingRemindersEnabled: v,
+                                  ),
+                                )
+                              : null,
+                        ),
+                        SwitchListTile(
+                          key: const Key('pref-meeting-alarm-sound-switch'),
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text(
+                            'Chuông reo nhắc lịch họp (trước 30 phút)',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          subtitle: const Text(
+                            'Phát chuông & rung khi sắp đến giờ họp; chạm thông báo hoặc nút Tắt chuông để dừng.',
+                          ),
+                          value: st.meetingAlarmSoundEnabled,
+                          onChanged:
+                              st.notificationsEnabled &&
+                                  st.meetingRemindersEnabled
+                              ? (v) => unawaited(
+                                  coord.updatePreferences(
+                                    meetingAlarmSoundEnabled: v,
                                   ),
                                 )
                               : null,
@@ -823,6 +850,41 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   ),
                                   label: const Text('Mở bong bóng chat'),
                                 ),
+                              OutlinedButton.icon(
+                                key: const Key(
+                                  'profile-test-meeting-alarm-btn',
+                                ),
+                                onPressed: () async {
+                                  if (coord.isMeetingAlarmRinging) {
+                                    await coord.silenceMeetingAlarm();
+                                    if (!context.mounted) return;
+                                    showAppFeedbackSnackBar(
+                                      context,
+                                      'Đã tắt chuông báo lịch họp.',
+                                      tone: NoticeTone.success,
+                                    );
+                                    return;
+                                  }
+                                  await coord.triggerTestMeetingAlarmBell();
+                                  if (!context.mounted) return;
+                                  showAppFeedbackSnackBar(
+                                    context,
+                                    'Đang phát chuông nhắc họp 30 phút — chạm "Tắt chuông" để dừng.',
+                                    tone: NoticeTone.waiting,
+                                  );
+                                },
+                                icon: Icon(
+                                  coord.isMeetingAlarmRinging
+                                      ? Icons.notifications_off_outlined
+                                      : Icons.alarm_on_outlined,
+                                  size: 18,
+                                ),
+                                label: Text(
+                                  coord.isMeetingAlarmRinging
+                                      ? 'Tắt chuông đang reo'
+                                      : 'Thử chuông báo họp',
+                                ),
+                              ),
                               OutlinedButton.icon(
                                 key: const Key('profile-test-notif-bubble-btn'),
                                 onPressed: () async {

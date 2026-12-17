@@ -72,8 +72,9 @@ class _GateDetailScreenState extends State<GateDetailScreen>
 
   String get _stageDisplayCode {
     final normalized = widget.gateCode.trim().toUpperCase();
-    final match = RegExp(r'^G(\d+)$').firstMatch(normalized);
-    return match != null ? 'Chặng ${match.group(1)}' : widget.gateCode;
+    final match = RegExp(r'^[GR](\d+)$').firstMatch(normalized);
+    if (match == null) return widget.gateCode;
+    return match.group(1) == '4' ? 'Mốc 4' : 'Chặng ${match.group(1)}';
   }
 
   Future<String?> _loadFlmUrl() async {
@@ -548,8 +549,12 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                       textOf(req, 'criterionTitle', 'Minh chứng'),
                     ),
                   );
+                  final artifact = req['latestArtifact'] is Map
+                      ? objectOf(req['latestArtifact'])
+                      : null;
                   final statusRaw =
-                      (req['status'] ??
+                      (req['verificationStatus'] ??
+                              req['status'] ??
                               req['reviewStatus'] ??
                               req['latestStatus'])
                           as String?;
@@ -562,31 +567,61 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                       statusRaw?.toUpperCase() == 'PASSED';
                   final effectiveStatus =
                       statusRaw ?? (completed ? 'APPROVED' : 'PENDING');
+                  final isMandatory =
+                      req['isMandatory'] == true || req['isRequired'] == true;
                   final fileName = textOf(
-                    req,
-                    'latestFileName',
-                    textOf(req, 'fileName', ''),
+                    artifact ?? const <String, dynamic>{},
+                    'filename',
+                    textOf(
+                      artifact ?? const <String, dynamic>{},
+                      'fileName',
+                      textOf(
+                        req,
+                        'latestFileName',
+                        textOf(req, 'fileName', ''),
+                      ),
+                    ),
                   );
-                  final rawFileId = req['latestFileId'] ?? req['fileId'];
+                  final rawFileId =
+                      artifact?['fileId'] ??
+                      req['latestFileId'] ??
+                      req['fileId'];
                   final fileId = rawFileId is int && rawFileId > 0
                       ? rawFileId
                       : null;
+                  final reqId =
+                      (req['requirementId'] as num?)?.toInt() ?? idOf(req);
                   final evId =
-                      (req['latestEvidenceId'] as num?)?.toInt() ?? idOf(req);
+                      (artifact?['evidenceId'] as num?)?.toInt() ??
+                      (req['latestEvidenceId'] as num?)?.toInt() ??
+                      0;
+                  final version =
+                      (artifact?['version'] as num?)?.toInt() ??
+                      (req['latestVersion'] as num?)?.toInt() ??
+                      1;
+                  final hasGateArtifact =
+                      artifact != null && reqId > 0 && version > 0;
+                  final canPreview = hasGateArtifact || fileId != null;
+                  final gateEvBase =
+                      '/api/v1/projects/${widget.projectId}/review-gates/${Uri.encodeComponent(widget.gateCode)}/requirements/$reqId/evidence/$version';
                   final annSummary =
                       (evId > 0 ? data.gateAnnotationSummaries[evId] : null) ??
                       (fileId != null
                           ? data.fileAnnotationSummaries[fileId]
                           : null);
                   final annBadge = buildAnnotationSummaryBadge(annSummary);
-                  final scanStatus = req['scanStatus'] as String?;
+                  final scanStatus =
+                      (artifact?['scanStatus'] ?? req['scanStatus']) as String?;
+                  final contentType =
+                      (artifact?['contentType'] ?? req['contentType'])
+                          as String?;
                   return RecordTile(
                     title: title,
                     icon: completed
                         ? Icons.check_circle_outline
                         : Icons.description_outlined,
                     badge:
-                        '${req['isRequired'] == true ? 'Bắt buộc · ' : ''}${statusText(effectiveStatus)}',
+                        '${isMandatory ? 'Bắt buộc · ' : ''}${statusText(effectiveStatus)}',
                     badgeTone: StatusBadge.toneForStatus(effectiveStatus),
                     subtitle: [
                       if (textOf(req, 'code', '').isNotEmpty)
@@ -595,21 +630,27 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                       if (textOf(req, 'description', '').isNotEmpty)
                         textOf(req, 'description'),
                     ].join('\n'),
-                    onTap: fileId == null
+                    onTap: !canPreview
                         ? null
                         : () => showSafeDocumentPreviewSheet(
                             context,
                             auth: widget.auth,
                             fileName: fileName.isNotEmpty ? fileName : title,
-                            contentType: req['contentType'] as String?,
+                            contentType: contentType,
                             scanStatus: scanStatus,
-                            safePreviewPath:
-                                '/api/v1/files/$fileId/safe-preview',
-                            binaryDownloadPath:
-                                '/api/v1/files/$fileId/download',
+                            safePreviewPath: hasGateArtifact
+                                ? '$gateEvBase/safe-preview'
+                                : '/api/v1/files/$fileId/safe-preview',
+                            binaryDownloadPath: hasGateArtifact
+                                ? '$gateEvBase/download'
+                                : '/api/v1/files/$fileId/download',
                             streamPdfFileId: fileId,
+                            streamPdfPath: hasGateArtifact
+                                ? '$gateEvBase/stream-pdf'
+                                : null,
                             onOpenDocumentAnnotations: () async {
                               final useGateEv = evId > 0;
+                              if (!useGateEv && fileId == null) return;
                               final changed =
                                   await showDocumentAnnotationsSheet(
                                     context,
@@ -618,14 +659,11 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                                     targetType: useGateEv
                                         ? 'GATE_EVIDENCE'
                                         : 'PROJECT_FILE',
-                                    targetId: useGateEv ? evId : fileId,
+                                    targetId: useGateEv ? evId : fileId!,
                                     documentTitle: fileName.isNotEmpty
                                         ? fileName
                                         : title,
-                                    fileVersion:
-                                        (req['latestVersion'] as num?)
-                                            ?.toInt() ??
-                                        1,
+                                    fileVersion: version,
                                     gateCode: widget.gateCode,
                                   );
                               if (changed && mounted) {

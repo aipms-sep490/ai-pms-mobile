@@ -16,6 +16,7 @@ class AuthUser {
     required this.fullName,
     required this.roles,
     this.mustChangePassword = false,
+    this.departmentId,
   });
 
   final int id;
@@ -23,6 +24,7 @@ class AuthUser {
   final String fullName;
   final List<String> roles;
   final bool mustChangePassword;
+  final int? departmentId;
 
   bool get isStudent => roles.contains('STUDENT');
   bool get isLecturer =>
@@ -32,6 +34,7 @@ class AuthUser {
       roles.contains('DEPARTMENT_STAFF') ||
       roles.contains('HEAD_OF_DEPARTMENT');
   bool get isDualLecturerDepartment => isLecturer && isDepartmentStaff;
+  bool get isDualAdminDepartment => isAdmin && isDepartmentStaff;
 
   factory AuthUser.fromJson(Object? value) {
     if (value is! Map<String, dynamic> ||
@@ -56,6 +59,7 @@ class AuthUser {
         ),
       ),
       mustChangePassword: value['mustChangePassword'] == true,
+      departmentId: (value['departmentId'] as num?)?.toInt(),
     );
   }
 }

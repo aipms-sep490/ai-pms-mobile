@@ -27,6 +27,7 @@ class _FakeNotificationBridge implements PlatformNotificationBridge {
   bool notificationsGranted = true;
   bool notificationsEnabled = true;
   bool meetingRemindersEnabled = true;
+  bool meetingAlarmSoundEnabled = true;
   bool chatBubbleEnabled = true;
   bool backgroundSyncEnabled = true;
 
@@ -34,6 +35,9 @@ class _FakeNotificationBridge implements PlatformNotificationBridge {
   bool clearedSession = false;
   bool backgroundSyncActive = false;
   bool dismissedBubble = false;
+  int stopAlarmCalls = 0;
+  ActiveMeetingAlarm? activeAlarm;
+  final Set<int> mutedMeetingIds = <int>{};
   String? syncedAccessToken;
   int? syncedUserId;
   final List<Map<String, Object?>> shownNotifications = [];
@@ -43,6 +47,7 @@ class _FakeNotificationBridge implements PlatformNotificationBridge {
   List<MeetingReminderScheduleItem> scheduledMeetings = const [];
 
   final _taps = StreamController<Map<String, dynamic>>.broadcast();
+  final _alarms = StreamController<ActiveMeetingAlarm?>.broadcast();
 
   NativeNotificationStatus _currentStatus() => NativeNotificationStatus(
     supported: supported,
@@ -50,6 +55,7 @@ class _FakeNotificationBridge implements PlatformNotificationBridge {
     overlayGranted: overlayGranted,
     notificationsEnabled: notificationsEnabled,
     meetingRemindersEnabled: meetingRemindersEnabled,
+    meetingAlarmSoundEnabled: meetingAlarmSoundEnabled,
     chatBubbleEnabled: chatBubbleEnabled,
     backgroundSyncEnabled: backgroundSyncEnabled,
     scheduledMeetingsCount: scheduledMeetings.length,
@@ -61,6 +67,9 @@ class _FakeNotificationBridge implements PlatformNotificationBridge {
 
   @override
   Stream<Map<String, dynamic>> get tapEvents => _taps.stream;
+
+  @override
+  Stream<ActiveMeetingAlarm?> get alarmStateEvents => _alarms.stream;
 
   @override
   Future<NativeNotificationStatus> initialize() async {
@@ -87,6 +96,7 @@ class _FakeNotificationBridge implements PlatformNotificationBridge {
   Future<NativeNotificationStatus> updatePreferences({
     bool? notificationsEnabled,
     bool? meetingRemindersEnabled,
+    bool? meetingAlarmSoundEnabled,
     bool? chatBubbleEnabled,
     bool? backgroundSyncEnabled,
   }) async {
@@ -95,6 +105,9 @@ class _FakeNotificationBridge implements PlatformNotificationBridge {
     }
     if (meetingRemindersEnabled != null) {
       this.meetingRemindersEnabled = meetingRemindersEnabled;
+    }
+    if (meetingAlarmSoundEnabled != null) {
+      this.meetingAlarmSoundEnabled = meetingAlarmSoundEnabled;
     }
     if (chatBubbleEnabled != null) {
       this.chatBubbleEnabled = chatBubbleEnabled;
@@ -153,6 +166,7 @@ class _FakeNotificationBridge implements PlatformNotificationBridge {
     required DateTime startAtUtc,
     int? projectId,
     String sourceType = 'MEETING',
+    bool? ringAlarm,
   }) async {
     shownMeetingReminders.add({
       'meetingId': meetingId,
@@ -160,8 +174,43 @@ class _FakeNotificationBridge implements PlatformNotificationBridge {
       'projectCode': projectCode,
       'startAtUtc': startAtUtc,
       'sourceType': sourceType,
+      'ringAlarm': ringAlarm,
     });
+    if (ringAlarm ?? meetingAlarmSoundEnabled) {
+      activeAlarm = ActiveMeetingAlarm(
+        meetingId: meetingId,
+        title: title,
+        projectCode: projectCode ?? '',
+        startAtUtc: startAtUtc,
+        projectId: projectId,
+        sourceType: sourceType,
+      );
+      _alarms.add(activeAlarm);
+    }
   }
+
+  @override
+  Future<void> stopMeetingAlarm() async {
+    stopAlarmCalls++;
+    activeAlarm = null;
+    _alarms.add(null);
+  }
+
+  @override
+  Future<ActiveMeetingAlarm?> getActiveMeetingAlarm() async => activeAlarm;
+
+  @override
+  Future<Set<int>> setMeetingMuted(int meetingId, bool muted) async {
+    if (muted) {
+      mutedMeetingIds.add(meetingId);
+    } else {
+      mutedMeetingIds.remove(meetingId);
+    }
+    return Set<int>.of(mutedMeetingIds);
+  }
+
+  @override
+  Future<Set<int>> getMutedMeetingIds() async => Set<int>.of(mutedMeetingIds);
 
   @override
   Future<void> showChatNotification({
@@ -222,6 +271,7 @@ class _FakeNotificationBridge implements PlatformNotificationBridge {
   @override
   void dispose() {
     unawaited(_taps.close());
+    unawaited(_alarms.close());
   }
 }
 

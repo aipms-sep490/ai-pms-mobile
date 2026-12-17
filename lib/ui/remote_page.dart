@@ -243,54 +243,11 @@ class Notice extends StatelessWidget {
   final VoidCallback? retry;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    container: true,
-    liveRegion: true,
-    child: Surface(
-      borderColor: AppColors.dangerBorder,
-      color: AppColors.dangerSoft,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Icon(
-                Icons.error_outline,
-                size: 20,
-                color: AppColors.danger,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  message,
-                  style: const TextStyle(
-                    color: AppColors.danger,
-                    fontWeight: FontWeight.w600,
-                    height: 1.5,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          if (detail != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              detail!,
-              style: const TextStyle(color: AppColors.textSoft, fontSize: 13),
-            ),
-          ],
-          if (retry != null) ...[
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              onPressed: retry,
-              icon: const Icon(Icons.refresh),
-              label: const Text('Thử lại'),
-            ),
-          ],
-        ],
-      ),
-    ),
+  Widget build(BuildContext context) => AcademicNotice(
+    tone: NoticeTone.problem,
+    title: detail != null ? message : null,
+    message: detail ?? message,
+    retry: retry,
   );
 }
 

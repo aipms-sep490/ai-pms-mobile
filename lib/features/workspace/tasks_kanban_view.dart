@@ -144,9 +144,19 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
                                 : ActionIntent.primary.style,
                             onPressed: () {
                               final reason = reasonCtrl.text.trim();
+                              final needsReopenReason =
+                                  currentStatus == 'DONE' &&
+                                  (chosenStatus == 'IN_PROGRESS' ||
+                                      chosenStatus == 'CANCELLED');
                               if (chosenStatus == 'BLOCKED' && reason.isEmpty) {
                                 setSheet(
                                   () => formError = 'Vui lòng nhập lý do bị chặn để nhóm và GVHD hỗ trợ.',
+                                );
+                                return;
+                              }
+                              if (needsReopenReason && reason.isEmpty) {
+                                setSheet(
+                                  () => formError = 'Cần nhập lý do khi mở lại hoặc hủy công việc đã hoàn thành.',
                                 );
                                 return;
                               }
@@ -239,17 +249,23 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
                           ),
                           const SizedBox(height: 8),
                         ],
-                        if (chosenStatus == 'BLOCKED') ...[
+                        if (chosenStatus == 'BLOCKED' ||
+                            (currentStatus == 'DONE' &&
+                                (chosenStatus == 'IN_PROGRESS' ||
+                                    chosenStatus == 'CANCELLED'))) ...[
                           const SizedBox(height: 4),
                           TextField(
                             key: const Key('kanban-blocked-reason-field'),
                             controller: reasonCtrl,
                             maxLength: 500,
                             maxLines: 3,
-                            decoration: const InputDecoration(
-                              labelText: 'Lý do bị chặn *',
-                              hintText:
-                                  'Mô tả vướng mắc để nhóm xử lý kịp thời...',
+                            decoration: InputDecoration(
+                              labelText: chosenStatus == 'BLOCKED'
+                                  ? 'Lý do bị chặn *'
+                                  : 'Lý do mở lại / hủy *',
+                              hintText: chosenStatus == 'BLOCKED'
+                                  ? 'Mô tả vướng mắc để nhóm xử lý kịp thời...'
+                                  : 'Ghi rõ lý do mở lại hoặc hủy công việc...',
                             ),
                           ),
                         ],
@@ -265,11 +281,11 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
       setState(() => _movingTaskId = taskId);
       await widget.auth.request(
         '/api/v1/tasks/$taskId/status',
-        method: 'PATCH',
+        method: 'PUT',
         body: {
-          'status': picked.status,
+          'newStatus': picked.status,
           'concurrencyToken': access.token,
-          if (picked.reason != null) 'blockedReason': picked.reason,
+          if (picked.reason != null) 'reason': picked.reason,
         },
       );
       WorkspaceSyncBus.instance.emit(const {
@@ -291,15 +307,15 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
       await widget.onMutated();
     } catch (error) {
       if (mounted) {
-        final isConflict = error is ApiException && error.statusCode == 409;
+        final shouldReload = error is ApiException && error.requiresReload;
         setState(() {
           _movingTaskId = null;
           _failed = true;
-          _notice = isConflict
-              ? 'Công việc vừa được cập nhật bởi thành viên khác. Đang tải lại bảng công việc.'
+          _notice = shouldReload
+              ? 'Công việc vừa được cập nhật bởi thành viên khác. Đã tự động tải lại trạng thái mới nhất.'
               : errorText(error);
         });
-        if (isConflict) await widget.onMutated();
+        if (shouldReload) await widget.onMutated();
       }
     }
   }

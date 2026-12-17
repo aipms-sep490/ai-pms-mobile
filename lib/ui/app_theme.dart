@@ -235,7 +235,9 @@ enum NoticeTone {
   final IconData icon;
 }
 
-/// Status banner keeping status signal cleanly separate from any follow-up CTA button.
+/// Canonical modern status/condition alert banner with left semantic accent bar,
+/// tinted icon badge, optional title, optional follow-up action/retry, and
+/// accessible reduced-motion entrance.
 class AcademicNotice extends StatelessWidget {
   const AcademicNotice({
     super.key,
@@ -243,70 +245,206 @@ class AcademicNotice extends StatelessWidget {
     required this.message,
     this.title,
     this.glyph,
+    this.action,
+    this.retry,
+    this.retryLabel = 'Thử lại',
+    this.onDismiss,
   });
 
   final NoticeTone tone;
   final String? title;
   final String message;
   final Widget? glyph;
+  final Widget? action;
+  final VoidCallback? retry;
+  final String retryLabel;
+  final VoidCallback? onDismiss;
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final card = Semantics(
       container: true,
       liveRegion: true,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: tone.surface,
-          borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
-          border: Border.all(color: tone.border),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(AcademicTokens.space12),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              ExcludeSemantics(
-                child: glyph ?? Icon(tone.icon, size: 20, color: tone.ink),
-              ),
-              const SizedBox(width: AcademicTokens.space8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (title != null && title!.trim().isNotEmpty) ...[
-                      Text(
-                        title!,
-                        style: TextStyle(
-                          color: tone.ink,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 13.5,
-                          height: 1.4,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: tone.surface,
+            borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
+            border: Border.all(color: tone.border),
+          ),
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(width: 4, color: tone.ink),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            ExcludeSemantics(
+                              child:
+                                  glyph ??
+                                  Container(
+                                    width: 30,
+                                    height: 30,
+                                    decoration: BoxDecoration(
+                                      color: tone.ink.withAlpha(22),
+                                      borderRadius: BorderRadius.circular(9),
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: Icon(
+                                      tone.icon,
+                                      size: 17,
+                                      color: tone.ink,
+                                    ),
+                                  ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (title != null &&
+                                      title!.trim().isNotEmpty) ...[
+                                    Text(
+                                      title!,
+                                      style: TextStyle(
+                                        color: tone.ink,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 13.5,
+                                        height: 1.35,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                  ],
+                                  Text(
+                                    message,
+                                    style: TextStyle(
+                                      color: title == null
+                                          ? tone.ink
+                                          : AppColors.text,
+                                      fontSize: 13.5,
+                                      height: 1.48,
+                                      fontWeight: title == null
+                                          ? FontWeight.w600
+                                          : FontWeight.w500,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (onDismiss != null)
+                              IconButton(
+                                tooltip: 'Đóng thông báo',
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 32,
+                                  minHeight: 32,
+                                ),
+                                onPressed: onDismiss,
+                                icon: Icon(
+                                  Icons.close,
+                                  size: 16,
+                                  color: tone.ink,
+                                ),
+                              ),
+                          ],
                         ),
-                      ),
-                      const SizedBox(height: 2),
-                    ],
-                    Text(
-                      message,
-                      style: TextStyle(
-                        color: tone.ink,
-                        fontSize: 13.5,
-                        height: 1.5,
-                        fontWeight: title == null
-                            ? FontWeight.w600
-                            : FontWeight.w400,
-                      ),
+                        if (action != null || retry != null) ...[
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              ?action,
+                              if (retry != null)
+                                OutlinedButton.icon(
+                                  onPressed: retry,
+                                  icon: const Icon(Icons.refresh, size: 17),
+                                  label: Text(retryLabel),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ],
                     ),
-                  ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
     );
+    if (reduceMotion) return card;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0.0, end: 1.0),
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      builder: (_, value, child) => Opacity(
+        opacity: value,
+        child: Transform.translate(
+          offset: Offset(0, (1 - value) * 6),
+          child: child,
+        ),
+      ),
+      child: card,
+    );
   }
+}
+
+/// Shows a modern, tone-consistent floating SnackBar for transient feedback or
+/// concise error notices without jarring dark-only error toasts.
+void showAppFeedbackSnackBar(
+  BuildContext context,
+  String message, {
+  NoticeTone tone = NoticeTone.info,
+  Duration duration = const Duration(seconds: 4),
+  SnackBarAction? action,
+}) {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  if (messenger == null) return;
+  messenger.hideCurrentSnackBar();
+  messenger.showSnackBar(
+    SnackBar(
+      behavior: SnackBarBehavior.floating,
+      duration: duration,
+      backgroundColor: tone.surface,
+      elevation: 4,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
+        side: BorderSide(color: tone.border, width: 1.2),
+      ),
+      content: Row(
+        children: [
+          Icon(tone.icon, size: 19, color: tone.ink),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(
+                color: tone.ink,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                height: 1.4,
+              ),
+            ),
+          ),
+        ],
+      ),
+      action: action,
+    ),
+  );
 }
 
 /// Primary semantic button enforcing Academic 02 intent coloring, leading checkmark

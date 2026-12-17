@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/auth/project_role_context.dart';
 import '../../core/routing/deep_link_router.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
@@ -301,15 +302,11 @@ class _AiHomeScreenState extends State<AiHomeScreen> {
           }
           if (auth.user?.isLecturer ?? false) {
             try {
-              final raw = await auth.getJson(
-                '/api/v1/dashboards/supervisor?page=1&pageSize=20',
+              final roster = await LecturerProjectRoster.load(
+                auth,
+                pageSize: 30,
               );
-              final projectsNode = raw['projects'];
-              final items = projectsNode is Map && projectsNode['items'] is List
-                  ? recordsOf(projectsNode['items'])
-                  : raw['items'] is List
-                  ? recordsOf(raw['items'])
-                  : const <Json>[];
+              final items = roster.supervisionProjects;
               final firstId = items.isNotEmpty ? idOf(items.first) : null;
               return {'projectId': firstId, 'projects': items};
             } catch (_) {

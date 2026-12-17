@@ -21,6 +21,11 @@ class DeviceNotificationCoordinator extends ChangeNotifier {
     auth.addListener(_onAuthChanged);
     auth.addBeforeSignOutHook(_clearBeforeSignOut);
     _tapSub = this.bridge.tapEvents.listen(_onNativeTapMap);
+    _alarmSub = this.bridge.alarmStateEvents.listen((alarm) {
+      if (_disposed) return;
+      _activeMeetingAlarm = alarm;
+      _notify();
+    });
     _syncSub = WorkspaceSyncBus.instance
         .onTopics(const {
           SyncTopic.meetings,
@@ -44,6 +49,8 @@ class DeviceNotificationCoordinator extends ChangeNotifier {
 
   NativeNotificationStatus _status = const NativeNotificationStatus();
   NativeChatBubblePayload? _activePreview;
+  ActiveMeetingAlarm? _activeMeetingAlarm;
+  Set<int> _mutedMeetingIds = const {};
   bool _inAppBubbleVisible = true;
   bool _appInBackground = false;
   bool _permissionRequested = false;
@@ -54,12 +61,17 @@ class DeviceNotificationCoordinator extends ChangeNotifier {
   StreamSubscription<LiveNotificationEvent>? _notifSub;
   StreamSubscription<ChatHubEvent>? _chatSub;
   StreamSubscription<Map<String, dynamic>>? _tapSub;
+  StreamSubscription<ActiveMeetingAlarm?>? _alarmSub;
   StreamSubscription<SyncEvent>? _syncSub;
   final _tapPayloads = StreamController<PushNotificationPayload>.broadcast();
   PushNotificationPayload? _pendingTap;
 
   NativeNotificationStatus get status => _status;
   NativeChatBubblePayload? get activePreview => _activePreview;
+  ActiveMeetingAlarm? get activeMeetingAlarm => _activeMeetingAlarm;
+  bool get isMeetingAlarmRinging => _activeMeetingAlarm != null;
+  Set<int> get mutedMeetingIds => _mutedMeetingIds;
+  bool isMeetingMuted(int meetingId) => _mutedMeetingIds.contains(meetingId);
   bool get inAppBubbleVisible => _inAppBubbleVisible;
   bool get isSupported => bridge.isSupported;
   Stream<PushNotificationPayload> get tapPayloads => _tapPayloads.stream;
@@ -107,6 +119,8 @@ class DeviceNotificationCoordinator extends ChangeNotifier {
     } else if (auth.status == SessionStatus.anonymous) {
       _bootstrappedUserId = null;
       _activePreview = null;
+      _activeMeetingAlarm = null;
+      _mutedMeetingIds = const {};
       _previewTimer?.cancel();
       unawaited(bridge.clearSessionCredentials());
       _notify();
@@ -116,6 +130,8 @@ class DeviceNotificationCoordinator extends ChangeNotifier {
   Future<void> _clearBeforeSignOut() async {
     _bootstrappedUserId = null;
     _activePreview = null;
+    _activeMeetingAlarm = null;
+    _mutedMeetingIds = const {};
     _previewTimer?.cancel();
     await bridge.clearSessionCredentials();
     _notify();
@@ -140,6 +156,8 @@ class DeviceNotificationCoordinator extends ChangeNotifier {
 
     await syncCredentialsToNative();
     await syncUpcomingMeetingReminders();
+    _activeMeetingAlarm = await bridge.getActiveMeetingAlarm();
+    _mutedMeetingIds = await bridge.getMutedMeetingIds();
 
     final initial = await bridge.consumeInitialLaunchPayload();
     if (initial != null) {
@@ -151,6 +169,8 @@ class DeviceNotificationCoordinator extends ChangeNotifier {
   Future<void> refreshStatus() async {
     if (_disposed) return;
     _status = await bridge.getStatus();
+    _activeMeetingAlarm = await bridge.getActiveMeetingAlarm();
+    _mutedMeetingIds = await bridge.getMutedMeetingIds();
     _notify();
   }
 
@@ -171,19 +191,83 @@ class DeviceNotificationCoordinator extends ChangeNotifier {
   Future<void> updatePreferences({
     bool? notificationsEnabled,
     bool? meetingRemindersEnabled,
+    bool? meetingAlarmSoundEnabled,
     bool? chatBubbleEnabled,
     bool? backgroundSyncEnabled,
   }) async {
     _status = await bridge.updatePreferences(
       notificationsEnabled: notificationsEnabled,
       meetingRemindersEnabled: meetingRemindersEnabled,
+      meetingAlarmSoundEnabled: meetingAlarmSoundEnabled,
       chatBubbleEnabled: chatBubbleEnabled,
       backgroundSyncEnabled: backgroundSyncEnabled,
     );
+    if (meetingAlarmSoundEnabled == false ||
+        meetingRemindersEnabled == false ||
+        notificationsEnabled == false) {
+      _activeMeetingAlarm = null;
+    }
     if (meetingRemindersEnabled == true) {
       unawaited(syncUpcomingMeetingReminders());
     }
     _notify();
+  }
+
+  /// Immediately silences any currently ringing 30-minute meeting alarm bell.
+  Future<void> silenceMeetingAlarm() async {
+    _activeMeetingAlarm = null;
+    _notify();
+    await bridge.stopMeetingAlarm();
+  }
+
+  /// Toggles whether a specific meeting's 30-minute alarm bell is muted on this device.
+  Future<bool> toggleMeetingMute(int meetingId) async {
+    final nextMuted = !isMeetingMuted(meetingId);
+    final updated = await bridge.setMeetingMuted(meetingId, nextMuted);
+    if (!_disposed) {
+      _mutedMeetingIds = updated.isNotEmpty || !nextMuted
+          ? updated
+          : {..._mutedMeetingIds, meetingId};
+      if (nextMuted && _activeMeetingAlarm?.meetingId == meetingId) {
+        _activeMeetingAlarm = null;
+      }
+      _notify();
+    }
+    return nextMuted;
+  }
+
+  /// Triggers a live ringing 30-minute meeting alarm bell so the user can hear
+  /// and test tap-to-silence immediately.
+  Future<bool> triggerTestMeetingAlarmBell({
+    int meetingId = 0,
+    String title = 'Họp rà soát tiến độ tuần',
+    String projectCode = 'AI-PMS',
+    int? projectId,
+  }) async {
+    if (!bridge.isSupported) return false;
+    await syncCredentialsToNative();
+    final sampleStart = DateTime.now().toUtc().add(const Duration(minutes: 30));
+    final sourceType = meetingId > 0 ? 'MEETING' : 'CALENDAR';
+    final alarm = ActiveMeetingAlarm(
+      meetingId: meetingId,
+      title: title,
+      projectCode: projectCode,
+      startAtUtc: sampleStart,
+      projectId: projectId,
+      sourceType: sourceType,
+    );
+    _activeMeetingAlarm = alarm;
+    _notify();
+    await bridge.showMeetingReminder(
+      meetingId: meetingId,
+      title: title,
+      projectCode: projectCode,
+      startAtUtc: sampleStart,
+      projectId: projectId,
+      sourceType: sourceType,
+      ringAlarm: true,
+    );
+    return true;
   }
 
   Future<void> syncCredentialsToNative() async {
@@ -502,6 +586,7 @@ class DeviceNotificationCoordinator extends ChangeNotifier {
     _notifSub?.cancel();
     _chatSub?.cancel();
     _tapSub?.cancel();
+    _alarmSub?.cancel();
     _syncSub?.cancel();
     auth.removeListener(_onAuthChanged);
     auth.removeBeforeSignOutHook(_clearBeforeSignOut);

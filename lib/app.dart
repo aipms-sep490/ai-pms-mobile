@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'core/push/device_notification_coordinator.dart';
+import 'core/push/native_notification_bridge.dart';
 import 'core/push/push_notification_service.dart';
 import 'core/realtime_hub_manager.dart';
 import 'core/routing/deep_link_router.dart';
@@ -13,6 +14,7 @@ import 'features/ai/ai_screen.dart';
 import 'features/auth/auth_controller.dart';
 import 'features/auth/force_change_password_screen.dart';
 import 'features/auth/sign_in_screen.dart';
+import 'features/calendar/calendar_screen.dart';
 import 'features/chat/chat_screen.dart';
 import 'features/dashboard/dashboard_screen.dart';
 import 'features/profile/profile_screen.dart';
@@ -304,6 +306,24 @@ class _WorkspaceState extends State<_Workspace> {
       );
       return;
     }
+    if (type == 'CALENDAR' ||
+        ((type == 'MEETING' || type == 'STAGE_REVIEW_SESSION') &&
+            payload.entityId <= 0)) {
+      await Navigator.push(
+        context,
+        AppPageRoute<void>(
+          builder: (_) => Scaffold(
+            appBar: AppBar(title: const Text('Lịch tổng hợp')),
+            body: CalendarScreen(
+              auth: widget.auth,
+              onChanged: _changed,
+              realtime: widget.realtime,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
     if (type == 'INBOX') {
       final inboxIdx = _inboxTabIndex;
       if (inboxIdx != null) _select(inboxIdx);
@@ -534,7 +554,11 @@ class _WorkspaceState extends State<_Workspace> {
   @override
   Widget build(BuildContext context) {
     final mode = _mode;
-    final hasChat = mode == _ShellMode.student || mode == _ShellMode.lecturer;
+    final user = widget.auth.user;
+    final hasChat =
+        mode == _ShellMode.student ||
+        mode == _ShellMode.lecturer ||
+        (user?.isDepartmentStaff ?? false);
     final titles = switch (mode) {
       _ShellMode.student => const [
         'Tổng quan',
@@ -810,6 +834,57 @@ class _WorkspaceState extends State<_Workspace> {
           bottom: false,
           child: Column(
             children: [
+              if (widget.notificationCoordinator != null)
+                ListenableBuilder(
+                  listenable: widget.notificationCoordinator!,
+                  builder: (context, _) {
+                    final coord = widget.notificationCoordinator!;
+                    final alarm = coord.activeMeetingAlarm;
+                    if (alarm == null) return const SizedBox.shrink();
+                    return _MeetingAlarmRingingBanner(
+                      alarm: alarm,
+                      onSilence: () => unawaited(coord.silenceMeetingAlarm()),
+                      onOpenMeeting: () async {
+                        await coord.silenceMeetingAlarm();
+                        if (!context.mounted) return;
+                        if (alarm.meetingId <= 0 ||
+                            alarm.sourceType == 'CALENDAR') {
+                          await Navigator.push(
+                            context,
+                            AppPageRoute<void>(
+                              builder: (_) => Scaffold(
+                                appBar: AppBar(
+                                  title: const Text('Lịch tổng hợp'),
+                                ),
+                                body: CalendarScreen(
+                                  auth: widget.auth,
+                                  onChanged: _changed,
+                                  realtime: widget.realtime,
+                                ),
+                              ),
+                            ),
+                          );
+                          return;
+                        }
+                        await DeepLinkRouter.openEntity(
+                          context,
+                          widget.auth,
+                          EntityTarget(
+                            alarm.sourceType.isNotEmpty
+                                ? alarm.sourceType
+                                : 'MEETING',
+                            alarm.meetingId,
+                            projectId: alarm.projectId,
+                            label: alarm.title,
+                          ),
+                          _changed,
+                          realtime: widget.realtime,
+                          projectId: alarm.projectId,
+                        );
+                      },
+                    );
+                  },
+                ),
               ListenableBuilder(
                 listenable: ApkUpdateService.instance,
                 builder: (context, _) {
@@ -861,6 +936,141 @@ class _WorkspaceState extends State<_Workspace> {
   }
 }
 
+class _MeetingAlarmRingingBanner extends StatefulWidget {
+  const _MeetingAlarmRingingBanner({
+    required this.alarm,
+    required this.onSilence,
+    required this.onOpenMeeting,
+  });
+
+  final ActiveMeetingAlarm alarm;
+  final VoidCallback onSilence;
+  final VoidCallback onOpenMeeting;
+
+  @override
+  State<_MeetingAlarmRingingBanner> createState() =>
+      _MeetingAlarmRingingBannerState();
+}
+
+class _MeetingAlarmRingingBannerState extends State<_MeetingAlarmRingingBanner>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _bellCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _bellCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 520),
+    )..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _bellCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final localStart = widget.alarm.startAtUtc.toLocal();
+    final hh = localStart.hour.toString().padLeft(2, '0');
+    final mm = localStart.minute.toString().padLeft(2, '0');
+    return Semantics(
+      liveRegion: true,
+      container: true,
+      label: 'Chuông nhắc họp đang reo: ${widget.alarm.title}',
+      child: Container(
+        key: const Key('meeting-alarm-ringing-banner'),
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+        decoration: const BoxDecoration(
+          color: AppColors.warningBg,
+          border: Border(
+            bottom: BorderSide(color: AppColors.warningBorder, width: 1.5),
+          ),
+        ),
+        child: Row(
+          children: [
+            AnimatedBuilder(
+              animation: _bellCtrl,
+              builder: (_, child) {
+                final angle = reduceMotion
+                    ? 0.0
+                    : (_bellCtrl.value - 0.5) * 0.4;
+                return Transform.rotate(angle: angle, child: child);
+              },
+              child: Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: AppColors.warning.withAlpha(32),
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: const Icon(
+                  Icons.notifications_active,
+                  size: 20,
+                  color: AppColors.warning,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: InkWell(
+                onTap: widget.onOpenMeeting,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Sắp họp lúc $hh:$mm · Chạm để tắt chuông',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.warning,
+                      ),
+                    ),
+                    Text(
+                      widget.alarm.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.navy,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton.icon(
+              key: const Key('meeting-alarm-silence-btn'),
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.danger,
+                foregroundColor: AppColors.surface,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                minimumSize: const Size(0, 38),
+              ),
+              onPressed: widget.onSilence,
+              icon: const Icon(Icons.notifications_off_outlined, size: 17),
+              label: const Text('Tắt chuông'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _ApkUpdateBannerStrip extends StatelessWidget {
   const _ApkUpdateBannerStrip({required this.release, required this.onDismiss});
 
@@ -900,10 +1110,29 @@ class _ApkUpdateBannerStrip extends StatelessWidget {
           const SizedBox(width: 6),
           TextButton(
             key: const Key('workspace-update-download-btn'),
-            onPressed: () => launchUrl(
-              release.downloadUri,
-              mode: LaunchMode.externalApplication,
-            ),
+            onPressed: () async {
+              try {
+                final ok = await launchUrl(
+                  release.downloadUri,
+                  mode: LaunchMode.externalApplication,
+                );
+                if (!ok && context.mounted) {
+                  showAppFeedbackSnackBar(
+                    context,
+                    'Không thể mở liên kết tải APK trên thiết bị này.',
+                    tone: NoticeTone.problem,
+                  );
+                }
+              } catch (_) {
+                if (context.mounted) {
+                  showAppFeedbackSnackBar(
+                    context,
+                    'Không thể mở liên kết tải APK. Vui lòng thử lại.',
+                    tone: NoticeTone.problem,
+                  );
+                }
+              }
+            },
             child: const Text('Tải APK'),
           ),
           IconButton(

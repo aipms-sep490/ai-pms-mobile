@@ -13,8 +13,11 @@ internal object AipmsNotificationPrefs {
 
     private const val KEY_NOTIFICATIONS_ENABLED = "notifications_enabled"
     private const val KEY_MEETING_REMINDERS_ENABLED = "meeting_reminders_enabled"
+    private const val KEY_MEETING_ALARM_SOUND_ENABLED = "meeting_alarm_sound_enabled"
     private const val KEY_CHAT_BUBBLE_ENABLED = "chat_bubble_enabled"
     private const val KEY_BACKGROUND_SYNC_ENABLED = "background_sync_enabled"
+    private const val KEY_MUTED_MEETING_IDS = "muted_meeting_ids"
+    private const val KEY_ACTIVE_ALARM_JSON = "active_meeting_alarm_json"
 
     private const val KEY_API_BASE_URL = "session_api_base_url"
     private const val KEY_ACCESS_TOKEN = "session_access_token"
@@ -37,6 +40,9 @@ internal object AipmsNotificationPrefs {
     fun isMeetingRemindersEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_MEETING_REMINDERS_ENABLED, true)
 
+    fun isMeetingAlarmSoundEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_MEETING_ALARM_SOUND_ENABLED, true)
+
     fun isChatBubbleEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_CHAT_BUBBLE_ENABLED, true)
 
@@ -47,15 +53,83 @@ internal object AipmsNotificationPrefs {
         context: Context,
         notificationsEnabled: Boolean? = null,
         meetingRemindersEnabled: Boolean? = null,
+        meetingAlarmSoundEnabled: Boolean? = null,
         chatBubbleEnabled: Boolean? = null,
         backgroundSyncEnabled: Boolean? = null,
     ) {
         val editor = prefs(context).edit()
         notificationsEnabled?.let { editor.putBoolean(KEY_NOTIFICATIONS_ENABLED, it) }
         meetingRemindersEnabled?.let { editor.putBoolean(KEY_MEETING_REMINDERS_ENABLED, it) }
+        meetingAlarmSoundEnabled?.let { editor.putBoolean(KEY_MEETING_ALARM_SOUND_ENABLED, it) }
         chatBubbleEnabled?.let { editor.putBoolean(KEY_CHAT_BUBBLE_ENABLED, it) }
         backgroundSyncEnabled?.let { editor.putBoolean(KEY_BACKGROUND_SYNC_ENABLED, it) }
         editor.apply()
+    }
+
+    fun isMeetingMuted(context: Context, meetingId: Long): Boolean {
+        if (meetingId <= 0L) return false
+        val set = prefs(context).getStringSet(KEY_MUTED_MEETING_IDS, emptySet()) ?: emptySet()
+        return set.contains(meetingId.toString())
+    }
+
+    fun setMeetingMuted(context: Context, meetingId: Long, muted: Boolean): Set<String> {
+        val current = (prefs(context).getStringSet(KEY_MUTED_MEETING_IDS, emptySet()) ?: emptySet())
+            .toMutableSet()
+        if (muted) {
+            current.add(meetingId.toString())
+        } else {
+            current.remove(meetingId.toString())
+        }
+        prefs(context).edit().putStringSet(KEY_MUTED_MEETING_IDS, current).apply()
+        return current
+    }
+
+    fun getMutedMeetingIds(context: Context): List<Long> {
+        val set = prefs(context).getStringSet(KEY_MUTED_MEETING_IDS, emptySet()) ?: emptySet()
+        return set.mapNotNull { it.toLongOrNull() }
+    }
+
+    fun saveActiveMeetingAlarm(
+        context: Context,
+        meetingId: Long,
+        title: String,
+        projectCode: String?,
+        startAtMs: Long,
+        projectId: Long?,
+        sourceType: String,
+    ) {
+        val obj = JSONObject()
+            .put("ringing", true)
+            .put("meetingId", meetingId)
+            .put("title", title)
+            .put("projectCode", projectCode ?: "")
+            .put("startAtMs", startAtMs)
+            .put("projectId", projectId ?: 0L)
+            .put("sourceType", sourceType)
+        prefs(context).edit().putString(KEY_ACTIVE_ALARM_JSON, obj.toString()).apply()
+    }
+
+    fun getActiveMeetingAlarm(context: Context): Map<String, Any>? {
+        val raw = prefs(context).getString(KEY_ACTIVE_ALARM_JSON, null) ?: return null
+        return try {
+            val obj = JSONObject(raw)
+            if (!obj.optBoolean("ringing", false)) return null
+            mapOf(
+                "ringing" to true,
+                "meetingId" to obj.optLong("meetingId", 0L),
+                "title" to obj.optString("title", "Cuộc họp đồ án"),
+                "projectCode" to obj.optString("projectCode", ""),
+                "startAtMs" to obj.optLong("startAtMs", 0L),
+                "projectId" to obj.optLong("projectId", 0L),
+                "sourceType" to obj.optString("sourceType", "MEETING"),
+            )
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun clearActiveMeetingAlarm(context: Context) {
+        prefs(context).edit().remove(KEY_ACTIVE_ALARM_JSON).apply()
     }
 
     fun saveSession(
@@ -96,6 +170,8 @@ internal object AipmsNotificationPrefs {
             .remove(KEY_SEEN_NOTIF_IDS)
             .remove(KEY_LAST_CHAT_MAP)
             .remove(KEY_CHAT_HISTORY_MAP)
+            .remove(KEY_MUTED_MEETING_IDS)
+            .remove(KEY_ACTIVE_ALARM_JSON)
             .apply()
     }
 

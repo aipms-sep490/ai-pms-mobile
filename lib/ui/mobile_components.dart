@@ -6,6 +6,7 @@ import 'app_theme.dart';
 import 'mascot_widgets.dart';
 import 'motion_widgets.dart';
 
+export 'data_visuals.dart';
 export 'mascot_widgets.dart';
 
 /// Shared Vietnamese role label mapping across all screens.
@@ -1192,60 +1193,42 @@ class ProgressBarRow extends StatelessWidget {
   }
 }
 
-/// Semantic inline feedback banner (success / danger / info) replacing raw colored status texts.
+/// Semantic inline feedback banner delegating to canonical [AcademicNotice]
+/// for consistent modern styling across the entire app.
 class FeedbackBanner extends StatelessWidget {
   const FeedbackBanner(
     this.message, {
     super.key,
     this.failed = false,
     this.tone,
+    this.title,
+    this.retry,
+    this.onDismiss,
   });
 
   final String message;
   final bool failed;
   final StatusTone? tone;
+  final String? title;
+  final VoidCallback? retry;
+  final VoidCallback? onDismiss;
 
   @override
   Widget build(BuildContext context) {
     final resolvedTone =
         tone ?? (failed ? StatusTone.danger : StatusTone.success);
-    final (fg, bg, border) = statusTonePalette(resolvedTone);
-    final icon = switch (resolvedTone) {
-      StatusTone.danger => Icons.error_outline,
-      StatusTone.warning => Icons.warning_amber_rounded,
-      StatusTone.info => Icons.info_outline,
-      _ => Icons.check_circle_outline,
+    final noticeTone = switch (resolvedTone) {
+      StatusTone.danger => NoticeTone.problem,
+      StatusTone.warning => NoticeTone.waiting,
+      StatusTone.info || StatusTone.primary => NoticeTone.info,
+      _ => NoticeTone.success,
     };
-    return Semantics(
-      container: true,
-      liveRegion: true,
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: border),
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(icon, size: 19, color: fg),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                message,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  height: 1.45,
-                  fontWeight: FontWeight.w600,
-                  color: fg,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
+    return AcademicNotice(
+      tone: noticeTone,
+      title: title,
+      message: message,
+      retry: retry,
+      onDismiss: onDismiss,
     );
   }
 }
@@ -1413,7 +1396,8 @@ class DateBadge extends StatelessWidget {
   );
 }
 
-/// Semantic attention banner following Academic 02 status tones (default waiting amber).
+/// Semantic attention banner delegating to canonical [AcademicNotice]
+/// with custom icon support and consistent modern left-accent styling.
 class AttentionBanner extends StatelessWidget {
   const AttentionBanner({
     super.key,
@@ -1431,60 +1415,21 @@ class AttentionBanner extends StatelessWidget {
   final Widget? action;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    container: true,
-    liveRegion: true,
-    child: Container(
-      padding: const EdgeInsets.all(14),
+  Widget build(BuildContext context) => AcademicNotice(
+    tone: tone,
+    title: title,
+    message: message,
+    glyph: Container(
+      width: 30,
+      height: 30,
       decoration: BoxDecoration(
-        color: tone.surface,
-        borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
-        border: Border.all(color: tone.border),
+        color: tone.ink.withAlpha(22),
+        borderRadius: BorderRadius.circular(9),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ExcludeSemantics(
-            child: Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                color: tone.ink.withAlpha(20),
-                borderRadius: BorderRadius.circular(9),
-              ),
-              alignment: Alignment.center,
-              child: Icon(icon, color: tone.ink, size: 18),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: tone.ink,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  message,
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    height: 1.48,
-                    color: AppColors.textSoft,
-                  ),
-                ),
-                if (action != null) ...[const SizedBox(height: 10), action!],
-              ],
-            ),
-          ),
-        ],
-      ),
+      alignment: Alignment.center,
+      child: Icon(icon, color: tone.ink, size: 17),
     ),
+    action: action,
   );
 }
 

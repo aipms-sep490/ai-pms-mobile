@@ -189,8 +189,10 @@ class _GateTimelineScreenState extends State<GateTimelineScreen>
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Không thể mở liên kết trên thiết bị.')),
+        showAppFeedbackSnackBar(
+          context,
+          'Không thể mở liên kết trên thiết bị.',
+          tone: NoticeTone.problem,
         );
       }
     }
@@ -198,8 +200,10 @@ class _GateTimelineScreenState extends State<GateTimelineScreen>
 
   String _stageDisplayCode(String code) {
     final normalized = code.trim().toUpperCase();
-    final match = RegExp(r'^G(\d+)$').firstMatch(normalized);
-    if (match != null) return 'Chặng ${match.group(1)}';
+    final match = RegExp(r'^[GR](\d+)$').firstMatch(normalized);
+    if (match != null) {
+      return match.group(1) == '4' ? 'Mốc 4' : 'Chặng ${match.group(1)}';
+    }
     return code;
   }
 
@@ -260,6 +264,42 @@ class _GateTimelineScreenState extends State<GateTimelineScreen>
               subtitle: 'Danh sách Chặng 1–3 và Mốc 4 sẽ hiển thị tự động khi Bộ môn công bố.',
             )
           else ...[
+            VisualFlowStepper(
+              key: const Key('gate-timeline-visual-stepper'),
+              steps: [
+                for (final s in stages.take(4))
+                  FlowStepNode(
+                    label: () {
+                      final raw = textOf(
+                        s,
+                        'gateCode',
+                        textOf(s, 'code', ''),
+                      ).trim().toUpperCase();
+                      final m = RegExp(r'^[GR](\d+)$').firstMatch(raw);
+                      if (m != null) {
+                        return m.group(1) == '4' ? 'M4' : 'C${m.group(1)}';
+                      }
+                      return raw.isEmpty ? 'Mốc' : raw;
+                    }(),
+                    state: switch (textOf(s, 'status', '').toUpperCase()) {
+                      'PASSED' ||
+                      'PASS' ||
+                      'APPROVED' ||
+                      'DONE' => FlowStepState.completed,
+                      'REVISE_REQUIRED' ||
+                      'FAILED' ||
+                      'FAIL' => FlowStepState.blocked,
+                      'OPEN' ||
+                      'IN_PROGRESS' ||
+                      'UNDER_REVIEW' ||
+                      'IN_REVIEW' ||
+                      'SUBMITTED' => FlowStepState.active,
+                      _ => FlowStepState.pending,
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
             const SectionHeader(
               'Lộ trình các Chặng',
               icon: Icons.timeline_outlined,
@@ -277,12 +317,6 @@ class _GateTimelineScreenState extends State<GateTimelineScreen>
                   refresh: refresh,
                 ),
               ),
-            const SizedBox(height: 6),
-            const Text(
-              'Chạm vào từng Chặng để xem minh chứng và nhận xét.',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12.5, color: AppColors.textMuted),
-            ),
           ],
         ];
       },

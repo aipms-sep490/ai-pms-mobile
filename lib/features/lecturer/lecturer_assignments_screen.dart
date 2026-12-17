@@ -5,8 +5,10 @@ import '../../core/api_client.dart';
 import '../../core/web_app_config.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
+import '../../ui/motion_widgets.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
+import '../gates_final/gate_detail_screen.dart';
 import '../workspace/workspace_models.dart';
 
 /// V5.2 Read-only Lecturer companion for Stage Review (`Phản biện Chặng`) assignments.
@@ -53,8 +55,8 @@ class LecturerAssignmentsScreen extends StatelessWidget {
       content: (context, rows, refresh) => [
         const AcademicNotice(
           tone: NoticeTone.info,
-          title: 'Theo dõi phân công Phản biện Chặng',
-          message: 'Nhận xét chi tiết theo tiêu chí và quyết định Chặng (Đạt / Cần chỉnh sửa) được tối ưu trên Workbench Web.',
+          title: 'Không gian Phản biện Chặng (Quy chế D17 COI)',
+          message: 'Bạn có thể xem minh chứng, đối chiếu Rubric và gắn nhận xét PDF ngay trên ứng dụng; quyết định chính thức Chặng mở nhanh trên Web.',
         ),
         const SizedBox(height: 14),
         if (rows.isEmpty)
@@ -76,11 +78,20 @@ class LecturerAssignmentsScreen extends StatelessWidget {
               builder: (context) {
                 final status = textOf(row, 'status', 'ASSIGNED').toUpperCase();
                 final revoked = status == 'REVOKED';
-                final gateCode = textOf(row, 'gateCode', '');
+                final gateCode = textOf(
+                  row,
+                  'gateCode',
+                  textOf(row, 'stageCode', ''),
+                );
+                final rawPid = row['projectId'];
+                final projectId = rawPid is num
+                    ? rawPid.toInt()
+                    : int.tryParse('${rawPid ?? ''}') ?? 0;
                 final stageLabel = gateCode.isNotEmpty
                     ? gateCode.replaceFirstMapped(
-                        RegExp(r'^G(\d+)$', caseSensitive: false),
-                        (m) => 'Chặng ${m.group(1)}',
+                        RegExp(r'^[GR](\d+)$', caseSensitive: false),
+                        (m) =>
+                            m.group(1) == '4' ? 'Mốc 4' : 'Chặng ${m.group(1)}',
                       )
                     : '';
 
@@ -157,13 +168,44 @@ class LecturerAssignmentsScreen extends StatelessWidget {
                             message: 'Phân công đã bị thu hồi.',
                           )
                         else
-                          OutlinedButton.icon(
-                            key: Key(
-                              'stage-review-web-btn-${row['id'] ?? row['projectId']}',
-                            ),
-                            onPressed: _openStageReviewsWeb,
-                            icon: const Icon(Icons.open_in_new, size: 17),
-                            label: const Text('Mở Phản biện trên Web'),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              if (projectId > 0 && gateCode.isNotEmpty)
+                                FilledButton.icon(
+                                  key: Key(
+                                    'stage-review-inspect-btn-${row['id'] ?? projectId}',
+                                  ),
+                                  onPressed: () async {
+                                    await Navigator.push(
+                                      context,
+                                      AppPageRoute<void>(
+                                        builder: (_) => GateDetailScreen(
+                                          auth: auth,
+                                          projectId: projectId,
+                                          gateCode: gateCode,
+                                          onChanged: onChanged ?? () {},
+                                        ),
+                                      ),
+                                    );
+                                    await refresh();
+                                  },
+                                  icon: const Icon(
+                                    Icons.fact_check_outlined,
+                                    size: 17,
+                                  ),
+                                  label: const Text('Xem minh chứng & góp ý'),
+                                ),
+                              OutlinedButton.icon(
+                                key: Key(
+                                  'stage-review-web-btn-${row['id'] ?? row['projectId']}',
+                                ),
+                                onPressed: _openStageReviewsWeb,
+                                icon: const Icon(Icons.open_in_new, size: 17),
+                                label: const Text('Mở Phản biện trên Web'),
+                              ),
+                            ],
                           ),
                       ],
                     ),

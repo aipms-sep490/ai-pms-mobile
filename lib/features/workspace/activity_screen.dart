@@ -2,7 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/api_client.dart';
+import '../../core/auth/project_role_context.dart';
 import '../../core/formatting/vietnamese_humanizer.dart';
+import '../../core/push/device_notification_coordinator.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/impact_diff_sheet.dart';
@@ -265,17 +267,23 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
     }
   }
 
-  Future<(Json, Json, Json, List<Json>)> _load() async {
+  Future<(Json, Json, Json, List<Json>, ProjectRoleContext)> _load() async {
     final meeting = await widget.auth.getJson('/api/v1/meetings/${widget.id}');
+    final projectId = idOf(meeting, 'projectId');
     final data = await Future.wait<Object?>([
       widget.auth.getJson('/api/v1/meetings/${widget.id}/collaboration'),
-      widget.auth.getJson('/api/v1/projects/${idOf(meeting, 'projectId')}'),
+      widget.auth.getJson('/api/v1/projects/$projectId'),
       widget.auth
           .request('/api/v1/meetings/${widget.id}/decisions?page=1&pageSize=20')
           .catchError((_) => null),
     ]);
     final collaboration = objectOf(data[0]);
     final project = objectOf(data[1]);
+    final roleContext = await ProjectRoleContext.resolve(
+      widget.auth,
+      projectId,
+      project: project,
+    ).catchError((_) => ProjectRoleContext(projectId: projectId));
     recordsOf(meeting['participants']);
     recordsOf(meeting['feedbacks']);
     if (collaboration['myRsvp'] != null) {
@@ -287,7 +295,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
         : rawDecisions is List
         ? recordsOf(rawDecisions)
         : const <Json>[];
-    return (meeting, collaboration, project, decisions);
+    return (meeting, collaboration, project, decisions, roleContext);
   }
 
   Future<void> _lockMeetingNotes(Json meeting, Json collaboration) async {
@@ -671,9 +679,13 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
     Json collaboration,
     Json project,
     bool isLecturer,
+    ProjectRoleContext roleContext,
   ) {
     final uid = widget.auth.user?.id;
     if (uid == null) return false;
+    if (roleContext.canManageMeetings || roleContext.isStageReviewer) {
+      return true;
+    }
     if (isLecturer || (widget.auth.user?.isAdmin ?? false)) return true;
     if (meeting['createdBy'] == uid) return true;
     if (collaboration['canEditNotes'] == true) return true;
@@ -1003,13 +1015,14 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
         title: const Text('Chi tiết lịch họp'),
         automaticallyImplyLeading: !_saving,
       ),
-      body: RemotePage<(Json, Json, Json, List<Json>)>(
+      body: RemotePage<(Json, Json, Json, List<Json>, ProjectRoleContext)>(
         title: 'Lịch họp',
         showHeading: false,
         revision: _revision,
         load: _load,
         content: (context, data, refresh) {
-          final (meeting, collaboration, project, decisionItems) = data;
+          final (meeting, collaboration, project, decisionItems, roleContext) =
+              data;
           final projectId = idOf(meeting, 'projectId');
           final mine = collaboration['myRsvp'] == null
               ? null
@@ -1060,7 +1073,23 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
               !notesLocked &&
               meeting['status'] != 'CANCELLED' &&
               participants.isNotEmpty &&
-              _canManageAttendance(meeting, collaboration, project, isLecturer);
+              _canManageAttendance(
+                meeting,
+                collaboration,
+                project,
+                isLecturer,
+                roleContext,
+              );
+          final hasResolvedRoleAuthority =
+              roleContext.teamMembers.isNotEmpty ||
+              roleContext.isPrimarySupervisor ||
+              roleContext.isDisciplineMentor ||
+              roleContext.isStageReviewer ||
+              roleContext.isDepartmentStaff;
+          final canManageLifecycle =
+              !hasResolvedRoleAuthority ||
+              roleContext.canManageMeetings ||
+              meeting['createdBy'] == widget.auth.user?.id;
           final attendedCount = participants
               .where(
                 (p) =>
@@ -1068,10 +1097,22 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                     'ATTENDED',
               )
               .length;
-          final markedAttendanceCount = participants.where((p) {
-            final st = textOf(p, 'attendanceStatus', '').toUpperCase();
-            return st == 'ATTENDED' || st == 'ABSENT';
-          }).length;
+          final absentCount = participants
+              .where(
+                (p) =>
+                    textOf(p, 'attendanceStatus', '').toUpperCase() == 'ABSENT',
+              )
+              .length;
+          final unmarkedCount =
+              (participants.length - attendedCount - absentCount).clamp(
+                0,
+                participants.length,
+              );
+          final markedAttendanceCount = attendedCount + absentCount;
+          final startUtc = parseApiUtcTimestamp(
+            textOf(meeting, 'startAt', textOf(meeting, 'scheduledStartAt', '')),
+          );
+          final notifCoord = DeviceNotificationCoordinator.activeInstance;
 
           return [
             if (_message != null) ...[
@@ -1121,7 +1162,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                     runSpacing: 8,
                     children: [
                       StatusBadge(
-                        'Bắt đầu: ${displayDate(meeting['startAt'])}',
+                        '${displayDate(meeting['startAt'] ?? meeting['scheduledStartAt'])} – ${displayDate(meeting['endAt'] ?? meeting['scheduledEndAt'])}',
                         icon: Icons.schedule_outlined,
                         tone: StatusTone.info,
                       ),
@@ -1129,6 +1170,12 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                         StatusBadge(
                           location,
                           icon: Icons.place_outlined,
+                          tone: StatusTone.neutral,
+                        ),
+                      if (notesVersion > 0)
+                        StatusBadge(
+                          'Biên bản v$notesVersion',
+                          icon: Icons.history_outlined,
                           tone: StatusTone.neutral,
                         ),
                     ],
@@ -1232,23 +1279,153 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                 ),
               ),
             ],
-            const SizedBox(height: 14),
-            InfoMetaGrid(
-              items: [
-                InfoMetaItem(
-                  label: 'Kết thúc (giờ thiết bị)',
-                  value: displayDate(meeting['endAt']),
-                  icon: Icons.event_available_outlined,
-                  tone: StatusTone.primary,
-                ),
-                InfoMetaItem(
-                  label: 'Phiên bản biên bản',
-                  value: notesVersion > 0 ? 'v$notesVersion' : 'Chưa lưu',
-                  icon: Icons.history_outlined,
-                  tone: StatusTone.info,
-                ),
-              ],
-            ),
+            if (meeting['status'] == 'SCHEDULED' && notifCoord != null) ...[
+              const SizedBox(height: 12),
+              ListenableBuilder(
+                listenable: notifCoord,
+                builder: (context, _) {
+                  final muted = notifCoord.isMeetingMuted(widget.id);
+                  final isRingingThis =
+                      notifCoord.activeMeetingAlarm?.meetingId == widget.id;
+                  final triggerLocal = startUtc
+                      ?.subtract(const Duration(minutes: 30))
+                      .toLocal();
+                  final triggerLabel = triggerLocal == null
+                      ? 'Trước giờ họp 30 phút'
+                      : 'Chuông reo lúc ${triggerLocal.hour.toString().padLeft(2, '0')}:${triggerLocal.minute.toString().padLeft(2, '0')} · ${triggerLocal.day.toString().padLeft(2, '0')}/${triggerLocal.month.toString().padLeft(2, '0')} (trước 30 phút)';
+                  return Surface(
+                    key: const Key('meeting-alarm-bell-card'),
+                    accentColor: isRingingThis
+                        ? AppColors.warning
+                        : muted
+                        ? AppColors.borderStrong
+                        : AppColors.primary,
+                    color: isRingingThis
+                        ? AppColors.warningBg
+                        : AppColors.surface,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              width: 36,
+                              height: 36,
+                              decoration: BoxDecoration(
+                                color:
+                                    (isRingingThis
+                                            ? AppColors.warning
+                                            : muted
+                                            ? AppColors.textMuted
+                                            : AppColors.primary)
+                                        .withAlpha(24),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              alignment: Alignment.center,
+                              child: Icon(
+                                isRingingThis
+                                    ? Icons.notifications_active
+                                    : muted
+                                    ? Icons.notifications_off_outlined
+                                    : Icons.alarm_on_outlined,
+                                size: 20,
+                                color: isRingingThis
+                                    ? AppColors.warning
+                                    : muted
+                                    ? AppColors.textMuted
+                                    : AppColors.primary,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    isRingingThis
+                                        ? 'Chuông báo họp đang reo!'
+                                        : 'Chuông báo trước 30 phút',
+                                    style: const TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.navy,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    muted
+                                        ? 'Đã tắt chuông nhắc cho cuộc họp này.'
+                                        : triggerLabel,
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      color: AppColors.textMuted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            if (isRingingThis)
+                              FilledButton.icon(
+                                key: const Key('meeting-bell-silence-btn'),
+                                style: ActionIntent.danger.style,
+                                onPressed: () =>
+                                    notifCoord.silenceMeetingAlarm(),
+                                icon: const Icon(
+                                  Icons.notifications_off_outlined,
+                                  size: 18,
+                                ),
+                                label: const Text('Tắt chuông ngay'),
+                              )
+                            else ...[
+                              OutlinedButton.icon(
+                                key: const Key('meeting-bell-toggle-btn'),
+                                onPressed: () =>
+                                    notifCoord.toggleMeetingMute(widget.id),
+                                icon: Icon(
+                                  muted
+                                      ? Icons.notifications_active_outlined
+                                      : Icons.notifications_off_outlined,
+                                  size: 18,
+                                ),
+                                label: Text(
+                                  muted
+                                      ? 'Bật lại chuông'
+                                      : 'Tắt chuông lịch này',
+                                ),
+                              ),
+                              if (!muted && notifCoord.isSupported)
+                                TextButton.icon(
+                                  key: const Key('meeting-bell-test-btn'),
+                                  onPressed: () =>
+                                      notifCoord.triggerTestMeetingAlarmBell(
+                                        meetingId: widget.id,
+                                        title: humanizeDisplayText(
+                                          textOf(meeting, 'title'),
+                                        ),
+                                        projectId: projectId,
+                                      ),
+                                  icon: const Icon(
+                                    Icons.volume_up_outlined,
+                                    size: 18,
+                                  ),
+                                  label: const Text('Nghe thử chuông'),
+                                ),
+                            ],
+                          ],
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ],
             const SizedBox(height: 14),
             QuickActionGrid(
               items: [
@@ -1370,7 +1547,8 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
               ],
             ),
             if (meeting['status'] == 'SCHEDULED' &&
-                project['status'] == 'ACTIVE') ...[
+                project['status'] == 'ACTIVE' &&
+                canManageLifecycle) ...[
               const SizedBox(height: 12),
               Wrap(
                 spacing: 10,
@@ -1510,6 +1688,34 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
               ),
             ),
             const SizedBox(height: 10),
+            if (participants.isNotEmpty) ...[
+              Surface(
+                padding: const EdgeInsets.all(14),
+                child: SegmentedDistributionBar(
+                  key: const Key('meeting-attendance-distribution-bar'),
+                  title: 'Tổng quan điểm danh',
+                  showZeroSegmentsInLegend: true,
+                  segments: [
+                    DistributionSegment(
+                      label: 'Có mặt',
+                      count: attendedCount,
+                      color: AppColors.success,
+                    ),
+                    DistributionSegment(
+                      label: 'Vắng mặt',
+                      count: absentCount,
+                      color: AppColors.danger,
+                    ),
+                    DistributionSegment(
+                      label: 'Chưa điểm danh',
+                      count: unmarkedCount,
+                      color: AppColors.borderStrong,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
             if (participants.isEmpty)
               const EmptyStateCard(
                 icon: Icons.person_outline,
@@ -2114,7 +2320,7 @@ class _ExternalLinkButtonState extends State<ExternalLinkButton> {
       ),
       if (_error != null) ...[
         const SizedBox(height: 8),
-        Text(_error!, style: const TextStyle(color: AppColors.danger)),
+        AcademicNotice(tone: NoticeTone.problem, message: _error!),
         const SizedBox(height: 4),
         SelectableText(widget.uri.toString()),
       ],

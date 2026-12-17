@@ -344,15 +344,14 @@ class _LecturerHealthHeatmapScreenState
                                   Builder(
                                     builder: (_) {
                                       final cell = weekly[i];
-                                      final count = cell is num
-                                          ? cell.toInt()
-                                          : cell is Json
-                                          ? ((cell['count'] ??
-                                                        cell['activities'] ??
-                                                        0)
-                                                    as num)
-                                                .toInt()
-                                          : 0;
+                                      final rawCount = cell is Json
+                                          ? (cell['count'] ??
+                                                cell['activities'])
+                                          : cell;
+                                      final count = rawCount is num
+                                          ? rawCount.toInt()
+                                          : int.tryParse('${rawCount ?? ''}') ??
+                                                0;
                                       return Container(
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 8,

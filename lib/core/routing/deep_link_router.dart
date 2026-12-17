@@ -653,6 +653,10 @@ abstract final class DeepLinkRouter {
       targetType = 'PROJECT_RESULT';
     } else if (kind.contains('DELIVERABLE')) {
       targetType = 'DELIVERABLE';
+    } else if (kind.contains('BROADCAST')) {
+      targetType = 'SUPERVISOR_BROADCAST';
+    } else if (kind.contains('ANNOTATION')) {
+      targetType = 'DOCUMENT_ANNOTATION';
     } else if (kind.contains('CHECKPOINT')) {
       targetType = 'CHECKPOINT';
     }
@@ -691,7 +695,11 @@ abstract final class DeepLinkRouter {
     required VoidCallback onChanged,
     RealtimeHubManager? realtime,
   }) {
-    if (isLecturerOnly) {
+    final isOversight =
+        isLecturerOnly ||
+        ((auth.user?.isDepartmentStaff ?? false) &&
+            !(auth.user?.isStudent ?? false));
+    if (isOversight) {
       return SupervisorProjectDetailScreen(
         auth: auth,
         projectId: projectId,

@@ -27,11 +27,36 @@ class ApiException implements Exception {
   final Map<String, List<String>> fieldErrors;
   final bool isNetworkError;
 
+  static const _concurrencyReloadCodes = <String>{
+    'STALE_CONCURRENCY_TOKEN',
+    'CONCURRENCY_CONFLICT',
+    'PEER_STALE',
+    'PEER_ROSTER_CHANGED',
+    'WORKING_AGREEMENT_STALE',
+    'CHAT_STALE',
+    'CHAT_CONCURRENT_WRITE',
+    'AI_CONVERSATION_STALE',
+    'STALE_REVIEW_ROUND',
+    'STALE_EVIDENCE_VERSION',
+    'RESULT_REVISION_STALE',
+    'STALE_LATEST_VERSION',
+  };
+
   bool get hasBlockers => blockingRequirements.isNotEmpty;
+
+  /// True ONLY when the server reports a stale concurrency/version conflict
+  /// (not on normal V5.2 business-rule 409 blocks like PEER_VOTING_REQUIRED or
+  /// MENTOR_MKT_REVIEW_REQUIRED).
   bool get requiresReload =>
-      statusCode == 409 ||
-      errorCode == 'STALE_CONCURRENCY_TOKEN' ||
-      errorCode == 'CONCURRENCY_CONFLICT';
+      (errorCode != null &&
+          _concurrencyReloadCodes.contains(errorCode!.toUpperCase())) ||
+      (statusCode == 409 && (errorCode == null || errorCode!.isEmpty));
+
+  bool get isConditionBlock =>
+      (statusCode == 409 && !requiresReload) ||
+      statusCode == 422 ||
+      statusCode == 410 ||
+      hasBlockers;
 
   /// Returns a formatted message including deduplicated backend blockers if present.
   String get detailedMessage {

@@ -169,8 +169,11 @@ class _ProjectScreenState extends State<ProjectScreen> {
       if (mounted) await refresh();
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(errorText(error))));
+        showAppFeedbackSnackBar(
+          context,
+          errorText(error),
+          tone: NoticeTone.problem,
+        );
       }
     } finally {
       if (mounted) setState(() => _openingChat = false);
@@ -283,40 +286,65 @@ class _ProjectScreenState extends State<ProjectScreen> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                Text(
-                  textOf(project, 'title'),
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 18.5,
-                    height: 1.35,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.text,
-                  ),
-                ),
-                if (resolvedSupervisor.trim().isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      const Icon(
-                        Icons.school_outlined,
-                        size: 16,
-                        color: AppColors.primary,
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          'GVHD: $resolvedSupervisor',
-                          style: const TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.textSoft,
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            textOf(project, 'title'),
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 18,
+                              height: 1.35,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.text,
+                            ),
                           ),
-                        ),
+                          if (resolvedSupervisor.trim().isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                const Icon(
+                                  Icons.school_outlined,
+                                  size: 16,
+                                  color: AppColors.primary,
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    'GVHD: $resolvedSupervisor',
+                                    style: const TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppColors.textSoft,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    if (resolvedProgress != null) ...[
+                      const SizedBox(width: 12),
+                      AcademicProgressRing(
+                        key: const Key('project-hero-progress-ring'),
+                        progress: resolvedProgress / 100,
+                        size: 64,
+                        strokeWidth: 6.5,
+                        color: resolvedProgress >= 100
+                            ? AppColors.confirm
+                            : AppColors.primary,
+                        caption: 'Tiến độ',
                       ),
                     ],
-                  ),
-                ],
+                  ],
+                ),
                 if (majors.isNotEmpty) ...[
                   const SizedBox(height: 10),
                   Wrap(
@@ -345,21 +373,43 @@ class _ProjectScreenState extends State<ProjectScreen> {
                     ],
                   ),
                 ],
-                const SizedBox(height: 14),
-                if (resolvedProgress != null)
-                  ProgressBarRow(
-                    label: 'Tiến độ công việc',
-                    valueLabel: '${resolvedProgress.round()}%',
-                    progress: resolvedProgress / 100,
-                    color: resolvedProgress >= 100
-                        ? AppColors.confirm
-                        : AppColors.primary,
-                  )
-                else
-                  const Text(
-                    'Chưa đủ dữ liệu tiến độ.',
-                    style: TextStyle(color: AppColors.textMuted),
-                  ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    if (resolvedProgress == null)
+                      const Expanded(
+                        child: Text(
+                          'Chưa đủ dữ liệu tiến độ.',
+                          style: TextStyle(color: AppColors.textMuted),
+                        ),
+                      )
+                    else
+                      Expanded(
+                        child: ProgressBarRow(
+                          label: 'Hoàn thành công việc',
+                          valueLabel: '${resolvedProgress.round()}%',
+                          progress: resolvedProgress / 100,
+                          color: resolvedProgress >= 100
+                              ? AppColors.confirm
+                              : AppColors.primary,
+                        ),
+                      ),
+                    const SizedBox(width: 10),
+                    IconButton.filledTonal(
+                      key: const Key('project-hero-chat-btn'),
+                      tooltip: 'Mở chat nhóm đồ án',
+                      onPressed: _openingChat
+                          ? null
+                          : () => _openGroupChat(idOf(project), refresh),
+                      icon: _openingChat
+                          ? const SizedBox.square(
+                              dimension: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.chat_bubble_outline, size: 19),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -470,15 +520,6 @@ class _ProjectScreenState extends State<ProjectScreen> {
                   ),
                   'Báo cáo & phản hồi',
                 ),
-              ),
-              QuickActionItem(
-                label: _openingChat ? 'Đang mở chat…' : 'Chat nhóm',
-                subtitle: 'Trao đổi trực tiếp',
-                icon: Icons.chat_bubble_outline,
-                tone: StatusTone.success,
-                onTap: _openingChat
-                    ? null
-                    : () => _openGroupChat(idOf(project), refresh),
               ),
               QuickActionItem(
                 key: const Key('project-weekly-focus-action'),

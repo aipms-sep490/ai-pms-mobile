@@ -59,6 +59,7 @@ Future<void> showSafeDocumentPreviewSheet(
   String? safePreviewPath,
   String? binaryDownloadPath,
   int? streamPdfFileId,
+  String? streamPdfPath,
   VoidCallback? onOpenAnchoredComments,
   String anchoredCommentsLabel = 'Nhận xét theo mốc',
   VoidCallback? onOpenDocumentAnnotations,
@@ -75,6 +76,7 @@ Future<void> showSafeDocumentPreviewSheet(
     safePreviewPath: safePreviewPath,
     binaryDownloadPath: binaryDownloadPath,
     streamPdfFileId: streamPdfFileId,
+    streamPdfPath: streamPdfPath,
     onOpenAnchoredComments: onOpenAnchoredComments,
     anchoredCommentsLabel: anchoredCommentsLabel,
     onOpenDocumentAnnotations: onOpenDocumentAnnotations,
@@ -92,6 +94,7 @@ class SafeDocumentPreviewSheet extends StatefulWidget {
     this.safePreviewPath,
     this.binaryDownloadPath,
     this.streamPdfFileId,
+    this.streamPdfPath,
     this.onOpenAnchoredComments,
     this.anchoredCommentsLabel = 'Nhận xét theo mốc',
     this.onOpenDocumentAnnotations,
@@ -105,6 +108,7 @@ class SafeDocumentPreviewSheet extends StatefulWidget {
   final String? safePreviewPath;
   final String? binaryDownloadPath;
   final int? streamPdfFileId;
+  final String? streamPdfPath;
   final VoidCallback? onOpenAnchoredComments;
   final String anchoredCommentsLabel;
   final VoidCallback? onOpenDocumentAnnotations;
@@ -142,7 +146,11 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
   }
 
   bool get _canStreamPdf {
-    if (widget.streamPdfFileId == null || widget.streamPdfFileId! <= 0) {
+    final hasPath =
+        widget.streamPdfPath != null && widget.streamPdfPath!.trim().isNotEmpty;
+    final hasFileId =
+        widget.streamPdfFileId != null && widget.streamPdfFileId! > 0;
+    if (!hasPath && !hasFileId) {
       return false;
     }
     if (_blocked) return false;
@@ -295,30 +303,42 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
   }
 
   Future<void> _exportStreamPdf() async {
+    final customPath = widget.streamPdfPath?.trim();
     final fid = widget.streamPdfFileId;
-    if (fid == null || fid <= 0 || _exportingPdf || _blocked) return;
+    final hasCustom = customPath != null && customPath.isNotEmpty;
+    if ((!hasCustom && (fid == null || fid <= 0)) ||
+        _exportingPdf ||
+        _blocked) {
+      return;
+    }
     setState(() {
       _exportingPdf = true;
       _error = null;
       _notice = null;
     });
     try {
-      final tokenRes = objectOf(
-        await widget.auth.request(
-          '/api/v1/files/$fid/preview-token',
-          method: 'POST',
-        ),
-      );
-      final token = textOf(tokenRes, 'token', '');
-      if (token.isEmpty) {
-        throw const ApiException(
-          'Không lấy được phiên tải bản PDF an toàn từ máy chủ.',
+      final Uint8List bytes;
+      if (hasCustom) {
+        bytes =
+            await widget.auth.request(customPath, binary: true) as Uint8List;
+      } else {
+        final tokenRes = objectOf(
+          await widget.auth.request(
+            '/api/v1/files/$fid/preview-token',
+            method: 'POST',
+          ),
         );
+        final token = textOf(tokenRes, 'token', '');
+        if (token.isEmpty) {
+          throw const ApiException(
+            'Không lấy được phiên tải bản PDF an toàn từ máy chủ.',
+          );
+        }
+        bytes = await widget.auth.request(
+          '/api/v1/files/$fid/stream-pdf?token=${Uri.encodeQueryComponent(token)}',
+          binary: true,
+        ) as Uint8List;
       }
-      final bytes = await widget.auth.request(
-        '/api/v1/files/$fid/stream-pdf?token=${Uri.encodeQueryComponent(token)}',
-        binary: true,
-      ) as Uint8List;
       if (!mounted) return;
       final dot = widget.fileName.lastIndexOf('.');
       final base = dot > 0

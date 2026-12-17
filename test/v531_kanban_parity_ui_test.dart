@@ -138,10 +138,10 @@ void main() {
 
   group('V5.3.1 Mobile Kanban Board & Task Creation', () {
     testWidgets(
-      'TasksScreen switches to Kanban, enforces BLOCKED reason, moves card via PATCH /status, and protects Core Gate CANCELLED',
+      'TasksScreen switches to Kanban, enforces BLOCKED reason, moves card via PUT /status (newStatus/reason), and protects Core Gate CANCELLED',
       (tester) async {
         String? capturedListQuery;
-        Map<String, dynamic>? capturedPatchBody;
+        Map<String, dynamic>? capturedPutBody;
         var taskStatus = 'TODO';
 
         final auth = await _signedInAuth((req) async {
@@ -217,9 +217,9 @@ void main() {
             });
           }
           if (req.url.path == '/api/v1/tasks/101/status' &&
-              req.method == 'PATCH') {
-            capturedPatchBody = jsonDecode(req.body) as Map<String, dynamic>;
-            taskStatus = capturedPatchBody!['status'] as String;
+              req.method == 'PUT') {
+            capturedPutBody = jsonDecode(req.body) as Map<String, dynamic>;
+            taskStatus = capturedPutBody!['newStatus'] as String;
             return json({
               'id': 101,
               'status': taskStatus,
@@ -268,7 +268,7 @@ void main() {
         await tester.tap(find.text(confirmBtnText));
         await tester.pumpAndSettle();
         expect(find.textContaining('lý do'), findsOneWidget);
-        expect(capturedPatchBody, isNull);
+        expect(capturedPutBody, isNull);
 
         // Enter blocked reason and submit
         await tester.enterText(
@@ -278,12 +278,9 @@ void main() {
         await tester.tap(find.text(confirmBtnText));
         await tester.pumpAndSettle();
 
-        expect(capturedPatchBody?['status'], 'BLOCKED');
-        expect(
-          capturedPatchBody?['blockedReason'],
-          'Chờ phê duyệt lược đồ dữ liệu',
-        );
-        expect(capturedPatchBody?['concurrencyToken'], 'tok-101');
+        expect(capturedPutBody?['newStatus'], 'BLOCKED');
+        expect(capturedPutBody?['reason'], 'Chờ phê duyệt lược đồ dữ liệu');
+        expect(capturedPutBody?['concurrencyToken'], 'tok-101');
       },
     );
 
@@ -313,7 +310,7 @@ void main() {
             });
           }
           if (req.url.path == '/api/v1/tasks/101/status' &&
-              req.method == 'PATCH') {
+              req.method == 'PUT') {
             return json({
               'code': 'STALE_CONCURRENCY_TOKEN',
               'detail': 'Dữ liệu đã thay đổi ở nơi khác.',

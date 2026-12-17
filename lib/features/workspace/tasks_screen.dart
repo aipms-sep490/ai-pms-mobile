@@ -408,47 +408,129 @@ class _TasksScreenState extends State<TasksScreen> {
         ],
         Surface(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      data.projectTitle,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.navy,
-                      ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          data.projectTitle,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.navy,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${page.totalCount} công việc',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${page.totalCount} công việc',
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        color: AppColors.textMuted,
+                  ),
+                  if (canCreate) ...[
+                    const SizedBox(width: 12),
+                    Tooltip(
+                      message: 'Tạo công việc',
+                      excludeFromSemantics: true,
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(48, 48),
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                        ),
+                        icon: const Icon(Icons.add),
+                        label: const Text(
+                          'Tạo',
+                          semanticsLabel: 'Tạo công việc',
+                        ),
+                        onPressed: () => _create(projectId, refresh),
                       ),
                     ),
                   ],
-                ),
+                ],
               ),
-              if (canCreate) ...[
-                const SizedBox(width: 12),
-                Tooltip(
-                  message: 'Tạo công việc',
-                  excludeFromSemantics: true,
-                  child: FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size(48, 48),
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                    ),
-                    icon: const Icon(Icons.add),
-                    label: const Text('Tạo', semanticsLabel: 'Tạo công việc'),
-                    onPressed: () => _create(projectId, refresh),
-                  ),
+              if (page.items.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Builder(
+                  builder: (_) {
+                    var todo = 0;
+                    var inProg = 0;
+                    var review = 0;
+                    var done = 0;
+                    var blocked = 0;
+                    var cancelled = 0;
+                    for (final item in page.items) {
+                      switch (textOf(item, 'status', '').toUpperCase()) {
+                        case 'DONE':
+                          done++;
+                        case 'IN_PROGRESS':
+                          inProg++;
+                        case 'IN_REVIEW':
+                          review++;
+                        case 'BLOCKED':
+                          blocked++;
+                        case 'CANCELLED':
+                          cancelled++;
+                        case 'TODO':
+                        case 'BACKLOG':
+                          todo++;
+                      }
+                    }
+                    final segs = <DistributionSegment>[
+                      if (done > 0)
+                        DistributionSegment(
+                          label: 'Hoàn tất',
+                          count: done,
+                          color: AppColors.confirm,
+                        ),
+                      if (review > 0)
+                        DistributionSegment(
+                          label: 'Đang duyệt',
+                          count: review,
+                          color: AppColors.info,
+                        ),
+                      if (inProg > 0)
+                        DistributionSegment(
+                          label: 'Đang làm',
+                          count: inProg,
+                          color: AppColors.primary,
+                        ),
+                      if (blocked > 0)
+                        DistributionSegment(
+                          label: 'Bị chặn',
+                          count: blocked,
+                          color: AppColors.danger,
+                        ),
+                      if (todo > 0)
+                        DistributionSegment(
+                          label: 'Cần làm',
+                          count: todo,
+                          color: AppColors.textMuted,
+                        ),
+                      if (cancelled > 0)
+                        DistributionSegment(
+                          label: 'Đã hủy',
+                          count: cancelled,
+                          color: AppColors.borderStrong,
+                        ),
+                    ];
+                    if (segs.isEmpty) return const SizedBox.shrink();
+                    return SegmentedDistributionBar(
+                      key: const Key('tasks-status-distribution-bar'),
+                      barHeight: 7,
+                      segments: segs,
+                    );
+                  },
                 ),
               ],
             ],
@@ -1289,7 +1371,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       return;
     }
 
-    var selectedTaskId = (candidates.first['id'] as num).toInt();
+    var selectedTaskId = idOf(candidates.first);
     var selectedType = 'FINISH_TO_START';
 
     final picked = await showModalBottomSheet<Json>(
@@ -1334,7 +1416,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                 items: [
                   for (final t in candidates)
                     DropdownMenuItem<int>(
-                      value: (t['id'] as num).toInt(),
+                      value: idOf(t),
                       child: Text(
                         textOf(t, 'title', 'Công việc #${t['id']}'),
                         overflow: TextOverflow.ellipsis,

@@ -34,6 +34,7 @@ import kotlin.math.abs
  */
 internal object AipmsNotificationHelper {
     const val CHANNEL_MEETINGS = "aipms_meetings"
+    const val CHANNEL_MEETING_ALARM = "aipms_meeting_alarm"
     const val CHANNEL_CHAT = "aipms_chat_messages"
     const val CHANNEL_GENERAL = "aipms_general"
     const val CHANNEL_BACKGROUND = "aipms_background_sync"
@@ -46,6 +47,7 @@ internal object AipmsNotificationHelper {
     const val EXTRA_START_AT_MS = "aipms_start_at_ms"
     const val EXTRA_PROJECT_CODE = "aipms_project_code"
     const val EXTRA_REMINDER_KEY = "aipms_reminder_key"
+    const val EXTRA_STOP_ALARM = "aipms_stop_meeting_alarm"
     const val KEY_DIRECT_REPLY = "aipms_direct_reply_text"
 
     private const val THIRTY_MIN_MS = 30L * 60L * 1000L
@@ -65,6 +67,20 @@ internal object AipmsNotificationHelper {
             enableLights(true)
             lightColor = FPT_PRIMARY_BLUE
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+
+        val meetingAlarm = NotificationChannel(
+            CHANNEL_MEETING_ALARM,
+            "Chuông báo lịch họp (trước 30 phút)",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "Phát chuông báo thức trước 30 phút khi sắp đến giờ họp; chạm để tắt chuông."
+            enableVibration(false)
+            setSound(null, null)
+            enableLights(true)
+            lightColor = FPT_PRIMARY_BLUE
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            setBypassDnd(true)
         }
 
         val chat = NotificationChannel(
@@ -103,7 +119,9 @@ internal object AipmsNotificationHelper {
             setSound(null, null)
         }
 
-        manager.createNotificationChannels(listOf(meetings, chat, general, background))
+        manager.createNotificationChannels(
+            listOf(meetings, meetingAlarm, chat, general, background),
+        )
     }
 
     fun isNotificationsPermissionGranted(context: Context): Boolean {

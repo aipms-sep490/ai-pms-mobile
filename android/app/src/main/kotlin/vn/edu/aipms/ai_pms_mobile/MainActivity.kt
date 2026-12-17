@@ -23,13 +23,27 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        activeInstance = this
         AipmsNotificationHelper.ensureChannels(this)
+        if (intent?.getBooleanExtra(AipmsNotificationHelper.EXTRA_STOP_ALARM, false) == true) {
+            MeetingAlarmRingService.stopAlarm(this)
+            intent.removeExtra(AipmsNotificationHelper.EXTRA_STOP_ALARM)
+        }
         extractNotificationPayload(intent)?.let { initialTapPayload = it }
+    }
+
+    override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.getBooleanExtra(AipmsNotificationHelper.EXTRA_STOP_ALARM, false)) {
+            MeetingAlarmRingService.stopAlarm(this)
+            intent.removeExtra(AipmsNotificationHelper.EXTRA_STOP_ALARM)
+        }
         val payload = extractNotificationPayload(intent) ?: return
         val channel = notifChannel
         if (channel != null) {
@@ -119,19 +133,25 @@ class MainActivity : FlutterActivity() {
                 "updatePreferences" -> {
                     val notificationsEnabled = call.argument<Boolean>("notificationsEnabled")
                     val meetingRemindersEnabled = call.argument<Boolean>("meetingRemindersEnabled")
+                    val meetingAlarmSoundEnabled = call.argument<Boolean>("meetingAlarmSoundEnabled")
                     val chatBubbleEnabled = call.argument<Boolean>("chatBubbleEnabled")
                     val backgroundSyncEnabled = call.argument<Boolean>("backgroundSyncEnabled")
                     AipmsNotificationPrefs.updatePreferences(
                         context = this,
                         notificationsEnabled = notificationsEnabled,
                         meetingRemindersEnabled = meetingRemindersEnabled,
+                        meetingAlarmSoundEnabled = meetingAlarmSoundEnabled,
                         chatBubbleEnabled = chatBubbleEnabled,
                         backgroundSyncEnabled = backgroundSyncEnabled,
                     )
                     if (meetingRemindersEnabled == false || notificationsEnabled == false) {
+                        MeetingAlarmRingService.stopAlarm(this)
                         AipmsNotificationHelper.cancelAllMeetingReminders(this, clearStorage = false)
                     } else if (meetingRemindersEnabled == true) {
                         AipmsNotificationHelper.rescheduleStoredMeetings(this)
+                    }
+                    if (meetingAlarmSoundEnabled == false) {
+                        MeetingAlarmRingService.stopAlarm(this)
                     }
                     if (chatBubbleEnabled == false) {
                         ChatHeadOverlayService.dismiss(this)
@@ -160,6 +180,7 @@ class MainActivity : FlutterActivity() {
                 }
 
                 "clearSessionCredentials" -> {
+                    MeetingAlarmRingService.stopAlarm(this)
                     AipmsBackgroundSyncService.stop(this)
                     ChatHeadOverlayService.dismiss(this)
                     AipmsNotificationHelper.cancelAllMeetingReminders(this, clearStorage = true)
@@ -198,16 +219,58 @@ class MainActivity : FlutterActivity() {
                         ?: (System.currentTimeMillis() + 30L * 60L * 1000L)
                     val projectId = call.argument<Number>("projectId")?.toLong()
                     val sourceType = call.argument<String>("sourceType") ?: "MEETING"
-                    AipmsNotificationHelper.showMeetingReminderNotification(
-                        context = this,
-                        meetingId = if (meetingId > 0L) meetingId else 1L,
-                        title = title,
-                        projectCode = projectCode,
-                        startAtMs = startAtMs,
-                        projectId = projectId,
-                        sourceType = sourceType,
-                    )
+                    val ringAlarm = call.argument<Boolean>("ringAlarm")
+                        ?: AipmsNotificationPrefs.isMeetingAlarmSoundEnabled(this)
+                    if (ringAlarm) {
+                        MeetingAlarmRingService.startAlarm(
+                            context = this,
+                            meetingId = if (meetingId > 0L) meetingId else 1L,
+                            title = title,
+                            projectCode = projectCode,
+                            startAtMs = startAtMs,
+                            projectId = projectId,
+                            sourceType = sourceType,
+                        )
+                    } else {
+                        AipmsNotificationHelper.showMeetingReminderNotification(
+                            context = this,
+                            meetingId = if (meetingId > 0L) meetingId else 1L,
+                            title = title,
+                            projectCode = projectCode,
+                            startAtMs = startAtMs,
+                            projectId = projectId,
+                            sourceType = sourceType,
+                        )
+                    }
                     result.success(true)
+                }
+
+                "stopMeetingAlarm" -> {
+                    MeetingAlarmRingService.stopAlarm(this)
+                    result.success(true)
+                }
+
+                "getActiveMeetingAlarm" -> {
+                    result.success(AipmsNotificationPrefs.getActiveMeetingAlarm(this))
+                }
+
+                "setMeetingMuted" -> {
+                    val meetingId = call.argument<Number>("meetingId")?.toLong() ?: 0L
+                    val muted = call.argument<Boolean>("muted") ?: false
+                    if (meetingId > 0L) {
+                        AipmsNotificationPrefs.setMeetingMuted(this, meetingId, muted)
+                        if (muted) {
+                            val active = AipmsNotificationPrefs.getActiveMeetingAlarm(this)
+                            if ((active?.get("meetingId") as? Number)?.toLong() == meetingId) {
+                                MeetingAlarmRingService.stopAlarm(this)
+                            }
+                        }
+                    }
+                    result.success(AipmsNotificationPrefs.getMutedMeetingIds(this))
+                }
+
+                "getMutedMeetingIds" -> {
+                    result.success(AipmsNotificationPrefs.getMutedMeetingIds(this))
                 }
 
                 "showChatNotification" -> {
@@ -322,6 +385,7 @@ class MainActivity : FlutterActivity() {
             "overlayGranted" to AipmsNotificationHelper.canDrawOverlays(this),
             "notificationsEnabled" to AipmsNotificationPrefs.isNotificationsEnabled(this),
             "meetingRemindersEnabled" to AipmsNotificationPrefs.isMeetingRemindersEnabled(this),
+            "meetingAlarmSoundEnabled" to AipmsNotificationPrefs.isMeetingAlarmSoundEnabled(this),
             "chatBubbleEnabled" to AipmsNotificationPrefs.isChatBubbleEnabled(this),
             "backgroundSyncEnabled" to AipmsNotificationPrefs.isBackgroundSyncEnabled(this),
             "scheduledMeetingsCount" to scheduledCount,
@@ -354,5 +418,17 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL_NAME = "vn.edu.aipms/native_notifications"
         private const val REQ_POST_NOTIFICATIONS = 4109
+        @Volatile
+        private var activeInstance: MainActivity? = null
+
+        fun notifyMeetingAlarmChanged(state: Map<String, Any>) {
+            val activity = activeInstance ?: return
+            activity.runOnUiThread {
+                try {
+                    activity.notifChannel?.invokeMethod("onMeetingAlarmChanged", state)
+                } catch (_: Throwable) {
+                }
+            }
+        }
     }
 }

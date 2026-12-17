@@ -160,12 +160,25 @@ ParsedApiError parseV4ApiError(int statusCode, Uint8List bodyBytes) {
           }
         }
 
-        // For 400 validation errors without a specific errorCode, surface first safe field message.
+        // For 400/422 validation errors without a mapped errorCode, surface first safe field message.
         if (safeMessage == null &&
-            statusCode == 400 &&
+            (statusCode == 400 || statusCode == 422) &&
             fieldErrors.isNotEmpty) {
           final firstFieldMsg = fieldErrors.values.first.first;
           safeMessage = firstFieldMsg;
+        }
+
+        // For 410 decommissioned features or unmapped business blocks (400/403/409/422),
+        // surface sanitized Vietnamese backend detail/message if safe.
+        if (safeMessage == null ||
+            (statusCode == 410 && code == 'FEATURE_DECOMMISSIONED_V5')) {
+          final rawDetail = decoded['detail'] ?? decoded['message'];
+          if (rawDetail is String) {
+            final clean = _sanitizeText(rawDetail.trim());
+            if (clean != null && clean.length >= 8) {
+              safeMessage = clean;
+            }
+          }
         }
       }
     } on FormatException {
@@ -218,8 +231,23 @@ String? mapV4ErrorCode(String? code) => switch (code) {
     'Xung đột tổ hợp vai trò tài khoản không hợp lệ.',
   'ACTIVE_OBLIGATIONS_ACKNOWLEDGEMENT_REQUIRED' =>
     'Cần xác nhận các nghĩa vụ học vụ đang hoạt động trước khi tiếp tục.',
+  'GOOGLE_CHALLENGE_EXPIRED' =>
+    'Phiên xác thực Google đã hết hạn. Vui lòng thử đăng nhập lại.',
+  'AUTH_GOOGLE_LINK' =>
+    'Không thể liên kết tài khoản Google FPTU vào lúc này. Vui lòng thử lại.',
+  'REGISTRATION_WINDOW_UNAVAILABLE' =>
+    'Hiện chưa có đợt đăng ký đang mở cho học kỳ này.',
+  'ACADEMIC_SCOPE_INVALID' || 'ACADEMIC_SCOPE_UNKNOWN' =>
+    'Phạm vi học vụ hoặc bộ môn chưa được xác định hợp lệ.',
 
   // Task, Sprint, Label & Milestone workflow codes
+  'CORE_GATE_TASK_DELETE_RESTRICTED' => 'Công việc cốt lõi Chặng không thể xóa trực tiếp khi đang gắn với mốc kiểm tra.',
+  'CORE_GATE_TASK_MANAGER_REQUIRED' => 'Chỉ Trưởng nhóm hoặc Giảng viên hướng dẫn chính được chỉnh sửa công việc cốt lõi Chặng.',
+  'TASK_WRITER_REQUIRED' =>
+    'Bạn chỉ có quyền xem công việc này, không có quyền chỉnh sửa.',
+  'SPRINT_TASK_LIMIT_EXCEEDED' =>
+    'Đợt làm việc này đã đạt giới hạn số công việc tối đa.',
+  'SPRINT_PROJECT_MISMATCH' => 'Đợt làm việc không thuộc đồ án hiện tại.',
   'TASK_DEPENDENCY_BLOCKED' => 'Công việc còn phụ thuộc chưa hoàn tất. Kiểm tra các việc phụ thuộc trước khi tiếp tục.',
   'TASK_DEPENDENCY_IMPACT_PENDING' => 'Cần rà soát ảnh hưởng phụ thuộc của công việc trước khi chuyển trạng thái.',
   'CIRCULAR_DEPENDENCY' ||
@@ -287,6 +315,8 @@ String? mapV4ErrorCode(String? code) => switch (code) {
   'PEER_STALE' => 'Dữ liệu đánh giá chéo đã thay đổi. Vui lòng tải lại.',
   'PEER_ROSTER_CHANGED' =>
     'Danh sách thành viên nhóm đã thay đổi. Vui lòng tải lại đợt đánh giá.',
+  'PEER_ROSTER_PROVENANCE_UNKNOWN' =>
+    'Chưa xác định được danh sách thành viên hợp lệ cho đợt đánh giá chéo.',
   'PEER_ROUND_EXISTS' => 'Đã tồn tại đợt đánh giá chéo đang mở.',
   'WORKING_AGREEMENT_READ_ONLY' => 'Quy ước làm việc hiện ở chế độ chỉ đọc.',
   'WORKING_AGREEMENT_STALE' =>
@@ -388,6 +418,14 @@ String? mapV4ErrorCode(String? code) => switch (code) {
     'Gói bàn giao cuối kỳ đang chờ Giảng viên hướng dẫn chính xác nhận.',
   'LEGACY_ONE_STEP_FINAL_LOCK_DISABLED' => 'Hệ thống áp dụng quy trình xác nhận cuối kỳ theo từng bước (Nhóm gửi → Mentor MKT kiểm tra nếu có → GVHD Chính xác nhận).',
   'INVALID_LOCK_DECISION' => 'Quyết định xác nhận hồ sơ không hợp lệ.',
+  'INVALID_MENTOR_REVIEW_DECISION' => 'Quyết định kiểm tra MKT không hợp lệ. Vui lòng chọn Đạt hoặc Trả về chỉnh sửa.',
+  'FINAL_SUBMISSION_LOCKED' || 'FINAL_SUBMISSION_FORCE_LOCKED' => 'Hồ sơ bàn giao cuối kỳ đã được xác nhận khóa cố định và không thể chỉnh sửa.',
+  'STAGE_ALREADY_PASSED' =>
+    'Chặng này đã đạt và được khóa bất biến, không thể cập nhật thêm.',
+  'DELIVERABLE_LOCKED' => 'Sản phẩm bàn giao này đã bị khóa theo trạng thái Chặng hoặc hồ sơ cuối kỳ.',
+  'DELIVERABLE_DEADLINE_PASSED' => 'Đã quá hạn nộp cho sản phẩm bàn giao này.',
+  'REVISION_REQUIRED' =>
+    'Hồ sơ cần chỉnh sửa theo góp ý bắt buộc trước khi gửi lại.',
   'FINAL_PACKAGE_REQUIRED' =>
     'Cần hoàn tất gói hồ sơ bàn giao cuối kỳ trước khi thực hiện bước này.',
   'DEFENSE_COMMITTEE_REQUIRED' =>
@@ -417,6 +455,9 @@ String? mapV4ErrorCode(String? code) => switch (code) {
   'EVALUATOR_INELIGIBLE' =>
     'Giảng viên không đủ điều kiện phản biện đồ án này.',
   'FINALIZED_ASSIGNMENT' => 'Phân công phản biện này đã được chốt cuối.',
+  'REVIEW_ASSIGNMENT_INACTIVE' =>
+    'Phân công phản biện của bạn không còn hoạt động cho Chặng này.',
+  'REVIEW_QUEUE_BUSY' => 'Hàng đợi phản biện đang có cập nhật đồng thời. Vui lòng thử lại sau giây lát.',
 
   // Files, Upload & Preview
   'UPLOAD_TOO_LARGE' || 'FILE_TOO_LARGE' => 'Tệp vượt quá dung lượng cho phép.',
@@ -438,8 +479,28 @@ String? mapV4ErrorCode(String? code) => switch (code) {
   'CHAT_DISABLED' => 'Tính năng trò chuyện hiện tạm tắt.',
   'CHAT_UPLOAD_LIMIT' => 'Đã vượt quá giới hạn tệp đính kèm cho tin nhắn.',
   'CHAT_IDEMPOTENCY_CONFLICT' => 'Tin nhắn này đã được gửi trước đó.',
+  'CHAT_ATTACHMENT_UNAVAILABLE' =>
+    'Tệp đính kèm này hiện không khả dụng hoặc đã bị gỡ.',
+  'CHAT_ACCOUNT_INACTIVE' =>
+    'Tài khoản người nhận hiện không hoạt động nên không thể nhắn tin.',
+  'CHAT_EMPTY' => 'Vui lòng nhập nội dung hoặc đính kèm tệp trước khi gửi.',
+  'CHAT_NOT_FOUND' => 'Không tìm thấy hội thoại hoặc tin nhắn được yêu cầu.',
+  'CHAT_SENDER_REQUIRED' =>
+    'Chỉ người gửi tin nhắn mới được chỉnh sửa hoặc thu hồi tin này.',
+  'CHAT_FILE_SIZE_LIMIT' => 'Tệp đính kèm tin nhắn vượt quá dung lượng tối đa.',
+  'CHAT_INVALID_ATTACHMENTS' => 'Tệp đính kèm không hợp lệ hoặc chưa sẵn sàng.',
   'VIDEO_NOT_ENABLED' =>
     'Phòng họp video tích hợp chưa được bật cho cuộc họp này.',
+  'VIDEO_JOIN_TOO_EARLY' =>
+    'Chưa đến thời điểm mở phòng họp video. Vui lòng quay lại gần giờ họp.',
+  'VIDEO_JOIN_WINDOW_CLOSED' || 'VIDEO_JOIN_ROOM_CLOSED' =>
+    'Cửa sổ tham gia phòng họp video đã đóng sau khi cuộc họp kết thúc.',
+  'VIDEO_JOIN_FORBIDDEN' =>
+    'Bạn không có trong danh sách thành viên được phép vào phòng họp này.',
+  'VIDEO_START_FORBIDDEN' => 'Chỉ Trưởng nhóm, người tạo lịch họp hoặc Giảng viên mới được mở phòng video.',
+  'VIDEO_END_FORBIDDEN' => 'Chỉ Trưởng nhóm, người tạo lịch họp hoặc Giảng viên mới được kết thúc phòng họp.',
+  'VIDEO_SESSION_FAILED' =>
+    'Không thể khởi tạo phiên phòng họp video. Vui lòng thử lại.',
   'VIDEO_PROVIDER_TIMEOUT' || 'VIDEO_PROVIDER_UNAVAILABLE' =>
     'Dịch vụ phòng họp video đang tạm gián đoạn. Vui lòng thử lại sau ít phút.',
   'VIDEO_SESSION_ALREADY_ACTIVE' => 'Phòng họp video đã được mở trước đó.',

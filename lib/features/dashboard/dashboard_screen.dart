@@ -14,7 +14,6 @@ import '../../ui/remote_page.dart';
 import '../ai/ai_screen.dart';
 import '../auth/auth_controller.dart';
 import '../calendar/calendar_screen.dart';
-import '../chat/chat_screen.dart';
 import '../gates_final/final_lock_screen.dart';
 import '../gates_final/gate_timeline_screen.dart';
 import '../peer_eval/champion_box_voting_screen.dart';
@@ -61,6 +60,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   bool _loading = true;
   bool _showAllActions = false;
   bool _showAllDeadlines = false;
+  bool _preferAdminView = false;
   int _loadVersion = 0;
 
   bool get _isStudent => widget.auth.user?.roles.contains('STUDENT') ?? false;
@@ -112,18 +112,78 @@ class _DashboardScreenState extends State<DashboardScreen> {
         }),
       ]);
       final dashboardJson = results[0] as Json;
-      final dashboard = StudentDashboard.fromJson(dashboardJson);
       final actionsJson = results[1] is Json ? results[1] as Json : null;
       final actions = actionsJson != null && actionsJson['items'] is List
           ? recordsOf(actionsJson['items'])
           : const <Json>[];
+
+      // Enrich dashboard project with live Final Lock & Box Voting workflow status
+      // when ACTIVE/FINAL_SUBMISSION so Journey Strip & Priority Cards stay in sync.
+      var enrichedDashboardJson = dashboardJson;
+      final rawProj = dashboardJson['project'];
+      if (rawProj is Json) {
+        final pid = idOf(rawProj);
+        final pStatus = textOf(rawProj, 'status', '').toUpperCase();
+        final needsEnrich =
+            pid > 0 &&
+            (pStatus == 'ACTIVE' || pStatus == 'FINAL_SUBMISSION') &&
+            rawProj['lockWorkflowStatus'] == null &&
+            rawProj['boxVotingStatus'] == null;
+        if (needsEnrich) {
+          final live = await Future.wait<Object?>([
+            widget.auth
+                .request('/api/v1/projects/$pid/final-submission/lock-status')
+                .catchError((_) => null),
+            widget.auth
+                .request(
+                  '/api/v1/projects/$pid/peer-evaluations/rounds?page=1&pageSize=1',
+                )
+                .catchError((_) => null),
+          ]);
+          final lockObj = live[0] is Map ? objectOf(live[0]) : null;
+          final roundsObj = live[1] is Map ? objectOf(live[1]) : null;
+          final roundItems = roundsObj != null && roundsObj['items'] is List
+              ? recordsOf(roundsObj['items'])
+              : const <Json>[];
+          final latestRound = roundItems.isNotEmpty ? roundItems.first : null;
+          final roundStatus = latestRound == null
+              ? ''
+              : textOf(latestRound, 'status', '').toUpperCase();
+          final hasActionVoting = actions.any(
+            (a) => textOf(a, 'kind', '').toUpperCase().contains('PEER'),
+          );
+          final lockStatus = lockObj != null
+              ? textOf(
+                  lockObj,
+                  'lockWorkflowStatus',
+                  textOf(lockObj, 'status', ''),
+                )
+              : '';
+          final hasEdunext =
+              lockObj != null &&
+              (lockObj['edunextSubmittedAt'] != null ||
+                  lockObj['edunextReceipt'] != null ||
+                  textOf(lockObj, 'edunextSubmissionUrl', '').isNotEmpty);
+          enrichedDashboardJson = {
+            ...dashboardJson,
+            'project': {
+              ...rawProj,
+              if (roundStatus == 'OPEN' || hasActionVoting)
+                'boxVotingStatus': 'OPEN',
+              if (lockStatus.isNotEmpty) 'lockWorkflowStatus': lockStatus,
+              if (hasEdunext) 'edunextSubmittedAt': 'SYNCED',
+            },
+          };
+        }
+      }
+      final dashboard = StudentDashboard.fromJson(enrichedDashboardJson);
       if (!mounted ||
           version != _loadVersion ||
           accountId != widget.auth.user?.id) {
         return;
       }
       OfflineCacheStore.instance.save(accountId, 'student_dashboard', 'home', {
-        'dashboard': dashboardJson,
+        'dashboard': enrichedDashboardJson,
         'nextActions': actions,
       });
       setState(() {
@@ -163,7 +223,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       setState(() {
         _offlineSavedAt = null;
         _error = error is ApiException
-            ? error.message
+            ? errorText(error)
             : 'Không thể tải tổng quan. Vui lòng thử lại.';
         _loading = false;
         if (error is ApiException &&
@@ -498,25 +558,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         if (mounted) await _load(refresh: true);
                       },
                     ),
-                    QuickActionItem(
-                      label: 'Bàn giao cuối kỳ',
-                      subtitle: 'Xác nhận & EduNext',
-                      icon: Icons.verified_outlined,
-                      tone: StatusTone.warning,
-                      onTap: () async {
-                        await Navigator.push(
-                          context,
-                          AppPageRoute<void>(
-                            builder: (_) => FinalLockScreen(
-                              auth: widget.auth,
-                              projectId: dashboard.project!.id,
-                              onChanged: widget.onChanged,
-                            ),
-                          ),
-                        );
-                        if (mounted) await _load(refresh: true);
-                      },
-                    ),
                   ],
                   QuickActionItem(
                     key: const Key('dashboard-fptu-portal-btn'),
@@ -646,7 +687,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final roles = user?.roles ?? const <String>[];
     final isDeptStaff = user?.isDepartmentStaff ?? false;
     final isAdmin = user?.isAdmin ?? false;
-    final isPureAdmin = isAdmin && !isDeptStaff;
+    final isDualAdminDept = user?.isDualAdminDepartment ?? false;
+    final showAdminConsole =
+        (isAdmin && !isDeptStaff) || (isDualAdminDept && _preferAdminView);
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
       children: [
@@ -663,7 +706,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          isPureAdmin
+                          showAdminConsole
                               ? 'KHÔNG GIAN QUẢN TRỊ HỆ THỐNG'
                               : isDeptStaff
                               ? 'KHÔNG GIAN BỘ MÔN'
@@ -692,7 +735,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ],
               ),
               if (roles.isNotEmpty) ...[
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
                 Wrap(
                   spacing: 8,
                   runSpacing: 6,
@@ -705,28 +748,35 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ],
                 ),
               ],
-              const SizedBox(height: 12),
-              Text(
-                isPureAdmin
-                    ? 'Giám sát trạng thái nền tảng, tài khoản người dùng, phân quyền RBAC, hàng đợi email và nhật ký bảo mật theo thời gian thực.'
-                    : isDeptStaff
-                    ? 'Theo dõi danh mục đồ án thuộc Bộ môn, mức rủi ro, bản tin điều hành AI hàng tuần và thông báo học vụ ngay trên điện thoại.'
-                    : 'Tài khoản đã được kết nối đồng bộ. Bạn có thể theo dõi lịch, thông báo hệ thống và hỏi trợ lý AI học vụ ngay trên ứng dụng.',
-                style: const TextStyle(
-                  fontSize: 13.5,
-                  height: 1.5,
-                  color: AppColors.textSoft,
+              if (isDualAdminDept) ...[
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    ChoiceChip(
+                      key: const Key('companion-view-dept-chip'),
+                      label: const Text('Góc nhìn Bộ môn'),
+                      selected: !_preferAdminView,
+                      onSelected: (_) =>
+                          setState(() => _preferAdminView = false),
+                    ),
+                    ChoiceChip(
+                      key: const Key('companion-view-admin-chip'),
+                      label: const Text('Quản trị nền tảng'),
+                      selected: _preferAdminView,
+                      onSelected: (_) =>
+                          setState(() => _preferAdminView = true),
+                    ),
+                  ],
                 ),
-              ),
+              ],
             ],
           ),
         ),
-        const SizedBox(height: 16),
-        const SectionHeader('Truy cập nhanh', icon: Icons.bolt_outlined),
-        const SizedBox(height: 10),
+        const SizedBox(height: 14),
         QuickActionGrid(
           items: [
-            if (isDeptStaff)
+            if (isDeptStaff && !showAdminConsole)
               QuickActionItem(
                 label: 'Bản tin AI Bộ môn',
                 subtitle: 'Rủi ro & ưu tiên tuần',
@@ -734,53 +784,36 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 tone: StatusTone.primary,
                 onTap: () => Navigator.push(
                   context,
-                  MaterialPageRoute<void>(
+                  AppPageRoute<void>(
                     builder: (_) =>
                         DepartmentExecutiveBriefScreen(auth: widget.auth),
                   ),
                 ),
               ),
-            if (!isPureAdmin)
+            if (!showAdminConsole)
               QuickActionItem(
                 label: 'Lịch tổng hợp',
-                subtitle: 'Lịch họp & mốc liên quan',
+                subtitle: 'Họp & mốc liên quan',
                 icon: Icons.calendar_month_outlined,
                 tone: StatusTone.info,
                 onTap: _openCalendar,
               ),
-            QuickActionItem(
-              label: 'Trợ lý Octo-AI',
-              subtitle: isPureAdmin
-                  ? 'Tra cứu quy chế & hệ thống'
-                  : 'Tra cứu quy chế & hướng dẫn',
-              icon: Icons.auto_awesome_outlined,
-              tone: StatusTone.primary,
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(
-                  builder: (_) => AiHomeScreen(auth: widget.auth),
-                ),
-              ),
-            ),
-            if (!isPureAdmin)
+            if (showAdminConsole)
               QuickActionItem(
-                label: 'Trò chuyện',
-                subtitle: 'Nhắn tin nội bộ',
-                icon: Icons.chat_bubble_outline,
-                tone: StatusTone.success,
+                label: 'Trợ lý Octo-AI',
+                subtitle: 'Tra cứu quy chế & hệ thống',
+                icon: Icons.auto_awesome_outlined,
+                tone: StatusTone.primary,
                 onTap: () => Navigator.push(
                   context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => ChatInboxScreen(
-                      auth: widget.auth,
-                      realtime: widget.realtime,
-                    ),
+                  AppPageRoute<void>(
+                    builder: (_) => AiHomeScreen(auth: widget.auth),
                   ),
                 ),
               ),
           ],
         ),
-        if (isPureAdmin)
+        if (showAdminConsole)
           AdminPlatformOverviewSection(
             auth: widget.auth,
             revision: widget.revision,
@@ -796,9 +829,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         const SizedBox(height: 16),
         AttentionBanner(
           title: 'Nghiệp vụ chuyên sâu trên AI-PMS Web',
-          message: isPureAdmin
-              ? 'Cấu hình học kỳ, ma trận phân quyền RBAC, quản trị tài khoản hàng loạt và xuất báo cáo hệ thống được tối ưu đầy đủ trên AI-PMS Web.'
-              : 'Quản lý danh sách sinh viên theo khoa, lịch Chặng 1–3, phê duyệt đề cương và xuất Excel đề xuất hội đồng được tối ưu đầy đủ trên AI-PMS Web.',
+          message: showAdminConsole
+              ? 'Cấu hình học kỳ, phân quyền RBAC và quản trị tài khoản hàng loạt được tối ưu đầy đủ trên AI-PMS Web.'
+              : 'Quản lý danh sách sinh viên, phân công phản biện và xuất Excel đề xuất hội đồng được tối ưu đầy đủ trên AI-PMS Web.',
           icon: Icons.laptop_mac_outlined,
           tone: NoticeTone.info,
         ),
@@ -1256,48 +1289,61 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ],
             ),
           ],
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              const Expanded(
-                child: Text(
-                  'Tiến độ công việc',
-                  style: TextStyle(fontSize: 13, color: AppColors.textMuted),
+              if (project.progressPercentage != null) ...[
+                AcademicProgressRing(
+                  key: const Key('student-project-progress-ring'),
+                  progress: (project.progressPercentage! / 100).clamp(0.0, 1.0),
+                  size: 62,
+                  color: project.progressPercentage! >= 100
+                      ? AppColors.confirm
+                      : AppColors.primary,
+                  caption: 'Hoàn tất',
                 ),
-              ),
-              Text(
-                project.progressPercentage == null
-                    ? '—'
-                    : '${project.progressPercentage!.round()}%',
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.primary,
+                const SizedBox(width: 14),
+              ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      project.progressPercentage == null
+                          ? 'Chưa đủ dữ liệu để hiển thị tiến độ.'
+                          : 'Tiến độ hoàn thành công việc',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textSoft,
+                      ),
+                    ),
+                    if (project.progressPercentage != null) ...[
+                      const SizedBox(height: 6),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: LinearProgressIndicator(
+                          value: (project.progressPercentage! / 100).clamp(
+                            0.0,
+                            1.0,
+                          ),
+                          minHeight: 7,
+                          color: project.progressPercentage! >= 100
+                              ? AppColors.confirm
+                              : AppColors.primary,
+                          backgroundColor: AppColors.surfaceMuted,
+                          semanticsLabel: 'Tiến độ công việc của đồ án',
+                          semanticsValue:
+                              '${project.progressPercentage!.round()}%',
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          if (project.progressPercentage != null)
-            ClipRRect(
-              borderRadius: BorderRadius.circular(999),
-              child: LinearProgressIndicator(
-                value: (project.progressPercentage! / 100).clamp(0.0, 1.0),
-                minHeight: 7,
-                color: project.progressPercentage! >= 100
-                    ? AppColors.confirm
-                    : AppColors.primary,
-                backgroundColor: AppColors.surfaceMuted,
-                semanticsLabel: 'Tiến độ công việc của đồ án',
-                semanticsValue: '${project.progressPercentage!.round()}%',
-              ),
-            )
-          else
-            const Text(
-              'Chưa đủ dữ liệu để hiển thị tiến độ.',
-              style: TextStyle(fontSize: 13, color: AppColors.textMuted),
-            ),
           if (widget.onOpenProject != null) ...[
             const SizedBox(height: 14),
             Align(

@@ -1029,20 +1029,21 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
     final policy = await widget.auth.getJson(
       '/api/v1/upload-policies/CHAT_ATTACHMENT',
     );
-    final maxBytes = policy['maxBytes'] as int;
+    final maxBytes = (policy['maxBytes'] as num?)?.toInt() ?? 10 * 1024 * 1024;
     final size = await file.length();
     if (size == null || size <= 0 || size > maxBytes) {
       throw ApiException(
-        'Chọn tệp không vượt quá ${textOf(policy, 'maxBytesLabel')}.',
+        'Chọn tệp không vượt quá ${textOf(policy, 'maxBytesLabel', '10 MB')}.',
       );
     }
     final dot = file.name.lastIndexOf('.');
     final extension = dot > 0 && dot < file.name.length - 1
         ? file.name.substring(dot + 1).toLowerCase()
         : '';
-    final allowed = (policy['allowedExtensions'] as List)
-        .whereType<String>()
-        .map((e) => e.toLowerCase());
+    final rawAllowed = policy['allowedExtensions'];
+    final allowed = rawAllowed is List
+        ? rawAllowed.whereType<String>().map((e) => e.toLowerCase())
+        : const <String>[];
     if (extension.isEmpty || !allowed.contains('.$extension')) {
       throw const ApiException(
         'Định dạng tệp chưa được hỗ trợ cho trò chuyện.',
@@ -1143,7 +1144,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
     List<Json> milestones;
     try {
       final raw = await widget.auth.request(
-        '/api/v1/projects/$projectId/milestones',
+        '/api/v1/milestones/project/$projectId',
       );
       milestones = recordsOf(raw);
     } catch (error) {
