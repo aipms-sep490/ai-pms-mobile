@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'core/push/device_notification_coordinator.dart';
 import 'core/push/push_notification_service.dart';
 import 'core/realtime_hub_manager.dart';
+import 'core/routing/deep_link_router.dart';
 import 'core/sync/workspace_sync_bus.dart';
 import 'core/update/apk_update_service.dart';
 import 'features/ai/ai_screen.dart';
@@ -12,6 +14,7 @@ import 'features/auth/auth_controller.dart';
 import 'features/auth/force_change_password_screen.dart';
 import 'features/auth/sign_in_screen.dart';
 import 'features/chat/chat_screen.dart';
+import 'features/chat/in_app_chat_bubble.dart';
 import 'features/dashboard/dashboard_screen.dart';
 import 'features/profile/profile_screen.dart';
 import 'features/supervisor/supervisor_screens.dart';
@@ -30,12 +33,14 @@ class AiPmsApp extends StatefulWidget {
     required this.auth,
     this.realtime,
     this.pushService,
+    this.notificationCoordinator,
     this.enableRealtime = false,
   });
 
   final AuthController auth;
   final RealtimeHubManager? realtime;
   final PushNotificationService? pushService;
+  final DeviceNotificationCoordinator? notificationCoordinator;
   final bool enableRealtime;
 
   @override
@@ -54,11 +59,16 @@ class _AiPmsAppState extends State<AiPmsApp> with WidgetsBindingObserver {
     if (widget.realtime == null && widget.enableRealtime) {
       _ownedRealtime = RealtimeHubManager(auth: widget.auth);
     }
+    final hub = _realtime;
+    if (hub != null && widget.notificationCoordinator != null) {
+      widget.notificationCoordinator!.attachRealtime(hub);
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final hub = _realtime;
+    unawaited(widget.notificationCoordinator?.handleLifecycleState(state));
     if (state == AppLifecycleState.resumed) {
       hub?.setAppPaused(false);
       if (widget.auth.status == SessionStatus.authenticated) {
@@ -179,6 +189,7 @@ class _AiPmsAppState extends State<AiPmsApp> with WidgetsBindingObserver {
                       auth: widget.auth,
                       realtime: _realtime,
                       pushService: widget.pushService,
+                      notificationCoordinator: widget.notificationCoordinator,
                     ),
           },
         );
@@ -195,11 +206,13 @@ class _Workspace extends StatefulWidget {
     required this.auth,
     this.realtime,
     this.pushService,
+    this.notificationCoordinator,
   });
 
   final AuthController auth;
   final RealtimeHubManager? realtime;
   final PushNotificationService? pushService;
+  final DeviceNotificationCoordinator? notificationCoordinator;
 
   @override
   State<_Workspace> createState() => _WorkspaceState();
@@ -216,6 +229,7 @@ class _WorkspaceState extends State<_Workspace> {
   final _pages = PageController();
   StreamSubscription<SyncEvent>? _syncSub;
   StreamSubscription<PushNotificationPayload>? _pushTapSub;
+  StreamSubscription<PushNotificationPayload>? _nativeTapSub;
 
   _ShellMode get _mode {
     final user = widget.auth.user;
@@ -242,6 +256,7 @@ class _WorkspaceState extends State<_Workspace> {
       _applyTopics(event.topics);
     });
     _bindPush(widget.pushService);
+    _bindNativeNotifications(widget.notificationCoordinator);
     unawaited(ApkUpdateService.instance.checkSilently());
   }
 
@@ -253,6 +268,56 @@ class _WorkspaceState extends State<_Workspace> {
       _pushTapSub = null;
       _bindPush(widget.pushService);
     }
+    if (oldWidget.notificationCoordinator != widget.notificationCoordinator) {
+      _nativeTapSub?.cancel();
+      _nativeTapSub = null;
+      _bindNativeNotifications(widget.notificationCoordinator);
+    }
+  }
+
+  void _bindNativeNotifications(DeviceNotificationCoordinator? coordinator) {
+    if (coordinator == null) return;
+    _nativeTapSub = coordinator.tapPayloads.listen((payload) {
+      if (!mounted) return;
+      unawaited(_openNativeNotificationPayload(payload));
+    });
+    final pending = coordinator.consumePendingTap();
+    if (pending != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        unawaited(_openNativeNotificationPayload(pending));
+      });
+    }
+  }
+
+  Future<void> _openNativeNotificationPayload(
+    PushNotificationPayload payload,
+  ) async {
+    final type = payload.entityType.trim().toUpperCase();
+    if (type == 'CHAT_INBOX') {
+      widget.realtime?.clearChatUnread();
+      await Navigator.push(
+        context,
+        AppPageRoute<void>(
+          builder: (_) =>
+              ChatInboxScreen(auth: widget.auth, realtime: widget.realtime),
+        ),
+      );
+      return;
+    }
+    if (type == 'INBOX') {
+      final inboxIdx = _inboxTabIndex;
+      if (inboxIdx != null) _select(inboxIdx);
+      return;
+    }
+    await DeepLinkRouter.openEntity(
+      context,
+      widget.auth,
+      EntityTarget(type, payload.entityId),
+      _changed,
+      realtime: widget.realtime,
+      projectId: payload.projectId,
+    );
   }
 
   void _bindPush(PushNotificationService? push) {
@@ -307,6 +372,7 @@ class _WorkspaceState extends State<_Workspace> {
   void dispose() {
     _syncSub?.cancel();
     _pushTapSub?.cancel();
+    _nativeTapSub?.cancel();
     _pages.dispose();
     super.dispose();
   }
@@ -543,7 +609,11 @@ class _WorkspaceState extends State<_Workspace> {
               : const SizedBox.shrink(),
         ),
         _RetainedPage(
-          child: ProfileScreen(auth: widget.auth, showHeading: false),
+          child: ProfileScreen(
+            auth: widget.auth,
+            showHeading: false,
+            notificationCoordinator: widget.notificationCoordinator,
+          ),
         ),
       ],
       _ShellMode.lecturer => [
@@ -581,7 +651,11 @@ class _WorkspaceState extends State<_Workspace> {
               : const SizedBox.shrink(),
         ),
         _RetainedPage(
-          child: ProfileScreen(auth: widget.auth, showHeading: false),
+          child: ProfileScreen(
+            auth: widget.auth,
+            showHeading: false,
+            notificationCoordinator: widget.notificationCoordinator,
+          ),
         ),
       ],
       _ShellMode.basic => [
@@ -607,7 +681,11 @@ class _WorkspaceState extends State<_Workspace> {
               : const SizedBox.shrink(),
         ),
         _RetainedPage(
-          child: ProfileScreen(auth: widget.auth, showHeading: false),
+          child: ProfileScreen(
+            auth: widget.auth,
+            showHeading: false,
+            notificationCoordinator: widget.notificationCoordinator,
+          ),
         ),
       ],
     };
@@ -746,19 +824,34 @@ class _WorkspaceState extends State<_Workspace> {
                 },
               ),
               Expanded(
-                child: PageView(
-                  key: const Key('workspace-pages'),
-                  controller: _pages,
-                  physics: MediaQuery.viewInsetsOf(context).bottom > 0
-                      ? const NeverScrollableScrollPhysics()
-                      : const PageScrollPhysics(),
-                  onPageChanged: (index) => setState(() {
-                    _selected = index;
-                    _visited.add(index);
-                  }),
+                child: Stack(
                   children: [
-                    for (var i = 0; i < pages.length; i++)
-                      ExcludeFocus(excluding: i != _selected, child: pages[i]),
+                    PageView(
+                      key: const Key('workspace-pages'),
+                      controller: _pages,
+                      physics: MediaQuery.viewInsetsOf(context).bottom > 0
+                          ? const NeverScrollableScrollPhysics()
+                          : const PageScrollPhysics(),
+                      onPageChanged: (index) => setState(() {
+                        _selected = index;
+                        _visited.add(index);
+                      }),
+                      children: [
+                        for (var i = 0; i < pages.length; i++)
+                          ExcludeFocus(
+                            excluding: i != _selected,
+                            child: pages[i],
+                          ),
+                      ],
+                    ),
+                    if (hasChat)
+                      Positioned.fill(
+                        child: InAppChatBubbleOverlay(
+                          auth: widget.auth,
+                          realtime: widget.realtime,
+                          coordinator: widget.notificationCoordinator,
+                        ),
+                      ),
                   ],
                 ),
               ),

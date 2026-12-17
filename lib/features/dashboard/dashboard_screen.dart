@@ -260,20 +260,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (stepIndex > activeIdx) {
       final (title, requirement) = switch (stepIndex) {
         1 => (
-          'Chặng 1–3 chưa mở',
-          'Đồ án cần được phê duyệt đề cương và chuyển sang trạng thái Đang thực hiện (ACTIVE) để mở Chặng 1–3.',
+          'Mốc 1–4 chưa mở',
+          'Đồ án cần được phê duyệt đề cương và chuyển sang trạng thái Đang thực hiện (ACTIVE) để mở Mốc 1–4.',
         ),
         2 => (
-          'Mốc 4 & Champion Box Voting chưa mở',
-          'GVHD Chính sẽ mở đợt Champion Box Voting sau khi hoàn tất Mốc 4 và đạt Chặng 3.',
+          'Voting chưa mở',
+          'GVHD Chính sẽ mở đợt Champion Box Voting sau khi hoàn tất Mốc 4.',
         ),
         3 => (
-          'Xác nhận bản cuối chưa mở',
-          'Cả nhóm cần hoàn tất Champion Box Voting (Mốc 4) rồi Trưởng nhóm gửi gói bàn giao cuối kỳ.',
+          'Xác nhận chưa mở',
+          'Cả nhóm cần hoàn tất Voting rồi Trưởng nhóm gửi gói bàn giao cuối kỳ.',
         ),
         _ => (
-          'Nộp EduNext chưa mở',
-          'Bước nộp lên cổng EduNext mở ngay sau khi Mentor MKT (nếu liên ngành) và GVHD Chính xác nhận phiên bản cuối.',
+          'Nộp bài chưa mở',
+          'Bước nộp bài lên cổng EduNext mở ngay sau khi Mentor MKT (nếu liên ngành) và GVHD Chính xác nhận phiên bản cuối.',
         ),
       };
       await showModalBottomSheet<void>(
@@ -479,8 +479,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       },
                     ),
                     QuickActionItem(
-                      label: 'Chặng 1–3',
-                      subtitle: 'Tiến độ & nhận xét Chặng',
+                      label: 'Mốc 1–4',
+                      subtitle: 'Tiến độ & nhận xét các mốc',
                       icon: Icons.flag_outlined,
                       tone: StatusTone.success,
                       onTap: () async {
@@ -1778,10 +1778,10 @@ class _StudentJourneyStrip extends StatelessWidget {
 
   static const _steps = <String>[
     'Đề cương',
-    'Chặng 1–3',
-    'Mốc 4 & Voting',
+    'Mốc 1–4',
+    'Voting',
     'Xác nhận',
-    'EduNext',
+    'Nộp bài',
   ];
 
   int _activeIndex() {

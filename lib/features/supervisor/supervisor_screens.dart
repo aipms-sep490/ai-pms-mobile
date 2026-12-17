@@ -1215,7 +1215,7 @@ class _SupervisorProjectDetailScreenState
                 icon: Icons.school_outlined,
                 items: [
                   QuickActionItem(
-                    label: 'Tiến trình Chặng 1–3',
+                    label: 'Tiến trình Mốc 1–4',
                     subtitle: 'Minh chứng & nhận xét',
                     icon: Icons.flag_circle_outlined,
                     tone: StatusTone.primary,

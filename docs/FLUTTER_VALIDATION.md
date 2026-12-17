@@ -416,6 +416,33 @@ Triển khai trực tiếp toàn bộ bộ thiết kế chính thức **FPT Acad
 | Web Release Build (Staging) | **Đạt** | `flutter build web --release --dart-define-from-file=config/staging.json` → `√ Built build\web` + Wasm dry run succeeded (`76.3s`, 98.0% icon tree-shake). |
 | Ghi nhận giới hạn môi trường emulator | **Trung thực** | Luồng kết nối 1 máy trên LDPlayer 9 xác minh trọn vẹn LiveKit WSS signaling, presence webhook, AI Copilot và điều khiển phòng; kiểm thử camera/micro 2 thiết bị thật (cùng Web/Mobile chia sẻ màn hình song song) nên chạy thêm trên thiết bị vật lý có phần cứng camera/mic. |
 
+## Lộ trình Mốc 1–4, Thông báo Hệ thống Thực, Nhắc họp trước 30 phút & Bong bóng Chat Nổi (`v1.4.4+20`) — 17/12/2026
+
+Triển khai trực tiếp trong `ai-pms-mobile/` (từ `dd0a518`, 0 dependency ngoài mới trong `pubspec.yaml`/`pubspec.lock`, không chạm BE/FE, 100% tuân thủ FPT Academic Edition 02):
+
+- **Chuẩn hóa nhãn Lộ trình Đồ án (`dashboard_screen.dart`, `project_screen.dart`, `supervisor_screens.dart`):**
+  - Cập nhật dải lộ trình 5 bước trên `DashboardScreen` (`_StudentJourneyStrip`) từ `Đề cương → Chặng 1–3 → Mốc 4 & Voting → Xác nhận → EduNext` sang **`Đề cương → Mốc 1–4 → Voting → Xác nhận → Nộp bài`**, đồng bộ thông điệp bước khóa (`_handleJourneyStepTap`) và lối tắt `Mốc 1–4` / `Tiến trình Mốc 1–4`.
+- **Tầng Thông báo Hệ thống Thực, Báo nhắc Lịch họp trước 30 phút & Bong bóng Chat Nổi Ngoài App (Android Kotlin Native — API 23–35):**
+  - Tạo 8 lớp native Kotlin dưới `android/app/src/main/kotlin/vn/edu/aipms/ai_pms_mobile/` (`AipmsNotificationPrefs.kt`, `AipmsNotificationHelper.kt`, `MeetingReminderReceiver.kt`, `BootCompletedReceiver.kt`, `NotificationReplyReceiver.kt`, `ChatHeadOverlayService.kt`, `AipmsBackgroundSyncService.kt`, `MainActivity.kt`) cùng biểu tượng thanh trạng thái đơn sắc `res/drawable/ic_stat_aipms.xml`, khai báo quyền & thành phần trong `AndroidManifest.xml`, `build.gradle.kts` (`androidx.core:core-ktx:1.13.1`) và giữ lớp R8 trong `proguard-rules.pro`.
+  - **4 Notification Channels chuẩn Android:** `aipms_meetings` (HIGH — nhắc lịch họp trước 30 phút kèm nút `Mở chi tiết họp`), `aipms_chat_messages` (HIGH — `MessagingStyle` + `RemoteInput` `Trả lời nhanh` trực tiếp từ thanh thông báo + Android 11+ `ShortcutManagerCompat` & `BubbleMetadata`), `aipms_general` (HIGH — thông báo đồ án/công việc), `aipms_background_sync` (MIN, im lặng — giữ đồng bộ thông báo nền khi thoát app).
+  - **Nhắc lịch họp chính xác trước 30 phút (`AlarmManager` + `BootCompletedReceiver`):** Tự động đồng bộ lịch `MEETING` & `STAGE_REVIEW_SESSION` từ `/api/v1/calendar`, đặt báo nhắc chính xác tại `startAt - 30 phút` (khôi phục lại sau khởi động lại máy, tự hủy sạch khi đăng xuất hoặc hủy họp).
+  - **Bong bóng Chat Nổi ngoài màn hình kiểu Messenger (`ChatHeadOverlayService.kt`):** Hoạt động trực tiếp trên cả Android 9 (LDPlayer 9) lẫn Android 10–16 qua `SYSTEM_ALERT_WINDOW` (`TYPE_APPLICATION_OVERLAY`): nút tròn nổi có huy hiệu số tin chưa đọc, kéo thả hút cạnh màn hình + vùng `✕` đóng, thẻ xem trước tự hiện khi có tin mới, chạm mở hộp **Nhắn tin nhanh ngoài app** gửi thẳng `POST /api/v1/chat/conversations/{id}/messages` mà không cần mở ứng dụng.
+  - **Dịch vụ nền `AipmsBackgroundSyncService` (`foregroundServiceType="dataSync"`):** Chạy nhẹ khi người dùng thu nhỏ app về màn hình chính để tiếp tục bắn thông báo hệ thống thực và bật bong bóng chat ngoài máy khi có tin nhắn/thông báo mới; tự dừng và xóa sạch phiên đăng nhập trên thiết bị khi đăng xuất hoặc gặp `401`.
+- **Tích hợp Flutter (`native_notification_bridge.dart`, `device_notification_coordinator.dart`, `in_app_chat_bubble.dart`, `app.dart`, `chat_screen.dart`, `profile_screen.dart`):**
+  - Cầu nối `MethodChannel` (`vn.edu.aipms/native_notifications`) an toàn đa nền tảng (Web/Test tự fallback), gắn trực tiếp vào `RealtimeHubManager` (bắn OS notification tức thì khi có sự kiện SignalR), `WorkspaceSyncBus` (tự đồng bộ lại báo nhắc họp 30 phút), vòng đời `AppLifecycleState` và deep-link khi chạm thông báo.
+  - Bổ sung **Bong bóng Chat Nổi trong ứng dụng (`InAppChatBubbleOverlay`)** có biểu tượng F-Froggy kéo thả hút cạnh, huy hiệu chưa đọc, thẻ xem trước tin nhắn, bảng `Bong bóng chat nhanh` có nút ghim từng hội thoại ra ngoài màn hình (`Ghim ra bong bóng ngoài máy`) và nút ghim ngay trên AppBar `ChatThreadScreen`.
+  - Bổ sung mục cài đặt **`Thông báo di động & Bong bóng chat`** trong `ProfileScreen` (trạng thái quyền, công tắc bật/tắt thông báo hệ thống, nhắc họp trước 30 phút kèm số lịch đã đặt, bong bóng chat nổi, chạy nền, nút cấp quyền 1 chạm và nút `Thử thông báo & bong bóng`).
+
+| Cổng kiểm chứng Thông báo & Bong bóng Chat (`v1.4.4+20`) | Trạng thái | Bằng chứng thực tế |
+| --- | --- | --- |
+| Dart format (CI Gate) | **Đạt** | `dart format --output=none --set-exit-if-changed lib test integration_test` (**124 files, 0 changed**) |
+| Static analysis (`flutter analyze`) | **Đạt** | **No issues found** (`0 errors, 0 warnings, 0 infos`) |
+| Full Automated Test Suite (`flutter test`) | **Đạt (211 / 211)** | 206 test hồi quy + 5 test mới `test/notifications_chat_bubble_v533_test.dart` (trích xuất lịch họp & tính mốc `startAt - 30 phút`, vòng đời `DeviceNotificationCoordinator` + xóa sạch khi đăng xuất, nhãn Lộ trình `Mốc 1–4` / `Voting` / `Xác nhận` / `Nộp bài`, `InAppChatBubbleOverlay` + bảng ghim bong bóng ngoài máy, và thẻ cài đặt `ProfileScreen` không tràn tại `320×667@2.0x`). `design_tokens_guard_test.dart` pass 100%. |
+| Live Android E2E trên LDPlayer 9 (`emulator-5554`, API 28) | **Đạt (0 crash)** | Cài đặt Staging `app-debug.apk` trực tiếp lên LDPlayer 9, xác minh trực quan: Lộ trình `Đề cương → Mốc 1–4 → Voting → Xác nhận → Nộp bài`, bong bóng F-Froggy kéo thả trong app, bảng `Bong bóng chat nhanh`, mục cài đặt `ProfileScreen`, **thông báo hệ thống thực** trên thanh trạng thái + khay thông báo (biểu tượng đơn sắc AI-PMS "A", nhắc họp `Sắp họp sau 30 phút` kèm nút `Mở chi tiết họp`, tin nhắn có nút `Trả lời nhanh` Direct Reply), và **bong bóng chat nổi ngoài màn hình chính Android + hộp trả lời nhanh ngoài app** khi đã thoát ra Home Screen. `adb logcat -d -s AndroidRuntime:E flutter:E ActivityManager:E` ghi nhận **0 lỗi / 0 crash**. |
+| Android Release APK (R8 Minify + Shrink) | **Đạt** | `flutter build apk --release --dart-define-from-file=config/staging.json` → `build/app/outputs/flutter-apk/app-release.apk` (**103.30 MB**, 98.0% icon tree-shake, 0 lỗi R8/ProGuard với toàn bộ 8 lớp Kotlin native). |
+| Web Release Build (Staging) | **Đạt** | `flutter build web --release --dart-define-from-file=config/staging.json` → `√ Built build\web` + Wasm dry run succeeded (`71.3s`, 98.0% icon tree-shake). |
+
+
 
 
 

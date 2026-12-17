@@ -32,3 +32,6 @@
 -dontwarn com.google.crypto.tink.**
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn javax.annotation.**
+
+# AI-PMS native notification, alarm & chat bubble components
+-keep class vn.edu.aipms.ai_pms_mobile.** { *; }

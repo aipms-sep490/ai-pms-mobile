@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -5,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/api_client.dart';
 import '../../core/network/offline_cache_store.dart';
+import '../../core/push/device_notification_coordinator.dart';
 import '../../core/update/apk_update_service.dart';
 import '../../core/web_app_config.dart';
 import '../../ui/app_theme.dart';
@@ -22,11 +25,13 @@ class ProfileScreen extends StatefulWidget {
     required this.auth,
     this.showHeading = true,
     this.updateService,
+    this.notificationCoordinator,
   });
 
   final AuthController auth;
   final bool showHeading;
   final ApkUpdateService? updateService;
+  final DeviceNotificationCoordinator? notificationCoordinator;
 
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
@@ -48,6 +53,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   ApkUpdateService get _updates =>
       widget.updateService ?? ApkUpdateService.instance;
+
+  DeviceNotificationCoordinator? get _notifCoord =>
+      widget.notificationCoordinator ??
+      DeviceNotificationCoordinator.activeInstance;
 
   Future<void> _checkForApkUpdate() async {
     if (_updates.status == ApkUpdateCheckStatus.checking) return;
@@ -629,6 +638,190 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   padding: const EdgeInsets.only(top: 14),
                   child: FeedbackBanner(_error!, failed: true),
                 ),
+              if (_notifCoord != null) ...[
+                const SizedBox(height: 16),
+                ListenableBuilder(
+                  listenable: _notifCoord!,
+                  builder: (context, _) {
+                    final coord = _notifCoord!;
+                    final st = coord.status;
+                    return FormSectionCard(
+                      key: const Key('profile-notifications-card'),
+                      title: 'Thông báo di động & Bong bóng chat',
+                      subtitle: 'Nhận thông báo hệ thống ngoài app, nhắc lịch họp trước 30 phút và bong bóng tin nhắn nổi.',
+                      icon: Icons.notifications_active_outlined,
+                      children: [
+                        if (coord.isSupported) ...[
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              StatusBadge(
+                                st.notificationsGranted
+                                    ? 'Thông báo: Đã cấp quyền'
+                                    : 'Thông báo: Chưa cấp quyền',
+                                tone: st.notificationsGranted
+                                    ? StatusTone.success
+                                    : StatusTone.warning,
+                              ),
+                              StatusBadge(
+                                st.overlayGranted
+                                    ? 'Bong bóng ngoài máy: Sẵn sàng'
+                                    : 'Bong bóng ngoài máy: Cần cấp quyền',
+                                tone: st.overlayGranted
+                                    ? StatusTone.success
+                                    : StatusTone.info,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                        SwitchListTile(
+                          key: const Key('pref-notifications-switch'),
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text(
+                            'Thông báo ra màn hình thiết bị',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          subtitle: const Text(
+                            'Hiển thị thanh thông báo, rung và âm báo ngay cả khi thoát app.',
+                          ),
+                          value: st.notificationsEnabled,
+                          onChanged: (v) => unawaited(
+                            coord.updatePreferences(notificationsEnabled: v),
+                          ),
+                        ),
+                        SwitchListTile(
+                          key: const Key('pref-meeting-reminder-switch'),
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text(
+                            'Nhắc lịch họp trước 30 phút',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          subtitle: Text(
+                            st.scheduledMeetingsCount > 0
+                                ? 'Đã đặt báo nhắc cho ${st.scheduledMeetingsCount} lịch họp sắp tới.'
+                                : 'Tự động báo trước 30 phút cho mọi lịch họp & Review Chặng.',
+                          ),
+                          value: st.meetingRemindersEnabled,
+                          onChanged: st.notificationsEnabled
+                              ? (v) => unawaited(
+                                  coord.updatePreferences(
+                                    meetingRemindersEnabled: v,
+                                  ),
+                                )
+                              : null,
+                        ),
+                        SwitchListTile(
+                          key: const Key('pref-chat-bubble-switch'),
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text(
+                            'Bong bóng chat nổi',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          subtitle: const Text(
+                            'Hiện bong bóng tin nhắn trong app và nổi ra ngoài màn hình điện thoại khi có tin mới.',
+                          ),
+                          value:
+                              st.chatBubbleEnabled && coord.inAppBubbleVisible,
+                          onChanged: (v) {
+                            coord.setInAppBubbleVisible(v);
+                            unawaited(
+                              coord.updatePreferences(chatBubbleEnabled: v),
+                            );
+                          },
+                        ),
+                        if (coord.isSupported) ...[
+                          SwitchListTile(
+                            key: const Key('pref-bg-sync-switch'),
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text(
+                              'Nhận thông báo khi chạy nền',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            subtitle: const Text(
+                              'Giữ đồng bộ nhẹ để bật thông báo & bong bóng chat ngoài máy.',
+                            ),
+                            value: st.backgroundSyncEnabled,
+                            onChanged: st.notificationsEnabled
+                                ? (v) => unawaited(
+                                    coord.updatePreferences(
+                                      backgroundSyncEnabled: v,
+                                    ),
+                                  )
+                                : null,
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              if (!st.notificationsGranted)
+                                OutlinedButton.icon(
+                                  key: const Key('profile-grant-notif-btn'),
+                                  onPressed: () async {
+                                    final ok = await coord
+                                        .requestNotificationPermission();
+                                    if (!ok) {
+                                      await coord.openNotificationSettings();
+                                    }
+                                  },
+                                  icon: const Icon(
+                                    Icons.notifications_outlined,
+                                    size: 18,
+                                  ),
+                                  label: const Text('Cấp quyền thông báo'),
+                                ),
+                              if (!st.overlayGranted)
+                                OutlinedButton.icon(
+                                  key: const Key('profile-grant-overlay-btn'),
+                                  onPressed: () => unawaited(
+                                    coord.openOverlayPermissionSettings(),
+                                  ),
+                                  icon: const Icon(
+                                    Icons.picture_in_picture_alt_outlined,
+                                    size: 18,
+                                  ),
+                                  label: const Text(
+                                    'Cấp quyền bong bóng ngoài máy',
+                                  ),
+                                ),
+                              OutlinedButton.icon(
+                                key: const Key('profile-test-notif-bubble-btn'),
+                                onPressed: () async {
+                                  await coord.sendTestNotificationAndBubble();
+                                  if (!mounted) return;
+                                  setState(() {
+                                    _notice = 'Đã gửi thông báo nhắc họp 30 phút và bong bóng chat thử lên thiết bị.';
+                                    _error = null;
+                                  });
+                                },
+                                icon: const Icon(
+                                  Icons.send_to_mobile_outlined,
+                                  size: 18,
+                                ),
+                                label: const Text('Thử thông báo & bong bóng'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ],
+                    );
+                  },
+                ),
+              ],
               const SizedBox(height: 16),
               FormSectionCard(
                 title: 'Phiên đăng nhập & ứng dụng',

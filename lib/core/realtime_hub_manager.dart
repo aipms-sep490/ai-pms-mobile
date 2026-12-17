@@ -167,6 +167,9 @@ class RealtimeHubManager extends ChangeNotifier {
     }
   }
 
+  bool isWatchingConversation(String conversationId) =>
+      _watchedConversations.containsKey(conversationId);
+
   Future<void> watchConversation(String conversationId) async {
     if (conversationId.isEmpty || _disposed) return;
     final count = (_watchedConversations[conversationId] ?? 0) + 1;
@@ -313,7 +316,13 @@ class RealtimeHubManager extends ChangeNotifier {
             _unreadChatCount++;
             _notify();
           }
-          _chatEvents.add(ChatHubEvent(type: name, conversationId: id));
+          _chatEvents.add(
+            ChatHubEvent(
+              type: name,
+              conversationId: id,
+              payload: map.isEmpty ? null : Map<String, dynamic>.from(map),
+            ),
+          );
         });
       }
       chat.on('TypingChanged', (args) {

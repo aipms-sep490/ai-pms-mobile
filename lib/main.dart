@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'app.dart';
 import 'core/api_client.dart';
 import 'core/network/offline_cache_store.dart';
+import 'core/push/device_notification_coordinator.dart';
 import 'core/push/push_notification_service.dart';
 import 'core/refresh_token_store.dart';
 import 'features/auth/auth_controller.dart';
@@ -26,6 +27,15 @@ void main() {
     auth: auth,
     provider: const NoOpPushTokenProvider(),
   );
-  runApp(AiPmsApp(auth: auth, enableRealtime: true, pushService: pushService));
+  final notificationCoordinator = DeviceNotificationCoordinator(auth: auth);
+  DeviceNotificationCoordinator.activeInstance = notificationCoordinator;
+  runApp(
+    AiPmsApp(
+      auth: auth,
+      enableRealtime: true,
+      pushService: pushService,
+      notificationCoordinator: notificationCoordinator,
+    ),
+  );
   auth.restore();
 }

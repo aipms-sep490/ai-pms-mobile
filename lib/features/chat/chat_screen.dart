@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/api_client.dart';
+import '../../core/push/device_notification_coordinator.dart';
 import '../../core/realtime_hub_manager.dart';
 import '../../core/signalr_client.dart';
 import '../../core/sync/workspace_sync_bus.dart';
@@ -2186,6 +2187,66 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
           ),
         ),
         actions: [
+          IconButton(
+            key: const Key('chat-popout-bubble-btn'),
+            tooltip: 'Ghim thành bong bóng chat nổi',
+            icon: const Icon(Icons.picture_in_picture_alt_outlined),
+            onPressed: () async {
+              final coord = DeviceNotificationCoordinator.activeInstance;
+              final title = textOf(
+                _chat.conversation ?? {},
+                'title',
+                'Trò chuyện',
+              );
+              final latest = _chat.messages.isNotEmpty
+                  ? _chat.messages.last
+                  : null;
+              final sender = latest != null
+                  ? textOf(latest, 'senderName', title)
+                  : title;
+              final body = latest != null
+                  ? textOf(latest, 'body', 'Mở bong bóng chat nhanh')
+                  : 'Mở bong bóng chat nhanh';
+              if (coord == null) return;
+              final opened = await coord.popOutChatBubble(
+                conversationId: widget.id,
+                conversationTitle: title,
+                senderName: sender,
+                body: body,
+                autoExpand: false,
+              );
+              if (!context.mounted) return;
+              if (opened) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      'Đã ghim bong bóng "$title" ra ngoài màn hình.',
+                    ),
+                  ),
+                );
+              } else if (coord.isSupported && !coord.status.overlayGranted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: const Text(
+                      'Hãy cấp quyền "Hiển thị trên ứng dụng khác" để nổi bong bóng ngoài máy.',
+                    ),
+                    action: SnackBarAction(
+                      label: 'Cấp quyền',
+                      onPressed: () =>
+                          unawaited(coord.openOverlayPermissionSettings()),
+                    ),
+                  ),
+                );
+              } else {
+                coord.setInAppBubbleVisible(true);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Đã ghim "$title" vào bong bóng chat nổi.'),
+                  ),
+                );
+              }
+            },
+          ),
           PopupMenuButton<String>(
             tooltip: 'Tùy chọn cuộc trò chuyện',
             onSelected: (value) async {

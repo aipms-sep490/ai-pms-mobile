@@ -1,5 +1,358 @@
 package vn.edu.aipms.ai_pms_mobile
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import org.json.JSONArray
+import org.json.JSONObject
 
-class MainActivity : FlutterActivity()
+class MainActivity : FlutterActivity() {
+
+    private var notifChannel: MethodChannel? = null
+    private var initialTapPayload: Map<String, Any>? = null
+    private var pendingPermissionResult: MethodChannel.Result? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        AipmsNotificationHelper.ensureChannels(this)
+        extractNotificationPayload(intent)?.let { initialTapPayload = it }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val payload = extractNotificationPayload(intent) ?: return
+        val channel = notifChannel
+        if (channel != null) {
+            channel.invokeMethod("onNotificationTap", payload)
+        } else {
+            initialTapPayload = payload
+        }
+    }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        val channel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            CHANNEL_NAME,
+        )
+        notifChannel = channel
+
+        channel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "initialize" -> {
+                    AipmsNotificationHelper.ensureChannels(this)
+                    result.success(buildStatusMap())
+                }
+
+                "getStatus" -> {
+                    result.success(buildStatusMap())
+                }
+
+                "requestNotificationPermission" -> {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                        result.success(AipmsNotificationHelper.isNotificationsPermissionGranted(this))
+                    } else if (ContextCompat.checkSelfPermission(
+                            this,
+                            Manifest.permission.POST_NOTIFICATIONS,
+                        ) == PackageManager.PERMISSION_GRANTED
+                    ) {
+                        result.success(true)
+                    } else {
+                        pendingPermissionResult?.success(false)
+                        pendingPermissionResult = result
+                        ActivityCompat.requestPermissions(
+                            this,
+                            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                            REQ_POST_NOTIFICATIONS,
+                        )
+                    }
+                }
+
+                "openOverlayPermissionSettings" -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        try {
+                            val settingsIntent = Intent(
+                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:$packageName"),
+                            ).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(settingsIntent)
+                            result.success(true)
+                        } catch (_: Throwable) {
+                            result.success(false)
+                        }
+                    } else {
+                        result.success(true)
+                    }
+                }
+
+                "openNotificationSettings" -> {
+                    try {
+                        val settingsIntent = Intent().apply {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                action = Settings.ACTION_APP_NOTIFICATION_SETTINGS
+                                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                            } else {
+                                action = Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+                                data = Uri.parse("package:$packageName")
+                            }
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivity(settingsIntent)
+                        result.success(true)
+                    } catch (_: Throwable) {
+                        result.success(false)
+                    }
+                }
+
+                "updatePreferences" -> {
+                    val notificationsEnabled = call.argument<Boolean>("notificationsEnabled")
+                    val meetingRemindersEnabled = call.argument<Boolean>("meetingRemindersEnabled")
+                    val chatBubbleEnabled = call.argument<Boolean>("chatBubbleEnabled")
+                    val backgroundSyncEnabled = call.argument<Boolean>("backgroundSyncEnabled")
+                    AipmsNotificationPrefs.updatePreferences(
+                        context = this,
+                        notificationsEnabled = notificationsEnabled,
+                        meetingRemindersEnabled = meetingRemindersEnabled,
+                        chatBubbleEnabled = chatBubbleEnabled,
+                        backgroundSyncEnabled = backgroundSyncEnabled,
+                    )
+                    if (meetingRemindersEnabled == false || notificationsEnabled == false) {
+                        AipmsNotificationHelper.cancelAllMeetingReminders(this, clearStorage = false)
+                    } else if (meetingRemindersEnabled == true) {
+                        AipmsNotificationHelper.rescheduleStoredMeetings(this)
+                    }
+                    if (chatBubbleEnabled == false) {
+                        ChatHeadOverlayService.dismiss(this)
+                    }
+                    if (backgroundSyncEnabled == false || notificationsEnabled == false) {
+                        AipmsBackgroundSyncService.stop(this)
+                    }
+                    result.success(buildStatusMap())
+                }
+
+                "syncSessionCredentials" -> {
+                    val apiBaseUrl = call.argument<String>("apiBaseUrl").orEmpty()
+                    val accessToken = call.argument<String>("accessToken").orEmpty()
+                    val userId = (call.argument<Number>("userId")?.toLong()) ?: 0L
+                    val userName = call.argument<String>("userName").orEmpty()
+                    if (apiBaseUrl.isNotBlank() && accessToken.isNotBlank() && userId > 0L) {
+                        AipmsNotificationPrefs.saveSession(
+                            context = this,
+                            apiBaseUrl = apiBaseUrl,
+                            accessToken = accessToken,
+                            userId = userId,
+                            userName = userName,
+                        )
+                    }
+                    result.success(true)
+                }
+
+                "clearSessionCredentials" -> {
+                    AipmsBackgroundSyncService.stop(this)
+                    ChatHeadOverlayService.dismiss(this)
+                    AipmsNotificationHelper.cancelAllMeetingReminders(this, clearStorage = true)
+                    AipmsNotificationPrefs.clearSession(this)
+                    result.success(true)
+                }
+
+                "showNotification" -> {
+                    val id = (call.argument<Number>("id")?.toInt())
+                        ?: (System.currentTimeMillis() % 100000L).toInt()
+                    val title = call.argument<String>("title").orEmpty()
+                    val body = call.argument<String>("body").orEmpty()
+                    val entityType = call.argument<String>("entityType")
+                    val entityId = call.argument<Number>("entityId")?.toLong() ?: 0L
+                    val projectId = call.argument<Number>("projectId")?.toLong()
+                    val channelId = call.argument<String>("channelId")
+                        ?: AipmsNotificationHelper.CHANNEL_GENERAL
+                    AipmsNotificationHelper.showGeneralNotification(
+                        context = this,
+                        notificationId = id,
+                        title = title,
+                        body = body,
+                        entityType = entityType,
+                        entityId = entityId,
+                        projectId = projectId,
+                        channelId = channelId,
+                    )
+                    result.success(true)
+                }
+
+                "showMeetingReminder" -> {
+                    val meetingId = call.argument<Number>("meetingId")?.toLong() ?: 0L
+                    val title = call.argument<String>("title").orEmpty()
+                    val projectCode = call.argument<String>("projectCode")
+                    val startAtMs = call.argument<Number>("startAtMs")?.toLong()
+                        ?: (System.currentTimeMillis() + 30L * 60L * 1000L)
+                    val projectId = call.argument<Number>("projectId")?.toLong()
+                    val sourceType = call.argument<String>("sourceType") ?: "MEETING"
+                    AipmsNotificationHelper.showMeetingReminderNotification(
+                        context = this,
+                        meetingId = if (meetingId > 0L) meetingId else 1L,
+                        title = title,
+                        projectCode = projectCode,
+                        startAtMs = startAtMs,
+                        projectId = projectId,
+                        sourceType = sourceType,
+                    )
+                    result.success(true)
+                }
+
+                "showChatNotification" -> {
+                    val conversationId = call.argument<String>("conversationId").orEmpty()
+                    val conversationTitle = call.argument<String>("conversationTitle").orEmpty()
+                    val senderName = call.argument<String>("senderName").orEmpty()
+                    val body = call.argument<String>("body").orEmpty()
+                    val openOutsideBubble = call.argument<Boolean>("openOutsideBubble") ?: true
+                    AipmsNotificationHelper.showChatMessageNotification(
+                        context = this,
+                        conversationId = conversationId.ifEmpty { "0" },
+                        conversationTitle = conversationTitle,
+                        senderName = senderName,
+                        messageBody = body,
+                        openOutsideBubble = openOutsideBubble,
+                    )
+                    result.success(true)
+                }
+
+                "showChatBubble" -> {
+                    val conversationId = call.argument<String>("conversationId").orEmpty()
+                    val conversationTitle = call.argument<String>("conversationTitle").orEmpty()
+                    val senderName = call.argument<String>("senderName").orEmpty()
+                    val body = call.argument<String>("body").orEmpty()
+                    val autoExpand = call.argument<Boolean>("autoExpand") ?: false
+                    if (!AipmsNotificationHelper.canDrawOverlays(this)) {
+                        result.success(false)
+                    } else {
+                        if (body.isNotBlank()) {
+                            AipmsNotificationPrefs.appendChatBubbleMessage(
+                                context = this,
+                                conversationId = conversationId.ifEmpty { "0" },
+                                senderName = senderName.ifEmpty { conversationTitle },
+                                body = body,
+                                isOwn = false,
+                            )
+                        }
+                        ChatHeadOverlayService.showIncomingMessage(
+                            context = this,
+                            conversationId = conversationId.ifEmpty { "0" },
+                            conversationTitle = conversationTitle,
+                            senderName = senderName,
+                            messageBody = body,
+                            incrementUnread = false,
+                            autoExpand = autoExpand,
+                        )
+                        result.success(true)
+                    }
+                }
+
+                "dismissChatBubble" -> {
+                    ChatHeadOverlayService.dismiss(this)
+                    result.success(true)
+                }
+
+                "syncMeetingReminders" -> {
+                    val rawList = call.argument<List<Map<String, Any?>>>("meetings") ?: emptyList()
+                    val array = JSONArray()
+                    for (entry in rawList) {
+                        val obj = JSONObject()
+                        obj.put("id", (entry["id"] as? Number)?.toLong() ?: 0L)
+                        obj.put("projectId", (entry["projectId"] as? Number)?.toLong() ?: 0L)
+                        obj.put("title", (entry["title"] as? String).orEmpty())
+                        obj.put("projectCode", (entry["projectCode"] as? String).orEmpty())
+                        obj.put("startAtMs", (entry["startAtMs"] as? Number)?.toLong() ?: 0L)
+                        obj.put("sourceType", (entry["sourceType"] as? String) ?: "MEETING")
+                        array.put(obj)
+                    }
+                    val count = AipmsNotificationHelper.syncMeetingReminders(this, array)
+                    result.success(count)
+                }
+
+                "setBackgroundSyncActive" -> {
+                    val active = call.argument<Boolean>("active") ?: false
+                    if (active) {
+                        AipmsBackgroundSyncService.start(this)
+                    } else {
+                        AipmsBackgroundSyncService.stop(this)
+                    }
+                    result.success(true)
+                }
+
+                "consumeInitialLaunchPayload" -> {
+                    val payload = initialTapPayload
+                    initialTapPayload = null
+                    result.success(payload)
+                }
+
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_POST_NOTIFICATIONS) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            pendingPermissionResult?.success(granted)
+            pendingPermissionResult = null
+        }
+    }
+
+    private fun buildStatusMap(): Map<String, Any> {
+        val scheduledCount = AipmsNotificationPrefs.getScheduledMeetings(this).length()
+        return mapOf(
+            "notificationsGranted" to AipmsNotificationHelper.isNotificationsPermissionGranted(this),
+            "overlayGranted" to AipmsNotificationHelper.canDrawOverlays(this),
+            "notificationsEnabled" to AipmsNotificationPrefs.isNotificationsEnabled(this),
+            "meetingRemindersEnabled" to AipmsNotificationPrefs.isMeetingRemindersEnabled(this),
+            "chatBubbleEnabled" to AipmsNotificationPrefs.isChatBubbleEnabled(this),
+            "backgroundSyncEnabled" to AipmsNotificationPrefs.isBackgroundSyncEnabled(this),
+            "scheduledMeetingsCount" to scheduledCount,
+            "sdkInt" to Build.VERSION.SDK_INT,
+        )
+    }
+
+    private fun extractNotificationPayload(intent: Intent?): Map<String, Any>? {
+        if (intent == null) return null
+        val entityType = intent.getStringExtra(AipmsNotificationHelper.EXTRA_ENTITY_TYPE)
+            ?.trim().orEmpty()
+        if (entityType.isEmpty()) return null
+        val map = mutableMapOf<String, Any>(
+            "entityType" to entityType,
+            "entityId" to intent.getLongExtra(AipmsNotificationHelper.EXTRA_ENTITY_ID, 0L),
+        )
+        val projectId = intent.getLongExtra(AipmsNotificationHelper.EXTRA_PROJECT_ID, 0L)
+        if (projectId > 0L) map["projectId"] = projectId
+        intent.getStringExtra(AipmsNotificationHelper.EXTRA_TITLE)?.takeIf { it.isNotBlank() }?.let {
+            map["title"] = it
+        }
+        intent.getStringExtra(AipmsNotificationHelper.EXTRA_CONVERSATION_ID)?.takeIf { it.isNotBlank() }?.let {
+            map["conversationId"] = it
+        }
+        // Consume extras so rotation/re-create doesn't re-trigger navigation.
+        intent.removeExtra(AipmsNotificationHelper.EXTRA_ENTITY_TYPE)
+        return map
+    }
+
+    companion object {
+        private const val CHANNEL_NAME = "vn.edu.aipms/native_notifications"
+        private const val REQ_POST_NOTIFICATIONS = 4109
+    }
+}
