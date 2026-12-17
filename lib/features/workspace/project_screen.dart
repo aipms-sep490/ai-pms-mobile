@@ -324,9 +324,23 @@ class _ProjectScreenState extends State<ProjectScreen> {
                     runSpacing: 6,
                     children: [
                       for (final major in majors)
-                        MajorTag(
-                          textOf(major, 'code', textOf(major, 'name')),
-                          code: textOf(major, 'code', ''),
+                        Builder(
+                          builder: (_) {
+                            final mCode = textOf(
+                              major,
+                              'majorCode',
+                              textOf(major, 'code', ''),
+                            );
+                            final mLabel = mCode.isNotEmpty
+                                ? mCode
+                                : textOf(
+                                    major,
+                                    'majorName',
+                                    textOf(major, 'name', ''),
+                                  );
+                            if (mLabel.isEmpty) return const SizedBox.shrink();
+                            return MajorTag(mLabel, code: mCode);
+                          },
                         ),
                     ],
                   ),

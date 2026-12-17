@@ -15,6 +15,7 @@ const _kanbanColumns = <({String status, String label, StatusTone tone})>[
   (status: 'IN_REVIEW', label: 'Chờ duyệt', tone: StatusTone.info),
   (status: 'DONE', label: 'Hoàn thành', tone: StatusTone.success),
   (status: 'BLOCKED', label: 'Bị chặn', tone: StatusTone.danger),
+  (status: 'CANCELLED', label: 'Đã hủy', tone: StatusTone.neutral),
 ];
 
 /// Mobile-first interactive Kanban board view for [TasksScreen].
@@ -306,9 +307,15 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
   @override
   Widget build(BuildContext context) {
     final grouped = _groupByStatus();
-    final activeCol = _kanbanColumns.firstWhere(
+    final visibleCols = [
+      for (final col in _kanbanColumns)
+        if (col.status != 'CANCELLED' ||
+            (grouped['CANCELLED']?.isNotEmpty ?? false))
+          col,
+    ];
+    final activeCol = visibleCols.firstWhere(
       (c) => c.status == _selectedStatus,
-      orElse: () => _kanbanColumns.first,
+      orElse: () => visibleCols.first,
     );
     final columnTasks = grouped[activeCol.status] ?? const <Json>[];
 
@@ -324,7 +331,7 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
         ],
         HorizontalChoices(
           children: [
-            for (final col in _kanbanColumns)
+            for (final col in visibleCols)
               Builder(
                 builder: (_) {
                   final count = grouped[col.status]?.length ?? 0;

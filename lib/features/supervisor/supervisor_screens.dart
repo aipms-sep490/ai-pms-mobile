@@ -661,9 +661,23 @@ class _SupervisorProjectCard extends StatelessWidget {
                     runSpacing: 6,
                     children: [
                       for (final major in majors)
-                        MajorTag(
-                          textOf(major, 'code', textOf(major, 'name')),
-                          code: textOf(major, 'code', ''),
+                        Builder(
+                          builder: (_) {
+                            final mCode = textOf(
+                              major,
+                              'majorCode',
+                              textOf(major, 'code', ''),
+                            );
+                            final mLabel = mCode.isNotEmpty
+                                ? mCode
+                                : textOf(
+                                    major,
+                                    'majorName',
+                                    textOf(major, 'name', ''),
+                                  );
+                            if (mLabel.isEmpty) return const SizedBox.shrink();
+                            return MajorTag(mLabel, code: mCode);
+                          },
                         ),
                     ],
                   ),
@@ -1053,9 +1067,25 @@ class _SupervisorProjectDetailScreenState
                         runSpacing: 6,
                         children: [
                           for (final major in majors)
-                            MajorTag(
-                              textOf(major, 'code', textOf(major, 'name')),
-                              code: textOf(major, 'code', ''),
+                            Builder(
+                              builder: (_) {
+                                final mCode = textOf(
+                                  major,
+                                  'majorCode',
+                                  textOf(major, 'code', ''),
+                                );
+                                final mLabel = mCode.isNotEmpty
+                                    ? mCode
+                                    : textOf(
+                                        major,
+                                        'majorName',
+                                        textOf(major, 'name', ''),
+                                      );
+                                if (mLabel.isEmpty) {
+                                  return const SizedBox.shrink();
+                                }
+                                return MajorTag(mLabel, code: mCode);
+                              },
                             ),
                         ],
                       ),
@@ -1125,7 +1155,7 @@ class _SupervisorProjectDetailScreenState
                   ),
                   QuickActionItem(
                     label: 'Công việc đồ án',
-                    subtitle: 'Danh sách & bộ lọc task',
+                    subtitle: 'Danh sách & bảng Kanban',
                     icon: Icons.check_box_outlined,
                     tone: StatusTone.info,
                     onTap: () => openSub(
@@ -1140,7 +1170,7 @@ class _SupervisorProjectDetailScreenState
                     ),
                   ),
                   QuickActionItem(
-                    label: 'Action Items',
+                    label: 'Hành động sau họp',
                     subtitle: 'Theo dõi việc sau họp',
                     icon: Icons.checklist_outlined,
                     tone: StatusTone.warning,

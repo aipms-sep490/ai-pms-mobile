@@ -182,10 +182,16 @@ void main() {
                   'status': 'IN_PROGRESS',
                   'priority': 'MEDIUM',
                 },
+                {
+                  'id': 103,
+                  'title': 'Nhiệm vụ đã hủy không được vào Cần làm',
+                  'status': 'CANCELLED',
+                  'priority': 'LOW',
+                },
               ],
               'page': 1,
               'totalPages': 1,
-              'totalCount': 2,
+              'totalCount': 3,
             });
           }
           if (req.url.path == '/api/v1/tasks/101' && req.method == 'GET') {
@@ -244,7 +250,9 @@ void main() {
         expect(capturedListQuery, contains('pageSize=60'));
         expect(find.byKey(const Key('kanban-col-TODO')), findsOneWidget);
         expect(find.byKey(const Key('kanban-col-IN_PROGRESS')), findsOneWidget);
+        expect(find.byKey(const Key('kanban-col-CANCELLED')), findsOneWidget);
         expect(find.byKey(const Key('kanban-card-101')), findsOneWidget);
+        expect(find.byKey(const Key('kanban-card-103')), findsNothing);
 
         // Open 1-tap Chuyển cột sheet
         await tester.tap(find.byKey(const Key('kanban-move-101')));

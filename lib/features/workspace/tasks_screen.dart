@@ -580,35 +580,71 @@ class _TasksScreenState extends State<TasksScreen> {
               ),
             ),
           ),
-        const SizedBox(height: 8),
         const SizedBox(height: 10),
         Row(
           children: [
             Expanded(
-              child: ChoiceChip(
-                key: const Key('tasks-view-list-chip'),
-                showCheckmark: false,
-                avatar: const Icon(Icons.view_list_outlined, size: 18),
-                label: const Text('Danh sách'),
-                selected: !_kanbanMode,
-                onSelected: (_) => setState(() {
-                  _kanbanMode = false;
-                  _page = 1;
-                }),
+              child: Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  key: const Key('tasks-view-list-chip'),
+                  showCheckmark: false,
+                  label: const SizedBox(
+                    width: double.infinity,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.view_list_outlined, size: 17),
+                        SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            'Danh sách',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  selected: !_kanbanMode,
+                  onSelected: (_) => setState(() {
+                    _kanbanMode = false;
+                    _page = 1;
+                  }),
+                ),
               ),
             ),
-            const SizedBox(width: 8),
             Expanded(
-              child: ChoiceChip(
-                key: const Key('tasks-view-kanban-chip'),
-                showCheckmark: false,
-                avatar: const Icon(Icons.view_kanban_outlined, size: 18),
-                label: const Text('Bảng Kanban'),
-                selected: _kanbanMode,
-                onSelected: (_) => setState(() {
-                  _kanbanMode = true;
-                  _page = 1;
-                }),
+              child: Padding(
+                padding: const EdgeInsets.only(left: 6),
+                child: ChoiceChip(
+                  key: const Key('tasks-view-kanban-chip'),
+                  showCheckmark: false,
+                  label: const SizedBox(
+                    width: double.infinity,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.view_kanban_outlined, size: 17),
+                        SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            'Bảng Kanban',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  selected: _kanbanMode,
+                  onSelected: (_) => setState(() {
+                    _kanbanMode = true;
+                    _page = 1;
+                  }),
+                ),
               ),
             ),
           ],
