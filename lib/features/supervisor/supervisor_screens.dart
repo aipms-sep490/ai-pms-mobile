@@ -26,6 +26,7 @@ import '../lecturer/lecturer_health_heatmap_screen.dart';
 import '../workspace/activity_screen.dart';
 import '../workspace/inbox_screen.dart';
 import '../workspace/pinned_resources_screen.dart';
+import '../workspace/project_decisions_screen.dart';
 import '../workspace/project_quick_actions_screen.dart';
 import '../workspace/tasks_screen.dart';
 import '../workspace/weekly_focus_screen.dart';
@@ -1151,6 +1152,25 @@ class _SupervisorProjectDetailScreenState
                             auth: widget.auth,
                             projectId: widget.projectId,
                             onChanged: widget.onChanged,
+                          ),
+                        ),
+                      );
+                      if (mounted) await refresh();
+                    },
+                  ),
+                  QuickActionItem(
+                    key: const Key('supervisor-project-decisions-action'),
+                    label: 'Quyết định đồ án',
+                    subtitle: 'Nhật ký chốt từ họp & chat',
+                    icon: Icons.gavel_outlined,
+                    tone: StatusTone.primary,
+                    onTap: () async {
+                      await Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => ProjectDecisionsScreen(
+                            auth: widget.auth,
+                            projectId: widget.projectId,
                           ),
                         ),
                       );

@@ -21,6 +21,7 @@ typedef _FinalHandoverData = ({
   Json lockStatus,
   Json? checklist,
   Map<int, Json> deliverablesById,
+  Map<int, Json> fileAnnotationSummaries,
 });
 
 /// V5.2 Final Handover screen (`Bàn giao cuối kỳ: Box Voting → Mentor MKT → GVHD Xác nhận → EduNext`).
@@ -108,10 +109,30 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
       final did = idOf(d);
       if (did > 0) deliverablesById[did] = d;
     }
+    final draftFileIds = <int>{};
+    if (lockStatus['draftItems'] is List) {
+      for (final item in recordsOf(lockStatus['draftItems'])) {
+        if (item['files'] is List) {
+          for (final file in recordsOf(item['files'])) {
+            final fid = idOf(file);
+            if (fid > 0) draftFileIds.add(fid);
+          }
+        }
+      }
+    }
+    final fileAnnotationSummaries = draftFileIds.isNotEmpty
+        ? await fetchDocumentAnnotationSummary(
+            widget.auth,
+            widget.projectId,
+            targetType: 'PROJECT_FILE',
+            targetIds: draftFileIds.toList(),
+          )
+        : const <int, Json>{};
     return (
       lockStatus: lockStatus,
       checklist: results[1] is Json ? results[1] as Json : null,
       deliverablesById: deliverablesById,
+      fileAnnotationSummaries: fileAnnotationSummaries,
     );
   }
 
@@ -514,7 +535,11 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
     return 'COMMON';
   }
 
-  Widget _buildDraftItemCard(Json item, String groupKey) {
+  Widget _buildDraftItemCard(
+    Json item,
+    String groupKey,
+    Map<int, Json> fileAnnotationSummaries,
+  ) {
     final files = item['files'] is List
         ? recordsOf(item['files'])
         : const <Json>[];
@@ -588,6 +613,9 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
                       contentType: contentType,
                       sizeBytes: sizeBytes,
                       scanStatus: scanStatus,
+                      annotationBadge: buildAnnotationSummaryBadge(
+                        fileAnnotationSummaries[fileId],
+                      ),
                       onTap: fileId > 0
                           ? () => showSafeDocumentPreviewSheet(
                               context,
@@ -599,15 +627,21 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
                                   '/api/v1/files/$fileId/safe-preview',
                               binaryDownloadPath:
                                   '/api/v1/files/$fileId/download',
-                              onOpenDocumentAnnotations: () =>
-                                  showDocumentAnnotationsSheet(
-                                    context,
-                                    auth: widget.auth,
-                                    projectId: widget.projectId,
-                                    targetType: 'PROJECT_FILE',
-                                    targetId: fileId,
-                                    documentTitle: fileName,
-                                  ),
+                              streamPdfFileId: fileId,
+                              onOpenDocumentAnnotations: () async {
+                                final changed =
+                                    await showDocumentAnnotationsSheet(
+                                      context,
+                                      auth: widget.auth,
+                                      projectId: widget.projectId,
+                                      targetType: 'PROJECT_FILE',
+                                      targetId: fileId,
+                                      documentTitle: fileName,
+                                    );
+                                if (changed && mounted) {
+                                  setState(() => _revision++);
+                                }
+                              },
                             )
                           : null,
                     );
@@ -1287,6 +1321,7 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
               _buildDraftItemCard(
                 item,
                 _classifyDisciplineGroup(item, data.deliverablesById),
+                data.fileAnnotationSummaries,
               ),
           ] else ...[
             if (commonItems.isNotEmpty) ...[
@@ -1298,7 +1333,11 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
                 ),
               ),
               for (final item in commonItems)
-                _buildDraftItemCard(item, 'COMMON'),
+                _buildDraftItemCard(
+                  item,
+                  'COMMON',
+                  data.fileAnnotationSummaries,
+                ),
               const SizedBox(height: 8),
             ],
             if (mktItems.isNotEmpty) ...[
@@ -1309,7 +1348,8 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
                   icon: Icons.campaign_outlined,
                 ),
               ),
-              for (final item in mktItems) _buildDraftItemCard(item, 'MKT'),
+              for (final item in mktItems)
+                _buildDraftItemCard(item, 'MKT', data.fileAnnotationSummaries),
               const SizedBox(height: 8),
             ],
             if (itItems.isNotEmpty) ...[
@@ -1320,7 +1360,8 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
                   icon: Icons.code_outlined,
                 ),
               ),
-              for (final item in itItems) _buildDraftItemCard(item, 'IT'),
+              for (final item in itItems)
+                _buildDraftItemCard(item, 'IT', data.fileAnnotationSummaries),
             ],
           ],
         ];

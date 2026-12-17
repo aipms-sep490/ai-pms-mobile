@@ -16,6 +16,7 @@ import '../../ui/remote_page.dart';
 import '../../ui/safe_document_preview_sheet.dart';
 import '../auth/auth_controller.dart';
 import '../dashboard/dashboard_model.dart';
+import '../workspace/project_decisions_screen.dart';
 import '../workspace/tasks_screen.dart';
 import '../workspace/workspace_models.dart';
 import '../ai/ai_screen.dart';
@@ -1140,9 +1141,10 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
       useSafeArea: true,
       isScrollControlled: true,
       builder: (sheetCtx) => TextControllerScope(
-        initialValues: [initialTitle],
+        initialValues: [initialTitle, ''],
         builder: (sheetCtx, ctrls) {
           final titleCtrl = ctrls[0];
+          final labelsCtrl = ctrls[1];
           return StatefulBuilder(
             builder: (sheetCtx, setSheet) => KeyboardSafeSheet(
               title: 'Tạo công việc từ tin nhắn',
@@ -1167,11 +1169,18 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                           );
                           return;
                         }
+                        final labels = labelsCtrl.text
+                            .split(',')
+                            .map((s) => s.trim())
+                            .where((s) => s.isNotEmpty)
+                            .toSet()
+                            .toList();
                         Navigator.pop(sheetCtx, <String, dynamic>{
                           'title': title,
                           'milestoneId': selectedMilestoneId,
                           if (bodyText.isNotEmpty) 'description': bodyText,
                           'priority': priority,
+                          if (labels.isNotEmpty) 'labels': labels,
                           'pinWeeklyFocus': pinWeeklyFocus,
                         });
                       },
@@ -1239,6 +1248,15 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                     onChanged: (v) {
                       if (v != null) setSheet(() => priority = v);
                     },
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    key: const Key('promote-task-labels-field'),
+                    controller: labelsCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Nhãn / Tags (tùy chọn, phân cách dấu phẩy)',
+                      hintText: 'Ví dụ: sprint-3, backend, urgent',
+                    ),
                   ),
                   const SizedBox(height: 6),
                   SwitchListTile(
@@ -1872,6 +1890,17 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                   ),
                 ),
               )
+            : (type == 'DECISION' && projectId != null && projectId > 0)
+            ? () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => ProjectDecisionsScreen(
+                    auth: widget.auth,
+                    projectId: projectId,
+                    realtime: widget.realtime,
+                  ),
+                ),
+              )
             : null,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -1892,7 +1921,10 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                   ),
                 ),
               ),
-              if (canOpenTask) ...[
+              if (canOpenTask ||
+                  (type == 'DECISION' &&
+                      projectId != null &&
+                      projectId > 0)) ...[
                 const SizedBox(width: 4),
                 Icon(Icons.chevron_right, size: 14, color: fgColor),
               ],

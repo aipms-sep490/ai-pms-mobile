@@ -5,6 +5,7 @@ import '../../core/network/offline_cache_store.dart';
 import '../../core/realtime_hub_manager.dart';
 import '../../core/routing/deep_link_router.dart';
 import '../../ui/app_theme.dart';
+import '../../ui/fptu_portal_sheet.dart';
 import '../../ui/keyboard_safe_sheet.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/motion_widgets.dart';
@@ -17,6 +18,7 @@ import '../gates_final/final_lock_screen.dart';
 import '../gates_final/gate_timeline_screen.dart';
 import '../peer_eval/champion_box_voting_screen.dart';
 import '../profile/academic_profile_sheet.dart';
+import '../results/student_result_screen.dart';
 import '../workspace/inbox_screen.dart';
 import '../workspace/project_quick_actions_screen.dart';
 import '../workspace/report_editor_screen.dart';
@@ -515,6 +517,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       },
                     ),
                   ],
+                  QuickActionItem(
+                    key: const Key('dashboard-fptu-portal-btn'),
+                    label: 'Cổng FPTU',
+                    subtitle: 'FLM · EduNext · FAP',
+                    icon: Icons.school_outlined,
+                    tone: StatusTone.info,
+                    onTap: () => showFptuPortalSheet(
+                      context,
+                      onOpenFap: dashboard.project != null
+                          ? () {
+                              Navigator.push(
+                                context,
+                                AppPageRoute<void>(
+                                  builder: (_) => StudentResultScreen(
+                                    auth: widget.auth,
+                                    projectId: dashboard.project!.id,
+                                    onChanged: widget.onChanged ?? () {},
+                                  ),
+                                ),
+                              );
+                            }
+                          : null,
+                    ),
+                  ),
                 ],
               ),
             ),

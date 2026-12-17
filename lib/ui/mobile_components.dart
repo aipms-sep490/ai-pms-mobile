@@ -137,13 +137,23 @@ class AcademicHeroCard extends StatelessWidget {
       side: const BorderSide(color: AppColors.border),
     ),
     clipBehavior: Clip.antiAlias,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (showRibbon) const FptTriRibbonBar(),
-        Padding(padding: padding, child: child),
-      ],
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          stops: const [0.0, 0.42],
+          colors: [AppColors.primarySoft.withAlpha(70), AppColors.surface],
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (showRibbon) const FptTriRibbonBar(),
+          Padding(padding: padding, child: child),
+        ],
+      ),
     ),
   );
 }
@@ -1486,6 +1496,7 @@ class AcademicFileRow extends StatelessWidget {
     this.sizeBytes,
     this.scanStatus,
     this.subtitle,
+    this.annotationBadge,
     this.trailing,
     this.onTap,
   });
@@ -1495,6 +1506,7 @@ class AcademicFileRow extends StatelessWidget {
   final num? sizeBytes;
   final String? scanStatus;
   final String? subtitle;
+  final Widget? annotationBadge;
   final Widget? trailing;
   final VoidCallback? onTap;
 
@@ -1517,16 +1529,33 @@ class AcademicFileRow extends StatelessWidget {
       'PNG' || 'JPG' || 'WEBP' || 'GIF' || 'ẢNH' => Icons.image_outlined,
       _ => Icons.insert_drive_file_outlined,
     };
+    final formatTone = switch (format) {
+      'PDF' => StatusTone.danger,
+      'XLSX' || 'CSV' => StatusTone.success,
+      'ZIP' => StatusTone.warning,
+      _ => StatusTone.info,
+    };
+    final (formatFg, formatBg, formatBorder) = statusTonePalette(formatTone);
     final iconColor = blocked
         ? AppColors.dangerInk
         : scanning
         ? AppColors.warning
-        : AppColors.primary;
+        : formatFg;
     final iconBg = blocked
         ? AppColors.dangerSoft
         : scanning
         ? AppColors.warningBg
-        : AppColors.primarySoft;
+        : formatBg;
+    final cardBorder = blocked
+        ? AppColors.dangerBorder
+        : scanning
+        ? AppColors.warningBorder
+        : (format == 'PDF' ||
+                  format == 'XLSX' ||
+                  format == 'CSV' ||
+                  format == 'ZIP'
+              ? formatBorder.withAlpha(170)
+              : AppColors.border);
 
     final scanBadge = normalizedScan.isEmpty
         ? null
@@ -1555,9 +1584,7 @@ class AcademicFileRow extends StatelessWidget {
         color: AppColors.surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
-          side: BorderSide(
-            color: blocked ? AppColors.dangerBorder : AppColors.border,
-          ),
+          side: BorderSide(color: cardBorder),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -1605,7 +1632,7 @@ class AcademicFileRow extends StatelessWidget {
                           runSpacing: 4,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            StatusBadge(format, tone: StatusTone.info),
+                            StatusBadge(format, tone: formatTone),
                             if (sizeLabel.isNotEmpty)
                               Text(
                                 sizeLabel,
@@ -1615,6 +1642,7 @@ class AcademicFileRow extends StatelessWidget {
                                 ),
                               ),
                             ?scanBadge,
+                            ?annotationBadge,
                           ],
                         ),
                         if (subtitle != null &&

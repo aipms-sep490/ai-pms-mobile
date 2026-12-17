@@ -22,6 +22,8 @@ typedef _StageDetailData = ({
   Json? session,
   List<Json> comments,
   String? flmUrl,
+  Map<int, Json> gateAnnotationSummaries,
+  Map<int, Json> fileAnnotationSummaries,
 });
 
 /// Detailed Stage screen (`Chi tiết Chặng`) showing evidence requirements,
@@ -180,7 +182,42 @@ class _GateDetailScreenState extends State<GateDetailScreen>
     final loadedGate = results[0] is Json
         ? results[0] as Json
         : widget.initialGate;
-    final session = await loadSession(loadedGate);
+    final checklistJson = results[1] is Json ? results[1] as Json : null;
+    final reqs = loadedGate != null && loadedGate['requirements'] is List
+        ? recordsOf(loadedGate['requirements'])
+        : checklistJson != null && checklistJson['requirements'] is List
+        ? recordsOf(checklistJson['requirements'])
+        : const <Json>[];
+    final evIds = <int>{};
+    final fileIds = <int>{};
+    for (final req in reqs) {
+      final evId = (req['latestEvidenceId'] as num?)?.toInt() ?? idOf(req);
+      if (evId > 0) evIds.add(evId);
+      final rawFile = req['latestFileId'] ?? req['fileId'];
+      if (rawFile is num && rawFile.toInt() > 0) fileIds.add(rawFile.toInt());
+    }
+    final secondary = await Future.wait<Object?>([
+      loadSession(loadedGate),
+      evIds.isNotEmpty
+          ? fetchDocumentAnnotationSummary(
+              widget.auth,
+              widget.projectId,
+              targetType: 'GATE_EVIDENCE',
+              targetIds: evIds.toList(),
+            )
+          : Future<Map<int, Json>>.value(const {}),
+      fileIds.isNotEmpty
+          ? fetchDocumentAnnotationSummary(
+              widget.auth,
+              widget.projectId,
+              targetType: 'PROJECT_FILE',
+              targetIds: fileIds.toList(),
+            )
+          : Future<Map<int, Json>>.value(const {}),
+    ]);
+    final session = secondary[0] as Json?;
+    final gateAnn = secondary[1] as Map<int, Json>;
+    final fileAnn = secondary[2] as Map<int, Json>;
     final rawComments = results[2];
     final comments = rawComments is List
         ? recordsOf(rawComments)
@@ -189,10 +226,12 @@ class _GateDetailScreenState extends State<GateDetailScreen>
         : const <Json>[];
     return (
       gate: loadedGate,
-      checklist: results[1] is Json ? results[1] as Json : null,
+      checklist: checklistJson,
       session: session,
       comments: comments,
       flmUrl: results[3] as String?,
+      gateAnnotationSummaries: gateAnn,
+      fileAnnotationSummaries: fileAnn,
     );
   }
 
@@ -532,6 +571,14 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                   final fileId = rawFileId is int && rawFileId > 0
                       ? rawFileId
                       : null;
+                  final evId =
+                      (req['latestEvidenceId'] as num?)?.toInt() ?? idOf(req);
+                  final annSummary =
+                      (evId > 0 ? data.gateAnnotationSummaries[evId] : null) ??
+                      (fileId != null
+                          ? data.fileAnnotationSummaries[fileId]
+                          : null);
+                  final annBadge = buildAnnotationSummaryBadge(annSummary);
                   final scanStatus = req['scanStatus'] as String?;
                   return RecordTile(
                     title: title,
@@ -560,10 +607,8 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                                 '/api/v1/files/$fileId/safe-preview',
                             binaryDownloadPath:
                                 '/api/v1/files/$fileId/download',
+                            streamPdfFileId: fileId,
                             onOpenDocumentAnnotations: () async {
-                              final evId =
-                                  (req['latestEvidenceId'] as num?)?.toInt() ??
-                                  idOf(req);
                               final useGateEv = evId > 0;
                               final changed =
                                   await showDocumentAnnotationsSheet(
@@ -609,8 +654,19 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                               }
                             },
                           ),
-                    footer: scanStatus != null && scanStatus.isNotEmpty
-                        ? ScanStatusBadge(scanStatus)
+                    footer:
+                        (scanStatus != null && scanStatus.isNotEmpty) ||
+                            annBadge != null
+                        ? Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              if (scanStatus != null && scanStatus.isNotEmpty)
+                                ScanStatusBadge(scanStatus),
+                              ?annBadge,
+                            ],
+                          )
                         : null,
                   );
                 },

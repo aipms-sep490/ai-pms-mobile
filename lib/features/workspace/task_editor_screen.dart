@@ -70,6 +70,8 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
   final _title = TextEditingController();
   final _description = TextEditingController();
   final _initialCriteria = TextEditingController();
+  final _labels = TextEditingController();
+  bool _pinWeeklyFocus = false;
   Json? _project;
   Json? _capability;
   Json? _task;
@@ -135,6 +137,7 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
     _title.dispose();
     _description.dispose();
     _initialCriteria.dispose();
+    _labels.dispose();
     super.dispose();
   }
 
@@ -467,6 +470,8 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                 'storyPoints': _storyPoints,
               if (_creating && _parsedCriteria().isNotEmpty)
                 'initialCriteria': _parsedCriteria(),
+              if (_creating && _parsedLabels().isNotEmpty)
+                'labels': _parsedLabels(),
               if (!_creating)
                 'concurrencyToken': TaskAccess(_task!, latest).token,
             };
@@ -487,6 +492,17 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
         throw const ApiException(
           'Chưa xác nhận được kết quả lưu. Quay lại danh sách để kiểm tra.',
         );
+      }
+      if (_creating && _pinWeeklyFocus) {
+        try {
+          await widget.auth.request(
+            '/api/v1/projects/${widget.projectId}/weekly-focus',
+            method: 'POST',
+            body: {'taskId': idOf(result)},
+          );
+        } catch (_) {
+          // Best-effort weekly focus pin must not discard a successfully created task.
+        }
       }
       if (mounted) {
         WorkspaceSyncBus.instance.emit(const {
@@ -590,6 +606,13 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
       .split('\n')
       .map((line) => line.trim())
       .where((line) => line.isNotEmpty)
+      .toList();
+
+  List<String> _parsedLabels() => _labels.text
+      .split(',')
+      .map((s) => s.trim())
+      .where((s) => s.isNotEmpty)
+      .toSet()
       .toList();
 
   void _revealError() {
@@ -901,7 +924,7 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                               padding: EdgeInsets.zero,
                                               color: AppColors.surfaceMuted,
                                               child: ExpansionTile(
-                                                key: const PageStorageKey(
+                                                key: const ValueKey(
                                                   'task-editor-advanced',
                                                 ),
                                                 tilePadding:
@@ -924,7 +947,7 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                                   ),
                                                 ),
                                                 subtitle: const Text(
-                                                  'Trạng thái ban đầu, Sprint, Story Points & tiêu chí',
+                                                  'Trạng thái, Sprint, nhãn/tags & Trọng tâm tuần',
                                                   style: TextStyle(
                                                     fontSize: 12,
                                                     color: AppColors.textMuted,
@@ -1030,6 +1053,9 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                                   ),
                                                   const SizedBox(height: 6),
                                                   HorizontalChoices(
+                                                    key: const PageStorageKey(
+                                                      'task-editor-sp-choices',
+                                                    ),
                                                     children: [
                                                       ChoiceChip(
                                                         label: const Text(
@@ -1084,6 +1110,51 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                                           alignLabelWithHint:
                                                               true,
                                                         ),
+                                                  ),
+                                                  const SizedBox(height: 14),
+                                                  TextFormField(
+                                                    key: const Key(
+                                                      'task-editor-labels-field',
+                                                    ),
+                                                    controller: _labels,
+                                                    onChanged: (_) => setState(
+                                                      () => _dirty = true,
+                                                    ),
+                                                    decoration:
+                                                        const InputDecoration(
+                                                          labelText: 'Nhãn / Tags (tùy chọn, phân cách dấu phẩy)',
+                                                          hintText: 'Ví dụ: backend, sprint-3, srs',
+                                                        ),
+                                                  ),
+                                                  const SizedBox(height: 6),
+                                                  SwitchListTile(
+                                                    key: const Key(
+                                                      'task-editor-pin-focus-switch',
+                                                    ),
+                                                    contentPadding:
+                                                        EdgeInsets.zero,
+                                                    title: const Text(
+                                                      'Ghim ngay vào Trọng tâm tuần',
+                                                      style: TextStyle(
+                                                        fontSize: 14,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                      ),
+                                                    ),
+                                                    subtitle: const Text(
+                                                      'Tự động đưa vào danh sách ưu tiên tuần hiện tại sau khi tạo.',
+                                                      style: TextStyle(
+                                                        fontSize: 12,
+                                                        color:
+                                                            AppColors.textMuted,
+                                                      ),
+                                                    ),
+                                                    value: _pinWeeklyFocus,
+                                                    onChanged: (v) =>
+                                                        setState(() {
+                                                          _pinWeeklyFocus = v;
+                                                          _dirty = true;
+                                                        }),
                                                   ),
                                                 ],
                                               ),

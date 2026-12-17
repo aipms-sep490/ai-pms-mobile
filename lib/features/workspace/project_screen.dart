@@ -20,6 +20,7 @@ import '../gates_final/gate_timeline_screen.dart';
 import '../results/student_result_screen.dart';
 import 'activity_screen.dart';
 import 'pinned_resources_screen.dart';
+import 'project_decisions_screen.dart';
 import 'project_quick_actions_screen.dart';
 import 'tasks_screen.dart';
 import 'weekly_focus_screen.dart';
@@ -32,6 +33,7 @@ typedef _ProjectData = ({
   List<Json> milestones,
   List<Json> progress,
   List<Json> recentFiles,
+  Map<int, Json> fileAnnotationSummaries,
 });
 
 class ProjectScreen extends StatefulWidget {
@@ -120,6 +122,14 @@ class _ProjectScreenState extends State<ProjectScreen> {
         : rawFiles is List
         ? recordsOf(rawFiles)
         : const <Json>[];
+    final fileAnnotationSummaries = projectId != null && recentFiles.isNotEmpty
+        ? await fetchDocumentAnnotationSummary(
+            widget.auth,
+            projectId,
+            targetType: 'PROJECT_FILE',
+            targetIds: recentFiles.map(idOf).where((id) => id > 0).toList(),
+          )
+        : const <int, Json>{};
     return (
       overview: overview,
       project: project,
@@ -127,6 +137,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
       milestones: milestones,
       progress: progress,
       recentFiles: recentFiles,
+      fileAnnotationSummaries: fileAnnotationSummaries,
     );
   }
 
@@ -380,6 +391,9 @@ class _ProjectScreenState extends State<ProjectScreen> {
                     contentType: ct,
                     sizeBytes: file['sizeBytes'] as num?,
                     scanStatus: scan,
+                    annotationBadge: buildAnnotationSummaryBadge(
+                      data.fileAnnotationSummaries[fid],
+                    ),
                     onTap: fid > 0
                         ? () => showSafeDocumentPreviewSheet(
                             context,
@@ -389,15 +403,19 @@ class _ProjectScreenState extends State<ProjectScreen> {
                             scanStatus: scan,
                             safePreviewPath: '/api/v1/files/$fid/safe-preview',
                             binaryDownloadPath: '/api/v1/files/$fid/download',
-                            onOpenDocumentAnnotations: () =>
-                                showDocumentAnnotationsSheet(
-                                  context,
-                                  auth: widget.auth,
-                                  projectId: idOf(project),
-                                  targetType: 'PROJECT_FILE',
-                                  targetId: fid,
-                                  documentTitle: fname,
-                                ),
+                            streamPdfFileId: fid,
+                            onOpenDocumentAnnotations: () async {
+                              final changed =
+                                  await showDocumentAnnotationsSheet(
+                                    context,
+                                    auth: widget.auth,
+                                    projectId: idOf(project),
+                                    targetType: 'PROJECT_FILE',
+                                    targetId: fid,
+                                    documentTitle: fname,
+                                  );
+                              if (changed && mounted) await refresh();
+                            },
                           )
                         : null,
                   );
@@ -501,6 +519,25 @@ class _ProjectScreenState extends State<ProjectScreen> {
                         auth: widget.auth,
                         projectId: idOf(project),
                         onChanged: widget.onChanged,
+                      ),
+                    ),
+                  );
+                  if (mounted) await refresh();
+                },
+              ),
+              QuickActionItem(
+                key: const Key('project-decisions-action'),
+                label: 'Quyết định đồ án',
+                subtitle: 'Nhật ký chốt từ họp & chat',
+                icon: Icons.gavel_outlined,
+                tone: StatusTone.primary,
+                onTap: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => ProjectDecisionsScreen(
+                        auth: widget.auth,
+                        projectId: idOf(project),
                       ),
                     ),
                   );

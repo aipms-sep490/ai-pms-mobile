@@ -843,6 +843,7 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                                                     '/api/v1/files/$fid/safe-preview',
                                                 binaryDownloadPath:
                                                     '/api/v1/files/$fid/download',
+                                                streamPdfFileId: fid,
                                               )
                                             : null,
                                       );
@@ -921,6 +922,7 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                                                       '/api/v1/files/$fid/safe-preview',
                                                   binaryDownloadPath:
                                                       '/api/v1/files/$fid/download',
+                                                  streamPdfFileId: fid,
                                                 )
                                               : null,
                                           icon: const Icon(

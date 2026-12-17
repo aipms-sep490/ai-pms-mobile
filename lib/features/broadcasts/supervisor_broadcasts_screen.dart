@@ -878,6 +878,7 @@ class _BroadcastTargetRow extends StatelessWidget {
                     : 'Minh chứng #$evidenceFileId',
                 safePreviewPath: '/api/v1/files/$evidenceFileId/safe-preview',
                 binaryDownloadPath: '/api/v1/files/$evidenceFileId/download',
+                streamPdfFileId: evidenceFileId,
               ),
               child: Row(
                 children: [
@@ -1599,6 +1600,7 @@ class _ProjectBroadcastCard extends StatelessWidget {
                       : 'Minh chứng #$evidenceFileId',
                   safePreviewPath: '/api/v1/files/$evidenceFileId/safe-preview',
                   binaryDownloadPath: '/api/v1/files/$evidenceFileId/download',
+                  streamPdfFileId: evidenceFileId,
                 ),
                 child: Row(
                   children: [

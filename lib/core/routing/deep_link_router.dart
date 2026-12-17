@@ -134,6 +134,8 @@ abstract final class DeepLinkRouter {
       'BROADCAST_SUBMISSION_REVIEW' => 'Mốc kiểm tra chung',
       'DOCUMENT_ANNOTATION' ||
       'DOCUMENT_ANNOTATION_OPEN' ||
+      'DOCUMENT_ANNOTATION_VERIFIED' ||
+      'DOCUMENT_ANNOTATION_REOPENED' ||
       'ANNOTATION_REVISION_READY' => 'Nhận xét tài liệu',
       'TASK_BLOCKED_48H' => 'Công việc bị chặn >48h',
       'TASK' => 'Công việc',
@@ -284,6 +286,8 @@ abstract final class DeepLinkRouter {
         }
       case 'DOCUMENT_ANNOTATION':
       case 'DOCUMENT_ANNOTATION_OPEN':
+      case 'DOCUMENT_ANNOTATION_VERIFIED':
+      case 'DOCUMENT_ANNOTATION_REOPENED':
       case 'ANNOTATION_REVISION_READY':
         final pid = await _resolveProjectId(auth, explicitProjectId);
         if (pid != null && pid > 0) {

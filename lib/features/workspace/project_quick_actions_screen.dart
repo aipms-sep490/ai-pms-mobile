@@ -7,11 +7,13 @@ import '../../core/api_client.dart';
 import '../../core/sync/sync_bus_mixin.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
+import '../../ui/keyboard_safe_sheet.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/paged_records.dart';
 import '../../ui/remote_page.dart';
 import '../../ui/safe_document_preview_sheet.dart';
 import '../auth/auth_controller.dart';
+import '../gates_final/document_annotations_sheet.dart';
 import 'workspace_models.dart';
 
 export '../peer_eval/champion_box_voting_screen.dart' show PeerEvaluationScreen;
@@ -367,46 +369,34 @@ class _ActionItemsScreenState extends State<ActionItemsScreen>
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
-      builder: (sheet) => SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'Cập nhật trạng thái',
-                style: Theme.of(sheet).textTheme.titleLarge,
-              ),
-              const SizedBox(height: 4),
-              Text(
-                textOf(item, 'title'),
-                style: Theme.of(sheet).textTheme.bodyMedium,
-              ),
-              const SizedBox(height: 12),
-              for (final target in options)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(
-                    target == 'DONE'
-                        ? Icons.check_circle_outline
-                        : target == 'CANCELLED'
-                        ? Icons.cancel_outlined
-                        : target == 'BLOCKED'
-                        ? Icons.block_outlined
-                        : target == 'IN_PROGRESS'
-                        ? Icons.play_circle_outline
-                        : Icons.radio_button_unchecked,
-                    color: statusTonePalette(StatusBadge.toneForStatus(target))
-                        .$1,
-                  ),
-                  title: Text(statusText(target)),
-                  subtitle: Text(_transitionSubtitle(current, target)),
-                  onTap: () => Navigator.pop(sheet, target),
+      builder: (sheet) => KeyboardSafeSheet(
+        title: 'Cập nhật trạng thái',
+        subtitle: textOf(item, 'title'),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final target in options)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  target == 'DONE'
+                      ? Icons.check_circle_outline
+                      : target == 'CANCELLED'
+                      ? Icons.cancel_outlined
+                      : target == 'BLOCKED'
+                      ? Icons.block_outlined
+                      : target == 'IN_PROGRESS'
+                      ? Icons.play_circle_outline
+                      : Icons.radio_button_unchecked,
+                  color: statusTonePalette(StatusBadge.toneForStatus(target))
+                      .$1,
                 ),
-            ],
-          ),
+                title: Text(statusText(target)),
+                subtitle: Text(_transitionSubtitle(current, target)),
+                onTap: () => Navigator.pop(sheet, target),
+              ),
+          ],
         ),
       ),
     );
@@ -603,6 +593,20 @@ class _ActionItemsScreenState extends State<ActionItemsScreen>
               return const SizedBox.shrink();
             }
             final terminal = status == 'DONE' || status == 'CANCELLED';
+            final sourceType = textOf(item, 'sourceType', '').toUpperCase();
+            final sourceBadge = switch (sourceType) {
+              'DOCUMENT_ANNOTATION' => (
+                'Từ Nhận xét tài liệu',
+                StatusTone.danger,
+              ),
+              'SUPERVISOR_BROADCAST' => (
+                'Từ Mốc kiểm tra chung',
+                StatusTone.warning,
+              ),
+              'MEETING' => ('Từ Cuộc họp', StatusTone.info),
+              'PROGRESS_REPORT' => ('Từ Báo cáo tuần', StatusTone.primary),
+              _ => null,
+            };
             return RecordTile(
               title: textOf(item, 'title'),
               icon: status == 'DONE'
@@ -616,6 +620,8 @@ class _ActionItemsScreenState extends State<ActionItemsScreen>
                   : Icons.radio_button_unchecked,
               badge: statusText(status),
               badgeTone: StatusBadge.toneForStatus(status),
+              secondaryBadge: sourceBadge?.$1,
+              secondaryBadgeTone: sourceBadge?.$2 ?? StatusTone.neutral,
               subtitle:
                   '${textOf(item, 'ownerName', 'Chưa phân công')}${item['dueAt'] != null ? ' · Hạn ${displayDate(item['dueAt'])}' : ''}${terminal ? ' · Chạm để mở lại nếu có quyền' : ' · Chạm để đổi trạng thái'}',
               onTap: _saving ? null : () => _changeStatus(item),
@@ -921,11 +927,27 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
     final portals = results[5] is Json ? results[5] as Json : null;
     final flmRaw = portals == null ? '' : textOf(portals, 'flmUrl', '');
 
+    final rawFiles = results[3];
+    final loadedFiles = rawFiles is Json && rawFiles['items'] is List
+        ? recordsOf(rawFiles['items'])
+        : rawFiles is List
+        ? recordsOf(rawFiles)
+        : const <Json>[];
+    final fileAnnotationSummaries = loadedFiles.isNotEmpty
+        ? await fetchDocumentAnnotationSummary(
+            widget.auth,
+            widget.projectId,
+            targetType: 'PROJECT_FILE',
+            targetIds: loadedFiles.map(idOf).where((id) => id > 0).toList(),
+          )
+        : const <int, Json>{};
+
     return {
       'pulse': results[0],
       'pins': results[1],
       'deliverables': results[2],
       'projectFiles': results[3],
+      'fileAnnotationSummaries': fileAnnotationSummaries,
       'departmentDocuments': deptDocs,
       'flmUrl': externalUri(flmRaw) != null ? flmRaw : null,
       'errors': errors,
@@ -1151,6 +1173,10 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
                         textOf(file, 'name', 'Tệp #$fId'),
                       );
                       final scanStatus = file['scanStatus'] as String?;
+                      final annSummaries =
+                          data['fileAnnotationSummaries'] is Map<int, Json>
+                          ? data['fileAnnotationSummaries'] as Map<int, Json>
+                          : const <int, Json>{};
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 8),
                         child: AcademicFileRow(
@@ -1160,6 +1186,9 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
                               (file['sizeBytes'] ?? file['fileSizeBytes'])
                                   as num?,
                           scanStatus: scanStatus,
+                          annotationBadge: buildAnnotationSummaryBadge(
+                            annSummaries[fId],
+                          ),
                           subtitle:
                               file['uploadedAt'] != null ||
                                   file['createdAt'] != null
@@ -1173,6 +1202,19 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
                             scanStatus: scanStatus,
                             safePreviewPath: '/api/v1/files/$fId/safe-preview',
                             binaryDownloadPath: '/api/v1/files/$fId/download',
+                            streamPdfFileId: fId,
+                            onOpenDocumentAnnotations: () async {
+                              final changed =
+                                  await showDocumentAnnotationsSheet(
+                                    context,
+                                    auth: widget.auth,
+                                    projectId: widget.projectId,
+                                    targetType: 'PROJECT_FILE',
+                                    targetId: fId,
+                                    documentTitle: fName,
+                                  );
+                              if (changed && mounted) await refresh();
+                            },
                           ),
                         ),
                       );

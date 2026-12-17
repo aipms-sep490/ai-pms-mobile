@@ -58,6 +58,7 @@ Future<void> showSafeDocumentPreviewSheet(
   String? scanStatus,
   String? safePreviewPath,
   String? binaryDownloadPath,
+  int? streamPdfFileId,
   VoidCallback? onOpenAnchoredComments,
   String anchoredCommentsLabel = 'Nhận xét theo mốc',
   VoidCallback? onOpenDocumentAnnotations,
@@ -73,6 +74,7 @@ Future<void> showSafeDocumentPreviewSheet(
     scanStatus: scanStatus,
     safePreviewPath: safePreviewPath,
     binaryDownloadPath: binaryDownloadPath,
+    streamPdfFileId: streamPdfFileId,
     onOpenAnchoredComments: onOpenAnchoredComments,
     anchoredCommentsLabel: anchoredCommentsLabel,
     onOpenDocumentAnnotations: onOpenDocumentAnnotations,
@@ -89,6 +91,7 @@ class SafeDocumentPreviewSheet extends StatefulWidget {
     this.scanStatus,
     this.safePreviewPath,
     this.binaryDownloadPath,
+    this.streamPdfFileId,
     this.onOpenAnchoredComments,
     this.anchoredCommentsLabel = 'Nhận xét theo mốc',
     this.onOpenDocumentAnnotations,
@@ -101,6 +104,7 @@ class SafeDocumentPreviewSheet extends StatefulWidget {
   final String? scanStatus;
   final String? safePreviewPath;
   final String? binaryDownloadPath;
+  final int? streamPdfFileId;
   final VoidCallback? onOpenAnchoredComments;
   final String anchoredCommentsLabel;
   final VoidCallback? onOpenDocumentAnnotations;
@@ -115,6 +119,7 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
   final _searchCtrl = TextEditingController();
   bool _loading = false;
   bool _downloading = false;
+  bool _exportingPdf = false;
   bool _quarantined = false;
   bool _scanning = false;
   String? _error;
@@ -134,6 +139,21 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
         lower.endsWith('.jpeg') ||
         lower.endsWith('.webp') ||
         lower.endsWith('.gif');
+  }
+
+  bool get _canStreamPdf {
+    if (widget.streamPdfFileId == null || widget.streamPdfFileId! <= 0) {
+      return false;
+    }
+    if (_blocked) return false;
+    final lower = widget.fileName.toLowerCase();
+    return lower.endsWith('.pdf') ||
+        lower.endsWith('.doc') ||
+        lower.endsWith('.docx') ||
+        lower.endsWith('.xls') ||
+        lower.endsWith('.xlsx') ||
+        lower.endsWith('.ppt') ||
+        lower.endsWith('.pptx');
   }
 
   String get _normalizedScanStatus =>
@@ -271,6 +291,60 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
       }
     } finally {
       if (mounted) setState(() => _downloading = false);
+    }
+  }
+
+  Future<void> _exportStreamPdf() async {
+    final fid = widget.streamPdfFileId;
+    if (fid == null || fid <= 0 || _exportingPdf || _blocked) return;
+    setState(() {
+      _exportingPdf = true;
+      _error = null;
+      _notice = null;
+    });
+    try {
+      final tokenRes = objectOf(
+        await widget.auth.request(
+          '/api/v1/files/$fid/preview-token',
+          method: 'POST',
+        ),
+      );
+      final token = textOf(tokenRes, 'token', '');
+      if (token.isEmpty) {
+        throw const ApiException(
+          'Không lấy được phiên tải bản PDF an toàn từ máy chủ.',
+        );
+      }
+      final bytes = await widget.auth.request(
+        '/api/v1/files/$fid/stream-pdf?token=${Uri.encodeQueryComponent(token)}',
+        binary: true,
+      ) as Uint8List;
+      if (!mounted) return;
+      final dot = widget.fileName.lastIndexOf('.');
+      final base = dot > 0
+          ? widget.fileName.substring(0, dot)
+          : widget.fileName;
+      final pdfName = '${base.trim().isEmpty ? 'document' : base.trim()}.pdf';
+      await FilePicker.saveFile(
+        fileName: pdfName,
+        bytes: bytes,
+        mimeType: 'application/pdf',
+      );
+      if (mounted) {
+        setState(() => _notice = 'Đã lưu bản PDF "$pdfName".');
+      }
+    } catch (error) {
+      if (!mounted) return;
+      if (error is ApiException && error.errorCode == 'FILE_QUARANTINED') {
+        setState(() {
+          _quarantined = true;
+          _error = null;
+        });
+      } else {
+        setState(() => _error = errorText(error));
+      }
+    } finally {
+      if (mounted) setState(() => _exportingPdf = false);
     }
   }
 
@@ -636,8 +710,10 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
   Widget build(BuildContext context) {
     final formatPill = humanizeFileFormat(widget.contentType, widget.fileName);
     final canDownload = widget.binaryDownloadPath != null && !_blocked;
+    final canPdf = _canStreamPdf;
     final hasFooter =
         canDownload ||
+        canPdf ||
         widget.onOpenAnchoredComments != null ||
         widget.onOpenDocumentAnnotations != null;
 
@@ -659,7 +735,9 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
                     icon: const Icon(Icons.rate_review_outlined, size: 18),
                     label: Text(widget.documentAnnotationsLabel),
                   ),
-                  if (widget.onOpenAnchoredComments != null || canDownload)
+                  if (widget.onOpenAnchoredComments != null ||
+                      canPdf ||
+                      canDownload)
                     const SizedBox(height: 8),
                 ],
                 if (widget.onOpenAnchoredComments != null) ...[
@@ -671,6 +749,24 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
                     },
                     icon: const Icon(Icons.comment_outlined, size: 18),
                     label: Text(widget.anchoredCommentsLabel),
+                  ),
+                  if (canPdf || canDownload) const SizedBox(height: 8),
+                ],
+                if (canPdf) ...[
+                  OutlinedButton.icon(
+                    key: const Key('safe-preview-stream-pdf-btn'),
+                    onPressed: _exportingPdf ? null : _exportStreamPdf,
+                    icon: _exportingPdf
+                        ? const ExcludeSemantics(
+                            child: SizedBox.square(
+                              dimension: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          )
+                        : const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                    label: Text(
+                      _exportingPdf ? 'Đang chuyển bản PDF…' : 'Tải bản PDF',
+                    ),
                   ),
                   if (canDownload) const SizedBox(height: 8),
                 ],

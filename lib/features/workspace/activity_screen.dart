@@ -5,12 +5,14 @@ import '../../core/api_client.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/impact_diff_sheet.dart';
+import '../../ui/keyboard_safe_sheet.dart';
 import '../../ui/paged_records.dart';
 import '../../ui/remote_page.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/safe_document_preview_sheet.dart';
 import '../auth/auth_controller.dart';
 import '../ai/ai_screen.dart';
+import '../gates_final/document_annotations_sheet.dart';
 import '../meetings/meeting_ai_copilot_screen.dart';
 import '../meetings/meeting_editor_screen.dart';
 import '../meetings/video_meeting_screen.dart';
@@ -120,9 +122,10 @@ class _ActivityScreenState extends State<ActivityScreen> {
                             'COMPLETED': 'Đã kết thúc',
                             'CANCELLED': 'Đã hủy',
                           }
-                        : const {
+                        : {
                             '': 'Tất cả',
-                            'DRAFT': 'Bản nháp',
+                            if (widget.auth.user?.isStudent ?? false)
+                              'DRAFT': 'Bản nháp',
                             'SUBMITTED': 'Đã nộp',
                             'REVIEWED': 'Đã phản hồi',
                           })
@@ -344,47 +347,61 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
 
   Future<void> _recordDecision(Json meeting, Json collaboration) async {
     if (_saving) return;
-    final ctrl = TextEditingController();
     String? validationError;
-    final content = await showDialog<String>(
+    final content = await showModalBottomSheet<String>(
       context: context,
-      builder: (dialog) => StatefulBuilder(
-        builder: (context, update) => AlertDialog(
-          scrollable: true,
-          title: const Text('Ghi nhận quyết định họp'),
-          content: TextField(
-            controller: ctrl,
-            minLines: 2,
-            maxLines: 5,
-            maxLength: 4000,
-            decoration: InputDecoration(
-              labelText: 'Nội dung quyết định (append-only)',
-              hintText:
-                  'Ví dụ: Chốt đổi kiến trúc cache sang Redis cho Sprint 3',
-              errorText: validationError,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetCtx) => TextControllerScope(
+        initialValues: const [''],
+        builder: (sheetCtx, ctrls) {
+          final ctrl = ctrls[0];
+          return StatefulBuilder(
+            builder: (sheetCtx, update) => KeyboardSafeSheet(
+              title: 'Ghi nhận quyết định họp',
+              footer: Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(sheetCtx),
+                      child: const Text('Hủy'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: () {
+                        final text = ctrl.text.trim();
+                        if (text.isEmpty) {
+                          update(
+                            () => validationError = 'Nhập nội dung quyết định.',
+                          );
+                          return;
+                        }
+                        Navigator.pop(sheetCtx, text);
+                      },
+                      child: const Text('Lưu quyết định'),
+                    ),
+                  ),
+                ],
+              ),
+              child: TextField(
+                controller: ctrl,
+                minLines: 2,
+                maxLines: 5,
+                maxLength: 4000,
+                decoration: InputDecoration(
+                  labelText: 'Nội dung quyết định (lưu lịch sử bất biến)',
+                  hintText:
+                      'Ví dụ: Chốt đổi kiến trúc cache sang Redis cho Sprint 3',
+                  errorText: validationError,
+                ),
+              ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialog),
-              child: const Text('Hủy'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final text = ctrl.text.trim();
-                if (text.isEmpty) {
-                  update(() => validationError = 'Nhập nội dung quyết định.');
-                  return;
-                }
-                Navigator.pop(dialog, text);
-              },
-              child: const Text('Lưu quyết định'),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
-    ctrl.dispose();
     if (!mounted || content == null) return;
     setState(() {
       _saving = true;
@@ -1312,7 +1329,7 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
         title: const Text('Báo cáo tiến độ'),
         automaticallyImplyLeading: !_saving,
       ),
-      body: RemotePage<(Json, List<Json>)>(
+      body: RemotePage<(Json, List<Json>, Map<int, Json>)>(
         title: 'Báo cáo & phản hồi',
         showHeading: false,
         revision: _revision,
@@ -1347,10 +1364,19 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
           if (evFiles.isEmpty && report['files'] is List) {
             evFiles.addAll(recordsOf(report['files']));
           }
-          return (report, evFiles);
+          final pid = (report['projectId'] as num?)?.toInt() ?? 0;
+          final annSummaries = pid > 0 && evFiles.isNotEmpty
+              ? await fetchDocumentAnnotationSummary(
+                  widget.auth,
+                  pid,
+                  targetType: 'PROJECT_FILE',
+                  targetIds: evFiles.map(idOf).where((id) => id > 0).toList(),
+                )
+              : const <int, Json>{};
+          return (report, evFiles, annSummaries);
         },
         content: (context, bundle, refresh) {
-          final (report, evidenceFiles) = bundle;
+          final (report, evidenceFiles, annSummaries) = bundle;
           final isDraft = report['status'] == 'DRAFT';
           final isStudent = widget.auth.user?.isStudent ?? false;
           final isLecturer = widget.auth.user?.isLecturer ?? false;
@@ -1547,6 +1573,9 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
                             contentType: ct,
                             sizeBytes: size,
                             scanStatus: scan,
+                            annotationBadge: buildAnnotationSummaryBadge(
+                              annSummaries[fid],
+                            ),
                             onTap: fid > 0
                                 ? () => showSafeDocumentPreviewSheet(
                                     context,
@@ -1558,6 +1587,27 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
                                         '/api/v1/files/$fid/safe-preview',
                                     binaryDownloadPath:
                                         '/api/v1/files/$fid/download',
+                                    streamPdfFileId: fid,
+                                    onOpenDocumentAnnotations:
+                                        (report['projectId'] as num?) != null
+                                        ? () async {
+                                            final changed =
+                                                await showDocumentAnnotationsSheet(
+                                                  context,
+                                                  auth: widget.auth,
+                                                  projectId:
+                                                      (report['projectId']
+                                                              as num)
+                                                          .toInt(),
+                                                  targetType: 'PROJECT_FILE',
+                                                  targetId: fid,
+                                                  documentTitle: fName,
+                                                );
+                                            if (changed && mounted) {
+                                              await refresh();
+                                            }
+                                          }
+                                        : null,
                                   )
                                 : null,
                           );

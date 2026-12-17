@@ -16,6 +16,7 @@ import 'workspace_models.dart';
 import 'task_editor_screen.dart';
 import 'task_extras_section.dart';
 import 'task_v4_sheets.dart';
+import 'tasks_kanban_view.dart';
 
 typedef _TasksLoadResult = ({
   int? projectId,
@@ -57,6 +58,7 @@ class _TasksScreenState extends State<TasksScreen> {
   late String _filter = widget.initialFilter;
   int? _sprintId;
   String _search = '';
+  bool _kanbanMode = false;
   late bool _mine =
       widget.projectId == null && (widget.auth.user?.isStudent ?? false);
   int _revision = 0;
@@ -177,17 +179,17 @@ class _TasksScreenState extends State<TasksScreen> {
 
     final query = Uri(
       queryParameters: {
-        'page': '$_page',
-        'pageSize': '20',
+        'page': _kanbanMode ? '1' : '$_page',
+        'pageSize': _kanbanMode ? '60' : '20',
         if (_canFilterMine && _mine && widget.auth.user != null)
           'assigneeUserId': '${widget.auth.user!.id}',
         if (widget.milestoneId != null) 'milestoneId': '${widget.milestoneId}',
         if (_sprintId != null) 'sprintId': '$_sprintId',
-        if (_filter == 'progress') 'status': 'IN_PROGRESS',
-        if (_filter == 'review') 'status': 'IN_REVIEW',
-        if (_filter == 'done') 'status': 'DONE',
-        if (_filter == 'overdue') 'isOverdue': 'true',
-        if (_filter == 'blocked') 'isBlocked': 'true',
+        if (!_kanbanMode && _filter == 'progress') 'status': 'IN_PROGRESS',
+        if (!_kanbanMode && _filter == 'review') 'status': 'IN_REVIEW',
+        if (!_kanbanMode && _filter == 'done') 'status': 'DONE',
+        if (!_kanbanMode && _filter == 'overdue') 'isOverdue': 'true',
+        if (!_kanbanMode && _filter == 'blocked') 'isBlocked': 'true',
         if (_filter == 'handoff_it') 'handoffFlag': 'WAITING_FOR_IT',
         if (_filter == 'handoff_mkt') 'handoffFlag': 'WAITING_FOR_MKT',
         if (_search.isNotEmpty) 'search': _search,
@@ -353,7 +355,8 @@ class _TasksScreenState extends State<TasksScreen> {
 
   @override
   Widget build(BuildContext context) => RemotePage<_TasksLoadResult>(
-    scopeKey: '$_page/$_filter/$_search/$_mine/$_sprintId/${widget.projectId}',
+    scopeKey:
+        '$_page/$_filter/$_search/$_mine/$_sprintId/$_kanbanMode/${widget.projectId}',
     revision: widget.revision + _revision,
     showHeading: widget.showHeading,
     errorActions: [
@@ -578,109 +581,173 @@ class _TasksScreenState extends State<TasksScreen> {
             ),
           ),
         const SizedBox(height: 8),
-        HorizontalChoices(
+        const SizedBox(height: 10),
+        Row(
           children: [
-            for (final entry in const {
-              'all': 'Tất cả',
-              'progress': 'Đang làm',
-              'review': 'Chờ duyệt',
-              'overdue': 'Quá hạn',
-              'blocked': 'Bị chặn',
-              'handoff_it': 'Chờ IT',
-              'handoff_mkt': 'Chờ MKT',
-              'done': 'Hoàn tất',
-            }.entries)
-              ChoiceChip(
-                label: Text(entry.value),
-                selected: _filter == entry.key,
+            Expanded(
+              child: ChoiceChip(
+                key: const Key('tasks-view-list-chip'),
+                showCheckmark: false,
+                avatar: const Icon(Icons.view_list_outlined, size: 18),
+                label: const Text('Danh sách'),
+                selected: !_kanbanMode,
                 onSelected: (_) => setState(() {
-                  _filter = entry.key;
+                  _kanbanMode = false;
                   _page = 1;
                 }),
               ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: ChoiceChip(
+                key: const Key('tasks-view-kanban-chip'),
+                showCheckmark: false,
+                avatar: const Icon(Icons.view_kanban_outlined, size: 18),
+                label: const Text('Bảng Kanban'),
+                selected: _kanbanMode,
+                onSelected: (_) => setState(() {
+                  _kanbanMode = true;
+                  _page = 1;
+                }),
+              ),
+            ),
           ],
         ),
+        const SizedBox(height: 10),
+        if (!_kanbanMode)
+          HorizontalChoices(
+            children: [
+              for (final entry in const {
+                'all': 'Tất cả',
+                'progress': 'Đang làm',
+                'review': 'Chờ duyệt',
+                'overdue': 'Quá hạn',
+                'blocked': 'Bị chặn',
+                'handoff_it': 'Chờ IT',
+                'handoff_mkt': 'Chờ MKT',
+                'done': 'Hoàn tất',
+              }.entries)
+                ChoiceChip(
+                  label: Text(entry.value),
+                  selected: _filter == entry.key,
+                  onSelected: (_) => setState(() {
+                    _filter = entry.key;
+                    _page = 1;
+                  }),
+                ),
+            ],
+          ),
         const SizedBox(height: 12),
-        if (page.items.isEmpty)
-          EmptyStateCard(
-            icon: Icons.assignment_turned_in_outlined,
-            tone: StatusTone.info,
-            title: 'Không có công việc phù hợp bộ lọc.',
-            subtitle:
-                _filter != 'all' || _sprintId != null || _search.isNotEmpty
-                ? 'Thử xóa bộ lọc hoặc tìm từ khóa khác.'
-                : 'Công việc mới sẽ xuất hiện tại đây.',
-            action: _filter != 'all' || _sprintId != null || _search.isNotEmpty
-                ? TextButton.icon(
-                    icon: const Icon(Icons.filter_alt_off_outlined),
-                    label: const Text('Xóa bộ lọc'),
-                    onPressed: _resetFilters,
-                  )
-                : null,
-          ),
-        for (final task in page.items)
-          Builder(
-            builder: (context) {
-              final due = parseUtcTimestamp(textOf(task, 'dueAt', ''));
-              final overdue =
-                  due != null &&
-                  due.isBefore(data.asOfUtc) &&
-                  !['DONE', 'CANCELLED'].contains(task['status']);
-              final priority = task['priority'] as String?;
-              final code = textOf(task, 'taskCode', '');
-              final pts = task['storyPoints'] is int
-                  ? '${task['storyPoints']} điểm'
-                  : '';
-              final handoff = textOf(task, 'handoffFlag', '');
-              final extras = [
-                if (code.isNotEmpty) code,
-                if (pts.isNotEmpty) pts,
-                if (task['isCoreGateTask'] == true) 'Cốt lõi Chặng',
-                if (handoff.isNotEmpty && handoff != 'NONE')
-                  statusText(handoff),
-              ].join(' · ');
-              return RecordTile(
-                title: textOf(task, 'title'),
-                icon: switch (task['status']) {
-                  'DONE' => Icons.task_alt,
-                  'BLOCKED' => Icons.block_outlined,
-                  'IN_PROGRESS' => Icons.timelapse,
-                  _ => Icons.assignment_outlined,
-                },
-                urgent: overdue,
-                badge: statusText(task['status']),
-                badgeTone: StatusBadge.toneForStatus(task['status'] as String?),
-                secondaryBadge: overdue
-                    ? 'Quá hạn'
-                    : (priority != null && priority.isNotEmpty
-                          ? 'Ưu tiên ${statusText(priority)}'
-                          : null),
-                secondaryBadgeTone: overdue
-                    ? StatusTone.danger
-                    : StatusBadge.toneForStatus(priority),
-                subtitle:
-                    '${extras.isNotEmpty ? '$extras\n' : ''}${overdue ? 'Quá hạn' : 'Hạn'}: ${displayDate(task['dueAt'])}',
-                onTap: () async {
-                  await Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => TaskDetailScreen(
-                        auth: widget.auth,
-                        id: idOf(task),
-                        onChanged: widget.onChanged,
-                      ),
-                    ),
-                  );
-                  if (mounted) await refresh();
-                },
+        if (_kanbanMode)
+          TasksKanbanView(
+            auth: widget.auth,
+            projectId: projectId,
+            tasks: page.items,
+            asOfUtc: data.asOfUtc,
+            offline: data.offlineSavedAt != null,
+            onOpenTask: (taskId) async {
+              await Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => TaskDetailScreen(
+                    auth: widget.auth,
+                    id: taskId,
+                    onChanged: widget.onChanged,
+                  ),
+                ),
               );
+              if (mounted) await refresh();
             },
-          ),
-        if (page.totalCount > 0) ...[
-          const SizedBox(height: 8),
-          Pagination(
-            data: page,
-            change: (value) => setState(() => _page = value),
-          ),
+            onMutated: () async {
+              widget.onChanged();
+              if (mounted) await refresh();
+            },
+          )
+        else ...[
+          if (page.items.isEmpty)
+            EmptyStateCard(
+              icon: Icons.assignment_turned_in_outlined,
+              tone: StatusTone.info,
+              title: 'Không có công việc phù hợp bộ lọc.',
+              subtitle:
+                  _filter != 'all' || _sprintId != null || _search.isNotEmpty
+                  ? 'Thử xóa bộ lọc hoặc tìm từ khóa khác.'
+                  : 'Công việc mới sẽ xuất hiện tại đây.',
+              action:
+                  _filter != 'all' || _sprintId != null || _search.isNotEmpty
+                  ? TextButton.icon(
+                      icon: const Icon(Icons.filter_alt_off_outlined),
+                      label: const Text('Xóa bộ lọc'),
+                      onPressed: _resetFilters,
+                    )
+                  : null,
+            ),
+          for (final task in page.items)
+            Builder(
+              builder: (context) {
+                final due = parseUtcTimestamp(textOf(task, 'dueAt', ''));
+                final overdue =
+                    due != null &&
+                    due.isBefore(data.asOfUtc) &&
+                    !['DONE', 'CANCELLED'].contains(task['status']);
+                final priority = task['priority'] as String?;
+                final code = textOf(task, 'taskCode', '');
+                final pts = task['storyPoints'] is int
+                    ? '${task['storyPoints']} điểm'
+                    : '';
+                final handoff = textOf(task, 'handoffFlag', '');
+                final extras = [
+                  if (code.isNotEmpty) code,
+                  if (pts.isNotEmpty) pts,
+                  if (task['isCoreGateTask'] == true) 'Cốt lõi Chặng',
+                  if (handoff.isNotEmpty && handoff != 'NONE')
+                    statusText(handoff),
+                ].join(' · ');
+                return RecordTile(
+                  title: textOf(task, 'title'),
+                  icon: switch (task['status']) {
+                    'DONE' => Icons.task_alt,
+                    'BLOCKED' => Icons.block_outlined,
+                    'IN_PROGRESS' => Icons.timelapse,
+                    _ => Icons.assignment_outlined,
+                  },
+                  urgent: overdue,
+                  badge: statusText(task['status']),
+                  badgeTone: StatusBadge.toneForStatus(
+                    task['status'] as String?,
+                  ),
+                  secondaryBadge: overdue
+                      ? 'Quá hạn'
+                      : (priority != null && priority.isNotEmpty
+                            ? 'Ưu tiên ${statusText(priority)}'
+                            : null),
+                  secondaryBadgeTone: overdue
+                      ? StatusTone.danger
+                      : StatusBadge.toneForStatus(priority),
+                  subtitle:
+                      '${extras.isNotEmpty ? '$extras\n' : ''}${overdue ? 'Quá hạn' : 'Hạn'}: ${displayDate(task['dueAt'])}',
+                  onTap: () async {
+                    await Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => TaskDetailScreen(
+                          auth: widget.auth,
+                          id: idOf(task),
+                          onChanged: widget.onChanged,
+                        ),
+                      ),
+                    );
+                    if (mounted) await refresh();
+                  },
+                );
+              },
+            ),
+          if (page.totalCount > 0) ...[
+            const SizedBox(height: 8),
+            Pagination(
+              data: page,
+              change: (value) => setState(() => _page = value),
+            ),
+          ],
         ],
         const SizedBox(height: 12),
         const Text(
@@ -1905,6 +1972,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                     '/api/v1/files/$fileId/safe-preview',
                                 binaryDownloadPath:
                                     '/api/v1/files/$fileId/download',
+                                streamPdfFileId: fileId,
                               )
                             : null,
                       );
