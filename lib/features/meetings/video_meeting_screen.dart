@@ -725,7 +725,7 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
               icon: const Icon(Icons.sensors_outlined),
             ),
             IconButton(
-              tooltip: 'AI Copilot cuộc họp',
+              tooltip: 'Trợ lý họp AI',
               onPressed: () => showMeetingAiCopilotSheet(
                 context,
                 auth: widget.auth,

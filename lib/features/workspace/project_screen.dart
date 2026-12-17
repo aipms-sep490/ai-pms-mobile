@@ -368,7 +368,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
             const AcademicNotice(
               tone: NoticeTone.waiting,
               title: 'Đồ án chưa kích hoạt thực thi (Quy chế D18)',
-              message: 'Các thao tác Sprint, Công việc, Cuộc họp và Báo cáo sẽ tự động mở khóa ngay khi đồ án chuyển sang trạng thái Đang thực hiện (ACTIVE).',
+              message: 'Các thao tác Đợt làm việc, Công việc, Cuộc họp và Báo cáo sẽ tự động mở khóa ngay khi đồ án chuyển sang trạng thái Đang thực hiện.',
             ),
           ],
           if (data.recentFiles.isNotEmpty) ...[
@@ -443,7 +443,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
             items: [
               QuickActionItem(
                 label: 'Lịch họp',
-                subtitle: 'RSVP & phòng video',
+                subtitle: 'Điểm danh & phòng video',
                 icon: Icons.event_outlined,
                 tone: StatusTone.info,
                 onTap: () => open(

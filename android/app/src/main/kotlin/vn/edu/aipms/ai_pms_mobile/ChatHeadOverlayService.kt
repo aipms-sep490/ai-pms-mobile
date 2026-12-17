@@ -20,51 +20,122 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.UUID
 import java.util.concurrent.Executors
 import kotlin.math.abs
 
 /**
- * Messenger-style floating Chat Head Bubble & Quick-Reply popup rendered outside the app
- * over the Home Screen / other apps using Android WindowManager overlay (API 26–36).
+ * Single unified Messenger-style floating Chat Head Bubble & full-featured Floating Chat Window
+ * (works both inside and outside AI-PMS over Android Home Screen / other apps).
+ *
+ * Supports:
+ * - Switching between All / Group / Direct conversations (`GET /api/v1/chat/conversations`)
+ * - Searching & picking any person to message directly (`GET /api/v1/chat/recipients` + `POST /conversations/direct`)
+ * - Loading real message history (`GET /conversations/{id}/messages`) & marking read (`PUT /read`)
+ * - Sending messages, replying (`replyToMessageId`), reacting with emoji (`PUT/DELETE /reactions`),
+ *   editing (`PATCH`), recalling (`POST /recall`), and jumping into full app (`Mở app`).
  */
 class ChatHeadOverlayService : Service() {
+
+    private enum class PopupMode { CONVERSATIONS, RECIPIENTS, THREAD }
+
+    private data class ConvItem(
+        val id: String,
+        val kind: String,
+        val title: String,
+        val unreadCount: Int,
+        val lastPreview: String,
+    )
+
+    private data class PersonItem(
+        val userId: String,
+        val fullName: String,
+        val subtitle: String,
+    )
+
+    private data class MsgItem(
+        val id: String,
+        val senderId: String,
+        val senderName: String,
+        val body: String,
+        val isOwn: Boolean,
+        val recalled: Boolean,
+        val edited: Boolean,
+        val replyBody: String?,
+        val attachmentsSummary: String?,
+        val reactionsSummary: String?,
+        val myReactions: Set<String>,
+        val concurrencyToken: String,
+    )
 
     private lateinit var windowManager: WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
     private val networkExecutor = Executors.newSingleThreadExecutor()
 
+    // Floating circular chat head
     private var bubbleContainer: FrameLayout? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var badgeView: TextView? = null
 
+    // Temporary incoming message toast next to bubble
     private var previewView: LinearLayout? = null
     private var previewParams: WindowManager.LayoutParams? = null
     private var previewSenderView: TextView? = null
     private var previewBodyView: TextView? = null
 
+    // Bottom dismiss target while dragging
     private var dismissZoneView: FrameLayout? = null
     private var dismissZoneParams: WindowManager.LayoutParams? = null
 
+    // Expanded floating chat popup
     private var popupContainer: LinearLayout? = null
     private var popupParams: WindowManager.LayoutParams? = null
-    private var popupTitleView: TextView? = null
-    private var popupMessagesContainer: LinearLayout? = null
-    private var popupScrollView: ScrollView? = null
-    private var popupStatusView: TextView? = null
-    private var popupInputView: EditText? = null
-    private var popupSendBtn: TextView? = null
+    private var headerBackBtn: TextView? = null
+    private var headerTitleView: TextView? = null
+    private var headerRefreshBtn: TextView? = null
+    private var headerOpenAppBtn: TextView? = null
+    private var modeTabsBar: LinearLayout? = null
+    private var filterBar: LinearLayout? = null
+    private var searchBarRow: LinearLayout? = null
+    private var searchInputView: EditText? = null
+    private var contentScrollView: ScrollView? = null
+    private var contentContainer: LinearLayout? = null
+    private var statusBannerView: TextView? = null
+    private var replyEditBanner: LinearLayout? = null
+    private var replyEditBannerText: TextView? = null
+    private var composerRow: LinearLayout? = null
+    private var composerInput: EditText? = null
+    private var composerSendBtn: TextView? = null
 
+    private var popupMode: PopupMode = PopupMode.CONVERSATIONS
+    private var convFilter: String = "ALL" // ALL | GROUP | DIRECT
     private var activeConversationId: String = ""
-    private var activeConversationTitle: String = "Trò chuyện AI-PMS"
+    private var activeConversationTitle: String = "Tin nhắn AI-PMS"
     private var activeSenderName: String = ""
     private var activeLastMessage: String = ""
     private var unreadCount: Int = 0
     private var popupExpanded: Boolean = false
-    private var sendingReply: Boolean = false
+    private var busy: Boolean = false
+
+    private var conversations: List<ConvItem> = emptyList()
+    private var recipients: List<PersonItem> = emptyList()
+    private var messages: List<MsgItem> = emptyList()
+    private var selectedMsgForActions: MsgItem? = null
+    private var replyToMsg: MsgItem? = null
+    private var editingMsg: MsgItem? = null
 
     private val hidePreviewRunnable = Runnable { removePreviewSafely() }
 
@@ -103,8 +174,8 @@ class ChatHeadOverlayService : Service() {
 
             ACTION_LOCAL_REPLY -> {
                 val convId = intent.getStringExtra(EXTRA_CONV_ID).orEmpty()
-                if (convId.isNotEmpty() && convId == activeConversationId && popupExpanded) {
-                    refreshPopupMessages()
+                if (convId.isNotEmpty() && convId == activeConversationId && popupExpanded && popupMode == PopupMode.THREAD) {
+                    loadThreadMessages(convId)
                 }
                 return START_NOT_STICKY
             }
@@ -114,38 +185,46 @@ class ChatHeadOverlayService : Service() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                val convId = intent.getStringExtra(EXTRA_CONV_ID).orEmpty().ifEmpty { "0" }
+                val convId = intent.getStringExtra(EXTRA_CONV_ID).orEmpty().trim()
                 val convTitle = intent.getStringExtra(EXTRA_CONV_TITLE).orEmpty()
-                    .ifEmpty { "Trò chuyện AI-PMS" }
+                    .ifBlank { "Tin nhắn AI-PMS" }
                 val sender = intent.getStringExtra(EXTRA_SENDER_NAME).orEmpty()
-                    .ifEmpty { convTitle }
+                    .ifBlank { convTitle }
                 val body = intent.getStringExtra(EXTRA_MESSAGE_BODY).orEmpty()
-                    .ifEmpty { "Bạn có tin nhắn mới" }
                 val incrementUnread = intent.getBooleanExtra(EXTRA_INCREMENT_UNREAD, true)
                 val autoExpand = intent.getBooleanExtra(EXTRA_AUTO_EXPAND, false)
 
+                val hasRealConv = convId.isNotEmpty() && convId != "0"
                 val sameConv = convId == activeConversationId
-                activeConversationId = convId
-                activeConversationTitle = convTitle
+                if (hasRealConv) {
+                    activeConversationId = convId
+                    activeConversationTitle = convTitle
+                } else if (activeConversationId.isEmpty()) {
+                    activeConversationTitle = convTitle
+                }
                 activeSenderName = sender
-                activeLastMessage = body
-                unreadCount = if (popupExpanded && sameConv) {
+                if (body.isNotBlank()) activeLastMessage = body
+                unreadCount = if (popupExpanded && sameConv && popupMode == PopupMode.THREAD) {
                     0
                 } else if (incrementUnread) {
                     unreadCount + 1
                 } else {
-                    maxOf(unreadCount, 1)
+                    unreadCount
                 }
 
                 ensureBubbleView()
                 updateBadge()
 
                 if (autoExpand) {
+                    popupMode = if (hasRealConv) PopupMode.THREAD else PopupMode.CONVERSATIONS
                     showPopup()
                 } else if (popupExpanded) {
-                    popupTitleView?.text = activeConversationTitle
-                    refreshPopupMessages()
-                } else {
+                    if (popupMode == PopupMode.THREAD && hasRealConv && sameConv) {
+                        loadThreadMessages(convId)
+                    } else if (popupMode == PopupMode.CONVERSATIONS) {
+                        loadConversations()
+                    }
+                } else if (body.isNotBlank()) {
                     showPreviewPill(sender, body)
                 }
             }
@@ -157,11 +236,11 @@ class ChatHeadOverlayService : Service() {
         if (bubbleContainer != null) return
 
         val screenWidth = resources.displayMetrics.widthPixels
-        val sizePx = dp(62)
+        val sizePx = dp(64)
 
         val root = FrameLayout(this)
 
-        // Outer circular elevated blue-ringed chat bubble
+        // Razor-sharp circular white bubble with FPT Primary Blue ring & transparent Tri-Ribbon "A" logo
         val circle = FrameLayout(this).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -170,12 +249,12 @@ class ChatHeadOverlayService : Service() {
             }
             clipToOutline = true
             elevation = dp(8).toFloat()
-            val pad = dp(10)
+            val pad = dp(11)
             setPadding(pad, pad, pad, pad)
         }
 
         val iconView = ImageView(this).apply {
-            setImageResource(R.mipmap.ic_launcher)
+            setImageResource(R.drawable.launch_logo)
             scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = "Bong bóng chat AI-PMS"
         }
@@ -187,10 +266,10 @@ class ChatHeadOverlayService : Service() {
             ),
         )
 
-        val circleLp = FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM or Gravity.START)
+        val circleLp = FrameLayout.LayoutParams(dp(58), dp(58), Gravity.BOTTOM or Gravity.START)
         root.addView(circle, circleLp)
 
-        // Unread count pill on top-right
+        // Unread count badge
         val badge = TextView(this).apply {
             textSize = 11f
             typeface = Typeface.DEFAULT_BOLD
@@ -278,10 +357,14 @@ class ChatHeadOverlayService : Service() {
                         if (popupExpanded) {
                             removePopupSafely()
                         } else {
+                            popupMode = if (activeConversationId.isNotEmpty() && activeConversationId != "0") {
+                                PopupMode.THREAD
+                            } else {
+                                PopupMode.CONVERSATIONS
+                            }
                             showPopup()
                         }
                     } else {
-                        // Dismiss if dropped near bottom-center dismiss zone
                         val centerX = params.x + params.width / 2
                         val centerY = params.y + params.height / 2
                         if (centerY > screenH - dp(150) &&
@@ -290,7 +373,6 @@ class ChatHeadOverlayService : Service() {
                             stopSelf()
                             return@setOnTouchListener true
                         }
-                        // Snap horizontally to nearest screen edge
                         params.x = if (centerX < screenW / 2) {
                             dp(10)
                         } else {
@@ -337,6 +419,11 @@ class ChatHeadOverlayService : Service() {
                 elevation = dp(8).toFloat()
                 setOnClickListener {
                     removePreviewSafely()
+                    popupMode = if (activeConversationId.isNotEmpty() && activeConversationId != "0") {
+                        PopupMode.THREAD
+                    } else {
+                        PopupMode.CONVERSATIONS
+                    }
                     showPopup()
                 }
             }
@@ -359,7 +446,7 @@ class ChatHeadOverlayService : Service() {
             previewSenderView = senderTv
             previewBodyView = bodyTv
 
-            val widthPx = minOf(dp(220), screenW - dp(96))
+            val widthPx = minOf(dp(225), screenW - dp(96))
             val isRightSide = bParams.x > screenW / 2
             val pParams = WindowManager.LayoutParams(
                 widthPx,
@@ -441,13 +528,14 @@ class ChatHeadOverlayService : Service() {
         updateBadge()
         if (popupContainer != null) {
             popupExpanded = true
-            popupTitleView?.text = activeConversationTitle
-            refreshPopupMessages()
+            renderCurrentMode(fetch = true)
             return
         }
 
         val screenW = resources.displayMetrics.widthPixels
-        val cardWidth = minOf(dp(340), screenW - dp(24))
+        val screenH = resources.displayMetrics.heightPixels
+        val cardWidth = minOf(dp(360), screenW - dp(20))
+        val scrollHeight = minOf(dp(300), (screenH * 0.42f).toInt())
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -461,15 +549,31 @@ class ChatHeadOverlayService : Service() {
             clipToOutline = true
         }
 
-        // Header bar (FPT Primary Blue)
+        // Top Header Bar
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(Color.parseColor("#0066B3"))
-            setPadding(dp(14), dp(10), dp(10), dp(10))
+            setPadding(dp(10), dp(10), dp(8), dp(10))
         }
+        val backBtn = TextView(this).apply {
+            text = "←"
+            textSize = 18f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            setPadding(dp(6), dp(4), dp(10), dp(4))
+            visibility = View.GONE
+            setOnClickListener {
+                clearReplyAndEdit()
+                selectedMsgForActions = null
+                popupMode = PopupMode.CONVERSATIONS
+                renderCurrentMode(fetch = true)
+            }
+        }
+        headerBackBtn = backBtn
+
         val titleTv = TextView(this).apply {
-            text = activeConversationTitle
+            text = "Tin nhắn AI-PMS"
             textSize = 14.5f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
@@ -477,70 +581,182 @@ class ChatHeadOverlayService : Service() {
             ellipsize = TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        popupTitleView = titleTv
+        headerTitleView = titleTv
+
+        val refreshBtn = TextView(this).apply {
+            text = "↻"
+            textSize = 17f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setOnClickListener { renderCurrentMode(fetch = true) }
+        }
+        headerRefreshBtn = refreshBtn
 
         val openAppBtn = TextView(this).apply {
             text = "Mở app"
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
-            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setPadding(dp(9), dp(5), dp(9), dp(5))
             background = GradientDrawable().apply {
                 cornerRadius = dp(8).toFloat()
                 setColor(Color.parseColor("#33FFFFFF"))
             }
             setOnClickListener { openConversationInApp() }
         }
+        headerOpenAppBtn = openAppBtn
+
         val closeBtn = TextView(this).apply {
             text = "✕"
             textSize = 16f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
-            setPadding(dp(12), dp(4), dp(6), dp(4))
+            setPadding(dp(10), dp(4), dp(6), dp(4))
             setOnClickListener { removePopupSafely() }
         }
 
+        header.addView(backBtn)
         header.addView(titleTv)
+        header.addView(refreshBtn)
         header.addView(openAppBtn)
         header.addView(closeBtn)
         card.addView(header)
 
-        // Messages scroll area
+        // Mode switcher bar: Hội thoại | Chọn người nhắn
+        val tabs = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Color.WHITE)
+            setPadding(dp(10), dp(8), dp(10), dp(6))
+        }
+        modeTabsBar = tabs
+        card.addView(tabs)
+
+        // Conversation filter bar: Tất cả | Nhóm | Cá nhân
+        val filters = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Color.parseColor("#F7F9FC"))
+            setPadding(dp(10), dp(4), dp(10), dp(6))
+        }
+        filterBar = filters
+        card.addView(filters)
+
+        // Recipient search bar (visible in RECIPIENTS mode)
+        val searchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#F7F9FC"))
+            setPadding(dp(10), dp(4), dp(10), dp(6))
+            visibility = View.GONE
+        }
+        val searchInput = EditText(this).apply {
+            hint = "Tìm tên hoặc email thành viên…"
+            textSize = 13f
+            setTextColor(Color.parseColor("#0F172A"))
+            setHintTextColor(Color.parseColor("#94A3B8"))
+            maxLines = 1
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.WHITE)
+                setStroke(dp(1), Color.parseColor("#CBD5E1"))
+            }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        searchInputView = searchInput
+        val searchBtn = TextView(this).apply {
+            text = "Tìm"
+            textSize = 12.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#0066B3"))
+            }
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+            lp.marginStart = dp(6)
+            layoutParams = lp
+            setOnClickListener { loadRecipients(searchInput.text?.toString()?.trim().orEmpty()) }
+        }
+        searchRow.addView(searchInput)
+        searchRow.addView(searchBtn)
+        searchBarRow = searchRow
+        card.addView(searchRow)
+
+        // Inline status banner
+        val statusTv = TextView(this).apply {
+            textSize = 12f
+            setTextColor(Color.parseColor("#0066B3"))
+            setBackgroundColor(Color.parseColor("#EFF6FF"))
+            setPadding(dp(12), dp(5), dp(12), dp(5))
+            visibility = View.GONE
+        }
+        statusBannerView = statusTv
+        card.addView(statusTv)
+
+        // Main scrollable content area
         val scroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(210),
+                scrollHeight,
             )
             setBackgroundColor(Color.parseColor("#F7F9FC"))
         }
-        val messagesCol = LinearLayout(this).apply {
+        val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setPadding(dp(10), dp(10), dp(10), dp(10))
         }
-        scroll.addView(messagesCol)
-        popupScrollView = scroll
-        popupMessagesContainer = messagesCol
+        scroll.addView(container)
+        contentScrollView = scroll
+        contentContainer = container
         card.addView(scroll)
 
-        // Inline status line (hidden unless sending / error)
-        val statusTv = TextView(this).apply {
-            textSize = 11.5f
-            setTextColor(Color.parseColor("#475569"))
-            setPadding(dp(12), dp(4), dp(12), dp(2))
+        // Reply / Edit context bar above composer
+        val ctxBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#E3F2FD"))
+            setPadding(dp(12), dp(6), dp(8), dp(6))
             visibility = View.GONE
         }
-        popupStatusView = statusTv
-        card.addView(statusTv)
+        val ctxText = TextView(this).apply {
+            textSize = 12f
+            setTextColor(Color.parseColor("#0F172A"))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        replyEditBannerText = ctxText
+        val ctxClose = TextView(this).apply {
+            text = "✕"
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#475569"))
+            setPadding(dp(8), dp(2), dp(4), dp(2))
+            setOnClickListener {
+                clearReplyAndEdit()
+                updateReplyEditBanner()
+            }
+        }
+        ctxBanner.addView(ctxText)
+        ctxBanner.addView(ctxClose)
+        replyEditBanner = ctxBanner
+        card.addView(ctxBanner)
 
-        // Reply composer row
+        // Message Composer Row (visible in THREAD mode)
         val composer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(10), dp(8), dp(10), dp(10))
             setBackgroundColor(Color.WHITE)
+            visibility = View.GONE
         }
         val input = EditText(this).apply {
-            hint = "Nhập tin nhắn nhanh…"
+            hint = "Nhập tin nhắn…"
             textSize = 13.5f
             setTextColor(Color.parseColor("#0F172A"))
             setHintTextColor(Color.parseColor("#94A3B8"))
@@ -551,13 +767,9 @@ class ChatHeadOverlayService : Service() {
                 setColor(Color.parseColor("#F1F5F9"))
                 setStroke(dp(1), Color.parseColor("#CBD5E1"))
             }
-            layoutParams = LinearLayout.LayoutParams(
-                0,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                1f,
-            )
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        popupInputView = input
+        composerInput = input
 
         val sendBtn = TextView(this).apply {
             text = "Gửi"
@@ -576,15 +788,14 @@ class ChatHeadOverlayService : Service() {
             )
             lp.marginStart = dp(8)
             layoutParams = lp
-            setOnClickListener { sendQuickReply() }
+            setOnClickListener { submitComposer() }
         }
-        popupSendBtn = sendBtn
-
+        composerSendBtn = sendBtn
         composer.addView(input)
         composer.addView(sendBtn)
+        composerRow = composer
         card.addView(composer)
 
-        // Focusable overlay params so Android soft keyboard can type directly outside the app
         val pParams = WindowManager.LayoutParams(
             cardWidth,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -594,7 +805,7 @@ class ChatHeadOverlayService : Service() {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = dp(92)
+            y = dp(64)
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
         }
 
@@ -611,135 +822,955 @@ class ChatHeadOverlayService : Service() {
         popupContainer = card
         popupParams = pParams
         popupExpanded = true
-        refreshPopupMessages()
+        renderCurrentMode(fetch = true)
     }
 
-    private fun refreshPopupMessages() {
-        val container = popupMessagesContainer ?: return
-        container.removeAllViews()
+    private fun renderCurrentMode(fetch: Boolean) {
+        if (!popupExpanded) return
 
-        val history = AipmsNotificationPrefs.getChatBubbleHistory(this, activeConversationId)
-        if (history.length() == 0 && activeLastMessage.isNotBlank()) {
-            addBubbleRow(container, activeSenderName, activeLastMessage, isOwn = false)
+        val inThread = popupMode == PopupMode.THREAD
+        headerBackBtn?.visibility = if (inThread) View.VISIBLE else View.GONE
+        headerTitleView?.text = when (popupMode) {
+            PopupMode.CONVERSATIONS -> "Tin nhắn AI-PMS"
+            PopupMode.RECIPIENTS -> "Chọn người nhắn"
+            PopupMode.THREAD -> activeConversationTitle
+        }
+        modeTabsBar?.visibility = if (inThread) View.GONE else View.VISIBLE
+        filterBar?.visibility = if (popupMode == PopupMode.CONVERSATIONS) View.VISIBLE else View.GONE
+        searchBarRow?.visibility = if (popupMode == PopupMode.RECIPIENTS) View.VISIBLE else View.GONE
+        composerRow?.visibility = if (inThread) View.VISIBLE else View.GONE
+        if (!inThread) {
+            replyEditBanner?.visibility = View.GONE
         } else {
-            for (i in 0 until history.length()) {
-                val item = history.optJSONObject(i) ?: continue
-                addBubbleRow(
-                    container = container,
-                    sender = item.optString("senderName", ""),
-                    body = item.optString("body", ""),
-                    isOwn = item.optBoolean("isOwn", false),
-                )
+            updateReplyEditBanner()
+        }
+
+        if (!inThread) {
+            rebuildModeTabs()
+            if (popupMode == PopupMode.CONVERSATIONS) rebuildConvFilters()
+        }
+
+        when (popupMode) {
+            PopupMode.CONVERSATIONS -> {
+                if (fetch) loadConversations() else renderConversationsList()
             }
-        }
 
-        popupScrollView?.post {
-            popupScrollView?.fullScroll(View.FOCUS_DOWN)
-        }
-    }
-
-    private fun addBubbleRow(
-        container: LinearLayout,
-        sender: String,
-        body: String,
-        isOwn: Boolean,
-    ) {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = if (isOwn) Gravity.END else Gravity.START
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            )
-            lp.bottomMargin = dp(8)
-            layoutParams = lp
-        }
-
-        if (!isOwn && sender.isNotBlank()) {
-            val nameTv = TextView(this).apply {
-                text = sender
-                textSize = 11f
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(Color.parseColor("#64748B"))
-                setPadding(dp(4), 0, dp(4), dp(2))
-            }
-            row.addView(nameTv)
-        }
-
-        val bubble = TextView(this).apply {
-            text = body
-            textSize = 13.5f
-            setTextColor(if (isOwn) Color.parseColor("#0F172A") else Color.parseColor("#0F172A"))
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(
-                    if (isOwn) Color.parseColor("#E3F2FD") else Color.WHITE,
-                )
-                setStroke(
-                    dp(1),
-                    if (isOwn) Color.parseColor("#93C5FD") else Color.parseColor("#E2E8F0"),
-                )
-            }
-        }
-        row.addView(bubble)
-        container.addView(row)
-    }
-
-    private fun sendQuickReply() {
-        if (sendingReply) return
-        val input = popupInputView ?: return
-        val text = input.text?.toString()?.trim().orEmpty()
-        if (text.isEmpty()) return
-        val convId = activeConversationId
-        if (convId.isEmpty() || convId == "0") {
-            // Demo/preview bubble without real conversation ID: append locally.
-            AipmsNotificationPrefs.appendChatBubbleMessage(
-                context = this,
-                conversationId = convId,
-                senderName = AipmsNotificationPrefs.getUserName(this),
-                body = text,
-                isOwn = true,
-            )
-            input.setText("")
-            refreshPopupMessages()
-            return
-        }
-
-        sendingReply = true
-        popupSendBtn?.isEnabled = false
-        popupStatusView?.apply {
-            this.text = "Đang gửi…"
-            setTextColor(Color.parseColor("#0066B3"))
-            visibility = View.VISIBLE
-        }
-
-        val appCtx = applicationContext
-        networkExecutor.execute {
-            val ok = NotificationReplyReceiver.sendChatMessageDirect(appCtx, convId, text)
-            mainHandler.post {
-                sendingReply = false
-                popupSendBtn?.isEnabled = true
-                if (ok) {
-                    AipmsNotificationPrefs.appendChatBubbleMessage(
-                        context = appCtx,
-                        conversationId = convId,
-                        senderName = AipmsNotificationPrefs.getUserName(appCtx),
-                        body = text,
-                        isOwn = true,
-                    )
-                    popupInputView?.setText("")
-                    popupStatusView?.visibility = View.GONE
-                    refreshPopupMessages()
+            PopupMode.RECIPIENTS -> {
+                if (fetch) {
+                    loadRecipients(searchInputView?.text?.toString()?.trim().orEmpty())
                 } else {
-                    popupStatusView?.apply {
-                        this.text = "Chưa gửi được lúc này. Bấm \"Mở app\" để thử lại."
-                        setTextColor(Color.parseColor("#BE2638"))
-                        visibility = View.VISIBLE
-                    }
+                    renderRecipientsList()
+                }
+            }
+
+            PopupMode.THREAD -> {
+                if (fetch && activeConversationId.isNotEmpty() && activeConversationId != "0") {
+                    loadThreadMessages(activeConversationId)
+                } else {
+                    renderThreadMessages()
                 }
             }
         }
+    }
+
+    private fun rebuildModeTabs() {
+        val bar = modeTabsBar ?: return
+        bar.removeAllViews()
+        bar.addView(
+            makeChip(
+                label = "Hội thoại & Nhóm",
+                selected = popupMode == PopupMode.CONVERSATIONS,
+                weight = 1f,
+            ) {
+                popupMode = PopupMode.CONVERSATIONS
+                renderCurrentMode(fetch = conversations.isEmpty())
+            },
+        )
+        bar.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(8), 1) })
+        bar.addView(
+            makeChip(
+                label = "+ Nhắn người mới",
+                selected = popupMode == PopupMode.RECIPIENTS,
+                weight = 1f,
+            ) {
+                popupMode = PopupMode.RECIPIENTS
+                renderCurrentMode(fetch = recipients.isEmpty())
+            },
+        )
+    }
+
+    private fun rebuildConvFilters() {
+        val bar = filterBar ?: return
+        bar.removeAllViews()
+        val entries = listOf("ALL" to "Tất cả", "GROUP" to "Nhóm đồ án", "DIRECT" to "Cá nhân")
+        for ((index, pair) in entries.withIndex()) {
+            if (index > 0) {
+                bar.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(6), 1) })
+            }
+            bar.addView(
+                makeChip(
+                    label = pair.second,
+                    selected = convFilter == pair.first,
+                    weight = 0f,
+                ) {
+                    convFilter = pair.first
+                    rebuildConvFilters()
+                    renderConversationsList()
+                },
+            )
+        }
+    }
+
+    private fun makeChip(
+        label: String,
+        selected: Boolean,
+        weight: Float,
+        onClick: () -> Unit,
+    ): TextView = TextView(this).apply {
+        text = label
+        textSize = 12f
+        typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        gravity = Gravity.CENTER
+        setTextColor(if (selected) Color.WHITE else Color.parseColor("#334155"))
+        setPadding(dp(11), dp(7), dp(11), dp(7))
+        background = GradientDrawable().apply {
+            cornerRadius = dp(99).toFloat()
+            setColor(if (selected) Color.parseColor("#0066B3") else Color.WHITE)
+            setStroke(dp(1), if (selected) Color.parseColor("#0066B3") else Color.parseColor("#CBD5E1"))
+        }
+        layoutParams = if (weight > 0f) {
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, weight)
+        } else {
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        setOnClickListener { onClick() }
+    }
+
+    private fun setStatus(message: String?, isError: Boolean = false) {
+        val tv = statusBannerView ?: return
+        if (message.isNullOrBlank()) {
+            tv.visibility = View.GONE
+            return
+        }
+        tv.text = message
+        tv.setTextColor(if (isError) Color.parseColor("#BE2638") else Color.parseColor("#0066B3"))
+        tv.setBackgroundColor(if (isError) Color.parseColor("#FEF2F2") else Color.parseColor("#EFF6FF"))
+        tv.visibility = View.VISIBLE
+    }
+
+    private fun clearReplyAndEdit() {
+        replyToMsg = null
+        editingMsg = null
+        composerSendBtn?.text = "Gửi"
+    }
+
+    private fun updateReplyEditBanner() {
+        val banner = replyEditBanner ?: return
+        val tv = replyEditBannerText ?: return
+        val edit = editingMsg
+        val reply = replyToMsg
+        when {
+            edit != null -> {
+                tv.text = "Đang sửa tin nhắn: ${edit.body}"
+                composerSendBtn?.text = "Lưu"
+                banner.visibility = View.VISIBLE
+            }
+
+            reply != null -> {
+                tv.text = "Trả lời ${reply.senderName}: ${reply.body}"
+                composerSendBtn?.text = "Gửi"
+                banner.visibility = View.VISIBLE
+            }
+
+            else -> {
+                composerSendBtn?.text = "Gửi"
+                banner.visibility = View.GONE
+            }
+        }
+    }
+
+    // --- Network helpers ---
+    private fun apiRequest(
+        method: String,
+        path: String,
+        jsonBody: String? = null,
+    ): Pair<Int, String?> {
+        val baseUrl = AipmsNotificationPrefs.getApiBaseUrl(this) ?: return Pair(-1, null)
+        val token = AipmsNotificationPrefs.getAccessToken(this) ?: return Pair(-1, null)
+        var conn: HttpURLConnection? = null
+        return try {
+            val url = URL("$baseUrl$path")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = method
+                connectTimeout = 10_000
+                readTimeout = 10_000
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Accept", "application/json")
+                if (jsonBody != null) {
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                }
+            }
+            if (jsonBody != null) {
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                    writer.write(jsonBody)
+                    writer.flush()
+                }
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.let { s ->
+                BufferedReader(InputStreamReader(s, Charsets.UTF_8)).use { it.readText() }
+            }
+            Pair(code, body)
+        } catch (_: Throwable) {
+            Pair(-1, null)
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun loadConversations() {
+        setStatus("Đang tải danh sách hội thoại…")
+        networkExecutor.execute {
+            val (code, raw) = apiRequest("GET", "/api/v1/chat/conversations?pageSize=30")
+            val parsed = mutableListOf<ConvItem>()
+            if (code == 200 && !raw.isNullOrBlank()) {
+                try {
+                    val items = JSONObject(raw).optJSONArray("items") ?: JSONArray()
+                    for (i in 0 until items.length()) {
+                        val obj = items.optJSONObject(i) ?: continue
+                        val id = obj.optString("id", "").trim()
+                        if (id.isEmpty()) continue
+                        val kind = obj.optString("kind", "PROJECT").uppercase()
+                        val title = obj.optString("title", "Trò chuyện")
+                        val unread = obj.optInt("unreadCount", 0)
+                        val last = obj.optJSONObject("lastMessage")
+                        val preview = if (last != null) {
+                            val who = last.optString("senderName", "")
+                            val b = last.optString("body", "").ifBlank { "Tệp đính kèm" }
+                            if (who.isNotBlank()) "$who: $b" else b
+                        } else {
+                            "Chưa có tin nhắn"
+                        }
+                        parsed.add(ConvItem(id, kind, title, unread, preview))
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+            mainHandler.post {
+                if (!popupExpanded) return@post
+                if (code == 200) {
+                    conversations = parsed
+                    setStatus(null)
+                } else {
+                    setStatus("Không tải được hội thoại. Mở AI-PMS để làm mới phiên đăng nhập.", isError = true)
+                }
+                if (popupMode == PopupMode.CONVERSATIONS) renderConversationsList()
+            }
+        }
+    }
+
+    private fun loadRecipients(query: String) {
+        setStatus("Đang tải danh sách thành viên…")
+        val encoded = if (query.isNotEmpty()) {
+            "&search=${URLEncoder.encode(query, "UTF-8")}"
+        } else {
+            ""
+        }
+        networkExecutor.execute {
+            val (code, raw) = apiRequest("GET", "/api/v1/chat/recipients?pageSize=30$encoded")
+            val parsed = mutableListOf<PersonItem>()
+            if (code == 200 && !raw.isNullOrBlank()) {
+                try {
+                    val items = JSONObject(raw).optJSONArray("items") ?: JSONArray()
+                    for (i in 0 until items.length()) {
+                        val obj = items.optJSONObject(i) ?: continue
+                        val uid = obj.optString("userId", obj.optString("id", "")).trim()
+                        if (uid.isEmpty()) continue
+                        val name = obj.optString("fullName", obj.optString("name", "Thành viên"))
+                        val email = obj.optString("email", "")
+                        val role = obj.optString("role", obj.optString("roleLabel", ""))
+                        val sub = listOf(role, email).filter { it.isNotBlank() }.joinToString(" · ")
+                        parsed.add(PersonItem(uid, name, sub))
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+            mainHandler.post {
+                if (!popupExpanded) return@post
+                if (code == 200) {
+                    recipients = parsed
+                    setStatus(null)
+                } else {
+                    setStatus("Chưa tải được danh sách người nhận.", isError = true)
+                }
+                if (popupMode == PopupMode.RECIPIENTS) renderRecipientsList()
+            }
+        }
+    }
+
+    private fun openDirectWithPerson(person: PersonItem) {
+        if (busy) return
+        busy = true
+        setStatus("Đang mở trò chuyện với ${person.fullName}…")
+        val payload = JSONObject().put("recipientUserId", person.userId).toString()
+        networkExecutor.execute {
+            val (code, raw) = apiRequest("POST", "/api/v1/chat/conversations/direct", payload)
+            var convId = ""
+            var title = person.fullName
+            if (code in 200..299 && !raw.isNullOrBlank()) {
+                try {
+                    val obj = JSONObject(raw)
+                    convId = obj.optString("id", "").trim()
+                    title = obj.optString("title", person.fullName).ifBlank { person.fullName }
+                } catch (_: Throwable) {
+                }
+            }
+            mainHandler.post {
+                busy = false
+                if (!popupExpanded) return@post
+                if (convId.isNotEmpty()) {
+                    activeConversationId = convId
+                    activeConversationTitle = title
+                    clearReplyAndEdit()
+                    selectedMsgForActions = null
+                    popupMode = PopupMode.THREAD
+                    setStatus(null)
+                    renderCurrentMode(fetch = true)
+                } else {
+                    setStatus("Không thể mở cuộc trò chuyện với ${person.fullName}.", isError = true)
+                }
+            }
+        }
+    }
+
+    private fun loadThreadMessages(convId: String) {
+        setStatus("Đang tải tin nhắn…")
+        val selfId = AipmsNotificationPrefs.getUserId(this).toString()
+        networkExecutor.execute {
+            val (code, raw) = apiRequest("GET", "/api/v1/chat/conversations/$convId/messages?pageSize=30")
+            val parsed = mutableListOf<MsgItem>()
+            var latestId = ""
+            if (code == 200 && !raw.isNullOrBlank()) {
+                try {
+                    val items = JSONObject(raw).optJSONArray("items") ?: JSONArray()
+                    for (i in 0 until items.length()) {
+                        val obj = items.optJSONObject(i) ?: continue
+                        val id = obj.optString("id", "").trim()
+                        if (id.isEmpty()) continue
+                        latestId = id
+                        val senderId = obj.optString("senderId", "").trim()
+                        val senderName = obj.optString("senderName", "Thành viên")
+                        val recalled = !obj.isNull("recalledAt") && obj.optString("recalledAt", "").isNotBlank()
+                        val edited = !obj.isNull("editedAt") && obj.optString("editedAt", "").isNotBlank()
+                        val body = if (recalled) {
+                            "Tin nhắn đã được thu hồi."
+                        } else {
+                            obj.optString("body", "")
+                        }
+                        val replyObj = obj.optJSONObject("reply")
+                        val replyBody = replyObj?.optString("body", "")?.takeIf { it.isNotBlank() }
+
+                        val attArr = obj.optJSONArray("attachments")
+                        val attNames = mutableListOf<String>()
+                        if (attArr != null) {
+                            for (a in 0 until attArr.length()) {
+                                val fn = attArr.optJSONObject(a)?.optString("fileName", "").orEmpty()
+                                if (fn.isNotBlank()) attNames.add("📎 $fn")
+                            }
+                        }
+
+                        val reactArr = obj.optJSONArray("reactions")
+                        val reactParts = mutableListOf<String>()
+                        val mineSet = mutableSetOf<String>()
+                        if (reactArr != null) {
+                            for (r in 0 until reactArr.length()) {
+                                val ro = reactArr.optJSONObject(r) ?: continue
+                                val emoji = ro.optString("emoji", "")
+                                val cnt = ro.optInt("count", 1)
+                                if (emoji.isNotBlank()) {
+                                    reactParts.add("$emoji $cnt")
+                                    if (ro.optBoolean("reactedByMe", false)) {
+                                        mineSet.add(emoji)
+                                    }
+                                }
+                            }
+                        }
+
+                        parsed.add(
+                            MsgItem(
+                                id = id,
+                                senderId = senderId,
+                                senderName = senderName,
+                                body = body,
+                                isOwn = senderId == selfId,
+                                recalled = recalled,
+                                edited = edited,
+                                replyBody = replyBody,
+                                attachmentsSummary = attNames.takeIf { it.isNotEmpty() }?.joinToString("\n"),
+                                reactionsSummary = reactParts.takeIf { it.isNotEmpty() }?.joinToString("  "),
+                                myReactions = mineSet,
+                                concurrencyToken = obj.optString("concurrencyToken", ""),
+                            ),
+                        )
+                    }
+                    // Mark latest message read in background
+                    if (latestId.isNotEmpty()) {
+                        apiRequest(
+                            "PUT",
+                            "/api/v1/chat/conversations/$convId/read",
+                            JSONObject().put("messageId", latestId).toString(),
+                        )
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+            mainHandler.post {
+                if (!popupExpanded) return@post
+                if (code == 200) {
+                    messages = parsed
+                    setStatus(null)
+                } else {
+                    setStatus("Chưa tải được tin nhắn. Bấm ↻ để thử lại.", isError = true)
+                }
+                if (popupMode == PopupMode.THREAD) renderThreadMessages()
+            }
+        }
+    }
+
+    private fun submitComposer() {
+        if (busy) return
+        val input = composerInput ?: return
+        val text = input.text?.toString()?.trim().orEmpty()
+        if (text.isEmpty()) return
+
+        val convId = activeConversationId
+        if (convId.isEmpty() || convId == "0") {
+            setStatus("Hãy chọn một người hoặc nhóm để gửi tin nhắn.", isError = true)
+            return
+        }
+
+        val editTarget = editingMsg
+        val replyTarget = replyToMsg
+        busy = true
+        composerSendBtn?.isEnabled = false
+        setStatus(if (editTarget != null) "Đang lưu chỉnh sửa…" else "Đang gửi…")
+
+        networkExecutor.execute {
+            val (code, _) = if (editTarget != null) {
+                val payload = JSONObject()
+                    .put("body", text)
+                    .put("concurrencyToken", editTarget.concurrencyToken)
+                    .toString()
+                apiRequest("PATCH", "/api/v1/chat/conversations/$convId/messages/${editTarget.id}", payload)
+            } else {
+                val payload = JSONObject()
+                    .put("body", text)
+                    .put("clientMessageId", UUID.randomUUID().toString())
+                if (replyTarget != null) {
+                    payload.put("replyToMessageId", replyTarget.id)
+                }
+                apiRequest("POST", "/api/v1/chat/conversations/$convId/messages", payload.toString())
+            }
+            mainHandler.post {
+                busy = false
+                composerSendBtn?.isEnabled = true
+                if (!popupExpanded) return@post
+                if (code in 200..299) {
+                    composerInput?.setText("")
+                    clearReplyAndEdit()
+                    selectedMsgForActions = null
+                    updateReplyEditBanner()
+                    loadThreadMessages(convId)
+                } else {
+                    setStatus("Chưa gửi được lúc này (HTTP $code). Hãy thử lại.", isError = true)
+                }
+            }
+        }
+    }
+
+    private fun toggleReaction(msg: MsgItem, emoji: String) {
+        if (busy || activeConversationId.isEmpty()) return
+        busy = true
+        val convId = activeConversationId
+        val alreadyMine = msg.myReactions.contains(emoji)
+        networkExecutor.execute {
+            val (code, _) = if (alreadyMine) {
+                val enc = URLEncoder.encode(emoji, "UTF-8")
+                apiRequest("DELETE", "/api/v1/chat/conversations/$convId/messages/${msg.id}/reactions?emoji=$enc")
+            } else {
+                apiRequest(
+                    "PUT",
+                    "/api/v1/chat/conversations/$convId/messages/${msg.id}/reactions",
+                    JSONObject().put("emoji", emoji).toString(),
+                )
+            }
+            mainHandler.post {
+                busy = false
+                if (!popupExpanded) return@post
+                selectedMsgForActions = null
+                if (code in 200..299) {
+                    loadThreadMessages(convId)
+                } else {
+                    setStatus("Chưa thả biểu cảm được lúc này.", isError = true)
+                }
+            }
+        }
+    }
+
+    private fun recallMessage(msg: MsgItem) {
+        if (busy || activeConversationId.isEmpty()) return
+        busy = true
+        val convId = activeConversationId
+        setStatus("Đang thu hồi tin nhắn…")
+        networkExecutor.execute {
+            val payload = JSONObject().put("concurrencyToken", msg.concurrencyToken).toString()
+            val (code, _) = apiRequest(
+                "POST",
+                "/api/v1/chat/conversations/$convId/messages/${msg.id}/recall",
+                payload,
+            )
+            mainHandler.post {
+                busy = false
+                if (!popupExpanded) return@post
+                selectedMsgForActions = null
+                if (code in 200..299) {
+                    loadThreadMessages(convId)
+                } else {
+                    setStatus("Không thể thu hồi tin nhắn này.", isError = true)
+                }
+            }
+        }
+    }
+
+    // --- UI Renderers ---
+    private fun renderConversationsList() {
+        val container = contentContainer ?: return
+        container.removeAllViews()
+
+        val filtered = conversations.filter { c ->
+            when (convFilter) {
+                "GROUP" -> c.kind != "DIRECT"
+                "DIRECT" -> c.kind == "DIRECT"
+                else -> true
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            container.addView(makeEmptyText("Chưa có hội thoại phù hợp.\nChọn \"+ Nhắn người mới\" để bắt đầu nhắn tin."))
+            return
+        }
+
+        for (conv in filtered) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(Color.WHITE)
+                    setStroke(dp(1), if (conv.unreadCount > 0) Color.parseColor("#93C5FD") else Color.parseColor("#E2E8F0"))
+                }
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                )
+                lp.bottomMargin = dp(8)
+                layoutParams = lp
+                setOnClickListener {
+                    activeConversationId = conv.id
+                    activeConversationTitle = conv.title
+                    clearReplyAndEdit()
+                    selectedMsgForActions = null
+                    popupMode = PopupMode.THREAD
+                    renderCurrentMode(fetch = true)
+                }
+            }
+
+            val isDirect = conv.kind == "DIRECT"
+            val avatar = TextView(this).apply {
+                text = if (isDirect) "👤" else "👥"
+                textSize = 15f
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(if (isDirect) Color.parseColor("#EFF6FF") else Color.parseColor("#ECFDF5"))
+                }
+                layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
+            }
+
+            val info = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                lp.marginStart = dp(10)
+                layoutParams = lp
+            }
+            val titleRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val titleTv = TextView(this).apply {
+                text = conv.title
+                textSize = 13.5f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.parseColor("#0F172A"))
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val typePill = TextView(this).apply {
+                text = if (isDirect) "Cá nhân" else "Nhóm"
+                textSize = 10.5f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(if (isDirect) Color.parseColor("#0066B3") else Color.parseColor("#0B7B52"))
+                setPadding(dp(6), dp(2), dp(6), dp(2))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(99).toFloat()
+                    setColor(if (isDirect) Color.parseColor("#EFF6FF") else Color.parseColor("#ECFDF5"))
+                }
+            }
+            titleRow.addView(titleTv)
+            titleRow.addView(typePill)
+
+            val prevTv = TextView(this).apply {
+                text = conv.lastPreview
+                textSize = 12f
+                setTextColor(Color.parseColor("#64748B"))
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            info.addView(titleRow)
+            info.addView(prevTv)
+
+            row.addView(avatar)
+            row.addView(info)
+
+            if (conv.unreadCount > 0) {
+                val unreadBadge = TextView(this).apply {
+                    text = if (conv.unreadCount > 99) "99+" else conv.unreadCount.toString()
+                    textSize = 11f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(Color.WHITE)
+                    gravity = Gravity.CENTER
+                    setPadding(dp(6), dp(2), dp(6), dp(2))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(99).toFloat()
+                        setColor(Color.parseColor("#BE2638"))
+                    }
+                    val lp = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    )
+                    lp.marginStart = dp(6)
+                    layoutParams = lp
+                }
+                row.addView(unreadBadge)
+            }
+
+            container.addView(row)
+        }
+    }
+
+    private fun renderRecipientsList() {
+        val container = contentContainer ?: return
+        container.removeAllViews()
+
+        if (recipients.isEmpty()) {
+            container.addView(makeEmptyText("Không tìm thấy người nhận phù hợp."))
+            return
+        }
+
+        for (person in recipients) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(Color.WHITE)
+                    setStroke(dp(1), Color.parseColor("#E2E8F0"))
+                }
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                )
+                lp.bottomMargin = dp(8)
+                layoutParams = lp
+                setOnClickListener { openDirectWithPerson(person) }
+            }
+
+            val initials = person.fullName.trim().split(Regex("\\s+"))
+                .takeLast(2).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("")
+                .ifEmpty { "TV" }
+            val avatar = TextView(this).apply {
+                text = initials
+                textSize = 12.5f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.parseColor("#0066B3"))
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor("#EFF6FF"))
+                }
+                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+            }
+
+            val info = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                lp.marginStart = dp(10)
+                layoutParams = lp
+            }
+            info.addView(
+                TextView(this).apply {
+                    text = person.fullName
+                    textSize = 13.5f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(Color.parseColor("#0F172A"))
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                },
+            )
+            if (person.subtitle.isNotBlank()) {
+                info.addView(
+                    TextView(this).apply {
+                        text = person.subtitle
+                        textSize = 11.5f
+                        setTextColor(Color.parseColor("#64748B"))
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    },
+                )
+            }
+
+            val actionTv = TextView(this).apply {
+                text = "Nhắn"
+                textSize = 12f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.parseColor("#0066B3"))
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(8).toFloat()
+                    setColor(Color.parseColor("#EFF6FF"))
+                }
+            }
+
+            row.addView(avatar)
+            row.addView(info)
+            row.addView(actionTv)
+            container.addView(row)
+        }
+    }
+
+    private fun renderThreadMessages() {
+        val container = contentContainer ?: return
+        container.removeAllViews()
+
+        if (messages.isEmpty()) {
+            val hintText = if (activeLastMessage.isNotBlank() && activeConversationId == "0") {
+                activeLastMessage
+            } else {
+                "Chưa có tin nhắn nào. Hãy nhập tin nhắn bên dưới hoặc chạm ← để chọn nhóm/người khác."
+            }
+            container.addView(makeEmptyText(hintText))
+            return
+        }
+
+        for (msg in messages) {
+            val wrapper = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = if (msg.isOwn) Gravity.END else Gravity.START
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                )
+                lp.bottomMargin = dp(8)
+                layoutParams = lp
+            }
+
+            if (!msg.isOwn) {
+                wrapper.addView(
+                    TextView(this).apply {
+                        text = msg.senderName
+                        textSize = 11f
+                        typeface = Typeface.DEFAULT_BOLD
+                        setTextColor(Color.parseColor("#64748B"))
+                        setPadding(dp(4), 0, dp(4), dp(2))
+                    },
+                )
+            }
+
+            val bubbleBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(11), dp(8), dp(11), dp(8))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(if (msg.isOwn) Color.parseColor("#E3F2FD") else Color.WHITE)
+                    setStroke(
+                        dp(1),
+                        if (selectedMsgForActions?.id == msg.id) {
+                            Color.parseColor("#0066B3")
+                        } else if (msg.isOwn) {
+                            Color.parseColor("#93C5FD")
+                        } else {
+                            Color.parseColor("#E2E8F0")
+                        },
+                    )
+                }
+                if (!msg.recalled) {
+                    setOnClickListener {
+                        selectedMsgForActions = if (selectedMsgForActions?.id == msg.id) null else msg
+                        renderThreadMessages()
+                    }
+                }
+            }
+
+            if (!msg.replyBody.isNullOrBlank()) {
+                bubbleBox.addView(
+                    TextView(this).apply {
+                        text = "↳ ${msg.replyBody}"
+                        textSize = 11.5f
+                        setTextColor(Color.parseColor("#475569"))
+                        maxLines = 2
+                        ellipsize = TextUtils.TruncateAt.END
+                        setPadding(dp(6), dp(3), dp(6), dp(4))
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(8).toFloat()
+                            setColor(Color.parseColor("#F1F5F9"))
+                        }
+                    },
+                )
+            }
+
+            if (msg.body.isNotBlank()) {
+                bubbleBox.addView(
+                    TextView(this).apply {
+                        text = if (msg.edited && !msg.recalled) "${msg.body}  (đã sửa)" else msg.body
+                        textSize = 13.5f
+                        setTextColor(
+                            if (msg.recalled) Color.parseColor("#64748B") else Color.parseColor("#0F172A"),
+                        )
+                        if (msg.recalled) setTypeface(null, Typeface.ITALIC)
+                    },
+                )
+            }
+
+            if (!msg.attachmentsSummary.isNullOrBlank() && !msg.recalled) {
+                bubbleBox.addView(
+                    TextView(this).apply {
+                        text = msg.attachmentsSummary
+                        textSize = 12f
+                        setTextColor(Color.parseColor("#0066B3"))
+                        setPadding(0, dp(4), 0, 0)
+                    },
+                )
+            }
+
+            if (!msg.reactionsSummary.isNullOrBlank() && !msg.recalled) {
+                bubbleBox.addView(
+                    TextView(this).apply {
+                        text = msg.reactionsSummary
+                        textSize = 11.5f
+                        setTextColor(Color.parseColor("#334155"))
+                        setPadding(0, dp(4), 0, 0)
+                    },
+                )
+            }
+
+            wrapper.addView(bubbleBox)
+
+            // Inline message action toolbar (Reply / Emoji / Edit / Recall) when tapped!
+            if (selectedMsgForActions?.id == msg.id && !msg.recalled) {
+                val actionScroll = HorizontalScrollView(this).apply {
+                    isHorizontalScrollBarEnabled = false
+                    val lp = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    )
+                    lp.topMargin = dp(4)
+                    layoutParams = lp
+                }
+                val actionRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(6), dp(4), dp(6), dp(4))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(10).toFloat()
+                        setColor(Color.WHITE)
+                        setStroke(dp(1), Color.parseColor("#CBD5E1"))
+                    }
+                }
+                for (emoji in listOf("👍", "❤️", "😂", "🎉", "🙏")) {
+                    actionRow.addView(
+                        TextView(this).apply {
+                            text = emoji
+                            textSize = 15f
+                            setPadding(dp(6), dp(3), dp(6), dp(3))
+                            setOnClickListener { toggleReaction(msg, emoji) }
+                        },
+                    )
+                }
+                actionRow.addView(
+                    makeInlineActionBtn("Trả lời", "#0066B3") {
+                        editingMsg = null
+                        replyToMsg = msg
+                        selectedMsgForActions = null
+                        updateReplyEditBanner()
+                        renderThreadMessages()
+                    },
+                )
+                if (msg.isOwn) {
+                    actionRow.addView(
+                        makeInlineActionBtn("Sửa", "#0B7B52") {
+                            replyToMsg = null
+                            editingMsg = msg
+                            composerInput?.setText(msg.body)
+                            composerInput?.setSelection(msg.body.length)
+                            selectedMsgForActions = null
+                            updateReplyEditBanner()
+                            renderThreadMessages()
+                        },
+                    )
+                    actionRow.addView(
+                        makeInlineActionBtn("Thu hồi", "#BE2638") {
+                            recallMessage(msg)
+                        },
+                    )
+                }
+                actionScroll.addView(actionRow)
+                wrapper.addView(actionScroll)
+            }
+
+            container.addView(wrapper)
+        }
+
+        if (selectedMsgForActions == null) {
+            contentScrollView?.post {
+                contentScrollView?.fullScroll(View.FOCUS_DOWN)
+            }
+        }
+    }
+
+    private fun makeInlineActionBtn(label: String, colorHex: String, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            text = label
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor(colorHex))
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setOnClickListener { onClick() }
+        }
+
+    private fun makeEmptyText(message: String): TextView = TextView(this).apply {
+        text = message
+        textSize = 13f
+        gravity = Gravity.CENTER
+        setTextColor(Color.parseColor("#64748B"))
+        setPadding(dp(16), dp(36), dp(16), dp(36))
     }
 
     private fun openConversationInApp() {
@@ -791,13 +1822,25 @@ class ChatHeadOverlayService : Service() {
         }
         popupContainer = null
         popupParams = null
-        popupTitleView = null
-        popupMessagesContainer = null
-        popupScrollView = null
-        popupStatusView = null
-        popupInputView = null
-        popupSendBtn = null
+        headerBackBtn = null
+        headerTitleView = null
+        headerRefreshBtn = null
+        headerOpenAppBtn = null
+        modeTabsBar = null
+        filterBar = null
+        searchBarRow = null
+        searchInputView = null
+        contentScrollView = null
+        contentContainer = null
+        statusBannerView = null
+        replyEditBanner = null
+        replyEditBannerText = null
+        composerRow = null
+        composerInput = null
+        composerSendBtn = null
         popupExpanded = false
+        selectedMsgForActions = null
+        clearReplyAndEdit()
     }
 
     override fun onDestroy() {

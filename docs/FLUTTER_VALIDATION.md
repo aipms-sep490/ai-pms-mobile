@@ -442,6 +442,38 @@ Triển khai trực tiếp trong `ai-pms-mobile/` (từ `dd0a518`, 0 dependency 
 | Android Release APK (R8 Minify + Shrink) | **Đạt** | `flutter build apk --release --dart-define-from-file=config/staging.json` → `build/app/outputs/flutter-apk/app-release.apk` (**103.30 MB**, 98.0% icon tree-shake, 0 lỗi R8/ProGuard với toàn bộ 8 lớp Kotlin native). |
 | Web Release Build (Staging) | **Đạt** | `flutter build web --release --dart-define-from-file=config/staging.json` → `√ Built build\web` + Wasm dry run succeeded (`71.3s`, 98.0% icon tree-shake). |
 
+## Tinh gọn 1 Bong bóng Chat Đủ tính năng, Việt hóa Toàn diện, Điểm danh Trưởng nhóm & Đủ thông tin Công việc (`v1.4.4+20`) — 18/12/2026
+
+Triển khai trực tiếp trong `ai-pms-mobile/` (từ `02774ff`, 0 dependency ngoài mới, không chạm BE/FE):
+
+- **Thống nhất đúng 1 bong bóng chat nổi & gỡ bỏ bong bóng cóc trùng lặp (`ChatHeadOverlayService.kt`, `MainActivity.kt`, `app.dart`, `profile_screen.dart`, `chat_screen.dart`):**
+  - Xóa hoàn toàn `lib/features/chat/in_app_chat_bubble.dart` và gỡ lớp phủ `InAppChatBubbleOverlay` trong `app.dart` (chỉ giữ biểu tượng F-Froggy cố định trên AppBar).
+  - Khắc phục lỗi góc vuông lộ ra quanh viền tròn trên Android 9 (`ChatHeadOverlayService.kt`) bằng `R.drawable.launch_logo` nền trong suốt kết hợp `clipToOutline = true` trong khung `GradientDrawable.OVAL` viền `#0066B3`.
+  - Nâng cấp cửa sổ nổi của bong bóng chat duy nhất thành giao diện **3 chế độ đầy đủ chức năng ngoài app**:
+    1. **Hội thoại & Nhóm** (`GET /api/v1/chat/conversations?pageSize=30`): lọc `Tất cả` / `Nhóm đồ án` / `Cá nhân`, hiện huy hiệu chưa đọc và xem trước tin cuối.
+    2. **+ Nhắn người mới** (`GET /api/v1/chat/recipients?search=...` → `POST /api/v1/chat/conversations/direct`): tìm kiếm và chọn trực tiếp từng thành viên/giảng viên để mở hội thoại 1-1.
+    3. **Đoạn chat trực tiếp**: tải lịch sử tin nhắn thật (`GET .../messages`), tự đánh dấu đã đọc (`PUT .../read`), gửi tin/trả lời (`POST .../messages` kèm `replyToMessageId`), chạm tin nhắn mở thanh thao tác thả biểu cảm `👍❤️😂🎉🙏` (`PUT`/`DELETE .../reactions`), `Trả lời`, `Sửa` (`PATCH`), `Thu hồi` (`POST .../recall`), nút `←` quay lại danh sách, `↻` làm mới và `Mở app`.
+  - Bổ sung nút `Mở bong bóng chat` (`ProfileScreen`) và nút bật bong bóng trên AppBar `ChatInboxScreen` mở thẳng danh sách chọn nhóm/người nhắn.
+- **Việt hóa triệt để `WEEKLY`, `Review Gate` & các nhãn tiếng Anh còn sót (`vietnamese_humanizer.dart`, `dashboard_screen.dart`, `calendar_screen.dart`, `supervisor_screens.dart`, `activity_screen.dart`, `meeting_ai_copilot_screen.dart`, `tasks_screen.dart`, `task_editor_screen.dart`, `task_v4_sheets.dart`, `tasks_kanban_view.dart`, `project_screen.dart`, `project_quick_actions_screen.dart`, `chat_screen.dart`, `document_annotations_sheet.dart`, `supervisor_broadcasts_screen.dart`, `deep_link_router.dart`):**
+  - Mở rộng `humanizeDisplayText` chạy `humanizeStageTitle` trước (`Review Gate 1/2/3`, `Review Gate G1` → `Chặng 1/2/3`), chuyển `WEEKLY` → `tuần`, `BIWEEKLY` → `2 tuần`, `MONTHLY` → `tháng`, `AD_HOC` → `đột xuất`, `Action Item(s)` → `Việc cần làm`, `Meeting AI Copilot` → `Trợ lý họp AI`; áp dụng vào Việc cần xử lý ngay, Hạn cần theo dõi, Lịch tổng hợp, Hàng đợi GVHD và Tiêu đề cuộc họp.
+  - Việt hóa toàn bộ nhãn cứng còn tiếng Anh: `RSVP` → `Điểm danh`, `Transcript` → `Lời thoại`, `Agenda` → `Nội dung họp`, `AI Coach` → `Cố vấn AI`, `Action Items` → `Việc cần làm`, `Sprint` → `Đợt làm việc`, `Backlog` → `Kho chờ`, `Story Points` / `SP` → `Điểm độ khó` / `điểm`, `Bảng Kanban` → `Bảng cột`, `Milestone` → `Mốc tiến độ`, `Task #` → `Công việc #`.
+- **Điểm danh cuộc họp cho Trưởng nhóm / Người chủ trì / GVHD (`activity_screen.dart`, `workspace_models.dart`, `mobile_components.dart`):**
+  - Bổ sung phân quyền `_canManageAttendance` nhận diện Trưởng nhóm (`team.leaderUserId` / `isLeader` / vai trò `LEADER`), người tạo lịch họp, GVHD/Admin hoặc quyền chỉnh sửa biên bản.
+  - Bổ sung bảng **`Điểm danh cuộc họp`** (`_markAttendance`) mở từ ô `Điểm danh nhóm` hoặc nút `Điểm danh` ngay tại mục `Người tham gia & Điểm danh`: hỗ trợ nút 1 chạm `Đánh dấu có mặt đủ tất cả`, chuyển từng thành viên giữa `Có mặt` (`ATTENDED`) / `Vắng mặt` (`ABSENT`) / `Chưa điểm danh` (`INVITED`), hiển thị phản hồi trước họp và lưu qua `PUT /api/v1/meetings/{id}/notes` (`attendances`) mà vẫn bảo toàn biên bản & `concurrencyToken`.
+- **Hoàn thiện đầy đủ trường dữ liệu & Quản lý phụ thuộc trên Chi tiết Công việc (`tasks_screen.dart`):**
+  - Bổ sung đầy đủ các trường từ `TaskDto`: chip `#nhãn` ngay phần đầu, `Mốc tiến độ` (tự giải tên mốc qua `/api/v1/milestones/project/{projectId}`), `Đợt làm việc` (`Kho chờ` khi chưa gắn), `Hoàn thành lúc`, `Bị chặn từ`, `Người tạo` kèm thời điểm tạo, `Cập nhật gần nhất`, thẻ `Công việc cha` chạm mở trực tiếp khi có `parentTaskId`.
+  - Bổ sung thêm/gỡ **Công việc phụ thuộc** (`POST /api/v1/tasks/dependency` & `DELETE /api/v1/tasks/{id}/dependency/{depId}`) cho người có quyền `update_task`.
+
+| Cổng kiểm chứng Đợt hoàn thiện UI/Chat/Attendance/Task (`v1.4.4+20`) | Trạng thái | Bằng chứng thực tế |
+| --- | --- | --- |
+| Dart format (CI Gate) | **Đạt** | `dart format --output=none --set-exit-if-changed lib test integration_test` (**123 files, 0 changed**) |
+| Static analysis (`flutter analyze`) | **Đạt** | **No issues found** (`0 errors, 0 warnings, 0 infos`) |
+| Full Automated Test Suite (`flutter test`) | **Đạt (213 / 213)** | 210 test hồi quy + 3 test mới (`humanizeDisplayText` cho `WEEKLY`/`Review Gate`/`Action Items`, luồng Trưởng nhóm điểm danh `PUT /meetings/{id}/notes`, và `TaskDetailScreen` hiển thị đủ trường `TaskDto` + `POST /tasks/dependency`), đồng thời gia cố `TC-PERF-01` tránh lệch múi giờ qua nửa đêm. `design_tokens_guard_test.dart` pass 100%. |
+| Live Android E2E trên LDPlayer 9 (`emulator-5554`, API 28) | **Đạt (0 crash)** | Xác minh trực tiếp trên Staging: (1) Màn hình chính sạch, không còn bong bóng cóc trùng; (2) Việc cần xử lý ngay hiện `Hoàn tất báo cáo tuần` & `Chặng 1/2/3` (0 chữ `WEEKLY`/`Review Gate`); (3) `Meeting #100019` hiện nút `Điểm danh nhóm` & mở bảng `Điểm danh cuộc họp` đủ 3 thành viên cho Trưởng nhóm; (4) `TASK-70078` hiện đủ `#documentation`, `Mốc tiến độ`, `Đợt làm việc`, `Hoàn thành lúc`, `5 điểm`, `Công việc phụ thuộc + Thêm`; (5) Ngoài màn hình chính Android, bong bóng tròn AI-PMS sắc nét không còn góc vuông, mở cửa sổ chọn `Hội thoại & Nhóm` / `+ Nhắn người mới`, mở hội thoại 1-1 thật, gửi tin trực tiếp, chạm mở thanh `👍❤️😂🎉🙏 · Trả lời · Sửa · Thu hồi` và thu hồi tin thành công; `adb logcat` ghi nhận **0 lỗi / 0 crash**. |
+| Android Release APK (R8 Minify + Shrink) | **Đạt** | `flutter build apk --release --dart-define-from-file=config/staging.json` → `build/app/outputs/flutter-apk/app-release.apk` (**103.3 MB**, 97.9% icon tree-shake, 0 lỗi R8/ProGuard). |
+| Web Release Build (Staging) | **Đạt** | `flutter build web --release --dart-define-from-file=config/staging.json` → `√ Built build\web` + Wasm dry run succeeded (`71.7s`, 98.0% icon tree-shake). |
+
+
 
 
 

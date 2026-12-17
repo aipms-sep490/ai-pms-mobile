@@ -122,7 +122,7 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
                 String? formError;
                 return StatefulBuilder(
                   builder: (sheetCtx, setSheet) => KeyboardSafeSheet(
-                    title: 'Chuyển cột Kanban',
+                    title: 'Chuyển cột trạng thái',
                     subtitle: textOf(access.task, 'title'),
                     footer: Row(
                       children: [
@@ -296,7 +296,7 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
           _movingTaskId = null;
           _failed = true;
           _notice = isConflict
-              ? 'Công việc vừa được cập nhật bởi thành viên khác. Đang tải lại bảng Kanban.'
+              ? 'Công việc vừa được cập nhật bởi thành viên khác. Đang tải lại bảng công việc.'
               : errorText(error);
         });
         if (isConflict) await widget.onMutated();

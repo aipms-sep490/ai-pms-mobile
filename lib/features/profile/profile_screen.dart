@@ -729,12 +729,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             ),
                           ),
                           subtitle: const Text(
-                            'Hiện bong bóng tin nhắn trong app và nổi ra ngoài màn hình điện thoại khi có tin mới.',
+                            'Bật bong bóng chat AI-PMS nổi trên màn hình để nhắn cho từng người và nhóm mọi lúc.',
                           ),
-                          value:
-                              st.chatBubbleEnabled && coord.inAppBubbleVisible,
+                          value: st.chatBubbleEnabled,
                           onChanged: (v) {
-                            coord.setInAppBubbleVisible(v);
                             unawaited(
                               coord.updatePreferences(chatBubbleEnabled: v),
                             );
@@ -797,6 +795,33 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   label: const Text(
                                     'Cấp quyền bong bóng ngoài máy',
                                   ),
+                                ),
+                              if (st.overlayGranted && st.chatBubbleEnabled)
+                                OutlinedButton.icon(
+                                  key: const Key(
+                                    'profile-open-chat-bubble-btn',
+                                  ),
+                                  onPressed: () async {
+                                    final ok = await coord.popOutChatBubble(
+                                      conversationId: '',
+                                      conversationTitle: 'Tin nhắn AI-PMS',
+                                      senderName: 'AI-PMS',
+                                      body: '',
+                                      autoExpand: true,
+                                    );
+                                    if (!mounted) return;
+                                    if (ok) {
+                                      setState(() {
+                                        _notice = 'Đã mở bong bóng chat AI-PMS. Bạn có thể chọn từng người hoặc nhóm để nhắn tin.';
+                                        _error = null;
+                                      });
+                                    }
+                                  },
+                                  icon: const Icon(
+                                    Icons.chat_bubble_outline,
+                                    size: 18,
+                                  ),
+                                  label: const Text('Mở bong bóng chat'),
                                 ),
                               OutlinedButton.icon(
                                 key: const Key('profile-test-notif-bubble-btn'),

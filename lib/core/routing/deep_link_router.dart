@@ -127,7 +127,7 @@ abstract final class DeepLinkRouter {
       'VIDEO' => 'Phòng họp Video',
       'MEETING_ACTION_ITEM' ||
       'ACTION_ITEM' ||
-      'ACTION_ITEM_OPEN' => 'Action Item',
+      'ACTION_ITEM_OPEN' => 'Việc cần làm',
       'WEEKLY_FOCUS_TASK' => 'Trọng tâm tuần',
       'SUPERVISOR_BROADCAST' ||
       'SUPERVISOR_BROADCAST_PENDING' ||

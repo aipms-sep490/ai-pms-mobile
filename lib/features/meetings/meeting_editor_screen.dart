@@ -223,7 +223,7 @@ class _MeetingEditorScreenState extends State<MeetingEditorScreen> {
                         maxLength: 2000,
                         onChanged: (_) => setState(() => _dirty = true),
                         decoration: const InputDecoration(
-                          labelText: 'Nội dung họp (Agenda)',
+                          labelText: 'Nội dung họp',
                           hintText: 'Các đầu mục cần trao đổi & quyết định…',
                         ),
                       ),

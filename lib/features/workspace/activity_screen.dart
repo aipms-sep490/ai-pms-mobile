@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/api_client.dart';
+import '../../core/formatting/vietnamese_humanizer.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/impact_diff_sheet.dart';
@@ -146,7 +147,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
             : null;
         return RecordTile(
           title: widget.meetings
-              ? textOf(row, 'title')
+              ? humanizeDisplayText(textOf(row, 'title'))
               : '${statusText(row['reportType'])} · ${displayDate(row['periodStart'])}',
           leadingWidget: meetingTime == null
               ? null
@@ -665,6 +666,265 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
     }
   }
 
+  bool _canManageAttendance(
+    Json meeting,
+    Json collaboration,
+    Json project,
+    bool isLecturer,
+  ) {
+    final uid = widget.auth.user?.id;
+    if (uid == null) return false;
+    if (isLecturer || (widget.auth.user?.isAdmin ?? false)) return true;
+    if (meeting['createdBy'] == uid) return true;
+    if (collaboration['canEditNotes'] == true) return true;
+    final team = project['team'];
+    if (team is Json) {
+      if (team['leaderUserId'] == uid || team['isLeader'] == true) return true;
+      final members = team['members'];
+      if (members is List) {
+        for (final m in recordsOf(members)) {
+          final mUid = m['userId'] ?? m['id'];
+          final role = textOf(m, 'role', '').toUpperCase();
+          if (mUid == uid && (m['isLeader'] == true || role == 'LEADER')) {
+            return true;
+          }
+        }
+      }
+    }
+    final projMembers = project['members'];
+    if (projMembers is List) {
+      for (final m in recordsOf(projMembers)) {
+        final mUid = m['userId'] ?? m['id'];
+        final role = textOf(m, 'role', '').toUpperCase();
+        if (mUid == uid && (m['isLeader'] == true || role == 'LEADER')) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  Future<void> _markAttendance(Json meeting, List<Json> participants) async {
+    if (_saving || participants.isEmpty) return;
+    final initial = <int, String>{};
+    for (final p in participants) {
+      final uid = (p['userId'] as num?)?.toInt() ?? 0;
+      if (uid <= 0) continue;
+      final current = textOf(p, 'attendanceStatus', '').trim().toUpperCase();
+      initial[uid] =
+          const {
+            'ATTENDED',
+            'ABSENT',
+            'INVITED',
+            'ACCEPTED',
+            'DECLINED',
+          }.contains(current)
+          ? current
+          : 'INVITED';
+    }
+    if (initial.isEmpty) return;
+
+    final result = await showModalBottomSheet<Map<int, String>>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetCtx) {
+        final draft = Map<int, String>.from(initial);
+        return StatefulBuilder(
+          builder: (sheetCtx, setSheet) {
+            final attendedCount = draft.values
+                .where((v) => v == 'ATTENDED')
+                .length;
+            return KeyboardSafeSheet(
+              title: 'Điểm danh cuộc họp',
+              subtitle: 'Trưởng nhóm, người chủ trì hoặc GVHD đánh dấu Có mặt / Vắng mặt cho thành viên.',
+              footer: Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(sheetCtx),
+                      child: const Text('Hủy'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton.icon(
+                      key: const Key('attendance-save-btn'),
+                      onPressed: () => Navigator.pop(sheetCtx, draft),
+                      icon: const Icon(Icons.fact_check_outlined, size: 18),
+                      label: Text('Lưu ($attendedCount/${draft.length})'),
+                    ),
+                  ),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      key: const Key('attendance-mark-all-present-btn'),
+                      onPressed: () => setSheet(() {
+                        for (final uid in draft.keys) {
+                          draft[uid] = 'ATTENDED';
+                        }
+                      }),
+                      icon: const Icon(Icons.done_all, size: 18),
+                      label: const Text('Đánh dấu có mặt đủ tất cả'),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  for (final person in participants)
+                    () {
+                      final uid = (person['userId'] as num?)?.toInt() ?? 0;
+                      if (uid <= 0 || !draft.containsKey(uid)) {
+                        return const SizedBox.shrink();
+                      }
+                      final selected = draft[uid] ?? 'INVITED';
+                      final rsvp = textOf(person, 'rsvpStatus', '');
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Surface(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  InitialsAvatar(
+                                    name: textOf(person, 'fullName'),
+                                    size: 34,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          textOf(person, 'fullName'),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppColors.navy,
+                                          ),
+                                        ),
+                                        if (rsvp.isNotEmpty)
+                                          Text(
+                                            'Phản hồi trước họp: ${statusText(rsvp)}',
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              color: AppColors.textMuted,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                children: [
+                                  ChoiceChip(
+                                    key: Key('att-present-$uid'),
+                                    label: const Text('Có mặt'),
+                                    selected: selected == 'ATTENDED',
+                                    onSelected: (_) =>
+                                        setSheet(() => draft[uid] = 'ATTENDED'),
+                                  ),
+                                  ChoiceChip(
+                                    key: Key('att-absent-$uid'),
+                                    label: const Text('Vắng mặt'),
+                                    selected: selected == 'ABSENT',
+                                    onSelected: (_) =>
+                                        setSheet(() => draft[uid] = 'ABSENT'),
+                                  ),
+                                  ChoiceChip(
+                                    key: Key('att-pending-$uid'),
+                                    label: const Text('Chưa điểm danh'),
+                                    selected:
+                                        selected != 'ATTENDED' &&
+                                        selected != 'ABSENT',
+                                    onSelected: (_) =>
+                                        setSheet(() => draft[uid] = 'INVITED'),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }(),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    if (!mounted || result == null) return;
+    setState(() {
+      _saving = true;
+      _message = null;
+    });
+    try {
+      await widget.auth.request(
+        '/api/v1/meetings/${widget.id}/notes',
+        method: 'PUT',
+        body: {
+          'meetingNotes': textOf(meeting, 'meetingNotes', '').isEmpty
+              ? null
+              : meeting['meetingNotes'],
+          'minutes': textOf(meeting, 'minutes', '').isEmpty
+              ? null
+              : meeting['minutes'],
+          'decisions': textOf(meeting, 'decisions', '').isEmpty
+              ? null
+              : meeting['decisions'],
+          'blockers': textOf(meeting, 'blockers', '').isEmpty
+              ? null
+              : meeting['blockers'],
+          'attendances': [
+            for (final entry in result.entries)
+              {'userId': entry.key, 'attendanceStatus': entry.value},
+          ],
+          'concurrencyToken': meeting['concurrencyToken'],
+        },
+      );
+      widget.onChanged();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.meetings,
+        SyncTopic.dashboard,
+        SyncTopic.project,
+      }, projectId: idOf(meeting, 'projectId'));
+      if (mounted) {
+        setState(() {
+          _failed = false;
+          _message = 'Đã lưu điểm danh cuộc họp.';
+          _revision++;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _message = errorText(error);
+          if (error is ApiException && error.requiresReload) {
+            _revision++;
+          }
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   Future<void> _transitionMeeting(
     Json meeting, {
     required bool complete,
@@ -795,6 +1055,23 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
               !notesLocked &&
               meeting['status'] == 'COMPLETED' &&
               ((widget.auth.user?.isStudent ?? false) || isLecturer);
+          final canMarkAttendance =
+              projectActive &&
+              !notesLocked &&
+              meeting['status'] != 'CANCELLED' &&
+              participants.isNotEmpty &&
+              _canManageAttendance(meeting, collaboration, project, isLecturer);
+          final attendedCount = participants
+              .where(
+                (p) =>
+                    textOf(p, 'attendanceStatus', '').toUpperCase() ==
+                    'ATTENDED',
+              )
+              .length;
+          final markedAttendanceCount = participants.where((p) {
+            final st = textOf(p, 'attendanceStatus', '').toUpperCase();
+            return st == 'ATTENDED' || st == 'ABSENT';
+          }).length;
 
           return [
             if (_message != null) ...[
@@ -829,7 +1106,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                   ),
                   const SizedBox(height: 10),
                   Text(
-                    textOf(meeting, 'title'),
+                    humanizeDisplayText(textOf(meeting, 'title')),
                     style: const TextStyle(
                       fontSize: 20,
                       height: 1.3,
@@ -977,7 +1254,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
               items: [
                 QuickActionItem(
                   label: 'Chuẩn bị họp với AI',
-                  subtitle: 'Gợi ý agenda & trọng tâm',
+                  subtitle: 'Gợi ý nội dung & trọng tâm',
                   icon: Icons.auto_awesome_outlined,
                   tone: StatusTone.primary,
                   onTap: () => Navigator.push(
@@ -997,7 +1274,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                 ),
                 QuickActionItem(
                   label: 'Tóm tắt AI sau họp',
-                  subtitle: 'Transcript, biên bản & Coach',
+                  subtitle: 'Lời thoại, biên bản & Cố vấn AI',
                   icon: Icons.summarize_outlined,
                   tone: StatusTone.info,
                   onTap: () async {
@@ -1040,8 +1317,8 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                   },
                 ),
                 QuickActionItem(
-                  label: 'Action Items',
-                  subtitle: 'Việc phát sinh sau họp',
+                  label: 'Việc sau họp',
+                  subtitle: 'Đầu việc phát sinh sau họp',
                   icon: Icons.checklist_outlined,
                   tone: StatusTone.success,
                   onTap: () async {
@@ -1059,6 +1336,19 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                     if (mounted) await refresh();
                   },
                 ),
+                if (canMarkAttendance)
+                  QuickActionItem(
+                    key: const Key('meeting-attendance-quick-btn'),
+                    label: 'Điểm danh nhóm',
+                    subtitle: markedAttendanceCount > 0
+                        ? 'Có mặt $attendedCount/${participants.length} thành viên'
+                        : 'Đánh dấu có mặt / vắng',
+                    icon: Icons.fact_check_outlined,
+                    tone: StatusTone.primary,
+                    onTap: _saving
+                        ? null
+                        : () => _markAttendance(meeting, participants),
+                  ),
                 if (projectActive &&
                     meeting['status'] != 'CANCELLED' &&
                     !notesLocked)
@@ -1128,7 +1418,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
             if (decisionItems.isNotEmpty || canRecordDecision) ...[
               const SizedBox(height: 18),
               SectionHeader(
-                'Nhật ký Quyết định (Append-only)',
+                'Nhật ký quyết định',
                 icon: Icons.gavel_outlined,
                 trailing: Wrap(
                   spacing: 8,
@@ -1193,9 +1483,31 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
             ],
             const SizedBox(height: 18),
             SectionHeader(
-              'Người tham gia',
+              'Người tham gia & Điểm danh',
               icon: Icons.groups_outlined,
-              trailing: StatusBadge('${participants.length}'),
+              trailing: Wrap(
+                spacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  StatusBadge(
+                    markedAttendanceCount > 0
+                        ? 'Có mặt $attendedCount/${participants.length}'
+                        : '${participants.length}',
+                    tone: markedAttendanceCount > 0
+                        ? StatusTone.success
+                        : StatusTone.neutral,
+                  ),
+                  if (canMarkAttendance)
+                    TextButton.icon(
+                      key: const Key('meeting-attendance-btn'),
+                      onPressed: _saving
+                          ? null
+                          : () => _markAttendance(meeting, participants),
+                      icon: const Icon(Icons.fact_check_outlined, size: 18),
+                      label: const Text('Điểm danh'),
+                    ),
+                ],
+              ),
             ),
             const SizedBox(height: 10),
             if (participants.isEmpty)
@@ -1205,20 +1517,38 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
               )
             else
               for (final person in participants)
-                RecordTile(
-                  title: textOf(person, 'fullName'),
-                  subtitle: textOf(person, 'role', '').isNotEmpty
-                      ? statusText(person['role'])
-                      : textOf(person, 'email', 'Thành viên cuộc họp'),
-                  leadingWidget: InitialsAvatar(
-                    name: textOf(person, 'fullName'),
-                    size: 40,
-                  ),
-                  badge: statusText(person['rsvpStatus']),
-                  badgeTone: StatusBadge.toneForStatus(
-                    person['rsvpStatus'] as String?,
-                  ),
-                ),
+                () {
+                  final attRaw = textOf(
+                    person,
+                    'attendanceStatus',
+                    '',
+                  ).toUpperCase();
+                  final hasMarkedAtt =
+                      attRaw == 'ATTENDED' || attRaw == 'ABSENT';
+                  final rsvpRaw = textOf(person, 'rsvpStatus', '');
+                  return RecordTile(
+                    title: textOf(person, 'fullName'),
+                    subtitle: textOf(person, 'role', '').isNotEmpty
+                        ? statusText(person['role'])
+                        : textOf(person, 'email', 'Thành viên cuộc họp'),
+                    leadingWidget: InitialsAvatar(
+                      name: textOf(person, 'fullName'),
+                      size: 40,
+                    ),
+                    badge: hasMarkedAtt
+                        ? statusText(attRaw)
+                        : statusText(rsvpRaw),
+                    badgeTone: StatusBadge.toneForStatus(
+                      hasMarkedAtt ? attRaw : rsvpRaw,
+                    ),
+                    secondaryBadge: hasMarkedAtt && rsvpRaw.isNotEmpty
+                        ? 'Phản hồi: ${statusText(rsvpRaw)}'
+                        : null,
+                    secondaryBadgeTone: hasMarkedAtt && rsvpRaw.isNotEmpty
+                        ? StatusBadge.toneForStatus(rsvpRaw)
+                        : StatusTone.neutral,
+                  );
+                }(),
             const SizedBox(height: 18),
             ...feedbackSections(recordsOf(meeting['feedbacks'])),
             if (isLecturer && meeting['status'] != 'CANCELLED') ...[
@@ -1545,7 +1875,7 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
                             ),
                           ),
                           icon: const Icon(Icons.checklist_outlined, size: 18),
-                          label: const Text('Xem Action Items từ báo cáo'),
+                          label: const Text('Xem việc cần làm từ báo cáo'),
                         ),
                       ],
                     ],

@@ -1492,7 +1492,7 @@ class _ContributionFairnessScreenState
             ),
             const SizedBox(height: 10),
             Text(
-              'Task: ${m['tasksCompleted'] ?? 0}/${m['tasksAssigned'] ?? 0} xong · ${m['tasksOverdue'] ?? 0} quá hạn · Họp: ${m['meetingsAttended'] ?? 0}',
+              'Công việc: ${m['tasksCompleted'] ?? 0}/${m['tasksAssigned'] ?? 0} xong · ${m['tasksOverdue'] ?? 0} quá hạn · Họp: ${m['meetingsAttended'] ?? 0}',
               style: const TextStyle(
                 fontSize: 12.5,
                 color: AppColors.textMuted,

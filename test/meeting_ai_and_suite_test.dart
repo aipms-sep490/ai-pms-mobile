@@ -226,7 +226,7 @@ void main() {
       expect(createdActionSource, 'MEETING');
 
       // Transcript tab: add manual note
-      await tester.tap(find.text('Transcript (1)'));
+      await tester.tap(find.text('Lời thoại (1)'));
       await tester.pumpAndSettle();
       await tester.enterText(
         find.byKey(const Key('meeting-ai-note-input')),
@@ -249,9 +249,9 @@ void main() {
       );
 
       // Coach tab: generate lecturer feedback draft & apply
-      await tester.ensureVisible(find.text('AI Coach'));
+      await tester.ensureVisible(find.text('Cố vấn AI'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('AI Coach'));
+      await tester.tap(find.text('Cố vấn AI'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Nháp nhận xét GVHD'));
       await tester.pumpAndSettle();

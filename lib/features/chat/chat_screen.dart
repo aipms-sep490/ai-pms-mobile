@@ -285,6 +285,37 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
       title: const Text('Trò chuyện'),
       actions: [
         IconButton(
+          key: const Key('chat-inbox-popout-bubble-btn'),
+          tooltip: 'Mở bong bóng chat nổi',
+          onPressed: () async {
+            final coord = DeviceNotificationCoordinator.activeInstance;
+            if (coord == null) return;
+            final opened = await coord.popOutChatBubble(
+              conversationId: '',
+              conversationTitle: 'Tin nhắn AI-PMS',
+              senderName: 'AI-PMS',
+              body: '',
+              autoExpand: true,
+            );
+            if (!context.mounted) return;
+            if (!opened && coord.isSupported && !coord.status.overlayGranted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: const Text(
+                    'Hãy cấp quyền "Hiển thị trên ứng dụng khác" để mở bong bóng chat nổi.',
+                  ),
+                  action: SnackBarAction(
+                    label: 'Cấp quyền',
+                    onPressed: () =>
+                        unawaited(coord.openOverlayPermissionSettings()),
+                  ),
+                ),
+              );
+            }
+          },
+          icon: const Icon(Icons.picture_in_picture_alt_outlined),
+        ),
+        IconButton(
           tooltip: 'Cuộc trò chuyện mới',
           onPressed: _busy ? null : _newConversation,
           icon: _busy
@@ -1123,7 +1154,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
     if (milestones.isEmpty) {
       setState(
         () => _error =
-            'Đồ án chưa có Milestone nào để gắn công việc mới từ tin nhắn.',
+            'Đồ án chưa có Mốc tiến độ nào để gắn công việc mới từ tin nhắn.',
       );
       return;
     }
@@ -1214,14 +1245,14 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                     initialValue: selectedMilestoneId,
                     isExpanded: true,
                     decoration: const InputDecoration(
-                      labelText: 'Thuộc Milestone *',
+                      labelText: 'Thuộc Mốc tiến độ *',
                     ),
                     items: [
                       for (final m in milestones)
                         DropdownMenuItem<int>(
                           value: idOf(m),
                           child: Text(
-                            textOf(m, 'title', 'Milestone #${idOf(m)}'),
+                            textOf(m, 'title', 'Mốc #${idOf(m)}'),
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
@@ -1255,8 +1286,9 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                     key: const Key('promote-task-labels-field'),
                     controller: labelsCtrl,
                     decoration: const InputDecoration(
-                      labelText: 'Nhãn / Tags (tùy chọn, phân cách dấu phẩy)',
-                      hintText: 'Ví dụ: sprint-3, backend, urgent',
+                      labelText:
+                          'Nhãn phân loại (tùy chọn, phân cách dấu phẩy)',
+                      hintText: 'Ví dụ: giao-dien, backend, khan-cap',
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -1473,7 +1505,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                     'attachmentId': selectedAttachmentId,
                     'taskId': selectedTaskId,
                   }),
-                  child: const Text('Đẩy vào Task'),
+                  child: const Text('Đẩy vào công việc'),
                 ),
               ),
             ],
@@ -1511,7 +1543,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                     DropdownMenuItem<int>(
                       value: idOf(t),
                       child: Text(
-                        '${textOf(t, 'title', 'Task #${idOf(t)}')} (${statusText(t['status'])})',
+                        '${textOf(t, 'title', 'Công việc #${idOf(t)}')} (${statusText(t['status'])})',
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
@@ -1616,7 +1648,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                   color: AppColors.primary,
                 ),
                 title: const Text('Tạo công việc từ tin nhắn'),
-                subtitle: const Text('Chọn Milestone & ghim Trọng tâm tuần'),
+                subtitle: const Text('Chọn Mốc tiến độ & ghim Trọng tâm tuần'),
                 onTap: () => Navigator.pop(sheet, 'promote_task'),
               ),
               ListTile(
@@ -1637,7 +1669,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                     Icons.attach_file,
                     color: AppColors.primary,
                   ),
-                  title: const Text('Đẩy tệp vào minh chứng Task'),
+                  title: const Text('Đẩy tệp vào minh chứng công việc'),
                   onTap: () => Navigator.pop(sheet, 'promote_evidence'),
                 ),
             ] else if (canSend && _isLegacyProjectChat) ...[
@@ -2238,10 +2270,11 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                   ),
                 );
               } else {
-                coord.setInAppBubbleVisible(true);
                 ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('Đã ghim "$title" vào bong bóng chat nổi.'),
+                  const SnackBar(
+                    content: Text(
+                      'Bong bóng chat nổi hỗ trợ trên thiết bị Android.',
+                    ),
                   ),
                 );
               }

@@ -14,7 +14,6 @@ import 'features/auth/auth_controller.dart';
 import 'features/auth/force_change_password_screen.dart';
 import 'features/auth/sign_in_screen.dart';
 import 'features/chat/chat_screen.dart';
-import 'features/chat/in_app_chat_bubble.dart';
 import 'features/dashboard/dashboard_screen.dart';
 import 'features/profile/profile_screen.dart';
 import 'features/supervisor/supervisor_screens.dart';
@@ -824,34 +823,19 @@ class _WorkspaceState extends State<_Workspace> {
                 },
               ),
               Expanded(
-                child: Stack(
+                child: PageView(
+                  key: const Key('workspace-pages'),
+                  controller: _pages,
+                  physics: MediaQuery.viewInsetsOf(context).bottom > 0
+                      ? const NeverScrollableScrollPhysics()
+                      : const PageScrollPhysics(),
+                  onPageChanged: (index) => setState(() {
+                    _selected = index;
+                    _visited.add(index);
+                  }),
                   children: [
-                    PageView(
-                      key: const Key('workspace-pages'),
-                      controller: _pages,
-                      physics: MediaQuery.viewInsetsOf(context).bottom > 0
-                          ? const NeverScrollableScrollPhysics()
-                          : const PageScrollPhysics(),
-                      onPageChanged: (index) => setState(() {
-                        _selected = index;
-                        _visited.add(index);
-                      }),
-                      children: [
-                        for (var i = 0; i < pages.length; i++)
-                          ExcludeFocus(
-                            excluding: i != _selected,
-                            child: pages[i],
-                          ),
-                      ],
-                    ),
-                    if (hasChat)
-                      Positioned.fill(
-                        child: InAppChatBubbleOverlay(
-                          auth: widget.auth,
-                          realtime: widget.realtime,
-                          coordinator: widget.notificationCoordinator,
-                        ),
-                      ),
+                    for (var i = 0; i < pages.length; i++)
+                      ExcludeFocus(excluding: i != _selected, child: pages[i]),
                   ],
                 ),
               ),

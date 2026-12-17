@@ -2,14 +2,15 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:ai_pms_mobile/core/api_client.dart';
+import 'package:ai_pms_mobile/core/formatting/vietnamese_humanizer.dart';
 import 'package:ai_pms_mobile/core/push/device_notification_coordinator.dart';
 import 'package:ai_pms_mobile/core/push/native_notification_bridge.dart';
-import 'package:ai_pms_mobile/core/realtime_hub_manager.dart';
 import 'package:ai_pms_mobile/core/refresh_token_store.dart';
 import 'package:ai_pms_mobile/features/auth/auth_controller.dart';
-import 'package:ai_pms_mobile/features/chat/in_app_chat_bubble.dart';
 import 'package:ai_pms_mobile/features/dashboard/dashboard_screen.dart';
 import 'package:ai_pms_mobile/features/profile/profile_screen.dart';
+import 'package:ai_pms_mobile/features/workspace/activity_screen.dart';
+import 'package:ai_pms_mobile/features/workspace/tasks_screen.dart';
 import 'package:ai_pms_mobile/ui/app_theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -428,95 +429,269 @@ void main() {
     },
   );
 
+  test('humanizeDisplayText converts WEEKLY, Review Gate 1-3, Action Items and English labels to Vietnamese', () {
+    expect(
+      humanizeDisplayText('Hoàn tất báo cáo WEEKLY'),
+      'Hoàn tất báo cáo tuần',
+    );
+    expect(humanizeDisplayText('Nộp gói Review Gate 1'), 'Nộp gói Chặng 1');
+    expect(humanizeDisplayText('Review Gate G2'), 'Chặng 2');
+    expect(
+      humanizeDisplayText('Báo cáo BIWEEKLY & Action Items'),
+      'Báo cáo 2 tuần & Việc cần làm',
+    );
+    expect(humanizeDisplayText('Meeting AI Copilot'), 'Trợ lý họp AI');
+  });
+
   testWidgets(
-    'InAppChatBubbleOverlay shows unread badge, preview pill, quick chat sheet, and pop-out bubble without overflow at 320x667@2.0x',
+    'MeetingDetailScreen allows Team Leader to mark group attendance (ATTENDED/ABSENT) via PUT /meetings/{id}/notes',
     (tester) async {
-      tester.view.physicalSize = const Size(320, 667);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      Map<String, dynamic>? savedNotesBody;
+      var attendanceSaved = false;
 
       final auth = await _signedInStudent((req) async {
-        if (req.url.path == '/api/v1/chat/conversations') {
+        if (req.url.path == '/api/v1/meetings/501' && req.method == 'GET') {
           return _json({
-            'items': [
+            'id': 501,
+            'projectId': 12,
+            'title': 'Họp Review Gate 2 & tiến độ WEEKLY',
+            'status': 'SCHEDULED',
+            'scheduledStartAt': '2026-12-20T09:00:00Z',
+            'scheduledEndAt': '2026-12-20T10:00:00Z',
+            'agenda': 'Rà soát tiến độ Chặng 2',
+            'meetingNotes': 'Ghi chú ban đầu',
+            'minutes': 'Biên bản ban đầu',
+            'decisions': 'Chốt kiến trúc',
+            'blockers': '',
+            'concurrencyToken': 'tok-501',
+            'createdBy': 99,
+            'participants': [
               {
-                'id': '88',
-                'title': 'Nhóm EcoCart AI',
-                'unreadCount': 3,
-                'lastMessage': {
-                  'id': '901',
-                  'senderId': '22',
-                  'senderName': 'Trần Nam',
-                  'body': 'Tối nay 20h họp review Mốc 3 nhé!',
-                },
+                'userId': 1,
+                'fullName': 'Nguyễn Minh An',
+                'rsvpStatus': 'ACCEPTED',
+                'attendanceStatus': attendanceSaved ? 'ATTENDED' : 'INVITED',
+              },
+              {
+                'userId': 2,
+                'fullName': 'Trần Nam',
+                'rsvpStatus': 'INVITED',
+                'attendanceStatus': attendanceSaved ? 'ATTENDED' : 'INVITED',
               },
             ],
-            'hasMore': false,
+            'feedbacks': const [],
           });
         }
-        if (req.url.path == '/api/v1/calendar') {
-          return _json({'items': const [], 'hasMore': false});
+        if (req.url.path == '/api/v1/meetings/501/notes' &&
+            req.method == 'PUT') {
+          savedNotesBody = jsonDecode(req.body) as Map<String, dynamic>;
+          attendanceSaved = true;
+          return _json({'id': 501, 'concurrencyToken': 'tok-502'});
+        }
+        if (req.url.path == '/api/v1/projects/12') {
+          return _json({
+            'id': 12,
+            'status': 'ACTIVE',
+            'team': {
+              'leaderUserId': 17,
+              'members': [
+                {
+                  'userId': 17,
+                  'fullName': 'Sinh viên kiểm thử',
+                  'role': 'LEADER',
+                },
+                {'userId': 2, 'fullName': 'Trần Nam', 'role': 'MEMBER'},
+              ],
+            },
+          });
+        }
+        if (req.url.path == '/api/v1/meetings/501/collaboration') {
+          return _json({'canEditNotes': false, 'revisions': const []});
+        }
+        if (req.url.path == '/api/v1/projects/12/decisions') {
+          return _json({'items': const []});
+        }
+        if (req.url.path == '/api/v1/projects/12/action-items') {
+          return _json({'items': const []});
         }
         return _json({}, 404);
       });
       addTearDown(auth.dispose);
 
-      final realtime = RealtimeHubManager(auth: auth, enabled: false);
-      addTearDown(realtime.dispose);
-      realtime.setUnreadChatCount(3);
-
-      final bridge = _FakeNotificationBridge();
-      final coord = DeviceNotificationCoordinator(
-        auth: auth,
-        bridge: bridge,
-        realtime: realtime,
+      await tester.pumpWidget(
+        _app(MeetingDetailScreen(auth: auth, id: 501, onChanged: () {})),
       );
-      addTearDown(coord.dispose);
+      await tester.pumpAndSettle();
+
+      // Humanized title replaces Review Gate & WEEKLY.
+      expect(find.textContaining('Chặng 2'), findsWidgets);
+      expect(find.textContaining('WEEKLY'), findsNothing);
+      expect(
+        find.byKey(const Key('meeting-attendance-quick-btn')),
+        findsOneWidget,
+      );
+
+      // Open Leader attendance sheet, mark all present, and save.
+      await tester.ensureVisible(
+        find.byKey(const Key('meeting-attendance-quick-btn')),
+      );
+      await tester.tap(find.byKey(const Key('meeting-attendance-quick-btn')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('attendance-mark-all-present-btn')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const Key('attendance-mark-all-present-btn')),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('attendance-save-btn')));
+      await tester.pumpAndSettle();
+
+      expect(savedNotesBody, isNotNull);
+      expect(savedNotesBody!['concurrencyToken'], 'tok-501');
+      expect(savedNotesBody!['meetingNotes'], 'Ghi chú ban đầu');
+      final attendances = (savedNotesBody!['attendances'] as List)
+          .cast<Map<String, dynamic>>();
+      expect(attendances.length, 2);
+      expect(
+        attendances.every((a) => a['attendanceStatus'] == 'ATTENDED'),
+        isTrue,
+      );
+      expect(find.text('Có mặt 2/2'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'TaskDetailScreen displays complete TaskDto fields (milestone, sprint, labels, parent, audit) and supports adding dependencies',
+    (tester) async {
+      Map<String, dynamic>? addedDependencyBody;
+      final auth = await _signedInStudent((req) async {
+        if (req.url.path == '/api/v1/tasks/701' && req.method == 'GET') {
+          return _json({
+            'id': 701,
+            'projectId': 12,
+            'milestoneId': 40,
+            'sprintId': 8,
+            'parentTaskId': 700,
+            'title': 'Triển khai API điểm danh',
+            'description': 'Bổ sung điểm danh trưởng nhóm',
+            'status': 'IN_PROGRESS',
+            'priority': 'HIGH',
+            'storyPoints': 5,
+            'dueAt': '2026-12-25T10:00:00Z',
+            'completedAt': '2026-12-24T08:00:00Z',
+            'assigneeFullName': 'Nguyễn Minh An',
+            'createdByFullName': 'Trần Nam',
+            'createdAt': '2026-12-10T09:00:00Z',
+            'updatedAt': '2026-12-18T11:00:00Z',
+            'labels': ['backend', 'mobile'],
+            'concurrencyToken': 'tok-701',
+            'dependencies': const [],
+            'subtasks': const [],
+          });
+        }
+        if (req.url.path == '/api/v1/tasks/701/execution-actions') {
+          return _json({
+            ...capabilityFixture(status: 'IN_PROGRESS'),
+            'resourceId': 701,
+            'projectId': 12,
+            'concurrencyToken': 'tok-701',
+            'actions': [
+              {'code': 'change_task_status', 'allowed': true, 'reasons': []},
+              {'code': 'update_task', 'allowed': true, 'reasons': []},
+              {'code': 'assign_task', 'allowed': true, 'reasons': []},
+              {'code': 'create_task', 'allowed': true, 'reasons': []},
+            ],
+          });
+        }
+        if (req.url.path == '/api/v1/tasks/700') {
+          return _json({
+            'id': 700,
+            'projectId': 12,
+            'title': 'Hoàn thiện phân hệ Cuộc họp',
+            'status': 'IN_PROGRESS',
+          });
+        }
+        if (req.url.path == '/api/v1/milestones/project/12') {
+          return _json([
+            {'id': 40, 'title': 'Mốc 3 · Hoàn thiện sản phẩm'},
+          ]);
+        }
+        if (req.url.path == '/api/v1/projects/12/sprints') {
+          return _json({
+            'items': [
+              {'id': 8, 'name': 'Đợt 3 · Tích hợp'},
+            ],
+          });
+        }
+        if (req.url.path == '/api/v1/tasks/project/12') {
+          return _json({
+            'items': [
+              {
+                'id': 701,
+                'title': 'Triển khai API điểm danh',
+                'status': 'IN_PROGRESS',
+              },
+              {'id': 702, 'title': 'Thiết kế DB điểm danh', 'status': 'DONE'},
+            ],
+          });
+        }
+        if (req.url.path == '/api/v1/tasks/dependency' &&
+            req.method == 'POST') {
+          addedDependencyBody = jsonDecode(req.body) as Map<String, dynamic>;
+          return _json({'id': 1}, 201);
+        }
+        if (req.url.path == '/api/v1/tasks/701/comments' ||
+            req.url.path == '/api/v1/tasks/701/attachments' ||
+            req.url.path == '/api/v1/tasks/701/history' ||
+            req.url.path == '/api/v1/projects/12/members') {
+          return _json({'items': const []});
+        }
+        return _json({}, 404);
+      });
+      addTearDown(auth.dispose);
 
       await tester.pumpWidget(
-        MediaQuery(
-          data: const MediaQueryData(
-            size: Size(320, 667),
-            textScaler: TextScaler.linear(1.5),
-          ),
-          child: _app(
-            Scaffold(
-              body: Stack(
-                children: [
-                  const Center(child: Text('Workspace')),
-                  Positioned.fill(
-                    child: InAppChatBubbleOverlay(
-                      auth: auth,
-                      realtime: realtime,
-                      coordinator: coord,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
+        _app(TaskDetailScreen(auth: auth, id: 701, onChanged: () {})),
       );
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('in-app-chat-bubble-fab')), findsOneWidget);
-      expect(find.byKey(const Key('in-app-chat-bubble-badge')), findsOneWidget);
-      expect(find.text('3'), findsOneWidget);
+      expect(find.text('#backend'), findsOneWidget);
+      expect(find.text('#mobile'), findsOneWidget);
+      expect(find.text('Mốc 3 · Hoàn thiện sản phẩm'), findsOneWidget);
+      expect(find.text('Đợt 3 · Tích hợp'), findsOneWidget);
+      expect(find.text('5 điểm'), findsOneWidget);
+      expect(find.text('Hoàn thiện phân hệ Cuộc họp'), findsOneWidget);
+      expect(find.textContaining('Trần Nam'), findsOneWidget);
 
-      // Tap floating chat bubble -> opens quick chat sheet.
-      await tester.tap(find.byKey(const Key('in-app-chat-bubble-fab')));
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('task-add-dependency-btn')),
+        250,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.ensureVisible(
+        find.byKey(const Key('task-add-dependency-btn')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('task-add-dependency-btn')));
       await tester.pumpAndSettle();
 
-      expect(find.text('Bong bóng chat nhanh'), findsOneWidget);
-      expect(find.text('Nhóm EcoCart AI'), findsOneWidget);
-
-      // Tap "Ghim ra bong bóng ngoài máy" icon button.
-      await tester.tap(find.byTooltip('Ghim ra bong bóng ngoài máy'));
+      await tester.tap(find.byKey(const Key('task-dependency-confirm-btn')));
       await tester.pumpAndSettle();
 
-      expect(bridge.shownChatBubbles.length, 1);
-      expect(bridge.shownChatBubbles.first['conversationId'], '88');
+      expect(addedDependencyBody, isNotNull);
+      expect(addedDependencyBody!['taskId'], 701);
+      expect(addedDependencyBody!['dependsOnTaskId'], 702);
+      expect(addedDependencyBody!['dependencyType'], 'FINISH_TO_START');
       expect(tester.takeException(), isNull);
     },
   );
@@ -574,6 +749,17 @@ void main() {
         find.byKey(const Key('profile-notifications-card')),
         findsOneWidget,
       );
+
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('profile-open-chat-bubble-btn')),
+        200,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('profile-open-chat-bubble-btn')));
+      await tester.pumpAndSettle();
+
+      expect(bridge.shownChatBubbles.length, 1);
+      expect(bridge.shownChatBubbles.first['conversationId'], '');
 
       await tester.scrollUntilVisible(
         find.byKey(const Key('profile-test-notif-bubble-btn')),

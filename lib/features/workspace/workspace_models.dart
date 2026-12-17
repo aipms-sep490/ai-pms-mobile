@@ -41,7 +41,11 @@ String statusText(Object? value) {
   return switch (key) {
     'SUBMITTED' => 'Đã nộp',
     'WEEKLY' => 'Báo cáo tuần',
+    'BIWEEKLY' => 'Báo cáo 2 tuần',
     'MONTHLY' => 'Báo cáo tháng',
+    'AD_HOC' => 'Đột xuất',
+    'ATTENDED' => 'Có mặt',
+    'ABSENT' => 'Vắng mặt',
     'PENDING' || 'INVITED' => 'Đang chờ',
     'PENDING_MENTOR_CHECK' => 'Chờ Mentor MKT kiểm tra',
     'APPROVE_MENTOR_CHECK' => 'Mentor MKT đã đạt',

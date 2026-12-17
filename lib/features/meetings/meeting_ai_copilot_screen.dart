@@ -21,7 +21,7 @@ const _quickAskPrompts = [
   'Đã chốt việc gì và ai phụ trách?',
   'Có vướng mắc hay rủi ro nào vừa nêu?',
   'GVHD vừa góp ý hoặc yêu cầu sửa gì?',
-  'Còn mục agenda nào chưa bàn?',
+  'Còn nội dung chương trình họp nào chưa bàn?',
 ];
 
 /// Full Meeting AI Copilot screen integrating all 9 `MeetingVideoAiController`
@@ -53,7 +53,7 @@ class MeetingAiCopilotScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Meeting AI Copilot')),
+    appBar: AppBar(title: const Text('Trợ lý họp AI')),
     body: MeetingAiCopilotBody(
       auth: auth,
       meetingId: meetingId,
@@ -99,7 +99,7 @@ Future<void> showMeetingAiCopilotSheet(
                 const SizedBox(width: 8),
                 const Expanded(
                   child: Text(
-                    'Meeting AI Copilot',
+                    'Trợ lý họp AI',
                     style: TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.w800,
@@ -108,7 +108,7 @@ Future<void> showMeetingAiCopilotSheet(
                   ),
                 ),
                 IconButton(
-                  tooltip: 'Đóng AI Copilot',
+                  tooltip: 'Đóng Trợ lý họp AI',
                   onPressed: () => Navigator.pop(sheet),
                   icon: const Icon(Icons.close),
                 ),
@@ -371,7 +371,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
         _segments.add(created);
         // Do NOT advance _lastSegmentId here so concurrent speakers' earlier segments are never skipped.
         _noticeFailed = false;
-        _notice = 'Đã thêm ghi chú vào transcript cuộc họp.';
+        _notice = 'Đã thêm ghi chú vào lời thoại cuộc họp.';
       });
     } catch (error) {
       if (mounted) {
@@ -451,7 +451,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
       setState(() {
         _segments.add(created);
         _noticeFailed = false;
-        _notice = 'Đã gỡ băng đoạn âm thanh vào transcript.';
+        _notice = 'Đã gỡ băng đoạn âm thanh vào lời thoại.';
       });
     } catch (error) {
       if (mounted) {
@@ -503,7 +503,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
         scrollable: true,
         title: const Text('Xóa đoạn ghi chú này?'),
         content: const Text(
-          'Đoạn transcript này sẽ bị gỡ khỏi mạch hội thoại cuộc họp.',
+          'Đoạn lời thoại này sẽ bị gỡ khỏi mạch hội thoại cuộc họp.',
         ),
         actions: [
           TextButton(
@@ -527,7 +527,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
       setState(() {
         _segments.removeWhere((s) => idOf(s) == segId);
         _noticeFailed = false;
-        _notice = 'Đã xóa đoạn transcript.';
+        _notice = 'Đã xóa đoạn lời thoại.';
       });
     } catch (error) {
       if (mounted) {
@@ -565,7 +565,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
         _tab = _CopilotTab.summary;
         _noticeFailed = false;
         _notice = mode == 'LIVE_PULSE'
-            ? 'Đã tạo tóm tắt nhanh (Live Pulse).'
+            ? 'Đã tạo tóm tắt nhanh.'
             : 'Đã tạo biên bản cuộc họp đầy đủ.';
       });
     } catch (error) {
@@ -689,7 +689,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
         setState(() {
           _createdActionKeys.add(key);
           _noticeFailed = false;
-          _notice = 'Đã tạo Action Item từ gợi ý AI.';
+          _notice = 'Đã tạo việc cần làm từ gợi ý AI.';
         });
       }
     } catch (error) {
@@ -788,7 +788,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
                 child: HorizontalChoices(
                   children: [
                     ChoiceChip(
-                      label: Text('Transcript (${_segments.length})'),
+                      label: Text('Lời thoại (${_segments.length})'),
                       selected: _tab == _CopilotTab.transcript,
                       onSelected: (_) =>
                           setState(() => _tab = _CopilotTab.transcript),
@@ -805,7 +805,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
                       onSelected: (_) => setState(() => _tab = _CopilotTab.ask),
                     ),
                     ChoiceChip(
-                      label: const Text('AI Coach'),
+                      label: const Text('Cố vấn AI'),
                       selected: _tab == _CopilotTab.coach,
                       onSelected: (_) =>
                           setState(() => _tab = _CopilotTab.coach),
@@ -830,7 +830,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
                         const AcademicNotice(
                           tone: NoticeTone.info,
                           title: 'Dịch vụ AI tạm thời dự phòng',
-                          message: 'Transcript và ghi chú tay vẫn hoạt động bình thường. Tóm tắt AI có thể dùng chế độ dự phòng.',
+                          message: 'Lời thoại và ghi chú tay vẫn hoạt động bình thường. Tóm tắt AI có thể dùng chế độ dự phòng.',
                         ),
                         const SizedBox(height: 14),
                       ],
@@ -861,7 +861,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
         : _segments;
     return [
       FormSectionCard(
-        title: 'Ghi chú trực tiếp vào transcript',
+        title: 'Ghi chú trực tiếp vào lời thoại',
         subtitle: widget.meetingTitle,
         icon: Icons.edit_note_outlined,
         children: [
@@ -960,7 +960,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
           tone: StatusTone.info,
           title: _highlightOnly
               ? 'Chưa có đoạn nào được đánh dấu quan trọng.'
-              : 'Chưa có transcript cho cuộc họp này.',
+              : 'Chưa có lời thoại cho cuộc họp này.',
           subtitle: 'Thêm ghi chú tay ở trên hoặc bật phụ đề khi họp để AI tổng hợp biên bản chính xác.',
         )
       else
@@ -1026,7 +1026,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
                       if (_currentUserId != null &&
                           seg['createdBy'] == _currentUserId)
                         IconButton(
-                          tooltip: 'Xóa đoạn transcript',
+                          tooltip: 'Xóa đoạn lời thoại',
                           onPressed: _busy ? null : () => _deleteSegment(seg),
                           icon: const Icon(
                             Icons.delete_outline,
@@ -1137,7 +1137,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
           icon: Icons.auto_awesome_outlined,
           tone: StatusTone.primary,
           title: 'Chưa có bản tóm tắt AI nào được tạo cho cuộc họp này.',
-          subtitle: 'Nhấn "Tạo biên bản đầy đủ" hoặc "Tóm tắt nhanh" phía trên để AI tổng hợp từ transcript và nội dung họp.',
+          subtitle: 'Nhấn "Tạo biên bản đầy đủ" hoặc "Tóm tắt nhanh" phía trên để AI tổng hợp từ lời thoại và nội dung họp.',
         )
       else ...[
         Surface(
@@ -1290,7 +1290,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
         if (actions.isNotEmpty) ...[
           const SizedBox(height: 16),
           SectionHeader(
-            'Action Items AI đề xuất',
+            'Việc cần làm AI đề xuất',
             icon: Icons.checklist_outlined,
             trailing: StatusBadge('${actions.length}'),
           ),
@@ -1358,7 +1358,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
                             alignment: Alignment.centerRight,
                             child: created
                                 ? const StatusBadge(
-                                    'Đã tạo Action Item',
+                                    'Đã tạo việc cần làm',
                                     tone: StatusTone.success,
                                   )
                                 : FilledButton.icon(
@@ -1370,7 +1370,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
                                             key,
                                           ),
                                     icon: const Icon(Icons.add_task, size: 16),
-                                    label: const Text('Tạo Action Item'),
+                                    label: const Text('Tạo việc cần làm'),
                                   ),
                           ),
                         ],
@@ -1403,7 +1403,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
         if (agendaCoverage.isNotEmpty) ...[
           const SizedBox(height: 14),
           FormSectionCard(
-            title: 'Mức độ phủ Agenda',
+            title: 'Mức độ phủ nội dung họp',
             icon: Icons.fact_check_outlined,
             children: [
               for (final ag in agendaCoverage)
@@ -1457,7 +1457,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
   List<Widget> _buildAskTab() => [
     FormSectionCard(
       title: 'Hỏi AI về cuộc họp này',
-      subtitle: 'Dựa trực tiếp trên transcript, agenda và bối cảnh đồ án',
+      subtitle: 'Dựa trực tiếp trên lời thoại, nội dung họp và bối cảnh đồ án',
       icon: Icons.question_answer_outlined,
       children: [
         TextField(
@@ -1524,7 +1524,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
                     (qa['citations'] as List).isNotEmpty) ...[
                   const SizedBox(height: 10),
                   const Text(
-                    'Trích dẫn transcript:',
+                    'Trích dẫn lời thoại:',
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w700,
@@ -1602,7 +1602,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
           QuickActionItem(
             label: _coachBusyMode == 'AGENDA_CHECK'
                 ? 'Đang rà soát…'
-                : 'Soi Agenda',
+                : 'Soi nội dung họp',
             subtitle: 'Mục chưa bàn & gợi ý',
             icon: Icons.fact_check_outlined,
             tone: StatusTone.info,
@@ -1611,8 +1611,8 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
           QuickActionItem(
             label: _coachBusyMode == 'TASK_AUDIT'
                 ? 'Đang đối chiếu…'
-                : 'Đối chiếu Task',
-            subtitle: 'So khớp task quá hạn',
+                : 'Đối chiếu công việc',
+            subtitle: 'So khớp công việc quá hạn',
             icon: Icons.checklist_outlined,
             tone: StatusTone.warning,
             onTap: _busy ? null : () => _runCoach('TASK_AUDIT'),
@@ -1636,8 +1636,8 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
         const EmptyStateCard(
           icon: Icons.psychology_outlined,
           tone: StatusTone.primary,
-          title: 'Chọn chế độ AI Coach phía trên',
-          subtitle: 'AI sẽ rà soát transcript so với agenda, tiến độ công việc và đề xuất điểm cần chốt ngay.',
+          title: 'Chọn chế độ Cố vấn AI phía trên',
+          subtitle: 'AI sẽ rà soát lời thoại so với nội dung họp, tiến độ công việc và đề xuất điểm cần chốt ngay.',
         )
       else ...[
         Surface(
@@ -1646,7 +1646,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                textOf(coach, 'headline', 'Phân tích AI Coach'),
+                textOf(coach, 'headline', 'Phân tích Cố vấn AI'),
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 8),
@@ -1772,13 +1772,13 @@ String _sourceLabel(String raw) => switch (raw.toUpperCase()) {
   'WEB_SPEECH' => 'Phụ đề trực tiếp',
   'AUDIO_STT' => 'Gỡ băng audio',
   'MANUAL_NOTE' => 'Ghi chú tay',
-  _ => raw.isEmpty ? 'Transcript' : raw,
+  _ => raw.isEmpty ? 'Lời thoại' : raw,
 };
 
 String _insightTypeLabel(String raw) => switch (raw.toUpperCase()) {
   'LIVE_PULSE' => 'Tóm tắt nhanh',
   'FULL_MINUTES' => 'Biên bản đầy đủ',
-  'COACH_CHECK' => 'AI Coach',
+  'COACH_CHECK' => 'Cố vấn AI',
   _ => raw,
 };
 

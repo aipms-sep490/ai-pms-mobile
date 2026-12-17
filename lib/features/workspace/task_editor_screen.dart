@@ -947,7 +947,7 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                                   ),
                                                 ),
                                                 subtitle: const Text(
-                                                  'Trạng thái, Sprint, nhãn/tags & Trọng tâm tuần',
+                                                  'Trạng thái, đợt làm việc, nhãn phân loại & Trọng tâm tuần',
                                                   style: TextStyle(
                                                     fontSize: 12,
                                                     color: AppColors.textMuted,
@@ -1005,7 +1005,7 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                                       itemHeight: null,
                                                       decoration:
                                                           const InputDecoration(
-                                                            labelText: 'Sprint (không bắt buộc)',
+                                                            labelText: 'Đợt làm việc (không bắt buộc)',
                                                           ),
                                                       items: [
                                                         const DropdownMenuItem<
@@ -1013,7 +1013,7 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                                         >(
                                                           value: null,
                                                           child: Text(
-                                                            'Chưa gắn Sprint',
+                                                            'Chưa gắn đợt làm việc',
                                                           ),
                                                         ),
                                                         for (final s
@@ -1043,7 +1043,7 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                                     alignment:
                                                         Alignment.centerLeft,
                                                     child: Text(
-                                                      'Story Points (không bắt buộc)',
+                                                      'Điểm độ khó (không bắt buộc)',
                                                       style: TextStyle(
                                                         fontSize: 13.5,
                                                         fontWeight:
@@ -1123,7 +1123,7 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                                     decoration:
                                                         const InputDecoration(
                                                           labelText: 'Nhãn / Tags (tùy chọn, phân cách dấu phẩy)',
-                                                          hintText: 'Ví dụ: backend, sprint-3, srs',
+                                                          hintText: 'Ví dụ: backend, dot-3, tai-lieu',
                                                         ),
                                                   ),
                                                   const SizedBox(height: 6),

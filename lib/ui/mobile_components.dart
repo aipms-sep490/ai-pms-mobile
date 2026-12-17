@@ -247,6 +247,7 @@ class StatusBadge extends StatelessWidget {
     'ELIGIBLE' ||
     'COMPLETE_SECTION' ||
     'VERIFIED' ||
+    'ATTENDED' ||
     'RESOLVED' ||
     'REVIEWED' => StatusTone.success,
     'IN_PROGRESS' ||
@@ -262,6 +263,7 @@ class StatusBadge extends StatelessWidget {
     'OVERDUE' ||
     'REJECTED' ||
     'DECLINED' ||
+    'ABSENT' ||
     'FAIL' ||
     'FAILED' ||
     'NOT_ELIGIBLE' ||

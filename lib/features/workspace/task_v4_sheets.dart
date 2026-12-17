@@ -463,7 +463,7 @@ class _TaskBoardSheetState extends State<_TaskBoardSheet> {
       if (_sprintId != null && !validIds.contains(_sprintId)) {
         collected.insert(0, {
           'id': _sprintId,
-          'name': textOf(widget.task, 'sprintName', 'Sprint #$_sprintId'),
+          'name': textOf(widget.task, 'sprintName', 'Đợt #$_sprintId'),
           'status': 'ACTIVE',
         });
       }
@@ -536,7 +536,7 @@ class _TaskBoardSheetState extends State<_TaskBoardSheet> {
                       child: Semantics(
                         header: true,
                         child: Text(
-                          'Sprint & Story Points',
+                          'Đợt làm việc & Điểm độ khó',
                           style: Theme.of(context).textTheme.titleLarge,
                         ),
                       ),
@@ -566,11 +566,13 @@ class _TaskBoardSheetState extends State<_TaskBoardSheet> {
                     initialValue: _sprintId,
                     isExpanded: true,
                     itemHeight: null,
-                    decoration: const InputDecoration(labelText: 'Sprint'),
+                    decoration: const InputDecoration(
+                      labelText: 'Đợt làm việc',
+                    ),
                     items: [
                       const DropdownMenuItem<int?>(
                         value: null,
-                        child: Text('Backlog (chưa gắn Sprint)'),
+                        child: Text('Kho chờ (chưa gắn đợt)'),
                       ),
                       for (final s in _sprints)
                         () {
@@ -602,7 +604,7 @@ class _TaskBoardSheetState extends State<_TaskBoardSheet> {
                   ),
                   const SizedBox(height: 14),
                   const Text(
-                    'Story Points',
+                    'Điểm độ khó',
                     style: TextStyle(
                       fontWeight: FontWeight.w600,
                       fontSize: 13.5,

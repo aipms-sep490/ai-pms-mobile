@@ -158,7 +158,7 @@ String humanizeDefenseCategory(String raw) {
 /// inside descriptive Vietnamese strings (Pre-flight, Defense weaknesses,
 /// Notifications) while preserving readability and V5.2 terminology.
 String humanizeDisplayText(String raw) {
-  var text = raw.trim();
+  var text = humanizeStageTitle(raw.trim());
   if (text.isEmpty) return text;
 
   // 1. Replace parenthetical raw codes cleanly.
@@ -219,10 +219,24 @@ String humanizeDisplayText(String raw) {
     'ACTIVE': 'Đang hoạt động',
     'DONE': 'Hoàn thành',
     'CRITICAL': 'Nghiêm trọng',
+    'WEEKLY': 'tuần',
+    'BIWEEKLY': '2 tuần',
+    'MONTHLY': 'tháng',
+    'AD_HOC': 'đột xuất',
+    'MILESTONE': 'mốc tiến độ',
   };
   for (final entry in statusMap.entries) {
     text = text.replaceAll(RegExp('\\b${entry.key}\\b'), entry.value);
   }
+  text = text
+      .replaceAll(
+        RegExp(r'\bAction\s+Items?\b', caseSensitive: false),
+        'Việc cần làm',
+      )
+      .replaceAll(
+        RegExp(r'\bMeeting\s+AI\s+Copilot\b', caseSensitive: false),
+        'Trợ lý họp AI',
+      );
 
   // 4. Clean double spaces or empty parentheses left after cleanup.
   text = text

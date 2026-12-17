@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/formatting/vietnamese_humanizer.dart';
 import '../../core/network/offline_cache_store.dart';
 import '../../core/realtime_hub_manager.dart';
 import '../../core/routing/deep_link_router.dart';
@@ -503,7 +504,7 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
         else ...[
           for (final item in visibleTriage)
             RecordTile(
-              title: textOf(item, 'title'),
+              title: humanizeDisplayText(textOf(item, 'title')),
               icon: DeepLinkRouter.iconForKind(textOf(item, 'kind', '')),
               urgent: const {
                 'HIGH',
@@ -1155,7 +1156,7 @@ class _SupervisorProjectDetailScreenState
                   ),
                   QuickActionItem(
                     label: 'Công việc đồ án',
-                    subtitle: 'Danh sách & bảng Kanban',
+                    subtitle: 'Danh sách & bảng cột',
                     icon: Icons.check_box_outlined,
                     tone: StatusTone.info,
                     onTap: () => openSub(

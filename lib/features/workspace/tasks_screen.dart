@@ -299,7 +299,7 @@ class _TasksScreenState extends State<TasksScreen> {
         return '${textOf(s, 'name')}$active';
       }
     }
-    return 'Sprint #$sprintId';
+    return 'Đợt #$sprintId';
   }
 
   Future<void> _openSprintSheet(List<Json> sprints) async {
@@ -308,7 +308,7 @@ class _TasksScreenState extends State<TasksScreen> {
       useSafeArea: true,
       isScrollControlled: true,
       builder: (sheet) => KeyboardSafeSheet(
-        title: 'Lọc theo Sprint',
+        title: 'Lọc theo đợt làm việc',
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -322,7 +322,7 @@ class _TasksScreenState extends State<TasksScreen> {
                     ? AppColors.primary
                     : AppColors.textMuted,
               ),
-              title: const Text('Tất cả Sprint'),
+              title: const Text('Tất cả đợt làm việc'),
               onTap: () => Navigator.pop(sheet, -1),
             ),
             for (final sprint in sprints)
@@ -534,7 +534,7 @@ class _TasksScreenState extends State<TasksScreen> {
                 backgroundColor: AppColors.primary,
                 smallSize: 8,
                 child: IconButton.outlined(
-                  tooltip: 'Lọc theo Sprint',
+                  tooltip: 'Lọc theo đợt làm việc',
                   constraints: const BoxConstraints(
                     minWidth: 48,
                     minHeight: 48,
@@ -631,7 +631,7 @@ class _TasksScreenState extends State<TasksScreen> {
                         SizedBox(width: 6),
                         Flexible(
                           child: Text(
-                            'Bảng Kanban',
+                            'Bảng cột',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -814,6 +814,9 @@ typedef _TaskDetailData = ({
   List<Json> history,
   Map<int, Json> depTasks,
   List<Json> evidence,
+  String? milestoneTitle,
+  String? sprintName,
+  Json? parentTask,
 });
 
 class _TaskDetailScreenState extends State<TaskDetailScreen> {
@@ -864,8 +867,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.view_kanban_outlined),
-                title: const Text('Sprint & Story Points'),
-                subtitle: const Text('Gắn Sprint và điểm ước lượng'),
+                title: const Text('Đợt làm việc & Điểm độ khó'),
+                subtitle: const Text('Gắn đợt làm việc và điểm ước lượng'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => Navigator.pop(sheet, 'board'),
               ),
@@ -969,7 +972,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         widget.onChanged();
         setState(() {
           _failed = false;
-          _message = 'Đã cập nhật Sprint & Story Points.';
+          _message = 'Đã cập nhật đợt làm việc & điểm độ khó.';
           _revision++;
         });
       }
@@ -1154,12 +1157,294 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         }
       }
     }
+
+    // Best-effort resolve Milestone name, Sprint name, and Parent Task title.
+    String? milestoneTitle = textOf(task, 'milestoneTitle', '').isNotEmpty
+        ? textOf(task, 'milestoneTitle')
+        : null;
+    String? sprintName = textOf(task, 'sprintName', '').isNotEmpty
+        ? textOf(task, 'sprintName')
+        : null;
+    Json? parentTask;
+
+    final projectId =
+        (access.capability['projectId'] as num?)?.toInt() ??
+        (task['projectId'] as num?)?.toInt() ??
+        0;
+    final milestoneId = (task['milestoneId'] as num?)?.toInt() ?? 0;
+    final sprintId = (task['sprintId'] as num?)?.toInt() ?? 0;
+    final parentTaskId = (task['parentTaskId'] as num?)?.toInt() ?? 0;
+
+    final metaFutures = await Future.wait<Object?>([
+      if (milestoneTitle == null && projectId > 0 && milestoneId > 0)
+        widget.auth
+            .request('/api/v1/milestones/project/$projectId')
+            .catchError((_) => null)
+      else
+        Future<Object?>.value(null),
+      if (sprintName == null && projectId > 0 && sprintId > 0)
+        widget.auth
+            .request('/api/v1/projects/$projectId/sprints?page=1&pageSize=50')
+            .catchError((_) => null)
+      else
+        Future<Object?>.value(null),
+      if (parentTaskId > 0)
+        widget.auth
+            .request('/api/v1/tasks/$parentTaskId')
+            .catchError((_) => null)
+      else
+        Future<Object?>.value(null),
+    ]);
+
+    if (milestoneTitle == null && metaFutures[0] != null) {
+      final raw = metaFutures[0];
+      final list = raw is List
+          ? recordsOf(raw)
+          : (raw is Map && raw['items'] is List
+                ? recordsOf(raw['items'])
+                : const <Json>[]);
+      for (final m in list) {
+        if ((m['id'] as num?)?.toInt() == milestoneId) {
+          milestoneTitle = humanizeDisplayText(textOf(m, 'title', ''));
+          break;
+        }
+      }
+    }
+    if (sprintName == null && metaFutures[1] != null) {
+      final raw = metaFutures[1];
+      final list = raw is List
+          ? recordsOf(raw)
+          : (raw is Map && raw['items'] is List
+                ? recordsOf(raw['items'])
+                : const <Json>[]);
+      for (final s in list) {
+        if ((s['id'] as num?)?.toInt() == sprintId) {
+          sprintName = textOf(s, 'name', '');
+          break;
+        }
+      }
+    }
+    if (metaFutures[2] is Map) {
+      parentTask = objectOf(metaFutures[2]);
+    }
+
     return (
       access: access,
       history: history,
       depTasks: depTasks,
       evidence: evidence,
+      milestoneTitle: milestoneTitle,
+      sprintName: sprintName,
+      parentTask: parentTask,
     );
+  }
+
+  Future<void> _addDependency(TaskAccess access) async {
+    if (_saving) return;
+    final projectId =
+        (access.capability['projectId'] as num?)?.toInt() ??
+        (access.task['projectId'] as num?)?.toInt() ??
+        0;
+    if (projectId <= 0) return;
+
+    setState(() {
+      _saving = true;
+      _message = null;
+    });
+    List<Json> candidates = const [];
+    try {
+      final raw = await widget.auth.request(
+        '/api/v1/tasks/project/$projectId?page=1&pageSize=50',
+      );
+      final all = raw is Json && raw['items'] is List
+          ? recordsOf(raw['items'])
+          : const <Json>[];
+      final existingIds = access.task['dependencies'] is List
+          ? recordsOf(access.task['dependencies'])
+                .map((d) => (d['dependsOnTaskId'] as num?)?.toInt() ?? 0)
+                .toSet()
+          : <int>{};
+      candidates = all.where((t) {
+        final tid = (t['id'] as num?)?.toInt() ?? 0;
+        return tid > 0 && tid != widget.id && !existingIds.contains(tid);
+      }).toList();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _message = errorText(e);
+        });
+      }
+      setState(() => _saving = false);
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _saving = false);
+
+    if (candidates.isEmpty) {
+      setState(() {
+        _failed = false;
+        _message = 'Không còn công việc khác trong đồ án để gắn phụ thuộc.';
+      });
+      return;
+    }
+
+    var selectedTaskId = (candidates.first['id'] as num).toInt();
+    var selectedType = 'FINISH_TO_START';
+
+    final picked = await showModalBottomSheet<Json>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sheetCtx, setSheet) => KeyboardSafeSheet(
+          title: 'Thêm công việc phụ thuộc',
+          subtitle: 'Chọn công việc cần xử lý trước hoặc song song.',
+          footer: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => Navigator.pop(sheetCtx),
+                  child: const Text('Hủy'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton(
+                  key: const Key('task-dependency-confirm-btn'),
+                  onPressed: () => Navigator.pop(sheetCtx, {
+                    'dependsOnTaskId': selectedTaskId,
+                    'dependencyType': selectedType,
+                  }),
+                  child: const Text('Thêm phụ thuộc'),
+                ),
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<int>(
+                initialValue: selectedTaskId,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Công việc tiền nhiệm',
+                ),
+                items: [
+                  for (final t in candidates)
+                    DropdownMenuItem<int>(
+                      value: (t['id'] as num).toInt(),
+                      child: Text(
+                        textOf(t, 'title', 'Công việc #${t['id']}'),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (v) {
+                  if (v != null) setSheet(() => selectedTaskId = v);
+                },
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: selectedType,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Loại phụ thuộc'),
+                items: const [
+                  DropdownMenuItem(
+                    value: 'FINISH_TO_START',
+                    child: Text('Hoàn thành trước khi bắt đầu'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'START_TO_START',
+                    child: Text('Bắt đầu song song cùng nhau'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'FINISH_TO_FINISH',
+                    child: Text('Hoàn thành cùng nhau'),
+                  ),
+                ],
+                onChanged: (v) {
+                  if (v != null) setSheet(() => selectedType = v);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (!mounted || picked == null) return;
+    setState(() {
+      _saving = true;
+      _message = null;
+    });
+    try {
+      await widget.auth.request(
+        '/api/v1/tasks/dependency',
+        method: 'POST',
+        body: {
+          'taskId': widget.id,
+          'dependsOnTaskId': picked['dependsOnTaskId'],
+          'dependencyType': picked['dependencyType'],
+          'concurrencyToken': access.token,
+        },
+      );
+      widget.onChanged();
+      if (mounted) {
+        setState(() {
+          _failed = false;
+          _message = 'Đã thêm công việc phụ thuộc.';
+          _revision++;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _message = errorText(e);
+          if (e is ApiException && e.requiresReload) _revision++;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _removeDependency(TaskAccess access, int depTaskId) async {
+    if (_saving || depTaskId <= 0) return;
+    setState(() {
+      _saving = true;
+      _message = null;
+    });
+    try {
+      final token = access.token;
+      final q = token.isEmpty
+          ? ''
+          : '?${Uri(queryParameters: {'concurrencyToken': token}).query}';
+      await widget.auth.request(
+        '/api/v1/tasks/${widget.id}/dependency/$depTaskId$q',
+        method: 'DELETE',
+      );
+      widget.onChanged();
+      if (mounted) {
+        setState(() {
+          _failed = false;
+          _message = 'Đã gỡ công việc phụ thuộc.';
+          _revision++;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _message = errorText(e);
+          if (e is ApiException && e.requiresReload) _revision++;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   Future<void> _uploadEvidence(TaskAccess access) async {
@@ -1504,6 +1789,13 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                           tone: StatusTone.primary,
                           icon: Icons.verified_outlined,
                         ),
+                      if (task['labels'] is List)
+                        for (final rawLbl in (task['labels'] as List))
+                          if ('$rawLbl'.trim().isNotEmpty)
+                            StatusBadge(
+                              '#${'$rawLbl'.trim()}',
+                              tone: StatusTone.neutral,
+                            ),
                     ],
                   ),
                   const SizedBox(height: 14),
@@ -1693,6 +1985,27 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
             if (_activeTab == 0) ...[
               InfoMetaGrid(
                 items: [
+                  if ((task['milestoneId'] as num?) != null &&
+                      (task['milestoneId'] as num).toInt() > 0)
+                    InfoMetaItem(
+                      label: 'Mốc tiến độ',
+                      value: (data.milestoneTitle?.isNotEmpty == true)
+                          ? data.milestoneTitle!
+                          : 'Mốc #${task['milestoneId']}',
+                      icon: Icons.flag_outlined,
+                      tone: StatusTone.primary,
+                    ),
+                  InfoMetaItem(
+                    label: 'Đợt làm việc',
+                    value: (data.sprintName?.isNotEmpty == true)
+                        ? data.sprintName!
+                        : ((task['sprintId'] as num?) != null &&
+                              (task['sprintId'] as num).toInt() > 0)
+                        ? 'Đợt #${task['sprintId']}'
+                        : 'Kho chờ',
+                    icon: Icons.directions_run_outlined,
+                    tone: StatusTone.info,
+                  ),
                   InfoMetaItem(
                     label: 'Bắt đầu dự kiến',
                     value: displayDate(task['startAt']),
@@ -1705,6 +2018,20 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                     icon: Icons.event_outlined,
                     tone: StatusTone.primary,
                   ),
+                  if (task['completedAt'] != null)
+                    InfoMetaItem(
+                      label: 'Hoàn thành lúc',
+                      value: displayDate(task['completedAt']),
+                      icon: Icons.task_alt_outlined,
+                      tone: StatusTone.success,
+                    ),
+                  if (task['blockedSinceAt'] != null)
+                    InfoMetaItem(
+                      label: 'Bị chặn từ',
+                      value: displayDate(task['blockedSinceAt']),
+                      icon: Icons.block_outlined,
+                      tone: StatusTone.danger,
+                    ),
                   if (textOf(task, 'taskCategory', '').isNotEmpty)
                     InfoMetaItem(
                       label: 'Phân loại công việc',
@@ -1724,7 +2051,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                   if (task['storyPoints'] is int)
                     InfoMetaItem(
                       label: 'Điểm độ khó',
-                      value: '${task['storyPoints']} SP',
+                      value: '${task['storyPoints']} điểm',
                       icon: Icons.speed_outlined,
                       tone: StatusTone.neutral,
                     ),
@@ -1736,8 +2063,57 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                       icon: Icons.swap_horiz,
                       tone: StatusTone.warning,
                     ),
+                  if (textOf(task, 'createdByFullName', '').isNotEmpty)
+                    InfoMetaItem(
+                      label: 'Người tạo',
+                      value:
+                          '${textOf(task, 'createdByFullName')} · ${displayDate(task['createdAt'])}',
+                      icon: Icons.person_outline,
+                      tone: StatusTone.neutral,
+                    ),
+                  if (task['updatedAt'] != null)
+                    InfoMetaItem(
+                      label: 'Cập nhật gần nhất',
+                      value: displayDate(task['updatedAt']),
+                      icon: Icons.update_outlined,
+                      tone: StatusTone.neutral,
+                    ),
                 ],
               ),
+              if (data.parentTask != null ||
+                  ((task['parentTaskId'] as num?)?.toInt() ?? 0) > 0) ...[
+                const SizedBox(height: 12),
+                () {
+                  final pid = (task['parentTaskId'] as num?)?.toInt() ?? 0;
+                  final pTitle = data.parentTask != null
+                      ? textOf(data.parentTask!, 'title', 'Công việc #$pid')
+                      : 'Công việc #$pid';
+                  return RecordTile(
+                    title: pTitle,
+                    icon: Icons.subdirectory_arrow_right_outlined,
+                    badge: 'Công việc cha',
+                    badgeTone: StatusTone.info,
+                    subtitle: data.parentTask != null
+                        ? 'Trạng thái: ${statusText(data.parentTask!['status'])}'
+                        : 'Chạm để mở công việc cha',
+                    onTap: pid > 0
+                        ? () async {
+                            await Navigator.push(
+                              context,
+                              MaterialPageRoute<void>(
+                                builder: (_) => TaskDetailScreen(
+                                  auth: widget.auth,
+                                  id: pid,
+                                  onChanged: widget.onChanged,
+                                ),
+                              ),
+                            );
+                            if (mounted) await refresh();
+                          }
+                        : null,
+                  );
+                }(),
+              ],
               const SizedBox(height: 14),
               Surface(
                 child: ContentSection(
@@ -1796,69 +2172,112 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                     ),
                 ],
               ),
-              if (dependencies.isNotEmpty) ...[
+              if (dependencies.isNotEmpty ||
+                  (!offline && access.allows('update_task'))) ...[
                 const SizedBox(height: 18),
                 SectionHeader(
                   'Công việc phụ thuộc',
                   icon: Icons.account_tree_outlined,
-                  trailing: StatusBadge('${dependencies.length}'),
+                  trailing: Wrap(
+                    spacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      StatusBadge('${dependencies.length}'),
+                      if (!offline && access.allows('update_task'))
+                        TextButton.icon(
+                          key: const Key('task-add-dependency-btn'),
+                          onPressed: _saving
+                              ? null
+                              : () => _addDependency(access),
+                          icon: const Icon(Icons.add_link, size: 18),
+                          label: const Text('Thêm'),
+                        ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 10),
-                for (final dependency in dependencies)
-                  Builder(
-                    builder: (context) {
-                      final depId = dependency['dependsOnTaskId'] is int
-                          ? dependency['dependsOnTaskId'] as int
-                          : 0;
-                      final resolved = depTasks[depId];
-                      final resolvedTitle = resolved != null
-                          ? textOf(resolved, 'title', '')
-                          : textOf(dependency, 'dependsOnTaskTitle', '');
-                      final resolvedCode = resolved != null
-                          ? textOf(resolved, 'taskCode', '')
-                          : textOf(dependency, 'dependsOnTaskCode', '');
-                      final resolvedStatus = resolved != null
-                          ? textOf(resolved, 'status', '')
-                          : '';
-                      final displayTitle = resolvedTitle.isNotEmpty
-                          ? resolvedTitle
-                          : (resolvedCode.isNotEmpty
-                                ? resolvedCode
-                                : 'Công việc #$depId');
-                      final subtitleParts = <String>[
-                        if (resolvedCode.isNotEmpty && resolvedTitle.isNotEmpty)
-                          resolvedCode,
-                        if (resolvedStatus.isNotEmpty)
-                          'Trạng thái: ${statusText(resolvedStatus)}',
-                      ];
-                      return RecordTile(
-                        title: displayTitle,
-                        icon: Icons.link_outlined,
-                        badge: humanizeDependencyType(
-                          textOf(dependency, 'dependencyType'),
-                        ),
-                        badgeTone: StatusTone.warning,
-                        subtitle: subtitleParts.isNotEmpty
-                            ? subtitleParts.join(' · ')
-                            : 'Chạm để mở chi tiết công việc tiền nhiệm.',
-                        onTap: depId > 0 && !_saving
-                            ? () async {
-                                await Navigator.push(
-                                  context,
-                                  MaterialPageRoute<void>(
-                                    builder: (_) => TaskDetailScreen(
-                                      auth: widget.auth,
-                                      id: depId,
-                                      onChanged: widget.onChanged,
-                                    ),
-                                  ),
-                                );
-                                if (mounted) await refresh();
-                              }
-                            : null,
-                      );
-                    },
-                  ),
+                if (dependencies.isEmpty)
+                  const EmptyStateCard(
+                    icon: Icons.account_tree_outlined,
+                    title: 'Chưa gắn công việc phụ thuộc.',
+                  )
+                else
+                  for (final dependency in dependencies)
+                    Builder(
+                      builder: (context) {
+                        final depId = dependency['dependsOnTaskId'] is int
+                            ? dependency['dependsOnTaskId'] as int
+                            : 0;
+                        final resolved = depTasks[depId];
+                        final resolvedTitle = resolved != null
+                            ? textOf(resolved, 'title', '')
+                            : textOf(dependency, 'dependsOnTaskTitle', '');
+                        final resolvedCode = resolved != null
+                            ? textOf(resolved, 'taskCode', '')
+                            : textOf(dependency, 'dependsOnTaskCode', '');
+                        final resolvedStatus = resolved != null
+                            ? textOf(resolved, 'status', '')
+                            : '';
+                        final displayTitle = resolvedTitle.isNotEmpty
+                            ? resolvedTitle
+                            : (resolvedCode.isNotEmpty
+                                  ? resolvedCode
+                                  : 'Công việc #$depId');
+                        final subtitleParts = <String>[
+                          if (resolvedCode.isNotEmpty &&
+                              resolvedTitle.isNotEmpty)
+                            resolvedCode,
+                          if (resolvedStatus.isNotEmpty)
+                            'Trạng thái: ${statusText(resolvedStatus)}',
+                        ];
+                        return Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Expanded(
+                              child: RecordTile(
+                                title: displayTitle,
+                                icon: Icons.link_outlined,
+                                badge: humanizeDependencyType(
+                                  textOf(dependency, 'dependencyType'),
+                                ),
+                                badgeTone: StatusTone.warning,
+                                subtitle: subtitleParts.isNotEmpty
+                                    ? subtitleParts.join(' · ')
+                                    : 'Chạm để mở chi tiết công việc tiền nhiệm.',
+                                onTap: depId > 0 && !_saving
+                                    ? () async {
+                                        await Navigator.push(
+                                          context,
+                                          MaterialPageRoute<void>(
+                                            builder: (_) => TaskDetailScreen(
+                                              auth: widget.auth,
+                                              id: depId,
+                                              onChanged: widget.onChanged,
+                                            ),
+                                          ),
+                                        );
+                                        if (mounted) await refresh();
+                                      }
+                                    : null,
+                              ),
+                            ),
+                            if (!offline &&
+                                access.allows('update_task') &&
+                                depId > 0)
+                              IconButton(
+                                tooltip: 'Gỡ phụ thuộc',
+                                onPressed: _saving
+                                    ? null
+                                    : () => _removeDependency(access, depId),
+                                icon: const Icon(
+                                  Icons.link_off_outlined,
+                                  color: AppColors.danger,
+                                ),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
               ],
               const SizedBox(height: 18),
               ExcludeFocus(

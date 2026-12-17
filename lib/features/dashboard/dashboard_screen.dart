@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/formatting/vietnamese_humanizer.dart';
 import '../../core/network/offline_cache_store.dart';
 import '../../core/realtime_hub_manager.dart';
 import '../../core/routing/deep_link_router.dart';
@@ -566,7 +567,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 for (final item
                     in (_showAllActions ? _nextActions : _nextActions.take(4)))
                   RecordTile(
-                    title: textOf(item, 'title'),
+                    title: humanizeDisplayText(textOf(item, 'title')),
                     icon: DeepLinkRouter.iconForKind(textOf(item, 'kind', '')),
                     urgent: const {
                       'HIGH',
@@ -1532,7 +1533,7 @@ class _DeadlineRow extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               Text(
-                deadline.title,
+                humanizeDisplayText(deadline.title),
                 style: const TextStyle(
                   fontSize: 15.5,
                   height: 1.4,

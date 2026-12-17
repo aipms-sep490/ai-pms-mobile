@@ -178,7 +178,7 @@ void main() {
 
       // 5-axis badges + >48h handoff warning visible
       expect(find.text('SE-101'), findsOneWidget);
-      expect(find.text('5 SP'), findsOneWidget);
+      expect(find.text('5 điểm'), findsOneWidget);
       expect(find.text('Cốt lõi Chặng'), findsOneWidget);
       expect(find.textContaining('trên 48 giờ'), findsOneWidget);
 

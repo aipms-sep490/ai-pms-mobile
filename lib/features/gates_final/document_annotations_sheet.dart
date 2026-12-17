@@ -927,7 +927,7 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
     if (!hasBoundMilestone && milestones.isEmpty) {
       setState(
         () => _error =
-            'Đồ án chưa có Milestone nào để chuyển nhận xét thành công việc.',
+            'Đồ án chưa có Mốc tiến độ nào để chuyển nhận xét thành công việc.',
       );
       return;
     }
@@ -1051,7 +1051,7 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 const Text(
-                                  'Milestone tự động gắn theo tài liệu',
+                                  'Mốc tiến độ tự động gắn theo tài liệu',
                                   style: TextStyle(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w700,
@@ -1061,7 +1061,7 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                                 Text(
                                   boundMilestoneTitle.isNotEmpty
                                       ? boundMilestoneTitle
-                                      : 'Milestone #$boundMilestoneId',
+                                      : 'Mốc #$boundMilestoneId',
                                   style: const TextStyle(
                                     fontSize: 13.5,
                                     fontWeight: FontWeight.w600,
@@ -1079,14 +1079,14 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                       initialValue: selectedMilestoneId,
                       isExpanded: true,
                       decoration: const InputDecoration(
-                        labelText: 'Thuộc Milestone *',
+                        labelText: 'Thuộc Mốc tiến độ *',
                       ),
                       items: [
                         for (final m in milestones)
                           DropdownMenuItem<int>(
                             value: idOf(m),
                             child: Text(
-                              textOf(m, 'title', 'Milestone #${idOf(m)}'),
+                              textOf(m, 'title', 'Mốc #${idOf(m)}'),
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
@@ -1492,7 +1492,7 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                         dense: true,
                         contentPadding: EdgeInsets.zero,
                         title: const Text(
-                          'Tự động tạo Action Items cho nhóm',
+                          'Tự động tạo việc cần làm cho nhóm',
                           style: TextStyle(fontSize: 13),
                         ),
                         value: _autoCreateActionItems,
@@ -1740,7 +1740,7 @@ class _AnnotationCard extends StatelessWidget {
                     key: Key('annotation-convert-$id'),
                     onPressed: mutating ? null : onConvertToTask,
                     icon: const Icon(Icons.add_task_outlined, size: 16),
-                    label: const Text('Tạo Task'),
+                    label: const Text('Tạo công việc'),
                   ),
                 if (canLecturerVerify) ...[
                   FilledButton(
@@ -1796,7 +1796,7 @@ class _AnnotationCard extends StatelessWidget {
                       ),
                     ),
                     icon: const Icon(Icons.task_alt_outlined, size: 16),
-                    label: Text('Task #$linkedTaskId'),
+                    label: Text('Công việc #$linkedTaskId'),
                   ),
               ],
             ),

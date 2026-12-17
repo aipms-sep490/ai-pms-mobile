@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/formatting/vietnamese_humanizer.dart';
 import '../../core/network/offline_cache_store.dart';
 import '../../core/realtime_hub_manager.dart';
 import '../../core/routing/deep_link_router.dart';
@@ -512,7 +513,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
                     ),
                   ),
                 RecordTile(
-                  title: textOf(item, 'title'),
+                  title: humanizeDisplayText(textOf(item, 'title')),
                   leadingWidget: parsedWhen == null
                       ? null
                       : DateBadge(

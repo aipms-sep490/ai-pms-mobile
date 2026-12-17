@@ -945,7 +945,7 @@ class _BroadcastTargetRow extends StatelessWidget {
                     ),
                   ),
                   icon: const Icon(Icons.task_alt_outlined, size: 16),
-                  label: Text('Task #$linkedTaskId'),
+                  label: Text('Công việc #$linkedTaskId'),
                 ),
             ],
           ),
@@ -1112,14 +1112,14 @@ class _ProjectBroadcastsScreenState extends State<ProjectBroadcastsScreen>
                     DropdownButtonFormField<int>(
                       initialValue: selectedMilestoneId,
                       decoration: const InputDecoration(
-                        labelText: 'Thuộc Milestone',
+                        labelText: 'Thuộc Mốc tiến độ',
                       ),
                       items: [
                         for (final m in milestones)
                           DropdownMenuItem<int>(
                             value: idOf(m),
                             child: Text(
-                              textOf(m, 'title', 'Milestone #${idOf(m)}'),
+                              textOf(m, 'title', 'Mốc #${idOf(m)}'),
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
@@ -1663,7 +1663,7 @@ class _ProjectBroadcastCard extends StatelessWidget {
                         ),
                       ),
                       icon: const Icon(Icons.task_alt_outlined, size: 16),
-                      label: Text('Mở Task #$linkedTaskId'),
+                      label: Text('Mở công việc #$linkedTaskId'),
                     ),
                 ],
               ),

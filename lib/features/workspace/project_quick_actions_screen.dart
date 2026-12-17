@@ -550,7 +550,7 @@ class _ActionItemsScreenState extends State<ActionItemsScreen>
       canPop: !_saving,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Việc cần làm (Action Items)'),
+          title: const Text('Việc cần làm sau họp'),
           automaticallyImplyLeading: !_saving,
           actions: [
             IconButton(
@@ -562,11 +562,11 @@ class _ActionItemsScreenState extends State<ActionItemsScreen>
         ),
         body: PagedRecords(
           auth: widget.auth,
-          title: 'Action Items',
+          title: 'Việc cần làm',
           showHeading: false,
           revision: _revision,
           path: '/api/v1/projects/${widget.projectId}/action-items$query',
-          emptyText: 'Chưa có action item nào.',
+          emptyText: 'Chưa có việc cần làm nào.',
           leading: [
             HorizontalChoices(
               children: [

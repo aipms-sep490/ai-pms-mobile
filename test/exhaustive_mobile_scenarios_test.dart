@@ -552,7 +552,7 @@ void main() {
         expect(detailReads, 1);
 
         // Action item creation posts ownerId (NOT legacy assigneeUserId).
-        final actionBtn = find.text('Tạo Action Item');
+        final actionBtn = find.text('Tạo việc cần làm');
         if (actionBtn.evaluate().isNotEmpty) {
           await tester.ensureVisible(actionBtn.first);
           await tester.pumpAndSettle();
@@ -840,9 +840,11 @@ void main() {
                   'Thông báo kiểm thử tải #$i — Cập nhật trạng thái công việc',
               'content': 'Nội dung chi tiết của thông báo #$i.',
               'isRead': i > 20,
-              'createdAt': now
-                  .subtract(Duration(hours: i < 40 ? 1 : (i < 80 ? 72 : 240)))
-                  .toIso8601String(),
+              'createdAt':
+                  (i < 40
+                          ? now.subtract(const Duration(seconds: 5))
+                          : now.subtract(Duration(hours: i < 80 ? 72 : 240)))
+                      .toIso8601String(),
             },
         ];
         final auth = await _authed(_studentUser, (request) async {

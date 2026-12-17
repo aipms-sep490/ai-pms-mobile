@@ -228,7 +228,7 @@ class MainActivity : FlutterActivity() {
                 }
 
                 "showChatBubble" -> {
-                    val conversationId = call.argument<String>("conversationId").orEmpty()
+                    val conversationId = call.argument<String>("conversationId").orEmpty().trim()
                     val conversationTitle = call.argument<String>("conversationTitle").orEmpty()
                     val senderName = call.argument<String>("senderName").orEmpty()
                     val body = call.argument<String>("body").orEmpty()
@@ -236,10 +236,10 @@ class MainActivity : FlutterActivity() {
                     if (!AipmsNotificationHelper.canDrawOverlays(this)) {
                         result.success(false)
                     } else {
-                        if (body.isNotBlank()) {
+                        if (conversationId.isNotEmpty() && body.isNotBlank()) {
                             AipmsNotificationPrefs.appendChatBubbleMessage(
                                 context = this,
-                                conversationId = conversationId.ifEmpty { "0" },
+                                conversationId = conversationId,
                                 senderName = senderName.ifEmpty { conversationTitle },
                                 body = body,
                                 isOwn = false,
@@ -247,7 +247,7 @@ class MainActivity : FlutterActivity() {
                         }
                         ChatHeadOverlayService.showIncomingMessage(
                             context = this,
-                            conversationId = conversationId.ifEmpty { "0" },
+                            conversationId = conversationId,
                             conversationTitle = conversationTitle,
                             senderName = senderName,
                             messageBody = body,
