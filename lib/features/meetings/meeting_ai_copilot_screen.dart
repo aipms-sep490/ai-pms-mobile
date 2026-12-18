@@ -163,7 +163,8 @@ class MeetingAiCopilotBody extends StatefulWidget {
 
 class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
     with WidgetsBindingObserver {
-  static const _maxAudioBytes = 20 * 1024 * 1024; // 20 MiB
+  static const _maxAudioBytes =
+      15 * 1024 * 1024; // 15 MiB matching BE MeetingAudioClipLimit
 
   final _noteCtrl = TextEditingController();
   final _askCtrl = TextEditingController();
@@ -306,8 +307,8 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
             ..clear()
             ..addAll(incoming);
         }
-        if (feed['lastSegmentId'] is int) {
-          _lastSegmentId = feed['lastSegmentId'] as int;
+        if (feed['lastSegmentId'] is num) {
+          _lastSegmentId = (feed['lastSegmentId'] as num).toInt();
         } else if (_segments.isNotEmpty) {
           _lastSegmentId = idOf(_segments.last);
         }
@@ -413,7 +414,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
         if (mounted) {
           setState(() {
             _noticeFailed = true;
-            _notice = 'Tệp âm thanh vượt quá giới hạn 20 MB.';
+            _notice = 'Tệp âm thanh vượt quá giới hạn 15 MB.';
           });
         }
         return;
@@ -423,7 +424,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
         if (mounted) {
           setState(() {
             _noticeFailed = true;
-            _notice = 'Tệp âm thanh vượt quá giới hạn 20 MB.';
+            _notice = 'Tệp âm thanh vượt quá giới hạn 15 MB.';
           });
         }
         return;
@@ -664,6 +665,13 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
       _notice = null;
     });
     try {
+      final rawDue = item['dueAt'] is String
+          ? (item['dueAt'] as String).trim()
+          : '';
+      final parsedDue = rawDue.isNotEmpty ? parseApiUtcTimestamp(rawDue) : null;
+      final includeDue =
+          parsedDue != null &&
+          !parsedDue.isBefore(widget.auth.api.serverNowUtc());
       await widget.auth.request(
         '/api/v1/projects/$projectId/action-items',
         method: 'POST',
@@ -675,8 +683,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
             'description': item['description'],
           if (item['ownerId'] is int || item['assigneeUserId'] is int)
             'ownerId': item['ownerId'] ?? item['assigneeUserId'],
-          if (item['dueAt'] is String && (item['dueAt'] as String).isNotEmpty)
-            'dueAt': item['dueAt'],
+          if (includeDue) 'dueAt': rawDue,
         },
       );
       widget.onChanged?.call();
@@ -1109,7 +1116,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
               label: Text(
                 _summaryBusyMode == 'LIVE_PULSE'
                     ? 'Đang cập nhật nhanh…'
-                    : 'Tóm tắt nhanh (Live Pulse)',
+                    : 'Tóm tắt nhanh',
               ),
             ),
           ],
@@ -1258,28 +1265,30 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         SelectableBody('• ${decisions[i]}'),
-                        const SizedBox(height: 8),
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: _savedDecisions.contains(decisionKey)
-                              ? const StatusBadge(
-                                  'Đã lưu quyết định',
-                                  tone: StatusTone.success,
-                                )
-                              : OutlinedButton.icon(
-                                  onPressed: _busy
-                                      ? null
-                                      : () => _saveDecisionFromAi(
-                                          decisions[i],
-                                          decisionKey,
-                                        ),
-                                  icon: const Icon(
-                                    Icons.bookmark_add_outlined,
-                                    size: 16,
+                        if (!widget.isLiveRoom) ...[
+                          const SizedBox(height: 8),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: _savedDecisions.contains(decisionKey)
+                                ? const StatusBadge(
+                                    'Đã lưu quyết định',
+                                    tone: StatusTone.success,
+                                  )
+                                : OutlinedButton.icon(
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _saveDecisionFromAi(
+                                            decisions[i],
+                                            decisionKey,
+                                          ),
+                                    icon: const Icon(
+                                      Icons.bookmark_add_outlined,
+                                      size: 16,
+                                    ),
+                                    label: const Text('Lưu quyết định'),
                                   ),
-                                  label: const Text('Lưu quyết định'),
-                                ),
-                        ),
+                          ),
+                        ],
                       ],
                     ),
                   ),

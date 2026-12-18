@@ -280,10 +280,20 @@ class _SegmentedBarPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _SegmentedBarPainter old) =>
-      old.total != total ||
-      old.factor != factor ||
-      old.segments.length != segments.length;
+  bool shouldRepaint(covariant _SegmentedBarPainter old) {
+    if (old.total != total ||
+        old.factor != factor ||
+        old.segments.length != segments.length) {
+      return true;
+    }
+    for (var i = 0; i < segments.length; i++) {
+      if (old.segments[i].count != segments[i].count ||
+          old.segments[i].color != segments[i].color) {
+        return true;
+      }
+    }
+    return false;
+  }
 }
 
 class _LegendPill extends StatelessWidget {

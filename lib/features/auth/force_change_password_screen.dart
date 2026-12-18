@@ -6,6 +6,7 @@ import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../../ui/tri_ribbon_wave_background.dart';
 import 'auth_controller.dart';
+import 'password_policy.dart';
 
 /// Mandatory first-login password change gate shown whenever
 /// `AuthUser.mustChangePassword == true`.
@@ -151,11 +152,11 @@ class _ForceChangePasswordScreenState extends State<ForceChangePasswordScreen> {
                             autocorrect: false,
                             enableSuggestions: false,
                             autofillHints: const [AutofillHints.newPassword],
+                            onChanged: (_) => setState(() {}),
                             textInputAction: TextInputAction.next,
                             decoration: InputDecoration(
                               labelText: 'Mật khẩu mới',
-                              helperText:
-                                  'Tối thiểu 8 ký tự, khác mật khẩu cũ.',
+                              helperText: '10–128 ký tự: chữ hoa, chữ thường, số, ký tự đặc biệt và khác mật khẩu cũ.',
                               suffixIcon: IconButton(
                                 tooltip: _showNew
                                     ? 'Ẩn mật khẩu mới'
@@ -175,18 +176,11 @@ class _ForceChangePasswordScreenState extends State<ForceChangePasswordScreen> {
                                 ),
                               ),
                             ),
-                            validator: (v) {
-                              if (v == null || v.isEmpty) {
-                                return 'Nhập mật khẩu mới.';
-                              }
-                              if (v.length < 8) {
-                                return 'Mật khẩu mới cần tối thiểu 8 ký tự.';
-                              }
-                              if (v == _currentCtrl.text) {
-                                return 'Mật khẩu mới phải khác mật khẩu hiện tại.';
-                              }
-                              return null;
-                            },
+                            validator: (v) =>
+                                PasswordPolicy.validateNewPassword(
+                                  v,
+                                  currentPassword: _currentCtrl.text,
+                                ),
                           ),
                           const SizedBox(height: 14),
                           TextFormField(
@@ -196,6 +190,7 @@ class _ForceChangePasswordScreenState extends State<ForceChangePasswordScreen> {
                             obscureText: !_showConfirm,
                             autocorrect: false,
                             enableSuggestions: false,
+                            onChanged: (_) => setState(() {}),
                             textInputAction: TextInputAction.done,
                             onFieldSubmitted: (_) => _submit(),
                             decoration: InputDecoration(
@@ -223,6 +218,11 @@ class _ForceChangePasswordScreenState extends State<ForceChangePasswordScreen> {
                             validator: (v) => v != _newCtrl.text
                                 ? 'Mật khẩu nhập lại không khớp.'
                                 : null,
+                          ),
+                          const SizedBox(height: 10),
+                          PasswordCriteriaBadges(
+                            password: _newCtrl.text,
+                            confirmPassword: _confirmCtrl.text,
                           ),
                           if (_error != null) ...[
                             const SizedBox(height: 14),

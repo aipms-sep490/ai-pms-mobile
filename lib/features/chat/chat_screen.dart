@@ -6,10 +6,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/api_client.dart';
+import '../../core/auth/project_role_context.dart';
 import '../../core/push/device_notification_coordinator.dart';
 import '../../core/realtime_hub_manager.dart';
 import '../../core/signalr_client.dart';
 import '../../core/sync/workspace_sync_bus.dart';
+import '../../core/upload_policy_helper.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/keyboard_safe_sheet.dart';
 import '../../ui/mobile_components.dart';
@@ -195,18 +197,17 @@ class _ChatInboxScreenState extends State<ChatInboxScreen> {
     }
     if (widget.auth.user?.isLecturer ?? false) {
       try {
-        final dashboard = await widget.auth.getJson(
-          '/api/v1/dashboards/supervisor?page=1&pageSize=20',
+        final roster = await LecturerProjectRoster.load(
+          widget.auth,
+          pageSize: 30,
         );
-        final projects = dashboard['projects'] is Json
-            ? PageData.fromJson(dashboard['projects']).items
-            : const <Json>[];
+        final projects = roster.supervisionProjects;
         if (!mounted) return;
         if (projects.isEmpty) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Chưa có đồ án hướng dẫn để mở trò chuyện nhóm.'),
-            ),
+          showAppFeedbackSnackBar(
+            context,
+            'Chưa có đồ án hướng dẫn để mở trò chuyện nhóm.',
+            tone: NoticeTone.info,
           );
           return;
         }
@@ -1024,16 +1025,27 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
   }
 
   Future<void> _upload() async => _action(() async {
+    if (_attachments.length >=
+        UploadPolicyHelper.maxChatAttachmentsPerMessage) {
+      throw const ApiException('Mỗi tin nhắn chỉ đính kèm tối đa 10 tệp.');
+    }
     final file = await FilePicker.pickFile();
     if (file == null || !mounted) return;
     final policy = await widget.auth.getJson(
       '/api/v1/upload-policies/CHAT_ATTACHMENT',
     );
-    final maxBytes = (policy['maxBytes'] as num?)?.toInt() ?? 10 * 1024 * 1024;
+    final policyMax =
+        (policy['maxBytes'] as num?)?.toInt() ??
+        UploadPolicyHelper.maxChatAttachmentBytes;
+    // Clamp to BE ChatService.Collaboration.cs effective 10 MiB hard cap.
+    final maxBytes = math.min(
+      policyMax,
+      UploadPolicyHelper.maxChatAttachmentBytes,
+    );
     final size = await file.length();
     if (size == null || size <= 0 || size > maxBytes) {
       throw ApiException(
-        'Chọn tệp không vượt quá ${textOf(policy, 'maxBytesLabel', '10 MB')}.',
+        'Chọn tệp không vượt quá ${maxBytes ~/ (1024 * 1024)} MB.',
       );
     }
     final dot = file.name.lastIndexOf('.');
@@ -1060,6 +1072,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
       'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       'xlsx':
           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
       'zip': 'application/zip',
     };
     final attachment = objectOf(
@@ -1075,7 +1088,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
       ),
     );
     if (mounted) setState(() => _attachments.add(attachment));
-  });
+  }, refreshAfter: false);
 
   Future<void> _openAttachment(Json message, Json attachment) async {
     final attachmentId = chatId(attachment);
@@ -1274,7 +1287,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                       ),
                       DropdownMenuItem(value: 'HIGH', child: Text('Cao')),
                       DropdownMenuItem(
-                        value: 'URGENT',
+                        value: 'CRITICAL',
                         child: Text('Khẩn cấp'),
                       ),
                     ],
@@ -1416,6 +1429,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                   const SizedBox(height: 10),
                   TextField(
                     controller: contentCtrl,
+                    maxLength: 4000,
                     maxLines: 3,
                     decoration: const InputDecoration(
                       labelText: 'Chi tiết quyết định (tùy chọn)',
@@ -1591,7 +1605,8 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
     final canSend = _chat.conversation?['canSend'] == true;
     if (!_hasMessageActions(message)) return;
     final hasAttachments = recordsOf(message['attachments'] ?? []).isNotEmpty;
-    const quickEmojis = ['👍', '❤️', '😂', '🎉', '👀', '🙏'];
+    // Exact BE ChatService reaction whitelist.
+    const quickEmojis = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
     final choice = await showModalBottomSheet<String>(
       context: context,
       useSafeArea: true,

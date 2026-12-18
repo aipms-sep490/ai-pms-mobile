@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
 import '../../core/sync/workspace_sync_bus.dart';
+import '../../core/upload_policy_helper.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
@@ -59,9 +60,11 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
   bool _uploadingEvidence = false;
   List<Json> _evidence = [];
   List<Json> _evidenceCandidates = [];
+  List<Json> _meetingMinutes = [];
   List<Json> _attachedFiles = [];
   Json? _weeklyFocusComparison;
   final Set<int> _selectedCandidateFileIds = <int>{};
+  final Set<int> _selectedMeetingIds = <int>{};
   String? _error;
   String? _notice;
 
@@ -109,15 +112,28 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
         final candidates = raw['candidates'] is List
             ? recordsOf(raw['candidates'])
             : const <Json>[];
+        final minutes = raw['meetingMinutes'] is List
+            ? recordsOf(raw['meetingMinutes'])
+            : const <Json>[];
         final attached = raw['attachedFiles'] is List
             ? recordsOf(raw['attachedFiles'])
             : const <Json>[];
         setState(() {
           _evidenceCandidates = candidates;
+          _meetingMinutes = minutes;
           _attachedFiles = attached;
           _selectedCandidateFileIds.retainAll(
             candidates
                 .map((c) => (c['fileId'] as num?)?.toInt())
+                .whereType<int>(),
+          );
+          _selectedMeetingIds.retainAll(
+            minutes
+                .map(
+                  (m) =>
+                      (m['meetingId'] as num?)?.toInt() ??
+                      (m['id'] as num?)?.toInt(),
+                )
                 .whereType<int>(),
           );
           _loadingEvidence = false;
@@ -132,7 +148,9 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
 
   Future<void> _bundleSelectedEvidence() async {
     final id = _reportId;
-    if (id == null || _bundlingEvidence || _selectedCandidateFileIds.isEmpty) {
+    if (id == null ||
+        _bundlingEvidence ||
+        (_selectedCandidateFileIds.isEmpty && _selectedMeetingIds.isEmpty)) {
       return;
     }
     setState(() {
@@ -145,14 +163,18 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
         method: 'POST',
         body: {
           'fileIds': _selectedCandidateFileIds.toList(),
+          if (_selectedMeetingIds.isNotEmpty)
+            'meetingIds': _selectedMeetingIds.toList(),
           'includeReportSummary': true,
           'replacePreviousBundles': true,
         },
       );
       if (!mounted) return;
+      final totalPicked =
+          _selectedCandidateFileIds.length + _selectedMeetingIds.length;
       setState(() {
         _notice =
-            'Đã gom ${_selectedCandidateFileIds.length} minh chứng công việc vào gói đính kèm báo cáo.';
+            'Đã gom $totalPicked minh chứng / biên bản họp vào gói đính kèm báo cáo.';
       });
       await _loadReportEvidence();
     } catch (error) {
@@ -169,8 +191,12 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
       final picked = await FilePicker.pickFile();
       if (picked == null) return;
       final size = await picked.length();
-      if (size == null || size <= 0 || size > 25 * 1024 * 1024) {
-        throw const ApiException('Tệp đính kèm báo cáo tối đa 25 MB.');
+      final checked = UploadPolicyHelper.validateProjectFile(
+        picked.name,
+        size ?? 0,
+      );
+      if (checked.error != null) {
+        throw ApiException(checked.error!);
       }
       final bytes = await picked.readAsBytes();
       if (!mounted) return;
@@ -182,7 +208,12 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
         '/api/v1/files',
         method: 'POST',
         body: {'ParentType': 'REPORT', 'ParentId': '$id'},
-        upload: ApiUpload(picked.name, bytes, field: 'File'),
+        upload: ApiUpload(
+          picked.name,
+          bytes,
+          field: 'File',
+          contentType: checked.mimeType!,
+        ),
       );
       if (!mounted) return;
       setState(() {
@@ -497,7 +528,14 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
       }
       if (mounted) {
         _dirty = false;
-        Navigator.pop(context, finalResult);
+        if (submit) {
+          Navigator.pop(context, finalResult);
+        } else {
+          setState(() {
+            _notice = 'Đã lưu bản nháp. Bạn có thể gom minh chứng / biên bản họp bên dưới rồi nộp cho GVHD.';
+          });
+          await _loadReportEvidence();
+        }
       }
     } on ApiException catch (error) {
       if (mounted) {
@@ -935,18 +973,78 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                                   ),
                                 const SizedBox(height: 8),
                               ],
+                              if (_meetingMinutes.isNotEmpty) ...[
+                                Text(
+                                  'Biên bản họp đã khóa (${_selectedMeetingIds.length}/${_meetingMinutes.length})',
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.text,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                for (final mtg in _meetingMinutes)
+                                  Builder(
+                                    builder: (context) {
+                                      final mid =
+                                          (mtg['meetingId'] as num?)?.toInt() ??
+                                          idOf(mtg);
+                                      final title = textOf(
+                                        mtg,
+                                        'title',
+                                        textOf(
+                                          mtg,
+                                          'meetingTitle',
+                                          'Cuộc họp #$mid',
+                                        ),
+                                      );
+                                      return CheckboxListTile(
+                                        contentPadding: EdgeInsets.zero,
+                                        dense: true,
+                                        controlAffinity:
+                                            ListTileControlAffinity.leading,
+                                        value: _selectedMeetingIds.contains(
+                                          mid,
+                                        ),
+                                        onChanged: mid <= 0
+                                            ? null
+                                            : (checked) => setState(() {
+                                                if (checked == true) {
+                                                  _selectedMeetingIds.add(mid);
+                                                } else {
+                                                  _selectedMeetingIds.remove(
+                                                    mid,
+                                                  );
+                                                }
+                                              }),
+                                        title: Text(
+                                          title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        subtitle: mtg['startAt'] != null
+                                            ? Text(displayDate(mtg['startAt']))
+                                            : null,
+                                      );
+                                    },
+                                  ),
+                                const SizedBox(height: 8),
+                              ],
                               Wrap(
                                 spacing: 8,
                                 runSpacing: 8,
                                 children: [
-                                  if (_evidenceCandidates.isNotEmpty)
+                                  if (_evidenceCandidates.isNotEmpty ||
+                                      _meetingMinutes.isNotEmpty)
                                     FilledButton.icon(
                                       key: const Key(
                                         'report-bundle-evidence-btn',
                                       ),
                                       onPressed:
                                           _bundlingEvidence ||
-                                              _selectedCandidateFileIds.isEmpty
+                                              (_selectedCandidateFileIds
+                                                      .isEmpty &&
+                                                  _selectedMeetingIds.isEmpty)
                                           ? null
                                           : _bundleSelectedEvidence,
                                       icon: const Icon(

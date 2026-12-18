@@ -161,11 +161,13 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.textContaining('Nếu email tồn tại'), findsOneWidget);
 
-        // ResetPassword screen shows clipboard paste and password criteria.
+        // ResetPassword screen shows clipboard paste and strong password criteria.
         await tester.pumpWidget(_app(ResetPasswordScreen(auth: auth)));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('reset-paste-token-btn')), findsOneWidget);
-        expect(find.text('Tối thiểu 8 ký tự'), findsOneWidget);
+        expect(find.text('10–128 ký tự'), findsOneWidget);
+        expect(find.text('Chữ hoa (A–Z)'), findsOneWidget);
+        expect(find.text('Ký tự đặc biệt'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

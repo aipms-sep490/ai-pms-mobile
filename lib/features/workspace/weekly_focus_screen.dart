@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/auth/project_role_context.dart';
 import '../../core/sync/sync_bus_mixin.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
@@ -39,10 +40,20 @@ class _WeeklyFocusScreenState extends State<WeeklyFocusScreen>
   bool _mutating = false;
   bool _failed = false;
   String? _notice;
+  bool _projectActive = true;
+  bool _isStageReviewer = false;
 
   bool get _isStudent => widget.auth.user?.isStudent ?? false;
   bool get _isLecturer => widget.auth.user?.isLecturer ?? false;
-  bool get _canPin => _isStudent || _isLecturer;
+  bool get _canPin =>
+      _projectActive && !_isStageReviewer && (_isStudent || _isLecturer);
+
+  static String _formatIsoDate(String raw) {
+    final dt = DateTime.tryParse(raw.trim());
+    if (dt == null) return raw;
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(dt.day)}/${two(dt.month)}/${dt.year}';
+  }
 
   @override
   Set<SyncTopic> get syncTopics => const {SyncTopic.tasks, SyncTopic.project};
@@ -55,8 +66,28 @@ class _WeeklyFocusScreenState extends State<WeeklyFocusScreen>
     if (mounted) setState(() => _revision++);
   }
 
-  Future<Json> _load() =>
-      widget.auth.getJson('/api/v1/projects/${widget.projectId}/weekly-focus');
+  Future<Json> _load() async {
+    final results = await Future.wait<Object?>([
+      widget.auth.getJson('/api/v1/projects/${widget.projectId}/weekly-focus'),
+      widget.auth
+          .request('/api/v1/projects/${widget.projectId}')
+          .catchError((_) => null),
+      if (_isLecturer)
+        ProjectRoleContext.resolve(widget.auth, widget.projectId)
+      else
+        Future<ProjectRoleContext?>.value(null),
+    ]);
+    final proj = results[1] is Map ? objectOf(results[1]) : null;
+    final roleCtx = results[2] as ProjectRoleContext?;
+    final st = proj != null ? textOf(proj, 'status', '').toUpperCase() : '';
+    if (mounted) {
+      setState(() {
+        _projectActive = st.isEmpty || st == 'ACTIVE';
+        _isStageReviewer = roleCtx?.isStageReviewer ?? false;
+      });
+    }
+    return results[0] as Json;
+  }
 
   Future<void> _openPinSheet(Json week) async {
     if (_mutating) return;
@@ -352,7 +383,7 @@ class _WeeklyFocusScreenState extends State<WeeklyFocusScreen>
                     ),
                     if (weekStart.isNotEmpty)
                       StatusBadge(
-                        'Tuần từ $weekStart',
+                        'Tuần từ ${_formatIsoDate(weekStart)}',
                         tone: StatusTone.info,
                         icon: Icons.calendar_today_outlined,
                       ),
@@ -395,7 +426,11 @@ class _WeeklyFocusScreenState extends State<WeeklyFocusScreen>
                   AcademicAction(
                     buttonKey: const Key('weekly-focus-pin-open-btn'),
                     label: atLimit
-                        ? 'Đã đạt giới hạn tuần ($totalCount/$totalLimit)'
+                        ? (_isStudent &&
+                                  studentPinned >= studentLimit &&
+                                  totalCount < totalLimit
+                              ? 'Nhóm đã đạt hạn mức tuần ($studentPinned/$studentLimit)'
+                              : 'Đã đạt giới hạn tuần ($totalCount/$totalLimit)')
                         : 'Ghim công việc trọng tâm',
                     intent: ActionIntent.primary,
                     glyph: const Icon(Icons.star_outline, size: 18),
@@ -437,7 +472,10 @@ class _WeeklyFocusScreenState extends State<WeeklyFocusScreen>
                   ).toUpperCase();
                   final isSupPin = pinnedByRole != 'STUDENT';
                   final taskStatus = textOf(item, 'status', '').toUpperCase();
-                  final canUnpin = _isLecturer || (_isStudent && !isSupPin);
+                  final canUnpin =
+                      _projectActive &&
+                      !_isStageReviewer &&
+                      (_isLecturer || (_isStudent && !isSupPin));
                   final note = textOf(item, 'note', '');
                   final taskId = idOf(item, 'taskId');
                   final evidenceCount = (item['evidenceCount'] as num?)

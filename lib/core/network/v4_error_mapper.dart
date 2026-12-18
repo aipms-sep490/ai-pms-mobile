@@ -168,10 +168,13 @@ ParsedApiError parseV4ApiError(int statusCode, Uint8List bodyBytes) {
           safeMessage = firstFieldMsg;
         }
 
-        // For 410 decommissioned features or unmapped business blocks (400/403/409/422),
-        // surface sanitized Vietnamese backend detail/message if safe.
+        // For 410 decommissioned features, 429 rate-limit cooldowns (e.g. 12h
+        // broadcast remind cooldown), or unmapped business blocks, surface
+        // sanitized backend detail/message if safe.
         if (safeMessage == null ||
-            (statusCode == 410 && code == 'FEATURE_DECOMMISSIONED_V5')) {
+            (statusCode == 410 && code == 'FEATURE_DECOMMISSIONED_V5') ||
+            (statusCode == 429 &&
+                (code == 'RATE_LIMITED' || code == 'RATE_LIMIT_EXCEEDED'))) {
           final rawDetail = decoded['detail'] ?? decoded['message'];
           if (rawDetail is String) {
             final clean = _sanitizeText(rawDetail.trim());

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
 import '../http_client_factory.dart';
@@ -82,16 +83,19 @@ class ApkUpdateService extends ChangeNotifier {
     this.client,
     String? releasesApiUrl,
     String? currentVersion,
+    this.supportedAbisProvider,
   }) : _releasesApiUrl = releasesApiUrl ?? apkReleasesApiUrl,
        _currentVersion = currentVersion ?? appVersion;
 
   static final ApkUpdateService instance = ApkUpdateService();
 
   static const _requestTimeout = Duration(seconds: 6);
+  static const _abiChannel = MethodChannel('vn.edu.aipms/native_notifications');
 
   final http.Client? client;
   final String _releasesApiUrl;
   final String _currentVersion;
+  final Future<List<String>> Function()? supportedAbisProvider;
 
   ApkUpdateCheckStatus _status = ApkUpdateCheckStatus.idle;
   ApkReleaseInfo? _availableRelease;
@@ -191,7 +195,11 @@ class ApkUpdateService extends ChangeNotifier {
         return null;
       }
 
-      final picked = _pickPreferredApkAsset(decoded['assets']);
+      final supportedAbis = await _resolveSupportedAbis();
+      final picked = _pickPreferredApkAsset(
+        decoded['assets'],
+        supportedAbis: supportedAbis,
+      );
       final info = ApkReleaseInfo(
         tagName: tagName,
         versionName: tagName.startsWith('v') || tagName.startsWith('V')
@@ -216,8 +224,36 @@ class ApkUpdateService extends ChangeNotifier {
     }
   }
 
-  (String, Uri)? _pickPreferredApkAsset(Object? rawAssets) {
+  Future<List<String>> _resolveSupportedAbis() async {
+    if (supportedAbisProvider != null) {
+      try {
+        final abis = await supportedAbisProvider!();
+        if (abis.isNotEmpty) {
+          return abis.map((e) => e.trim().toLowerCase()).toList();
+        }
+      } catch (_) {}
+    }
+    if (client == null &&
+        !kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        final raw = await _abiChannel
+            .invokeListMethod<String>('getSupportedAbis')
+            .timeout(const Duration(milliseconds: 500));
+        if (raw != null && raw.isNotEmpty) {
+          return raw.map((e) => e.trim().toLowerCase()).toList();
+        }
+      } catch (_) {}
+    }
+    return const <String>['arm64-v8a'];
+  }
+
+  (String, Uri)? _pickPreferredApkAsset(
+    Object? rawAssets, {
+    List<String> supportedAbis = const <String>['arm64-v8a'],
+  }) {
     if (rawAssets is! List) return null;
+    final candidates = <(String, Uri)>[];
     (String, Uri)? universal;
     (String, Uri)? anyApk;
     for (final item in rawAssets) {
@@ -228,14 +264,21 @@ class ApkUpdateService extends ChangeNotifier {
         item['browser_download_url'] as String?,
       );
       if (uri == null) continue;
+      candidates.add((name, uri));
       final lower = name.toLowerCase();
-      if (lower.contains('arm64-v8a')) {
-        return (name, uri);
-      }
       if (lower.contains('universal')) {
         universal ??= (name, uri);
       }
       anyApk ??= (name, uri);
+    }
+    // Match device ABIs in priority order reported by Android Build.SUPPORTED_ABIS.
+    for (final abi in supportedAbis) {
+      if (abi.isEmpty) continue;
+      for (final candidate in candidates) {
+        if (candidate.$1.toLowerCase().contains(abi)) {
+          return candidate;
+        }
+      }
     }
     return universal ?? anyApk;
   }

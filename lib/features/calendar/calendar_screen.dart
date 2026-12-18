@@ -251,7 +251,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
   }
 
   Widget _buildWeekStrip(List<Json> items) {
-    final now = DateTime.now();
+    final now = widget.auth.api.serverNowUtc().toLocal();
     final monday = DateTime(
       now.year,
       now.month,

@@ -38,6 +38,15 @@ class _LecturerHealthHeatmapScreenState
   int _revision = 0;
   bool _openingChat = false;
 
+  @override
+  void didUpdateWidget(covariant LecturerHealthHeatmapScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.projectId != widget.projectId ||
+        oldWidget.auth != widget.auth) {
+      _revision++;
+    }
+  }
+
   Future<_HealthHeatmapData> _load() async {
     final results = await Future.wait<Object?>([
       widget.auth.getJson(
@@ -121,45 +130,125 @@ class _LecturerHealthHeatmapScreenState
         final isInsufficient = pulseStatus == 'INSUFFICIENT_DATA';
         final rawSignals = pulse['signals'];
         final signals = <Json>[];
-        if (rawSignals is List) {
-          signals.addAll(recordsOf(rawSignals));
-        } else if (rawSignals is Map) {
-          final map = objectOf(rawSignals);
-          void addSignal(String key, String label, String unit) {
-            final v = map[key];
-            if (v == null) return;
-            signals.add({
-              'code': key,
-              'label': label,
-              'status': v is num && v == 0 ? 'WARNING' : 'INFO',
-              'detail': '$v$unit',
-            });
-          }
-
-          addSignal('activeTasksCount', 'Công việc đang thực hiện', ' việc');
-          addSignal('overdueTasksCount', 'Công việc quá hạn', ' việc');
-          addSignal('blockedTasksCount', 'Công việc bị chặn', ' việc');
-          addSignal(
-            'silentMembersCount',
-            'Thành viên im lặng > 10 ngày',
-            ' SV',
-          );
-          addSignal(
-            'daysSinceLastMeeting',
-            'Ngày từ buổi họp gần nhất',
-            ' ngày',
-          );
-          addSignal('reportsSubmittedCount', 'Báo cáo đã nộp', ' báo cáo');
-          if (signals.isEmpty) {
-            for (final entry in map.entries) {
-              if (entry.value != null) {
+        if (!isInsufficient) {
+          if (rawSignals is List) {
+            signals.addAll(recordsOf(rawSignals));
+          } else if (rawSignals is Map) {
+            final map = objectOf(rawSignals);
+            // Primary mapping aligned 1:1 with BE HealthPulseSignalsDto
+            // (ProjectHealthPulseCalculator.cs:171-190).
+            if (map['evidenceReadyPercent'] is num) {
+              final pct = (map['evidenceReadyPercent'] as num).toDouble();
+              final reqCount = (map['totalMandatoryGateRequirements'] as num?)
+                  ?.toInt();
+              signals.add({
+                'code': 'evidenceReadyPercent',
+                'label': 'Tỷ lệ minh chứng Chặng sẵn sàng',
+                'status': pct >= 80
+                    ? 'HEALTHY'
+                    : pct >= 50
+                    ? 'WARNING'
+                    : 'AT_RISK',
+                'detail': reqCount != null && reqCount > 0
+                    ? '${pct.round()}% ($reqCount mục bắt buộc)'
+                    : '${pct.round()}%',
+              });
+            }
+            if (map['blockedOver48hCount'] is num) {
+              final blocked = (map['blockedOver48hCount'] as num).toInt();
+              signals.add({
+                'code': 'blockedOver48hCount',
+                'label': 'Công việc bị chặn > 48 giờ',
+                'status': blocked == 0
+                    ? 'HEALTHY'
+                    : blocked == 1
+                    ? 'WARNING'
+                    : 'AT_RISK',
+                'detail': '$blocked việc',
+              });
+            }
+            if (map['weeklyReportsLast14Days'] is num) {
+              final reports = (map['weeklyReportsLast14Days'] as num).toInt();
+              signals.add({
+                'code': 'weeklyReportsLast14Days',
+                'label': 'Báo cáo tuần trong 14 ngày qua',
+                'status': reports >= 2
+                    ? 'HEALTHY'
+                    : reports == 1
+                    ? 'WARNING'
+                    : 'AT_RISK',
+                'detail': '$reports báo cáo',
+              });
+            }
+            if (map['interdisciplinaryBalanceRatio'] is num) {
+              final ratio = (map['interdisciplinaryBalanceRatio'] as num)
+                  .toDouble();
+              signals.add({
+                'code': 'interdisciplinaryBalanceRatio',
+                'label': 'Cân bằng đóng góp liên ngành',
+                'status': ratio >= 0.4
+                    ? 'HEALTHY'
+                    : ratio >= 0.2
+                    ? 'WARNING'
+                    : 'AT_RISK',
+                'detail': '${(ratio * 100).round()}%',
+              });
+            }
+            // Fallback mapping for legacy signal shapes.
+            if (signals.isEmpty) {
+              void addLegacySignal(
+                String key,
+                String label,
+                String unit, {
+                bool zeroIsGood = false,
+              }) {
+                final v = map[key];
+                if (v == null) return;
                 signals.add({
-                  'code': entry.key,
-                  'label': entry.key,
-                  'status': 'INFO',
-                  'detail': '${entry.value}',
+                  'code': key,
+                  'label': label,
+                  'status': v is num
+                      ? (zeroIsGood
+                            ? (v == 0 ? 'HEALTHY' : 'WARNING')
+                            : (v == 0 ? 'WARNING' : 'INFO'))
+                      : 'INFO',
+                  'detail': '$v$unit',
                 });
               }
+
+              addLegacySignal(
+                'activeTasksCount',
+                'Công việc đang thực hiện',
+                ' việc',
+              );
+              addLegacySignal(
+                'overdueTasksCount',
+                'Công việc quá hạn',
+                ' việc',
+                zeroIsGood: true,
+              );
+              addLegacySignal(
+                'blockedTasksCount',
+                'Công việc bị chặn',
+                ' việc',
+                zeroIsGood: true,
+              );
+              addLegacySignal(
+                'silentMembersCount',
+                'Thành viên im lặng > 10 ngày',
+                ' SV',
+                zeroIsGood: true,
+              );
+              addLegacySignal(
+                'daysSinceLastMeeting',
+                'Ngày từ buổi họp gần nhất',
+                ' ngày',
+              );
+              addLegacySignal(
+                'reportsSubmittedCount',
+                'Báo cáo đã nộp',
+                ' báo cáo',
+              );
             }
           }
         }

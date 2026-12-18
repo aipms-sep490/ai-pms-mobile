@@ -493,6 +493,7 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
           'Chưa xác nhận được kết quả lưu. Quay lại danh sách để kiểm tra.',
         );
       }
+      String? pinWarning;
       if (_creating && _pinWeeklyFocus) {
         try {
           await widget.auth.request(
@@ -500,8 +501,9 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
             method: 'POST',
             body: {'taskId': idOf(result)},
           );
-        } catch (_) {
-          // Best-effort weekly focus pin must not discard a successfully created task.
+        } catch (pinErr) {
+          // Task creation succeeded; surface non-fatal warning if weekly focus quota failed.
+          pinWarning = errorText(pinErr);
         }
       }
       if (mounted) {
@@ -510,6 +512,13 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
           SyncTopic.dashboard,
           SyncTopic.project,
         }, projectId: widget.projectId);
+        if (pinWarning != null) {
+          showAppFeedbackSnackBar(
+            context,
+            'Đã tạo công việc, nhưng chưa ghim Trọng tâm tuần: $pinWarning',
+            tone: NoticeTone.waiting,
+          );
+        }
         setState(() {
           _dirty = false;
           _saving = false;
@@ -608,9 +617,11 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
       .where((line) => line.isNotEmpty)
       .toList();
 
+  static final RegExp _labelSlugPattern = RegExp(r'^[a-z0-9][a-z0-9-]{0,31}$');
+
   List<String> _parsedLabels() => _labels.text
       .split(',')
-      .map((s) => s.trim())
+      .map((s) => s.trim().toLowerCase())
       .where((s) => s.isNotEmpty)
       .toSet()
       .toList();
@@ -1124,7 +1135,22 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                                         const InputDecoration(
                                                           labelText: 'Nhãn / Tags (tùy chọn, phân cách dấu phẩy)',
                                                           hintText: 'Ví dụ: backend, dot-3, tai-lieu',
+                                                          helperText: 'Chỉ dùng chữ thường không dấu, số, dấu "-" (tối đa 10 nhãn).',
                                                         ),
+                                                    validator: (_) {
+                                                      final tags =
+                                                          _parsedLabels();
+                                                      if (tags.length > 10) {
+                                                        return 'Tối đa 10 nhãn cho mỗi công việc.';
+                                                      }
+                                                      for (final tag in tags) {
+                                                        if (!_labelSlugPattern
+                                                            .hasMatch(tag)) {
+                                                          return 'Nhãn "$tag" không hợp lệ (chỉ a–z, 0–9 và "-", tối đa 32 ký tự).';
+                                                        }
+                                                      }
+                                                      return null;
+                                                    },
                                                   ),
                                                   const SizedBox(height: 6),
                                                   SwitchListTile(

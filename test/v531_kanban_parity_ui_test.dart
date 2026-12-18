@@ -487,7 +487,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(createdTaskBody?['title'], 'Hoàn thiện đặc tả SRS v2');
-        expect(createdTaskBody?['labels'], ['SRS', 'Backend']);
+        expect(createdTaskBody?['labels'], ['srs', 'backend']);
         expect(pinnedFocusBody?['taskId'], 777);
       },
     );

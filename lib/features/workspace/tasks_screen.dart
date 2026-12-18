@@ -5,6 +5,7 @@ import '../../core/api_client.dart';
 import '../../core/formatting/vietnamese_humanizer.dart';
 import '../../core/network/offline_cache_store.dart';
 import '../../core/sync/workspace_sync_bus.dart';
+import '../../core/upload_policy_helper.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/keyboard_safe_sheet.dart';
 import '../../ui/mobile_components.dart';
@@ -206,7 +207,18 @@ class _TasksScreenState extends State<TasksScreen> {
           )
           .catchError((_) => null),
     ]);
-    final result = PageData.fromJson(responses[0]);
+    var result = PageData.fromJson(responses[0]);
+    // Backend GET /api/v1/tasks/project/{id} does not currently bind `handoffFlag`,
+    // so apply deterministic client-side filtering when a handoff chip is active.
+    if (_filter == 'handoff_it' || _filter == 'handoff_mkt') {
+      final wanted = _filter == 'handoff_it'
+          ? 'WAITING_FOR_IT'
+          : 'WAITING_FOR_MKT';
+      final filtered = result.items
+          .where((t) => textOf(t, 'handoffFlag', '').toUpperCase() == wanted)
+          .toList();
+      result = PageData(filtered, result.page, 1, filtered.length);
+    }
     if (mounted &&
         result.items.isEmpty &&
         _page > 1 &&
@@ -899,6 +911,8 @@ typedef _TaskDetailData = ({
   String? milestoneTitle,
   String? sprintName,
   Json? parentTask,
+  String? projectTrack,
+  String? projectStatus,
 });
 
 class _TaskDetailScreenState extends State<TaskDetailScreen> {
@@ -912,7 +926,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   String? _message;
   bool _failed = false;
 
-  Future<void> _showActions(TaskAccess access) async {
+  Future<void> _showActions(TaskAccess access, {String? projectTrack}) async {
     if (_saving || _editing) return;
     setState(() => _editing = true);
     final action = await showModalBottomSheet<String>(
@@ -1031,6 +1045,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         auth: widget.auth,
         task: access.task,
         concurrencyToken: access.token,
+        projectTrack: projectTrack,
       );
       if (mounted && updated != null) {
         widget.onChanged();
@@ -1063,8 +1078,10 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     if (action != null) await _edit(access, assignment: action == 'assignment');
   }
 
-  Future<void> _pinWeeklyFocus(Json task) async {
-    final projectId = (task['projectId'] as num?)?.toInt();
+  Future<void> _pinWeeklyFocus(TaskAccess access) async {
+    final projectId =
+        (access.capability['projectId'] as num?)?.toInt() ??
+        (access.task['projectId'] as num?)?.toInt();
     if (projectId == null || projectId <= 0 || _saving) return;
     setState(() {
       _saving = true;
@@ -1207,7 +1224,16 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     ]);
     final task = objectOf(data[0]);
     final access = TaskAccess(task, objectOf(data[1]));
-    final history = data[2] is List ? recordsOf(data[2]) : const <Json>[];
+    final rawHistory = data[2] is List ? recordsOf(data[2]) : const <Json>[];
+    final history = List<Json>.of(rawHistory)
+      ..sort((a, b) {
+        final da = parseApiUtcTimestamp(a['changedAt']);
+        final db = parseApiUtcTimestamp(b['changedAt']);
+        if (da != null && db != null && da != db) return db.compareTo(da);
+        final ia = (a['id'] as num?)?.toInt() ?? 0;
+        final ib = (b['id'] as num?)?.toInt() ?? 0;
+        return ib.compareTo(ia);
+      });
     final rawEvidence = data[3];
     final evidence = rawEvidence is Json && rawEvidence['items'] is List
         ? recordsOf(rawEvidence['items'])
@@ -1276,6 +1302,12 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
             .catchError((_) => null)
       else
         Future<Object?>.value(null),
+      if (projectId > 0)
+        widget.auth
+            .request('/api/v1/projects/$projectId')
+            .catchError((_) => null)
+      else
+        Future<Object?>.value(null),
     ]);
 
     if (milestoneTitle == null && metaFutures[0] != null) {
@@ -1310,6 +1342,14 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       parentTask = objectOf(metaFutures[2]);
     }
 
+    final projMeta = metaFutures[3] is Map ? objectOf(metaFutures[3]) : null;
+    final projectTrack = projMeta != null
+        ? textOf(projMeta, 'trackCode', '').toUpperCase()
+        : null;
+    final projectStatus = projMeta != null
+        ? textOf(projMeta, 'status', '').toUpperCase()
+        : null;
+
     return (
       access: access,
       history: history,
@@ -1318,6 +1358,12 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       milestoneTitle: milestoneTitle,
       sprintName: sprintName,
       parentTask: parentTask,
+      projectTrack: projectTrack != null && projectTrack.isNotEmpty
+          ? projectTrack
+          : null,
+      projectStatus: projectStatus != null && projectStatus.isNotEmpty
+          ? projectStatus
+          : null,
     );
   }
 
@@ -1336,7 +1382,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     List<Json> candidates = const [];
     try {
       final raw = await widget.auth.request(
-        '/api/v1/tasks/project/$projectId?page=1&pageSize=50',
+        '/api/v1/tasks/project/$projectId?page=1&pageSize=100',
       );
       final all = raw is Json && raw['items'] is List
           ? recordsOf(raw['items'])
@@ -1355,9 +1401,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         setState(() {
           _failed = true;
           _message = errorText(e);
+          _saving = false;
         });
       }
-      setState(() => _saving = false);
       return;
     }
     if (!mounted) return;
@@ -1444,6 +1490,10 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                   DropdownMenuItem(
                     value: 'FINISH_TO_FINISH',
                     child: Text('Hoàn thành cùng nhau'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'START_TO_FINISH',
+                    child: Text('Bắt đầu trước khi hoàn thành'),
                   ),
                 ],
                 onChanged: (v) {
@@ -1535,11 +1585,12 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       final picked = await FilePicker.pickFile();
       if (picked == null) return;
       final size = await picked.length();
-      if (size == null || size <= 0) {
-        throw const ApiException('Tệp minh chứng rỗng hoặc không đọc được.');
-      }
-      if (size > 25 * 1024 * 1024) {
-        throw const ApiException('Tệp minh chứng tối đa 25 MB.');
+      final checked = UploadPolicyHelper.validateProjectFile(
+        picked.name,
+        size ?? 0,
+      );
+      if (checked.error != null) {
+        throw ApiException(checked.error!);
       }
       final bytes = await picked.readAsBytes();
       if (!mounted) return;
@@ -1552,7 +1603,12 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         '/api/v1/files',
         method: 'POST',
         body: {'ParentType': 'TASK', 'ParentId': '${widget.id}'},
-        upload: ApiUpload(picked.name, bytes, field: 'File'),
+        upload: ApiUpload(
+          picked.name,
+          bytes,
+          field: 'File',
+          contentType: checked.mimeType!,
+        ),
       );
       widget.onChanged();
       WorkspaceSyncBus.instance.emit(const {
@@ -1809,8 +1865,15 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
           final evidence = data.evidence;
           final task = access.task;
           final offline = OfflineReadOnlyScope.isOfflineOf(context);
+          final isProjectActive =
+              data.projectStatus == null || data.projectStatus == 'ACTIVE';
+          final resolvedProjectId =
+              (access.capability['projectId'] as num?)?.toInt() ??
+              (task['projectId'] as num?)?.toInt() ??
+              0;
           final canUploadEvidence =
               !offline &&
+              isProjectActive &&
               (access.canChange ||
                   access.allows('update_task') ||
                   (widget.auth.user?.isStudent ?? false));
@@ -1917,7 +1980,10 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                     _editing ||
                                     OfflineReadOnlyScope.isOfflineOf(context)
                                 ? null
-                                : () => _showActions(access),
+                                : () => _showActions(
+                                    access,
+                                    projectTrack: data.projectTrack,
+                                  ),
                             icon: const Icon(Icons.more_horiz),
                           ),
                         ],
@@ -1939,7 +2005,10 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                 _editing ||
                                 OfflineReadOnlyScope.isOfflineOf(context)
                             ? null
-                            : () => _showActions(access),
+                            : () => _showActions(
+                                access,
+                                projectTrack: data.projectTrack,
+                              ),
                         icon: const Icon(Icons.more_horiz),
                         label: const Text('Tùy chọn công việc'),
                       ),
@@ -1973,8 +2042,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                   ],
                   if ((widget.auth.user?.isStudent == true ||
                           widget.auth.user?.isLecturer == true) &&
+                      isProjectActive &&
                       !['DONE', 'CANCELLED'].contains(task['status']) &&
-                      ((task['projectId'] as num?)?.toInt() ?? 0) > 0) ...[
+                      resolvedProjectId > 0) ...[
                     const SizedBox(height: 10),
                     OutlinedButton.icon(
                       key: const Key('task-pin-weekly-focus-btn'),
@@ -1983,7 +2053,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                               _editing ||
                               OfflineReadOnlyScope.isOfflineOf(context)
                           ? null
-                          : () => _pinWeeklyFocus(task),
+                          : () => _pinWeeklyFocus(access),
                       icon: const Icon(Icons.star_outline, size: 18),
                       label: const Text('Ghim Trọng tâm tuần'),
                     ),
@@ -2400,7 +2470,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                 const SizedBox(height: 8),
                 Builder(
                   builder: (_) {
-                    final latest = history.last;
+                    final latest = history.first;
                     final oldRaw = textOf(latest, 'oldStatus', '');
                     final label = oldRaw.isEmpty
                         ? 'Khởi tạo · ${statusText(latest['newStatus'])}'
@@ -2562,7 +2632,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                       for (var i = 0; i < history.length; i++)
                         Builder(
                           builder: (context) {
-                            final item = history[history.length - 1 - i];
+                            final item = history[i];
                             final isLast = i == history.length - 1;
                             final reason = textOf(item, 'reason', '');
                             final oldRaw = textOf(item, 'oldStatus', '');

@@ -278,7 +278,12 @@ class ProjectRoleContext {
     var isLeadStaff = false;
     var isPartStaff = false;
     if (user.isDepartmentStaff) {
-      final leadDeptId = _asInt(proj?['leadDepartmentId']);
+      final scopeObj = proj?['academicScope'] is Map
+          ? objectOf(proj!['academicScope'])
+          : null;
+      final leadDeptId =
+          _asInt(scopeObj?['leadDepartmentId']) ??
+          _asInt(proj?['leadDepartmentId']);
       final userDeptId = user.departmentId;
       if (leadDeptId != null && userDeptId != null) {
         if (leadDeptId == userDeptId) {
@@ -286,17 +291,22 @@ class ProjectRoleContext {
         } else {
           isPartStaff = true;
         }
+      } else if (leadDeptId != null) {
+        // Fail closed when the project declares a Lead Department but the JWT/me
+        // profile omits departmentId — prevents Participating Staff from seeing
+        // Lead-only write buttons that would 403.
+        isPartStaff = true;
       } else {
-        // When departmentId isn't present in JWT/me, treat as scoped dept staff
-        // and let BE enforce Lead vs Participating scope on write.
-        isLeadStaff = true;
+        // Minimal payload with no leadDepartmentId metadata: treat conservatively
+        // as Participating oversight rather than blindly granting Lead write rights.
+        isPartStaff = true;
       }
     }
 
     return ProjectRoleContext(
       projectId: projectId,
       isTeamLeader: isLeader,
-      isTeamMember: isMember || user.isStudent && teamObj == null,
+      isTeamMember: isMember,
       isPrimarySupervisor: isPrimary,
       isDisciplineMentor: isMentor,
       isStageReviewer: isReviewer,

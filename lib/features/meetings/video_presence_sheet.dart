@@ -72,6 +72,7 @@ class _VideoPresenceSheetState extends State<_VideoPresenceSheet> {
   String? _error;
   List<Json> _records = const <Json>[];
   Map<int, Json> _participantByUserId = const <int, Json>{};
+  bool _sessionEnded = false;
 
   @override
   void initState() {
@@ -107,6 +108,16 @@ class _VideoPresenceSheetState extends State<_VideoPresenceSheet> {
       ]);
       if (!mounted) return;
       final presence = results[0] as Json;
+      final sessionStatus = textOf(
+        presence,
+        'status',
+        textOf(presence, 'sessionStatus', ''),
+      ).toUpperCase();
+      final sessionEnded =
+          sessionStatus == 'ENDED' ||
+          sessionStatus == 'COMPLETED' ||
+          sessionStatus == 'CLOSED' ||
+          presence['endedAt'] != null;
       final participants = presence['participants'] is List
           ? recordsOf(presence['participants'])
           : const <Json>[];
@@ -120,6 +131,7 @@ class _VideoPresenceSheetState extends State<_VideoPresenceSheet> {
       setState(() {
         _records = participants;
         _participantByUserId = indexed;
+        _sessionEnded = sessionEnded;
         _loading = false;
       });
     } catch (error) {
@@ -131,9 +143,17 @@ class _VideoPresenceSheetState extends State<_VideoPresenceSheet> {
     }
   }
 
+  bool _isParticipantConnected(Json rec) {
+    if (_sessionEnded) return false;
+    final hasJoined =
+        rec['firstJoinedAt'] != null ||
+        ((rec['connectionCount'] as num?)?.toInt() ?? 0) > 0;
+    return hasJoined && rec['lastLeftAt'] == null;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final onlineCount = _records.where((r) => r['lastLeftAt'] == null).length;
+    final onlineCount = _records.where(_isParticipantConnected).length;
     return KeyboardSafeSheet(
       key: const Key('video-presence-sheet'),
       title: 'Dữ liệu hiện diện phòng họp',
@@ -213,7 +233,7 @@ class _VideoPresenceSheetState extends State<_VideoPresenceSheet> {
                           textOf(info, 'userFullName', 'Thành viên #$uid'),
                         )
                       : 'Thành viên #$uid';
-                  final isConnected = rec['lastLeftAt'] == null;
+                  final isConnected = _isParticipantConnected(rec);
                   final totalSec = rec['totalConnectedSeconds'] as num?;
                   final count = (rec['connectionCount'] as num?)?.toInt() ?? 0;
                   final attendance = info?['attendanceStatus'] as String?;

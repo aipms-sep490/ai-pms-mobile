@@ -55,21 +55,28 @@ class _ChatMembersScreenState extends State<ChatMembersScreen> {
             title: 'Chưa có thành viên để hiển thị.',
           ),
         for (final row in rows)
-          RecordTile(
-            title: textOf(row, 'fullName'),
-            subtitle: row['lastReadAt'] != null
-                ? 'Đã xem lúc ${displayDate(row['lastReadAt'])}'
-                : row['lastReadSequence'] == null
-                ? 'Chưa có trạng thái đọc'
-                : 'Đã xem tin nhắn mới nhất',
-            leadingWidget: InitialsAvatar(
-              name: textOf(row, 'fullName'),
-              size: 40,
-            ),
-            badge: row['lastReadSequence'] == null ? 'Chưa đọc' : 'Đã xem',
-            badgeTone: row['lastReadSequence'] == null
-                ? StatusTone.neutral
-                : StatusTone.success,
+          Builder(
+            builder: (_) {
+              final rawSeq = row['lastReadSequence'];
+              final seqNum = rawSeq is num
+                  ? rawSeq.toInt()
+                  : int.tryParse('${rawSeq ?? ''}') ?? 0;
+              final hasRead = row['lastReadAt'] != null || seqNum > 0;
+              return RecordTile(
+                title: textOf(row, 'fullName'),
+                subtitle: row['lastReadAt'] != null
+                    ? 'Đã xem lúc ${displayDate(row['lastReadAt'])}'
+                    : !hasRead
+                    ? 'Chưa có trạng thái đọc'
+                    : 'Đã xem tin nhắn mới nhất',
+                leadingWidget: InitialsAvatar(
+                  name: textOf(row, 'fullName'),
+                  size: 40,
+                ),
+                badge: hasRead ? 'Đã xem' : 'Chưa đọc',
+                badgeTone: hasRead ? StatusTone.success : StatusTone.neutral,
+              );
+            },
           ),
         if (_next != null)
           OutlinedButton(

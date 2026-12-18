@@ -128,7 +128,7 @@ abstract final class DeepLinkRouter {
       'MEETING_ACTION_ITEM' ||
       'ACTION_ITEM' ||
       'ACTION_ITEM_OPEN' => 'Việc cần làm',
-      'WEEKLY_FOCUS_TASK' => 'Trọng tâm tuần',
+      'WEEKLY_FOCUS' || 'WEEKLY_FOCUS_TASK' => 'Trọng tâm tuần',
       'SUPERVISOR_BROADCAST' ||
       'SUPERVISOR_BROADCAST_PENDING' ||
       'BROADCAST_SUBMISSION_REVIEW' => 'Mốc kiểm tra chung',
@@ -291,11 +291,17 @@ abstract final class DeepLinkRouter {
       case 'ANNOTATION_REVISION_READY':
         final pid = await _resolveProjectId(auth, explicitProjectId);
         if (pid != null && pid > 0) {
-          screen = GateTimelineScreen(
-            auth: auth,
-            projectId: pid,
-            onChanged: onChanged,
-          );
+          final hint = (target.label ?? '').toUpperCase();
+          if (hint.contains('PROJECT_FILE') ||
+              hint.contains('DELIVERABLE_VERSION')) {
+            screen = ProjectTrackingScreen(auth: auth, projectId: pid);
+          } else {
+            screen = GateTimelineScreen(
+              auth: auth,
+              projectId: pid,
+              onChanged: onChanged,
+            );
+          }
         }
       case 'PROGRESS_REPORT':
       case 'PROGRESS_REVIEW':
@@ -374,12 +380,13 @@ abstract final class DeepLinkRouter {
       case 'FINAL_SUBMISSION_CONFIRMED':
       case 'EDUNEXT_SUBMISSION_REMINDER':
       case 'FINAL_LOCK':
+        // Note: For FINAL_LOCK_APPROVAL and FINAL_MENTOR_CHECK, ActionAggregatorService
+        // sets `id` to DraftId / ReviewId (NOT projectId). Never confuse target.id
+        // with projectId; require explicitProjectId (or resolve active student project).
         final pid = await _resolveProjectId(
           auth,
           explicitProjectId ??
-              ((type == 'FINAL_LOCK_APPROVAL' ||
-                          type == 'FINAL_MENTOR_CHECK' ||
-                          type == 'FINAL_SUBMISSION_CONFIRMED' ||
+              ((type == 'FINAL_SUBMISSION_CONFIRMED' ||
                           type == 'EDUNEXT_SUBMISSION_REMINDER') &&
                       target.id > 0
                   ? target.id
@@ -444,10 +451,10 @@ abstract final class DeepLinkRouter {
 
     if (screen == null) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Nội dung này hiện xem đầy đủ trên AI-PMS web.'),
-          ),
+        showAppFeedbackSnackBar(
+          context,
+          'Nội dung này hiện xem đầy đủ trên AI-PMS web.',
+          tone: NoticeTone.info,
         );
       }
       return;
@@ -527,7 +534,12 @@ abstract final class DeepLinkRouter {
         kind.contains('FINAL_LOCK') ||
         kind == 'FINAL_SUBMISSION_CONFIRMED' ||
         kind == 'EDUNEXT_SUBMISSION_REMINDER') {
-      final pid = projectId ?? (id > 0 ? id : null);
+      // Never treat DraftId / ReviewId (`item['id']`) as a projectId on
+      // FINAL_LOCK_APPROVAL or FINAL_MENTOR_CHECK.
+      final canFallbackToId =
+          kind == 'FINAL_SUBMISSION_CONFIRMED' ||
+          kind == 'EDUNEXT_SUBMISSION_REMINDER';
+      final pid = projectId ?? (canFallbackToId && id > 0 ? id : null);
       if (pid != null && pid > 0) {
         await openEntity(
           context,
@@ -572,7 +584,12 @@ abstract final class DeepLinkRouter {
       await openEntity(
         context,
         auth,
-        EntityTarget(kind, id, projectId: projectId),
+        EntityTarget(
+          kind,
+          id,
+          projectId: projectId,
+          label: textOf(item, 'targetType', textOf(item, 'title', '')),
+        ),
         onChanged,
         realtime: realtime,
         projectId: projectId,
@@ -601,10 +618,10 @@ abstract final class DeepLinkRouter {
       return;
     }
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Mục này hiện xem đầy đủ trên AI-PMS web.'),
-        ),
+      showAppFeedbackSnackBar(
+        context,
+        'Mục này hiện xem đầy đủ trên AI-PMS web.',
+        tone: NoticeTone.info,
       );
     }
   }
@@ -625,7 +642,9 @@ abstract final class DeepLinkRouter {
     final projectId = parseEntityId(item['projectId']) ?? currentProjectId;
 
     String? targetType;
-    if (kind.contains('TASK')) {
+    if (kind.contains('WEEKLY_FOCUS')) {
+      targetType = 'WEEKLY_FOCUS_TASK';
+    } else if (kind.contains('TASK')) {
       targetType = 'TASK';
     } else if (kind.contains('ACTION_ITEM')) {
       targetType = 'MEETING_ACTION_ITEM';

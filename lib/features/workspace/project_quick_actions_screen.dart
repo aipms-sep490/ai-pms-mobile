@@ -527,8 +527,11 @@ class _ActionItemsScreenState extends State<ActionItemsScreen>
       if (mounted) setState(() => _revision++);
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(errorText(error))));
+        showAppFeedbackSnackBar(
+          context,
+          errorText(error),
+          tone: NoticeTone.problem,
+        );
       }
     } finally {
       _openingCreate = false;
@@ -542,6 +545,7 @@ class _ActionItemsScreenState extends State<ActionItemsScreen>
       if (widget.meetingId != null) 'meetingId': '${widget.meetingId}',
       if (widget.progressReportId != null)
         'progressReportId': '${widget.progressReportId}',
+      if (_statusFilter.isNotEmpty) 'status': _statusFilter,
     };
     final query = queryMap.isEmpty
         ? ''
@@ -566,7 +570,9 @@ class _ActionItemsScreenState extends State<ActionItemsScreen>
           showHeading: false,
           revision: _revision,
           path: '/api/v1/projects/${widget.projectId}/action-items$query',
-          emptyText: 'Chưa có việc cần làm nào.',
+          emptyText: _statusFilter.isEmpty
+              ? 'Chưa có việc cần làm nào.'
+              : 'Không có việc cần làm ở trạng thái "${statusText(_statusFilter)}".',
           leading: [
             HorizontalChoices(
               children: [
@@ -576,12 +582,15 @@ class _ActionItemsScreenState extends State<ActionItemsScreen>
                   'IN_PROGRESS': 'Đang làm',
                   'BLOCKED': 'Bị chặn',
                   'DONE': 'Đã xong',
+                  'CANCELLED': 'Đã hủy',
                 }.entries)
                   ChoiceChip(
                     label: Text(entry.value),
                     selected: _statusFilter == entry.key,
-                    onSelected: (_) =>
-                        setState(() => _statusFilter = entry.key),
+                    onSelected: (_) => setState(() {
+                      _statusFilter = entry.key;
+                      _revision++;
+                    }),
                   ),
               ],
             ),
@@ -836,7 +845,9 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
     if (mounted) setState(() => _revision++);
   }
 
-  bool get _canViewHealthPulse => widget.auth.user?.isLecturer ?? false;
+  bool get _canViewHealthPulse =>
+      (widget.auth.user?.isLecturer ?? false) ||
+      (widget.auth.user?.isDepartmentStaff ?? false);
 
   Future<Json> _load() async {
     final errors = <String, String>{};
@@ -894,34 +905,50 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
 
     List<Json> deptDocs = const <Json>[];
     final projectDetail = results[4] is Json ? results[4] as Json : null;
-    int? majorId;
+    final majorIds = <int>[];
     if (projectDetail != null) {
       if (projectDetail['majors'] is List) {
-        final majors = recordsOf(projectDetail['majors']);
-        if (majors.isNotEmpty) {
-          final firstId = majors.first['majorId'] ?? majors.first['id'];
-          if (firstId is int && firstId > 0) majorId = firstId;
+        for (final m in recordsOf(projectDetail['majors'])) {
+          final mid = (m['majorId'] ?? m['id']) as num?;
+          if (mid != null &&
+              mid.toInt() > 0 &&
+              !majorIds.contains(mid.toInt())) {
+            majorIds.add(mid.toInt());
+          }
         }
       }
-      if (majorId == null && projectDetail['majorId'] is int) {
-        final id = projectDetail['majorId'] as int;
-        if (id > 0) majorId = id;
+      if (majorIds.isEmpty && projectDetail['majorId'] is num) {
+        final id = (projectDetail['majorId'] as num).toInt();
+        if (id > 0) majorIds.add(id);
       }
     }
-    if (majorId != null) {
-      final rawDocs = await safeGet(
-        'departmentDocuments',
-        '/api/v1/academic/department-documents?majorId=$majorId',
-        silent: true,
+    if (majorIds.isNotEmpty) {
+      final rawDocsList = await Future.wait<Object?>(
+        majorIds
+            .take(4)
+            .map(
+              (mid) => safeGet(
+                'departmentDocuments_$mid',
+                '/api/v1/academic/department-documents?majorId=$mid',
+                silent: true,
+              ),
+            ),
       );
-      if (rawDocs is List) {
-        deptDocs = recordsOf(rawDocs)
-            .where(
-              (d) =>
-                  textOf(d, 'status', 'PUBLISHED').toUpperCase() == 'PUBLISHED',
-            )
-            .toList();
+      final seenDocIds = <int>{};
+      final mergedDocs = <Json>[];
+      for (final rawDocs in rawDocsList) {
+        if (rawDocs is List) {
+          for (final d in recordsOf(rawDocs)) {
+            if (textOf(d, 'status', 'PUBLISHED').toUpperCase() != 'PUBLISHED') {
+              continue;
+            }
+            final did = idOf(d);
+            if (did > 0 && !seenDocIds.add(did)) continue;
+            mergedDocs.add(d);
+          }
+        }
       }
+      deptDocs = mergedDocs;
     }
 
     final portals = results[5] is Json ? results[5] as Json : null;
@@ -1086,10 +1113,23 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
                   builder: (context) {
                     final rawUrl = textOf(pin, 'url', '');
                     final validUrl = externalUri(rawUrl) != null;
+                    final rawType = textOf(
+                      pin,
+                      'resourceType',
+                      'LINK',
+                    ).toUpperCase();
+                    final typeLabel = switch (rawType) {
+                      'FIGMA' => 'Figma',
+                      'DRIVE' => 'Drive',
+                      'DOC' => 'Tài liệu',
+                      'REPO_LINK' => 'Kho mã nguồn',
+                      'OTHER' => 'Liên kết khác',
+                      _ => 'Liên kết',
+                    };
                     return RecordTile(
                       title: textOf(pin, 'title'),
                       icon: Icons.push_pin_outlined,
-                      badge: textOf(pin, 'resourceType', 'LINK'),
+                      badge: typeLabel,
                       subtitle: rawUrl.isEmpty ? 'Chưa có liên kết' : rawUrl,
                       onTap: validUrl ? () => _openUrl(rawUrl) : null,
                     );

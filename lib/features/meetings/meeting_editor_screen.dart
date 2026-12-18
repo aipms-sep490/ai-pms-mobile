@@ -122,7 +122,8 @@ class _MeetingEditorScreenState extends State<MeetingEditorScreen> {
     try {
       final startUtc = _startLocal.toUtc();
       final endUtc = startUtc.add(Duration(minutes: _durationMinutes));
-      final deliveryMode = _channelChoice == 'ONSITE' ? 'ONSITE' : 'ONLINE';
+      // Backend MeetingDeliveryRules strictly allows ONSITE, REMOTE, or HYBRID.
+      final deliveryMode = _channelChoice == 'ONSITE' ? 'ONSITE' : 'REMOTE';
       final videoChannel = switch (_channelChoice) {
         'IN_APP_VIDEO' => 'IN_APP_VIDEO',
         'EXTERNAL' => 'EXTERNAL_LINK',
@@ -343,9 +344,10 @@ class _MeetingEditorScreenState extends State<MeetingEditorScreen> {
                           validator: (v) {
                             if (_channelChoice != 'EXTERNAL') return null;
                             final uri = externalUri(v);
-                            return uri == null
-                                ? 'Nhập liên kết https hợp lệ.'
-                                : null;
+                            if (uri == null || uri.scheme != 'https') {
+                              return 'Nhập liên kết https hợp lệ (phải bắt đầu bằng https://).';
+                            }
+                            return null;
                           },
                         ),
                       ],

@@ -497,18 +497,33 @@ internal object AipmsNotificationHelper {
             val triggerAtMs = startAtMs - THIRTY_MIN_MS
 
             if (triggerAtMs <= nowMs) {
-                // Meeting starts within the next 30 minutes: fire once immediately if not yet fired.
+                // Meeting starts within the next 30 minutes: honor mute & alarm-sound settings.
+                if (AipmsNotificationPrefs.isMeetingMuted(context, id, sourceType)) {
+                    continue
+                }
                 if (!AipmsNotificationPrefs.isMeetingFired(context, reminderKey)) {
                     AipmsNotificationPrefs.markMeetingFired(context, reminderKey)
-                    showMeetingReminderNotification(
-                        context = context,
-                        meetingId = id,
-                        title = title,
-                        projectCode = projectCode,
-                        startAtMs = startAtMs,
-                        projectId = if (projectId > 0L) projectId else null,
-                        sourceType = sourceType,
-                    )
+                    if (AipmsNotificationPrefs.isMeetingAlarmSoundEnabled(context)) {
+                        MeetingAlarmRingService.startAlarm(
+                            context = context,
+                            meetingId = id,
+                            title = title,
+                            projectCode = projectCode,
+                            startAtMs = startAtMs,
+                            projectId = if (projectId > 0L) projectId else null,
+                            sourceType = sourceType,
+                        )
+                    } else {
+                        showMeetingReminderNotification(
+                            context = context,
+                            meetingId = id,
+                            title = title,
+                            projectCode = projectCode,
+                            startAtMs = startAtMs,
+                            projectId = if (projectId > 0L) projectId else null,
+                            sourceType = sourceType,
+                        )
+                    }
                 }
                 continue
             }

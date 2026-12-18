@@ -28,7 +28,13 @@ abstract class OfflineCachePersistence {
 /// Encrypted-at-rest persistence using `flutter_secure_storage` (already in pubspec).
 class SecureOfflineCachePersistence implements OfflineCachePersistence {
   SecureOfflineCachePersistence([FlutterSecureStorage? storage])
-    : _storage = storage ?? const FlutterSecureStorage();
+    : _storage =
+          storage ??
+          const FlutterSecureStorage(
+            iOptions: IOSOptions(
+              accessibility: KeychainAccessibility.unlocked_this_device,
+            ),
+          );
 
   static const String _keyPrefix = 'aipms_offline_cache_u_';
   static const String _indexKey = 'aipms_offline_cache_users';
@@ -213,8 +219,10 @@ class OfflineCacheStore {
           },
       };
       var encoded = jsonEncode(map);
-      // Trim oldest entries until under byte budget.
-      while (encoded.length > maxPersistedBytesPerUser && map.isNotEmpty) {
+      // Trim oldest entries until under UTF-8 byte budget (Vietnamese UTF-8
+      // chars are up to 3 bytes each, unlike UTF-16 `.length`).
+      while (utf8.encode(encoded).length > maxPersistedBytesPerUser &&
+          map.isNotEmpty) {
         final oldest = bucket.entries.reduce(
           (a, b) => a.value.savedAtUtc.isBefore(b.value.savedAtUtc) ? a : b,
         );

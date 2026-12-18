@@ -25,30 +25,67 @@ class _SignInScreenState extends State<SignInScreen> {
   bool _showPassword = false;
   bool _busy = false;
   bool _googleBusy = false;
+  bool _restoring = false;
   String? _error;
   String? _consumedNotice;
 
-  bool get _anyBusy => _busy || _googleBusy;
+  bool get _anyBusy => _busy || _googleBusy || _restoring;
 
   @override
   void initState() {
     super.initState();
     _consumedNotice = widget.auth.consumePendingSignInNotice();
+    widget.auth.addListener(_onAuthChanged);
+  }
+
+  void _onAuthChanged() {
+    if (!mounted) return;
+    final fresh = widget.auth.consumePendingSignInNotice();
+    if (fresh != null) {
+      setState(() => _consumedNotice = fresh);
+    } else {
+      setState(() {});
+    }
   }
 
   @override
   void didUpdateWidget(covariant SignInScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.auth != widget.auth) {
+      oldWidget.auth.removeListener(_onAuthChanged);
+      widget.auth.addListener(_onAuthChanged);
+    }
     final fresh = widget.auth.consumePendingSignInNotice();
     if (fresh != null) _consumedNotice = fresh;
   }
 
   @override
   void dispose() {
+    widget.auth.removeListener(_onAuthChanged);
     _email.dispose();
     _password.dispose();
     _passwordFocus.dispose();
     super.dispose();
+  }
+
+  Future<void> _retryRestore() async {
+    if (_anyBusy) return;
+    setState(() {
+      _restoring = true;
+      _error = null;
+    });
+    try {
+      await widget.auth.restore();
+      if (mounted &&
+          widget.auth.status != SessionStatus.authenticated &&
+          widget.auth.hasOfflineRestorePending) {
+        setState(
+          () => _error = 'Vẫn chưa kết nối được máy chủ để khôi phục phiên. Vui lòng kiểm tra mạng.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _restoring = false);
+    }
   }
 
   Future<void> _submit() async {
@@ -95,8 +132,6 @@ class _SignInScreenState extends State<SignInScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final freshNotice = widget.auth.consumePendingSignInNotice();
-    if (freshNotice != null) _consumedNotice = freshNotice;
     final pendingNotice = _consumedNotice;
     final offlineRestorePending = widget.auth.hasOfflineRestorePending;
     final media = MediaQuery.of(context);
@@ -296,14 +331,23 @@ class _SignInScreenState extends State<SignInScreen> {
                                                   ),
                                                   onPressed: _anyBusy
                                                       ? null
-                                                      : () => widget.auth
-                                                            .restore(),
-                                                  icon: const Icon(
-                                                    Icons.refresh,
-                                                    size: 18,
-                                                  ),
-                                                  label: const Text(
-                                                    'Thử khôi phục phiên',
+                                                      : _retryRestore,
+                                                  icon: _restoring
+                                                      ? const SizedBox.square(
+                                                          dimension: 16,
+                                                          child:
+                                                              CircularProgressIndicator(
+                                                                strokeWidth: 2,
+                                                              ),
+                                                        )
+                                                      : const Icon(
+                                                          Icons.refresh,
+                                                          size: 18,
+                                                        ),
+                                                  label: Text(
+                                                    _restoring
+                                                        ? 'Đang khôi phục…'
+                                                        : 'Thử khôi phục phiên',
                                                   ),
                                                 ),
                                               ),

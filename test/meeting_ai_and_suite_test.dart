@@ -300,7 +300,7 @@ void main() {
 
     expect(postedBody, isNotNull);
     expect(postedBody!['title'], 'Họp rà soát sprint 4');
-    expect(postedBody!['meetingDeliveryMode'], 'ONLINE');
+    expect(postedBody!['meetingDeliveryMode'], 'REMOTE');
     expect(postedBody!['videoChannel'], 'IN_APP_VIDEO');
     expect(tester.takeException(), isNull);
   });

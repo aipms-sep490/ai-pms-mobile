@@ -110,7 +110,9 @@ class RemotePageState<T> extends State<RemotePage<T>> {
           customSemanticsActions: {
             CustomSemanticsAction(
               label: 'Làm mới ${widget.title.toLowerCase()}',
-            ): _load,
+            ): () {
+              if (!_loading) _load();
+            },
           },
           child: RefreshIndicator(
             color: AppColors.primary,

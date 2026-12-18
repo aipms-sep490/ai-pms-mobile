@@ -12,6 +12,7 @@ import '../../ui/keyboard_safe_sheet.dart';
 import '../../ui/paged_records.dart';
 import '../../ui/remote_page.dart';
 import '../../ui/mobile_components.dart';
+import '../../ui/motion_widgets.dart';
 import '../../ui/safe_document_preview_sheet.dart';
 import '../auth/auth_controller.dart';
 import '../ai/ai_screen.dart';
@@ -44,11 +45,25 @@ class ActivityScreen extends StatefulWidget {
 class _ActivityScreenState extends State<ActivityScreen> {
   String _status = '';
   int _revision = 0;
+  ProjectRoleContext? _roleCtx;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.meetings && widget.projectId > 0) {
+      _resolveRole();
+    }
+  }
+
+  Future<void> _resolveRole() async {
+    final ctx = await ProjectRoleContext.resolve(widget.auth, widget.projectId);
+    if (mounted) setState(() => _roleCtx = ctx);
+  }
 
   Future<void> _createReport() async {
     final result = await Navigator.push<Json>(
       context,
-      MaterialPageRoute(
+      AppPageRoute(
         builder: (_) =>
             ReportEditorScreen(auth: widget.auth, projectId: widget.projectId),
       ),
@@ -63,7 +78,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
   Future<void> _createMeeting() async {
     final result = await Navigator.push<Json>(
       context,
-      MaterialPageRoute(
+      AppPageRoute(
         builder: (_) =>
             MeetingEditorScreen(auth: widget.auth, projectId: widget.projectId),
       ),
@@ -79,10 +94,20 @@ class _ActivityScreenState extends State<ActivityScreen> {
   Widget build(BuildContext context) {
     final canCreateReport =
         !widget.meetings && (widget.auth.user?.isStudent ?? false);
+    final role = _roleCtx;
+    final hasResolvedAuthority =
+        role != null &&
+        (role.teamMembers.isNotEmpty ||
+            role.isPrimarySupervisor ||
+            role.isDisciplineMentor ||
+            role.isStageReviewer ||
+            role.isDepartmentStaff);
     final canCreateMeeting =
         widget.meetings &&
-        ((widget.auth.user?.isStudent ?? false) ||
-            (widget.auth.user?.isLecturer ?? false));
+        (hasResolvedAuthority
+            ? role.canManageMeetings
+            : ((widget.auth.user?.isStudent ?? false) ||
+                  (widget.auth.user?.isLecturer ?? false)));
     return PagedRecords(
       auth: widget.auth,
       revision: _revision,
@@ -490,20 +515,36 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                 showHeading: false,
                 path: '/api/v1/meetings/${widget.id}/notes/history',
                 emptyText: 'Chưa có phiên bản biên bản nào được lưu.',
-                item: (context, ver, _) => RecordTile(
-                  title:
-                      'Phiên bản v${ver['versionNumber'] ?? ver['version'] ?? 1}',
-                  icon: Icons.history_outlined,
-                  badge: ver['lockedAt'] != null ? 'Đã khóa' : null,
-                  badgeTone: StatusTone.success,
-                  subtitle: [
-                    if (textOf(ver, 'editedByName', '').isNotEmpty)
-                      'Người sửa: ${ver['editedByName']}',
-                    displayDate(ver['createdAt'] ?? ver['editedAt']),
-                    if (textOf(ver, 'minutes', '').isNotEmpty)
-                      textOf(ver, 'minutes'),
-                  ].join('\n'),
-                ),
+                item: (context, ver, _) {
+                  final isLocked =
+                      ver['isLocked'] == true || ver['lockedAt'] != null;
+                  final authorName = textOf(
+                    ver,
+                    'changedByName',
+                    textOf(ver, 'editedByName', ''),
+                  );
+                  final changedById = (ver['changedBy'] as num?)?.toInt();
+                  final displayAuthor = authorName.isNotEmpty
+                      ? authorName
+                      : (changedById != null && changedById > 0
+                            ? 'Người dùng #$changedById'
+                            : '');
+                  final whenRaw =
+                      ver['changedAt'] ?? ver['createdAt'] ?? ver['editedAt'];
+                  return RecordTile(
+                    title:
+                        'Phiên bản v${ver['versionNumber'] ?? ver['version'] ?? 1}',
+                    icon: Icons.history_outlined,
+                    badge: isLocked ? 'Đã khóa' : null,
+                    badgeTone: StatusTone.success,
+                    subtitle: [
+                      if (displayAuthor.isNotEmpty) 'Người sửa: $displayAuthor',
+                      if (whenRaw != null) displayDate(whenRaw),
+                      if (textOf(ver, 'minutes', '').isNotEmpty)
+                        textOf(ver, 'minutes'),
+                    ].join('\n'),
+                  );
+                },
               ),
             ),
           ],
@@ -683,10 +724,17 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
   ) {
     final uid = widget.auth.user?.id;
     if (uid == null) return false;
-    if (roleContext.canManageMeetings || roleContext.isStageReviewer) {
+    if (roleContext.isStageReviewer) return false;
+    if (roleContext.canManageMeetings) {
       return true;
     }
-    if (isLecturer || (widget.auth.user?.isAdmin ?? false)) return true;
+    if ((isLecturer &&
+            !roleContext.isStageReviewer &&
+            roleContext.teamMembers.isEmpty &&
+            !roleContext.isDepartmentStaff) ||
+        (widget.auth.user?.isAdmin ?? false)) {
+      return true;
+    }
     if (meeting['createdBy'] == uid) return true;
     if (collaboration['canEditNotes'] == true) return true;
     final team = project['team'];
@@ -1057,8 +1105,15 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
           final notesVersion =
               (collaboration['notesVersion'] as num?)?.toInt() ?? 0;
           final projectActive = project['status'] == 'ACTIVE';
+          final hasResolvedRoleAuthority =
+              roleContext.teamMembers.isNotEmpty ||
+              roleContext.isPrimarySupervisor ||
+              roleContext.isDisciplineMentor ||
+              roleContext.isStageReviewer ||
+              roleContext.isDepartmentStaff;
           final canLockNotes =
-              isLecturer &&
+              (isLecturer || roleContext.isTeamLeader) &&
+              !roleContext.isStageReviewer &&
               !notesLocked &&
               meeting['status'] == 'COMPLETED' &&
               (collaboration['canLockNotes'] == true ||
@@ -1067,7 +1122,17 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
               projectActive &&
               !notesLocked &&
               meeting['status'] == 'COMPLETED' &&
-              ((widget.auth.user?.isStudent ?? false) || isLecturer);
+              !roleContext.isStageReviewer &&
+              (!hasResolvedRoleAuthority || roleContext.canManageMeetings);
+          final canEditMeetingNotes =
+              projectActive &&
+              meeting['status'] != 'CANCELLED' &&
+              !notesLocked &&
+              !roleContext.isStageReviewer &&
+              (!hasResolvedRoleAuthority ||
+                  roleContext.canManageMeetings ||
+                  roleContext.isTeamMember ||
+                  collaboration['canEditNotes'] == true);
           final canMarkAttendance =
               projectActive &&
               !notesLocked &&
@@ -1080,16 +1145,11 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                 isLecturer,
                 roleContext,
               );
-          final hasResolvedRoleAuthority =
-              roleContext.teamMembers.isNotEmpty ||
-              roleContext.isPrimarySupervisor ||
-              roleContext.isDisciplineMentor ||
-              roleContext.isStageReviewer ||
-              roleContext.isDepartmentStaff;
           final canManageLifecycle =
-              !hasResolvedRoleAuthority ||
-              roleContext.canManageMeetings ||
-              meeting['createdBy'] == widget.auth.user?.id;
+              !roleContext.isStageReviewer &&
+              (!hasResolvedRoleAuthority ||
+                  roleContext.canManageMeetings ||
+                  meeting['createdBy'] == widget.auth.user?.id);
           final attendedCount = participants
               .where(
                 (p) =>
@@ -1526,9 +1586,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                         ? null
                         : () => _markAttendance(meeting, participants),
                   ),
-                if (projectActive &&
-                    meeting['status'] != 'CANCELLED' &&
-                    !notesLocked)
+                if (canEditMeetingNotes)
                   QuickActionItem(
                     label: 'Ghi biên bản',
                     subtitle: 'Ghi chú, quyết định, vướng mắc',
@@ -1757,7 +1815,9 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                 }(),
             const SizedBox(height: 18),
             ...feedbackSections(recordsOf(meeting['feedbacks'])),
-            if (isLecturer && meeting['status'] != 'CANCELLED') ...[
+            if (isLecturer &&
+                !roleContext.isStageReviewer &&
+                meeting['status'] != 'CANCELLED') ...[
               const SizedBox(height: 14),
               FormSectionCard(
                 title: 'Viết nhận xét giảng viên',
@@ -1880,7 +1940,7 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
         title: const Text('Báo cáo tiến độ'),
         automaticallyImplyLeading: !_saving,
       ),
-      body: RemotePage<(Json, List<Json>, Map<int, Json>)>(
+      body: RemotePage<(Json, List<Json>, Map<int, Json>, ProjectRoleContext?)>(
         title: 'Báo cáo & phản hồi',
         showHeading: false,
         revision: _revision,
@@ -1898,7 +1958,9 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
           if (rawEv is List) {
             evFiles.addAll(recordsOf(rawEv));
           } else if (rawEv is Json) {
-            if (rawEv['files'] is List) {
+            if (rawEv['attachedFiles'] is List) {
+              evFiles.addAll(recordsOf(rawEv['attachedFiles']));
+            } else if (rawEv['files'] is List) {
               evFiles.addAll(recordsOf(rawEv['files']));
             } else if (rawEv['items'] is List) {
               evFiles.addAll(recordsOf(rawEv['items']));
@@ -1916,18 +1978,25 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
             evFiles.addAll(recordsOf(report['files']));
           }
           final pid = (report['projectId'] as num?)?.toInt() ?? 0;
-          final annSummaries = pid > 0 && evFiles.isNotEmpty
-              ? await fetchDocumentAnnotationSummary(
-                  widget.auth,
-                  pid,
-                  targetType: 'PROJECT_FILE',
-                  targetIds: evFiles.map(idOf).where((id) => id > 0).toList(),
-                )
-              : const <int, Json>{};
-          return (report, evFiles, annSummaries);
+          final meta = await Future.wait<Object?>([
+            pid > 0 && evFiles.isNotEmpty
+                ? fetchDocumentAnnotationSummary(
+                    widget.auth,
+                    pid,
+                    targetType: 'PROJECT_FILE',
+                    targetIds: evFiles.map(idOf).where((id) => id > 0).toList(),
+                  )
+                : Future<Map<int, Json>>.value(const <int, Json>{}),
+            pid > 0 && (widget.auth.user?.isLecturer ?? false)
+                ? ProjectRoleContext.resolve(widget.auth, pid)
+                : Future<ProjectRoleContext?>.value(null),
+          ]);
+          final annSummaries = meta[0] as Map<int, Json>;
+          final reportRoleCtx = meta[1] as ProjectRoleContext?;
+          return (report, evFiles, annSummaries, reportRoleCtx);
         },
         content: (context, bundle, refresh) {
-          final (report, evidenceFiles, annSummaries) = bundle;
+          final (report, evidenceFiles, annSummaries, reportRoleCtx) = bundle;
           final isDraft = report['status'] == 'DRAFT';
           final isStudent = widget.auth.user?.isStudent ?? false;
           final isLecturer = widget.auth.user?.isLecturer ?? false;
@@ -2188,7 +2257,9 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
             ],
             const SizedBox(height: 18),
             ...feedbackSections(recordsOf(report['feedbacks'])),
-            if (isLecturer && !isDraft) ...[
+            if (isLecturer &&
+                !(reportRoleCtx?.isStageReviewer ?? false) &&
+                !isDraft) ...[
               const SizedBox(height: 14),
               FormSectionCard(
                 title: 'Viết nhận xét giảng viên',

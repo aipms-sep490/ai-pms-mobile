@@ -450,44 +450,17 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
               for (final entry in filterEntries)
                 Builder(
                   builder: (_) {
-                    final count = switch (entry.key) {
-                      'ALL' => data.triageItems.length,
-                      'PRIMARY' => data.primaryCount,
-                      'MENTOR_MKT' =>
-                        data.mentorCount > 0
-                            ? data.mentorCount
-                            : data.triageItems
-                                  .where(
-                                    (item) => _matchesTriageForFilter(
-                                      item,
-                                      entry.key,
-                                      data.allProjects,
-                                    ),
-                                  )
-                                  .length,
-                      'STAGE_REVIEW' =>
-                        data.reviewerCount > 0
-                            ? data.reviewerCount
-                            : data.triageItems
-                                  .where(
-                                    (item) => _matchesTriageForFilter(
-                                      item,
-                                      entry.key,
-                                      data.allProjects,
-                                    ),
-                                  )
-                                  .length,
-                      _ =>
-                        data.triageItems
-                            .where(
-                              (item) => _matchesTriageForFilter(
-                                item,
-                                entry.key,
-                                data.allProjects,
-                              ),
-                            )
-                            .length,
-                    };
+                    final count = entry.key == 'ALL'
+                        ? data.triageItems.length
+                        : data.triageItems
+                              .where(
+                                (item) => _matchesTriageForFilter(
+                                  item,
+                                  entry.key,
+                                  data.allProjects,
+                                ),
+                              )
+                              .length;
                     final label = count > 0
                         ? '${entry.value} ($count)'
                         : entry.value;
@@ -2108,7 +2081,7 @@ class _SupervisorRequestsScreenState extends State<SupervisorRequestsScreen> {
                         color: AppColors.surfaceMuted,
                         borderRadius: BorderRadius.circular(12),
                       ),
-                      child: SelectableBody(row['requestMessage'] as String),
+                      child: SelectableBody(textOf(row, 'requestMessage')),
                     ),
                   ],
                   if (pending) ...[

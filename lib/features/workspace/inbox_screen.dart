@@ -86,7 +86,7 @@ class _InboxScreenState extends State<InboxScreen> {
   bool _matchesCategory(Json item) {
     if (_category.isEmpty) return true;
     final combined =
-        '${textOf(item, 'type', '')} ${textOf(item, 'entityType', '')} ${textOf(item, 'title', '')}'
+        '${textOf(item, 'notificationType', '')} ${textOf(item, 'relatedEntityType', '')} ${textOf(item, 'type', '')} ${textOf(item, 'entityType', '')} ${textOf(item, 'title', '')}'
             .toUpperCase();
     return switch (_category) {
       'TASK' =>
@@ -300,11 +300,9 @@ class _InboxScreenState extends State<InboxScreen> {
                   ),
                 const SizedBox(height: 16),
               ],
+              filter: showInvites ? null : _matchesCategory,
               item: (context, item, refresh) {
                 if (!showInvites) {
-                  if (!_matchesCategory(item)) {
-                    return const SizedBox.shrink();
-                  }
                   final isRead = item['isRead'] == true;
                   final createdUtc = parseUtcTimestamp(
                     textOf(item, 'createdAt', ''),

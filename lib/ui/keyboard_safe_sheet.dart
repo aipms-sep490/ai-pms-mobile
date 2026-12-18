@@ -160,9 +160,9 @@ class KeyboardSafeSheet extends StatelessWidget {
                         ),
                       ],
                     );
-              // Under cramped landscape + IME viewports, let header & footer
-              // scroll together with content so RenderFlex never overflows.
-              if (constraints.maxHeight < 220) {
+              // Under cramped landscape + IME viewports or tall multi-action footers,
+              // let header & footer scroll together with content so RenderFlex never overflows.
+              if (constraints.maxHeight < 360) {
                 return SingleChildScrollView(
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,

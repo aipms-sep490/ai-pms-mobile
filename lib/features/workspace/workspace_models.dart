@@ -99,6 +99,8 @@ String statusText(Object? value) {
     'INSUFFICIENT_DATA' => 'Chưa đủ dữ liệu',
     'WAITING_FOR_IT' => 'Chờ IT bàn giao',
     'WAITING_FOR_MKT' => 'Chờ MKT bàn giao',
+    'HIGH_SYSTEM_LOW_PEER' => 'Tiến độ cao · Đánh giá chéo thấp',
+    'LOW_SYSTEM_HIGH_PEER' => 'Tiến độ thấp · Đánh giá chéo cao',
     'LOW' => 'Thấp',
     'MEDIUM' => 'Trung bình',
     'HIGH' => 'Cao',

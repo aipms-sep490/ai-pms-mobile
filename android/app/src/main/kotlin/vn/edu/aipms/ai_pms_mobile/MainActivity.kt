@@ -1,6 +1,8 @@
 package vn.edu.aipms.ai_pms_mobile
 
 import android.Manifest
+import android.app.AlarmManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -257,8 +259,9 @@ class MainActivity : FlutterActivity() {
                 "setMeetingMuted" -> {
                     val meetingId = call.argument<Number>("meetingId")?.toLong() ?: 0L
                     val muted = call.argument<Boolean>("muted") ?: false
+                    val sourceType = call.argument<String>("sourceType")
                     if (meetingId > 0L) {
-                        AipmsNotificationPrefs.setMeetingMuted(this, meetingId, muted)
+                        AipmsNotificationPrefs.setMeetingMuted(this, meetingId, muted, sourceType)
                         if (muted) {
                             val active = AipmsNotificationPrefs.getActiveMeetingAlarm(this)
                             if ((active?.get("meetingId") as? Number)?.toLong() == meetingId) {
@@ -359,6 +362,33 @@ class MainActivity : FlutterActivity() {
                     result.success(payload)
                 }
 
+                "getSupportedAbis" -> {
+                    result.success(Build.SUPPORTED_ABIS.toList())
+                }
+
+                "canScheduleExactAlarms" -> {
+                    result.success(canScheduleExactAlarmsCompat())
+                }
+
+                "openExactAlarmSettings" -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        try {
+                            val settingsIntent = Intent(
+                                Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                Uri.parse("package:$packageName"),
+                            ).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(settingsIntent)
+                            result.success(true)
+                        } catch (_: Throwable) {
+                            result.success(false)
+                        }
+                    } else {
+                        result.success(true)
+                    }
+                }
+
                 else -> result.notImplemented()
             }
         }
@@ -378,11 +408,18 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun canScheduleExactAlarmsCompat(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
+        return am.canScheduleExactAlarms()
+    }
+
     private fun buildStatusMap(): Map<String, Any> {
         val scheduledCount = AipmsNotificationPrefs.getScheduledMeetings(this).length()
         return mapOf(
             "notificationsGranted" to AipmsNotificationHelper.isNotificationsPermissionGranted(this),
             "overlayGranted" to AipmsNotificationHelper.canDrawOverlays(this),
+            "canScheduleExactAlarms" to canScheduleExactAlarmsCompat(),
             "notificationsEnabled" to AipmsNotificationPrefs.isNotificationsEnabled(this),
             "meetingRemindersEnabled" to AipmsNotificationPrefs.isMeetingRemindersEnabled(this),
             "meetingAlarmSoundEnabled" to AipmsNotificationPrefs.isMeetingAlarmSoundEnabled(this),

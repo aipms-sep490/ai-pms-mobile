@@ -110,9 +110,11 @@ class ApiClient {
   final http.Client _client;
   final Duration timeout;
   Duration _serverClockOffset = Duration.zero;
+  bool _hasServerDate = false;
 
   String get origin => _origin;
   Duration get serverClockOffset => _serverClockOffset;
+  bool get hasServerDate => _hasServerDate;
 
   DateTime serverNowUtc() => DateTime.now().toUtc().add(_serverClockOffset);
 
@@ -121,6 +123,7 @@ class ApiClient {
     final serverUtc = parseHttpDateUtc(rawDate);
     if (serverUtc != null) {
       _serverClockOffset = serverUtc.difference(DateTime.now().toUtc());
+      _hasServerDate = true;
     }
   }
 

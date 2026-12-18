@@ -60,6 +60,7 @@ Future<void> showSafeDocumentPreviewSheet(
   String? binaryDownloadPath,
   int? streamPdfFileId,
   String? streamPdfPath,
+  String? streamPdfTokenPath,
   VoidCallback? onOpenAnchoredComments,
   String anchoredCommentsLabel = 'Nhận xét theo mốc',
   VoidCallback? onOpenDocumentAnnotations,
@@ -77,6 +78,7 @@ Future<void> showSafeDocumentPreviewSheet(
     binaryDownloadPath: binaryDownloadPath,
     streamPdfFileId: streamPdfFileId,
     streamPdfPath: streamPdfPath,
+    streamPdfTokenPath: streamPdfTokenPath,
     onOpenAnchoredComments: onOpenAnchoredComments,
     anchoredCommentsLabel: anchoredCommentsLabel,
     onOpenDocumentAnnotations: onOpenDocumentAnnotations,
@@ -95,6 +97,7 @@ class SafeDocumentPreviewSheet extends StatefulWidget {
     this.binaryDownloadPath,
     this.streamPdfFileId,
     this.streamPdfPath,
+    this.streamPdfTokenPath,
     this.onOpenAnchoredComments,
     this.anchoredCommentsLabel = 'Nhận xét theo mốc',
     this.onOpenDocumentAnnotations,
@@ -109,6 +112,7 @@ class SafeDocumentPreviewSheet extends StatefulWidget {
   final String? binaryDownloadPath;
   final int? streamPdfFileId;
   final String? streamPdfPath;
+  final String? streamPdfTokenPath;
   final VoidCallback? onOpenAnchoredComments;
   final String anchoredCommentsLabel;
   final VoidCallback? onOpenDocumentAnnotations;
@@ -319,8 +323,26 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
     try {
       final Uint8List bytes;
       if (hasCustom) {
-        bytes =
-            await widget.auth.request(customPath, binary: true) as Uint8List;
+        final tokenPath = widget.streamPdfTokenPath?.trim();
+        if (tokenPath != null && tokenPath.isNotEmpty) {
+          final tokenRes = objectOf(
+            await widget.auth.request(tokenPath, method: 'POST'),
+          );
+          final token = textOf(tokenRes, 'token', '');
+          if (token.isEmpty) {
+            throw const ApiException(
+              'Không lấy được phiên tải bản PDF an toàn từ máy chủ.',
+            );
+          }
+          final sep = customPath.contains('?') ? '&' : '?';
+          bytes = await widget.auth.request(
+            '$customPath${sep}token=${Uri.encodeQueryComponent(token)}',
+            binary: true,
+          ) as Uint8List;
+        } else {
+          bytes =
+              await widget.auth.request(customPath, binary: true) as Uint8List;
+        }
       } else {
         final tokenRes = objectOf(
           await widget.auth.request(
@@ -772,40 +794,95 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
                   ),
                   if (canPdf || canDownload) const SizedBox(height: 8),
                 ],
-                if (canPdf) ...[
-                  OutlinedButton.icon(
-                    key: const Key('safe-preview-stream-pdf-btn'),
-                    onPressed: _exportingPdf ? null : _exportStreamPdf,
-                    icon: _exportingPdf
-                        ? const ExcludeSemantics(
-                            child: SizedBox.square(
-                              dimension: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                          )
-                        : const Icon(Icons.picture_as_pdf_outlined, size: 18),
-                    label: Text(
-                      _exportingPdf ? 'Đang chuyển bản PDF…' : 'Tải bản PDF',
+                if (canPdf && canDownload)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          key: const Key('safe-preview-stream-pdf-btn'),
+                          onPressed: _exportingPdf ? null : _exportStreamPdf,
+                          icon: _exportingPdf
+                              ? const ExcludeSemantics(
+                                  child: SizedBox.square(
+                                    dimension: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  ),
+                                )
+                              : const Icon(
+                                  Icons.picture_as_pdf_outlined,
+                                  size: 18,
+                                ),
+                          label: Text(
+                            _exportingPdf ? 'Đang chuyển…' : 'Tải bản PDF',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: FilledButton.icon(
+                          key: const Key('safe-preview-download-btn'),
+                          onPressed: _downloading ? null : _download,
+                          icon: _downloading
+                              ? const ExcludeSemantics(
+                                  child: SizedBox.square(
+                                    dimension: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  ),
+                                )
+                              : const Icon(Icons.download_outlined, size: 18),
+                          label: Text(
+                            _downloading ? 'Đang tải…' : 'Tải tệp về máy',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                    ],
+                  )
+                else ...[
+                  if (canPdf)
+                    OutlinedButton.icon(
+                      key: const Key('safe-preview-stream-pdf-btn'),
+                      onPressed: _exportingPdf ? null : _exportStreamPdf,
+                      icon: _exportingPdf
+                          ? const ExcludeSemantics(
+                              child: SizedBox.square(
+                                dimension: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                            )
+                          : const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                      label: Text(
+                        _exportingPdf ? 'Đang chuyển bản PDF…' : 'Tải bản PDF',
+                      ),
                     ),
-                  ),
-                  if (canDownload) const SizedBox(height: 8),
+                  if (canDownload)
+                    FilledButton.icon(
+                      key: const Key('safe-preview-download-btn'),
+                      onPressed: _downloading ? null : _download,
+                      icon: _downloading
+                          ? const ExcludeSemantics(
+                              child: SizedBox.square(
+                                dimension: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                            )
+                          : const Icon(Icons.download_outlined),
+                      label: Text(
+                        _downloading ? 'Đang tải xuống…' : 'Tải tệp về máy',
+                      ),
+                    ),
                 ],
-                if (canDownload)
-                  FilledButton.icon(
-                    key: const Key('safe-preview-download-btn'),
-                    onPressed: _downloading ? null : _download,
-                    icon: _downloading
-                        ? const ExcludeSemantics(
-                            child: SizedBox.square(
-                              dimension: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                          )
-                        : const Icon(Icons.download_outlined),
-                    label: Text(
-                      _downloading ? 'Đang tải xuống…' : 'Tải tệp về máy',
-                    ),
-                  ),
               ],
             )
           : null,

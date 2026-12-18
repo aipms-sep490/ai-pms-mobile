@@ -77,7 +77,11 @@ class _Session {
   final DateTime expiresAt;
   final AuthUser user;
 
-  factory _Session.fromJson(Object? value, DateTime nowUtc) {
+  factory _Session.fromJson(
+    Object? value,
+    DateTime nowUtc, {
+    bool hasServerDate = true,
+  }) {
     if (value is! Map<String, dynamic>) throw _invalidSession;
     final accessToken = value['accessToken'];
     final refreshToken = value['refreshToken'];
@@ -87,15 +91,23 @@ class _Session {
     final refreshExpiresAt = refreshExpiry is String
         ? parseApiUtcTimestamp(refreshExpiry)
         : null;
+    // When CORS/proxies omit the HTTP `Date` header, a device whose local clock
+    // is ahead of UTC by a few hours must not lock out a freshly issued token
+    // from `/login` or `/refresh` (still require refreshExpiresAt > expiresAt
+    // and reject grossly stale tokens > 24h behind local clock).
+    final effectiveNow = hasServerDate
+        ? nowUtc
+        : nowUtc.subtract(const Duration(hours: 24));
     if (accessToken is! String ||
         accessToken.isEmpty ||
         refreshToken is! String ||
         refreshToken.isEmpty ||
         value['tokenType'] != 'Bearer' ||
         expiresAt == null ||
-        !expiresAt.isAfter(nowUtc) ||
+        !expiresAt.isAfter(effectiveNow) ||
         refreshExpiresAt == null ||
-        !refreshExpiresAt.isAfter(nowUtc)) {
+        !refreshExpiresAt.isAfter(effectiveNow) ||
+        !refreshExpiresAt.isAfter(expiresAt)) {
       throw _invalidSession;
     }
     return _Session(
@@ -295,7 +307,11 @@ class AuthController extends ChangeNotifier {
         body: {'refreshToken': token},
       );
       return await _adopt(
-        _Session.fromJson(value, _api.serverNowUtc()),
+        _Session.fromJson(
+          value,
+          _api.serverNowUtc(),
+          hasServerDate: _api.hasServerDate,
+        ),
         version,
       );
     } on ApiException catch (error) {
@@ -315,9 +331,10 @@ class AuthController extends ChangeNotifier {
         statusCode: 401,
       );
     }
-    if (!current.expiresAt.isAfter(
-      _api.serverNowUtc().add(const Duration(seconds: 20)),
-    )) {
+    if (_api.hasServerDate &&
+        !current.expiresAt.isAfter(
+          _api.serverNowUtc().add(const Duration(seconds: 20)),
+        )) {
       return _refresh();
     }
     return current.accessToken;
@@ -547,7 +564,11 @@ class AuthController extends ChangeNotifier {
   Future<void> _completeLogin(Object? value, int version) async {
     var adoptAttempted = false;
     try {
-      final next = _Session.fromJson(value, _api.serverNowUtc());
+      final next = _Session.fromJson(
+        value,
+        _api.serverNowUtc(),
+        hasServerDate: _api.hasServerDate,
+      );
       final current = await _api.request(
         '/api/v1/auth/me',
         headers: {'Authorization': 'Bearer ${next.accessToken}'},
@@ -655,9 +676,10 @@ class AuthController extends ChangeNotifier {
       );
     }
     var token = current.accessToken;
-    if (!current.expiresAt.isAfter(
-      _api.serverNowUtc().add(const Duration(seconds: 15)),
-    )) {
+    if (_api.hasServerDate &&
+        !current.expiresAt.isAfter(
+          _api.serverNowUtc().add(const Duration(seconds: 15)),
+        )) {
       token = await _refresh();
     }
     Future<Object?> send(String bearer) async {

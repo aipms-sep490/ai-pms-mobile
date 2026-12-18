@@ -589,10 +589,12 @@ class _ProjectScreenState extends State<ProjectScreen> {
                 onTap: () async {
                   await Navigator.push(
                     context,
-                    MaterialPageRoute<void>(
+                    AppPageRoute<void>(
                       builder: (_) => ProjectDecisionsScreen(
                         auth: widget.auth,
                         projectId: idOf(project),
+                        realtime: widget.realtime,
+                        onChanged: widget.onChanged,
                       ),
                     ),
                   );
@@ -614,7 +616,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                 onTap: () async {
                   await Navigator.push(
                     context,
-                    MaterialPageRoute<void>(
+                    AppPageRoute<void>(
                       builder: (_) => GateTimelineScreen(
                         auth: widget.auth,
                         projectId: idOf(project),
@@ -749,10 +751,13 @@ class _ProjectScreenState extends State<ProjectScreen> {
                 tone: StatusTone.primary,
                 onTap: () => Navigator.push(
                   context,
-                  MaterialPageRoute<void>(
+                  AppPageRoute<void>(
                     builder: (_) => PinnedResourcesScreen(
                       auth: widget.auth,
                       projectId: idOf(project),
+                      readOnly:
+                          textOf(project, 'status', '').toUpperCase() !=
+                          'ACTIVE',
                     ),
                   ),
                 ),

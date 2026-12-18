@@ -1,8 +1,16 @@
 package vn.edu.aipms.ai_pms_mobile
 
 import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Thread-safe local store for notification preferences, scheduled 30-minute meeting alarms,
@@ -21,8 +29,14 @@ internal object AipmsNotificationPrefs {
 
     private const val KEY_API_BASE_URL = "session_api_base_url"
     private const val KEY_ACCESS_TOKEN = "session_access_token"
+    private const val KEY_ACCESS_TOKEN_ENC = "session_access_token_enc_v1"
     private const val KEY_USER_ID = "session_user_id"
     private const val KEY_USER_NAME = "session_user_name"
+    private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
+    private const val KEYSTORE_ALIAS = "aipms_native_session_aes_gcm_v1"
+    private const val ENC_PREFIX = "enc_v1:"
+    private const val GCM_IV_LEN = 12
+    private const val GCM_TAG_BITS = 128
 
     private const val KEY_SCHEDULED_MEETINGS = "scheduled_meetings_json"
     private const val KEY_FIRED_MEETING_KEYS = "fired_meeting_keys"
@@ -66,19 +80,87 @@ internal object AipmsNotificationPrefs {
         editor.apply()
     }
 
-    fun isMeetingMuted(context: Context, meetingId: Long): Boolean {
-        if (meetingId <= 0L) return false
-        val set = prefs(context).getStringSet(KEY_MUTED_MEETING_IDS, emptySet()) ?: emptySet()
-        return set.contains(meetingId.toString())
+    private fun getOrCreateSecretKey(): SecretKey? {
+        return try {
+            val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+            val existing = ks.getKey(KEYSTORE_ALIAS, null) as? SecretKey
+            if (existing != null) return existing
+            val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
+            val spec = KeyGenParameterSpec.Builder(
+                KEYSTORE_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+            keyGen.init(spec)
+            keyGen.generateKey()
+        } catch (_: Throwable) {
+            null
+        }
     }
 
-    fun setMeetingMuted(context: Context, meetingId: Long, muted: Boolean): Set<String> {
+    private fun encryptToken(plain: String): String? {
+        val key = getOrCreateSecretKey() ?: return null
+        return try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            val iv = cipher.iv
+            val cipherBytes = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+            val combined = ByteArray(iv.size + cipherBytes.size)
+            System.arraycopy(iv, 0, combined, 0, iv.size)
+            System.arraycopy(cipherBytes, 0, combined, iv.size, cipherBytes.size)
+            ENC_PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun decryptToken(stored: String): String? {
+        if (!stored.startsWith(ENC_PREFIX)) return stored.takeIf { it.isNotBlank() }
+        val key = getOrCreateSecretKey() ?: return null
+        return try {
+            val combined = Base64.decode(stored.removePrefix(ENC_PREFIX), Base64.NO_WRAP)
+            if (combined.size <= GCM_IV_LEN) return null
+            val iv = combined.copyOfRange(0, GCM_IV_LEN)
+            val cipherBytes = combined.copyOfRange(GCM_IV_LEN, combined.size)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+            String(cipher.doFinal(cipherBytes), Charsets.UTF_8).takeIf { it.isNotBlank() }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun isMeetingMuted(context: Context, meetingId: Long, sourceType: String? = null): Boolean {
+        if (meetingId <= 0L) return false
+        val set = prefs(context).getStringSet(KEY_MUTED_MEETING_IDS, emptySet()) ?: emptySet()
+        val scopedKey = sourceType?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }?.let { "$it:$meetingId" }
+        return (scopedKey != null && set.contains(scopedKey)) || set.contains(meetingId.toString())
+    }
+
+    fun setMeetingMuted(
+        context: Context,
+        meetingId: Long,
+        muted: Boolean,
+        sourceType: String? = null,
+    ): Set<String> {
         val current = (prefs(context).getStringSet(KEY_MUTED_MEETING_IDS, emptySet()) ?: emptySet())
             .toMutableSet()
+        val scopedKey = sourceType?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }?.let { "$it:$meetingId" }
         if (muted) {
-            current.add(meetingId.toString())
+            if (scopedKey != null) {
+                current.add(scopedKey)
+            } else {
+                current.add(meetingId.toString())
+            }
         } else {
             current.remove(meetingId.toString())
+            if (scopedKey != null) {
+                current.remove(scopedKey)
+            }
+            current.removeAll { it.endsWith(":$meetingId") }
         }
         prefs(context).edit().putStringSet(KEY_MUTED_MEETING_IDS, current).apply()
         return current
@@ -86,7 +168,10 @@ internal object AipmsNotificationPrefs {
 
     fun getMutedMeetingIds(context: Context): List<Long> {
         val set = prefs(context).getStringSet(KEY_MUTED_MEETING_IDS, emptySet()) ?: emptySet()
-        return set.mapNotNull { it.toLongOrNull() }
+        return set.mapNotNull { entry ->
+            val numeric = entry.substringAfter(':', entry)
+            numeric.toLongOrNull()
+        }.distinct()
     }
 
     fun saveActiveMeetingAlarm(
@@ -141,11 +226,21 @@ internal object AipmsNotificationPrefs {
     ) {
         val p = prefs(context)
         val previousUserId = p.getLong(KEY_USER_ID, 0L)
+        val trimmedToken = accessToken.trim()
+        val encrypted = encryptToken(trimmedToken)
         val editor = p.edit()
             .putString(KEY_API_BASE_URL, apiBaseUrl.trim().trimEnd('/'))
-            .putString(KEY_ACCESS_TOKEN, accessToken.trim())
             .putLong(KEY_USER_ID, userId)
             .putString(KEY_USER_NAME, userName.trim())
+        if (encrypted != null) {
+            editor
+                .putString(KEY_ACCESS_TOKEN_ENC, encrypted)
+                .remove(KEY_ACCESS_TOKEN)
+        } else {
+            editor
+                .putString(KEY_ACCESS_TOKEN, trimmedToken)
+                .remove(KEY_ACCESS_TOKEN_ENC)
+        }
         if (previousUserId != 0L && previousUserId != userId) {
             editor
                 .remove(KEY_SCHEDULED_MEETINGS)
@@ -162,6 +257,7 @@ internal object AipmsNotificationPrefs {
         prefs(context).edit()
             .remove(KEY_API_BASE_URL)
             .remove(KEY_ACCESS_TOKEN)
+            .remove(KEY_ACCESS_TOKEN_ENC)
             .remove(KEY_USER_ID)
             .remove(KEY_USER_NAME)
             .remove(KEY_SCHEDULED_MEETINGS)
@@ -178,8 +274,23 @@ internal object AipmsNotificationPrefs {
     fun getApiBaseUrl(context: Context): String? =
         prefs(context).getString(KEY_API_BASE_URL, null)?.takeIf { it.isNotBlank() }
 
-    fun getAccessToken(context: Context): String? =
-        prefs(context).getString(KEY_ACCESS_TOKEN, null)?.takeIf { it.isNotBlank() }
+    fun getAccessToken(context: Context): String? {
+        val p = prefs(context)
+        val enc = p.getString(KEY_ACCESS_TOKEN_ENC, null)
+        if (!enc.isNullOrBlank()) {
+            return decryptToken(enc)
+        }
+        val legacy = p.getString(KEY_ACCESS_TOKEN, null)?.takeIf { it.isNotBlank() } ?: return null
+        // Migrate legacy plaintext token into Keystore-encrypted slot transparently.
+        val migrated = encryptToken(legacy)
+        if (migrated != null) {
+            p.edit()
+                .putString(KEY_ACCESS_TOKEN_ENC, migrated)
+                .remove(KEY_ACCESS_TOKEN)
+                .apply()
+        }
+        return legacy
+    }
 
     fun getUserId(context: Context): Long =
         prefs(context).getLong(KEY_USER_ID, 0L)

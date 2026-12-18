@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/auth/project_role_context.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/keyboard_safe_sheet.dart';
@@ -37,9 +38,19 @@ class _ProjectChannelsScreenState extends State<ProjectChannelsScreen> {
   bool _loading = true;
   bool _sending = false;
   bool _accessDenied = false;
+  bool _projectActive = true;
   String? _error;
   int _loadSeq = 0;
   List<String> _availableScopes = const ['GENERAL', 'IT', 'MKT'];
+  Map<int, String> _memberNames = const <int, String>{};
+
+  static String _scopeDisplayLabel(String scope) =>
+      switch (scope.toUpperCase()) {
+        'GENERAL' => 'Chung',
+        'IT' => 'Kỹ thuật',
+        'MKT' => 'Marketing',
+        final other => other,
+      };
 
   @override
   void initState() {
@@ -54,34 +65,84 @@ class _ProjectChannelsScreenState extends State<ProjectChannelsScreen> {
         '/api/v1/projects/${widget.projectId}',
       );
       if (!mounted) return;
-      final majors = project['majors'] is List
-          ? recordsOf(project['majors'])
-          : const <Json>[];
-      if (majors.isEmpty) return;
-      final codes = majors
-          .map((m) => textOf(m, 'code', '').toUpperCase())
-          .where((c) => c.isNotEmpty)
-          .toSet();
-      if (codes.isEmpty) return;
-      final hasMkt = codes.any(
-        (c) => c.contains('MKT') || c.contains('MAR') || c.contains('IB'),
-      );
-      final hasIt = codes.any(
-        (c) =>
-            c.contains('SE') ||
-            c.contains('IT') ||
-            c.contains('AI') ||
-            c.contains('IA') ||
-            c.contains('CS'),
-      );
-      final scopes = <String>['GENERAL', if (hasIt) 'IT', if (hasMkt) 'MKT'];
-      if (scopes.length > 1) {
-        setState(() {
+      final status = textOf(project, 'status', '').toUpperCase();
+      final isActive = status.isEmpty || status == 'ACTIVE';
+
+      final track = textOf(project, 'trackCode', '').toUpperCase();
+      List<String>? scopes;
+      if (track == 'IT_ONLY') {
+        scopes = const ['GENERAL', 'IT'];
+      } else if (track == 'MKT_ONLY') {
+        scopes = const ['GENERAL', 'MKT'];
+      } else if (track == 'IT_MKT') {
+        scopes = const ['GENERAL', 'IT', 'MKT'];
+      } else {
+        final majors = project['majors'] is List
+            ? recordsOf(project['majors'])
+            : const <Json>[];
+        final codes = majors
+            .map(
+              (m) =>
+                  textOf(m, 'majorCode', textOf(m, 'code', '')).toUpperCase(),
+            )
+            .where((c) => c.isNotEmpty)
+            .toSet();
+        if (codes.isNotEmpty) {
+          final hasMkt = codes.any(
+            (c) => c.contains('MKT') || c.contains('MAR') || c.contains('IB'),
+          );
+          final hasIt = codes.any(
+            (c) =>
+                c.contains('SE') ||
+                c.contains('IT') ||
+                c.contains('AI') ||
+                c.contains('IA') ||
+                c.contains('CS'),
+          );
+          final detected = <String>[
+            'GENERAL',
+            if (hasIt) 'IT',
+            if (hasMkt) 'MKT',
+          ];
+          if (detected.length > 1) scopes = detected;
+        }
+      }
+
+      final names = <int, String>{};
+      try {
+        final roleCtx = await ProjectRoleContext.resolve(
+          widget.auth,
+          widget.projectId,
+          project: project,
+        );
+        for (final m in roleCtx.teamMembers) {
+          final uid =
+              (m['userId'] as num?)?.toInt() ??
+              (m['studentUserId'] as num?)?.toInt() ??
+              0;
+          final name = textOf(
+            m,
+            'fullName',
+            textOf(m, 'studentName', textOf(m, 'userName', '')),
+          );
+          if (uid > 0 && name.isNotEmpty) names[uid] = name;
+        }
+      } catch (_) {}
+
+      if (!mounted) return;
+      final prevScope = _scope;
+      setState(() {
+        _projectActive = isActive;
+        if (names.isNotEmpty) _memberNames = names;
+        if (scopes != null) {
           _availableScopes = scopes;
           if (!_availableScopes.contains(_scope)) {
             _scope = 'GENERAL';
           }
-        });
+        }
+      });
+      if (_scope != prevScope) {
+        await _load();
       }
     } catch (_) {
       // Preserve default 3 scopes if project detail lookup is unavailable.
@@ -256,8 +317,8 @@ class _ProjectChannelsScreenState extends State<ProjectChannelsScreen> {
             method: 'POST',
             body: {
               if (bodyText.isNotEmpty)
-                'title': bodyText.length > 120
-                    ? bodyText.substring(0, 120)
+                'title': bodyText.length > 200
+                    ? bodyText.substring(0, 200)
                     : bodyText,
             },
           ),
@@ -268,14 +329,12 @@ class _ProjectChannelsScreenState extends State<ProjectChannelsScreen> {
           SyncTopic.project,
         }, projectId: widget.projectId);
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                created['alreadyExisted'] == true
-                    ? 'Tin nhắn này đã được chuyển thành công việc trước đó.'
-                    : 'Đã tạo công việc: ${textOf(created, 'title')}',
-              ),
-            ),
+          showAppFeedbackSnackBar(
+            context,
+            created['alreadyExisted'] == true
+                ? 'Tin nhắn này đã được chuyển thành công việc trước đó.'
+                : 'Đã tạo công việc: ${textOf(created, 'title')}',
+            tone: NoticeTone.success,
           );
         }
       } else if (choice == 'to_decision') {
@@ -291,21 +350,22 @@ class _ProjectChannelsScreenState extends State<ProjectChannelsScreen> {
           SyncTopic.project,
         }, projectId: widget.projectId);
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                created['alreadyExisted'] == true
-                    ? 'Tin nhắn này đã được lưu thành Quyết định trước đó.'
-                    : 'Đã lưu thành Quyết định họp.',
-              ),
-            ),
+          showAppFeedbackSnackBar(
+            context,
+            created['alreadyExisted'] == true
+                ? 'Tin nhắn này đã được lưu thành Quyết định trước đó.'
+                : 'Đã lưu thành Quyết định họp.',
+            tone: NoticeTone.success,
           );
         }
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(errorText(error))));
+        showAppFeedbackSnackBar(
+          context,
+          errorText(error),
+          tone: NoticeTone.problem,
+        );
       }
     } finally {
       if (mounted) setState(() => _sending = false);
@@ -350,7 +410,7 @@ class _ProjectChannelsScreenState extends State<ProjectChannelsScreen> {
                           child: HorizontalChoices(
                             children: [
                               for (final entry in const {
-                                'GENERAL': 'Chung (GENERAL)',
+                                'GENERAL': 'Chung',
                                 'IT': 'Kỹ thuật (IT)',
                                 'MKT': 'Marketing (MKT)',
                               }.entries)
@@ -403,7 +463,7 @@ class _ProjectChannelsScreenState extends State<ProjectChannelsScreen> {
                                       const SizedBox(height: 8),
                                       Text(
                                         _error ??
-                                            'Bạn không thuộc phạm vi chuyên ngành của kênh $_scope.',
+                                            'Bạn không thuộc phạm vi chuyên ngành của kênh ${_scopeDisplayLabel(_scope)}.',
                                       ),
                                     ],
                                   ),
@@ -424,7 +484,7 @@ class _ProjectChannelsScreenState extends State<ProjectChannelsScreen> {
                                     if (_messages.isEmpty)
                                       Surface(
                                         child: Text(
-                                          'Chưa có tin nhắn trong kênh $_scope. Hãy bắt đầu thảo luận hoặc chuyển tin nhắn thành công việc / quyết định.',
+                                          'Chưa có tin nhắn trong kênh ${_scopeDisplayLabel(_scope)}. Hãy bắt đầu thảo luận hoặc chuyển tin nhắn thành công việc / quyết định.',
                                         ),
                                       ),
                                     for (final msg in _messages)
@@ -436,7 +496,8 @@ class _ProjectChannelsScreenState extends State<ProjectChannelsScreen> {
                                           borderRadius: BorderRadius.circular(
                                             16,
                                           ),
-                                          onLongPress: _sending
+                                          onLongPress:
+                                              _sending || !_projectActive
                                               ? null
                                               : () => _messageActions(msg),
                                           child: Surface(
@@ -464,14 +525,28 @@ class _ProjectChannelsScreenState extends State<ProjectChannelsScreen> {
                                                     runSpacing: 4,
                                                     children: [
                                                       Text(
-                                                        msg['senderId'] ==
-                                                                selfId
-                                                            ? 'Bạn'
-                                                            : textOf(
+                                                        () {
+                                                          final sid =
+                                                              (msg['senderId']
+                                                                      as num?)
+                                                                  ?.toInt() ??
+                                                              0;
+                                                          if (sid == selfId) {
+                                                            return 'Bạn';
+                                                          }
+                                                          final explicit =
+                                                              textOf(
                                                                 msg,
                                                                 'senderFullName',
-                                                                'Thành viên #${msg['senderId']}',
-                                                              ),
+                                                                '',
+                                                              );
+                                                          if (explicit
+                                                              .isNotEmpty) {
+                                                            return explicit;
+                                                          }
+                                                          return _memberNames[sid] ??
+                                                              'Thành viên #$sid';
+                                                        }(),
                                                         style: const TextStyle(
                                                           fontWeight:
                                                               FontWeight.w700,
@@ -488,24 +563,25 @@ class _ProjectChannelsScreenState extends State<ProjectChannelsScreen> {
                                                               .textMuted,
                                                         ),
                                                       ),
-                                                      IconButton(
-                                                        tooltip: 'Chuyển thành công việc hoặc quyết định',
-                                                        visualDensity:
-                                                            VisualDensity
-                                                                .compact,
-                                                        onPressed: _sending
-                                                            ? null
-                                                            : () =>
-                                                                  _messageActions(
-                                                                    msg,
-                                                                  ),
-                                                        icon: const Icon(
-                                                          Icons.more_horiz,
-                                                          size: 18,
-                                                          color: AppColors
-                                                              .textMuted,
+                                                      if (_projectActive)
+                                                        IconButton(
+                                                          tooltip: 'Chuyển thành công việc hoặc quyết định',
+                                                          visualDensity:
+                                                              VisualDensity
+                                                                  .compact,
+                                                          onPressed: _sending
+                                                              ? null
+                                                              : () =>
+                                                                    _messageActions(
+                                                                      msg,
+                                                                    ),
+                                                          icon: const Icon(
+                                                            Icons.more_horiz,
+                                                            size: 18,
+                                                            color: AppColors
+                                                                .textMuted,
+                                                          ),
                                                         ),
-                                                      ),
                                                     ],
                                                   ),
                                                 ),
@@ -526,7 +602,7 @@ class _ProjectChannelsScreenState extends State<ProjectChannelsScreen> {
                                 ),
                               ),
                       ),
-                      if (!_accessDenied) ...[
+                      if (!_accessDenied && _projectActive) ...[
                         const Divider(height: 1),
                         ConstrainedBox(
                           constraints: BoxConstraints(
@@ -553,7 +629,8 @@ class _ProjectChannelsScreenState extends State<ProjectChannelsScreen> {
                                       maxLines: compactHeight ? 2 : 4,
                                       maxLength: 4000,
                                       decoration: InputDecoration(
-                                        hintText: 'Nhắn trong kênh $_scope…',
+                                        hintText:
+                                            'Nhắn trong kênh ${_scopeDisplayLabel(_scope)}…',
                                         counterText: '',
                                       ),
                                     ),

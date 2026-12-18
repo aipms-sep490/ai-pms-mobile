@@ -17,12 +17,13 @@ import java.util.concurrent.Executors
 class NotificationReplyReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val results = RemoteInput.getResultsFromIntent(intent) ?: return
-        val replyText = results.getCharSequence(AipmsNotificationHelper.KEY_DIRECT_REPLY)
+        val rawReplyText = results.getCharSequence(AipmsNotificationHelper.KEY_DIRECT_REPLY)
             ?.toString()?.trim().orEmpty()
         val conversationId = intent.getStringExtra(AipmsNotificationHelper.EXTRA_CONVERSATION_ID)
             ?.trim().orEmpty()
         val title = intent.getStringExtra(AipmsNotificationHelper.EXTRA_TITLE) ?: "Trò chuyện"
-        if (replyText.isEmpty() || conversationId.isEmpty()) return
+        if (rawReplyText.isEmpty() || conversationId.isEmpty()) return
+        val replyText = if (rawReplyText.length > 4000) rawReplyText.take(4000) else rawReplyText
 
         val pendingResult = goAsync()
         val appContext = context.applicationContext

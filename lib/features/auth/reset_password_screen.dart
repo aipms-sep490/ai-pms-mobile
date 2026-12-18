@@ -7,6 +7,7 @@ import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../../ui/tri_ribbon_wave_background.dart';
 import 'auth_controller.dart';
+import 'password_policy.dart';
 
 /// Anonymous password reset flow (`POST /api/v1/auth/reset-password`)
 /// with 1-tap Paste token button and live password criteria checklist.
@@ -46,8 +47,10 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
     final pasted = data?.text?.trim() ?? '';
     if (!mounted) return;
     if (pasted.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Bộ nhớ tạm chưa có mã đặt lại.')),
+      showAppFeedbackSnackBar(
+        context,
+        'Bộ nhớ tạm chưa có mã đặt lại.',
+        tone: NoticeTone.waiting,
       );
       return;
     }
@@ -87,11 +90,6 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final hasMinLen = _newPassCtrl.text.length >= 8;
-    final matchesConfirm =
-        _newPassCtrl.text.isNotEmpty &&
-        _newPassCtrl.text == _confirmPassCtrl.text;
-
     return PopScope(
       canPop: !_busy,
       child: Scaffold(
@@ -150,7 +148,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
                                     ),
                                     const SizedBox(height: 6),
                                     Text(
-                                      'Dán mã khôi phục đã nhận trong email và thiết lập mật khẩu mới tối thiểu 8 ký tự.',
+                                      'Dán mã khôi phục đã nhận trong email và thiết lập mật khẩu mới (10–128 ký tự, gồm chữ hoa, chữ thường, số và ký tự đặc biệt).',
                                       style: Theme.of(context)
                                           .textTheme
                                           .bodyMedium,
@@ -217,15 +215,8 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
                                           ),
                                         ),
                                       ),
-                                      validator: (v) {
-                                        if (v == null || v.isEmpty) {
-                                          return 'Nhập mật khẩu mới.';
-                                        }
-                                        if (v.length < 8) {
-                                          return 'Mật khẩu mới cần tối thiểu 8 ký tự.';
-                                        }
-                                        return null;
-                                      },
+                                      validator: (v) =>
+                                          PasswordPolicy.validateNewPassword(v),
                                     ),
                                     const SizedBox(height: 14),
                                     TextFormField(
@@ -268,29 +259,9 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
                                           : null,
                                     ),
                                     const SizedBox(height: 10),
-                                    Wrap(
-                                      spacing: 8,
-                                      runSpacing: 6,
-                                      children: [
-                                        StatusBadge(
-                                          'Tối thiểu 8 ký tự',
-                                          tone: hasMinLen
-                                              ? StatusTone.success
-                                              : StatusTone.neutral,
-                                          icon: hasMinLen
-                                              ? Icons.check_circle_outline
-                                              : Icons.radio_button_unchecked,
-                                        ),
-                                        StatusBadge(
-                                          'Khớp mật khẩu xác nhận',
-                                          tone: matchesConfirm
-                                              ? StatusTone.success
-                                              : StatusTone.neutral,
-                                          icon: matchesConfirm
-                                              ? Icons.check_circle_outline
-                                              : Icons.radio_button_unchecked,
-                                        ),
-                                      ],
+                                    PasswordCriteriaBadges(
+                                      password: _newPassCtrl.text,
+                                      confirmPassword: _confirmPassCtrl.text,
                                     ),
                                     if (_error != null) ...[
                                       const SizedBox(height: 14),

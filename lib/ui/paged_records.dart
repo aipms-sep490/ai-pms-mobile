@@ -20,6 +20,7 @@ class PagedRecords extends StatefulWidget {
     this.showHeading = true,
     this.cacheScope,
     this.onOfflineChanged,
+    this.filter,
   });
   final AuthController auth;
   final String path;
@@ -31,6 +32,7 @@ class PagedRecords extends StatefulWidget {
   final bool showHeading;
   final String? cacheScope;
   final ValueChanged<bool>? onOfflineChanged;
+  final bool Function(Json)? filter;
   @override
   State<PagedRecords> createState() => _PagedRecordsState();
 }
@@ -120,24 +122,32 @@ class _PagedRecordsState extends State<PagedRecords> {
         revision: widget.revision + _reloadTick,
         leading: widget.leading,
         load: () => _load(path, page),
-        content: (context, data, refresh) => [
-          if (_offlineSavedAt != null) ...[
-            OfflineCacheBanner(savedAtUtc: _offlineSavedAt!, onRetry: refresh),
-            const SizedBox(height: 12),
-          ],
-          if (data.items.isEmpty) EmptyStateCard(title: widget.emptyText),
-          for (final row in data.items) widget.item(context, row, refresh),
-          if (data.totalCount > 0) ...[
-            const SizedBox(height: 8),
-            Pagination(
-              data: data,
-              change: (nextPage) => setState(() {
-                _page = nextPage;
-                _reloadTick++;
-              }),
-            ),
-          ],
-        ],
+        content: (context, data, refresh) {
+          final visible = widget.filter == null
+              ? data.items
+              : data.items.where(widget.filter!).toList();
+          return [
+            if (_offlineSavedAt != null) ...[
+              OfflineCacheBanner(
+                savedAtUtc: _offlineSavedAt!,
+                onRetry: refresh,
+              ),
+              const SizedBox(height: 12),
+            ],
+            if (visible.isEmpty) EmptyStateCard(title: widget.emptyText),
+            for (final row in visible) widget.item(context, row, refresh),
+            if (data.totalCount > 0) ...[
+              const SizedBox(height: 8),
+              Pagination(
+                data: data,
+                change: (nextPage) => setState(() {
+                  _page = nextPage;
+                  _reloadTick++;
+                }),
+              ),
+            ],
+          ];
+        },
       ),
     );
   }

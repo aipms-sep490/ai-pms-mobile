@@ -345,16 +345,15 @@ class AcademicNotice extends StatelessWidget {
                             if (onDismiss != null)
                               IconButton(
                                 tooltip: 'Đóng thông báo',
-                                visualDensity: VisualDensity.compact,
                                 padding: EdgeInsets.zero,
                                 constraints: const BoxConstraints(
-                                  minWidth: 32,
-                                  minHeight: 32,
+                                  minWidth: AcademicTokens.minTouch,
+                                  minHeight: AcademicTokens.minTouch,
                                 ),
                                 onPressed: onDismiss,
                                 icon: Icon(
                                   Icons.close,
-                                  size: 16,
+                                  size: 18,
                                   color: tone.ink,
                                 ),
                               ),

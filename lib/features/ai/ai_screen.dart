@@ -1102,7 +1102,7 @@ class _RenameConversationDialogState extends State<_RenameConversationDialog> {
     title: const Text('Đổi tên hội thoại'),
     content: TextField(
       controller: _ctrl,
-      maxLength: 160,
+      maxLength: 120,
       decoration: const InputDecoration(labelText: 'Tên mới'),
     ),
     actions: [
@@ -1509,8 +1509,8 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
       final conversation = objectOf(data['conversation']);
       final rows = recordsOf(data['turns']);
       setState(() {
-        if (conversation['revision'] is int) {
-          _revision = conversation['revision'] as int;
+        if (conversation['revision'] is num) {
+          _revision = (conversation['revision'] as num).toInt();
         }
         _scope = textOf(conversation, 'scope', _scope);
         if (!older) {

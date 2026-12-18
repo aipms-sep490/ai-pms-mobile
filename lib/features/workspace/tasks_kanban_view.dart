@@ -94,14 +94,26 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
 
       final currentStatus = textOf(access.task, 'status', 'TODO').toUpperCase();
       final isCoreGate = access.task['isCoreGateTask'] == true;
-      final allowed = taskTransitions(
+      final rawActions = access.capability['actions'] is List
+          ? recordsOf(access.capability['actions'])
+          : const <Json>[];
+      final hasApproveAction = rawActions.any(
+        (a) => textOf(a, 'code', textOf(a, 'action', '')) == 'approve_task',
+      );
+      final canApproveDone = !hasApproveAction || access.allows('approve_task');
+      final allTransitions = taskTransitions(
         currentStatus,
         isCoreGateTask: isCoreGate,
       );
+      final allowed = allTransitions
+          .where((st) => st != 'DONE' || canApproveDone)
+          .toList();
       if (allowed.isEmpty) {
         setState(() {
           _failed = false;
-          _notice = 'Công việc này không còn cột trạng thái kế tiếp hợp lệ.';
+          _notice = !canApproveDone && allTransitions.contains('DONE')
+              ? 'Chỉ Trưởng nhóm hoặc GVHD chính mới được chốt Hoàn thành.'
+              : 'Công việc này không còn cột trạng thái kế tiếp hợp lệ.';
           _movingTaskId = null;
         });
         return;
@@ -145,18 +157,19 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
                             onPressed: () {
                               final reason = reasonCtrl.text.trim();
                               final needsReopenReason =
-                                  currentStatus == 'DONE' &&
-                                  (chosenStatus == 'IN_PROGRESS' ||
-                                      chosenStatus == 'CANCELLED');
-                              if (chosenStatus == 'BLOCKED' && reason.isEmpty) {
+                                  (currentStatus == 'DONE' ||
+                                      currentStatus == 'CANCELLED') &&
+                                  chosenStatus != currentStatus;
+                              if (chosenStatus == 'BLOCKED' &&
+                                  reason.length < 15) {
                                 setSheet(
-                                  () => formError = 'Vui lòng nhập lý do bị chặn để nhóm và GVHD hỗ trợ.',
+                                  () => formError = 'Vui lòng nhập lý do bị chặn tối thiểu 15 ký tự để nhóm và GVHD hỗ trợ.',
                                 );
                                 return;
                               }
                               if (needsReopenReason && reason.isEmpty) {
                                 setSheet(
-                                  () => formError = 'Cần nhập lý do khi mở lại hoặc hủy công việc đã hoàn thành.',
+                                  () => formError = 'Cần nhập lý do khi mở lại hoặc thay đổi công việc đã hoàn thành/đã hủy.',
                                 );
                                 return;
                               }
@@ -179,6 +192,14 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
                           AcademicNotice(
                             message: formError!,
                             tone: NoticeTone.problem,
+                          ),
+                          const SizedBox(height: 10),
+                        ],
+                        if (!canApproveDone &&
+                            allTransitions.contains('DONE')) ...[
+                          const AcademicNotice(
+                            tone: NoticeTone.info,
+                            message: 'Quy trình duyệt 2 cấp: chỉ Trưởng nhóm hoặc GVHD chính mới chốt Hoàn thành.',
                           ),
                           const SizedBox(height: 10),
                         ],
@@ -250,22 +271,22 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
                           const SizedBox(height: 8),
                         ],
                         if (chosenStatus == 'BLOCKED' ||
-                            (currentStatus == 'DONE' &&
-                                (chosenStatus == 'IN_PROGRESS' ||
-                                    chosenStatus == 'CANCELLED'))) ...[
+                            ((currentStatus == 'DONE' ||
+                                    currentStatus == 'CANCELLED') &&
+                                chosenStatus != currentStatus)) ...[
                           const SizedBox(height: 4),
                           TextField(
                             key: const Key('kanban-blocked-reason-field'),
                             controller: reasonCtrl,
-                            maxLength: 500,
+                            maxLength: 1000,
                             maxLines: 3,
                             decoration: InputDecoration(
                               labelText: chosenStatus == 'BLOCKED'
-                                  ? 'Lý do bị chặn *'
-                                  : 'Lý do mở lại / hủy *',
+                                  ? 'Lý do bị chặn (tối thiểu 15 ký tự) *'
+                                  : 'Lý do mở lại / thay đổi *',
                               hintText: chosenStatus == 'BLOCKED'
-                                  ? 'Mô tả vướng mắc để nhóm xử lý kịp thời...'
-                                  : 'Ghi rõ lý do mở lại hoặc hủy công việc...',
+                                  ? 'Mô tả rõ vướng mắc (tối thiểu 15 ký tự)...'
+                                  : 'Ghi rõ lý do mở lại hoặc thay đổi công việc...',
                             ),
                           ),
                         ],
@@ -443,7 +464,13 @@ class _KanbanTaskCard extends StatelessWidget {
         }.contains(textOf(task, 'status', '').toUpperCase());
     final assignees = task['assignees'] is List
         ? recordsOf(task['assignees'])
-              .map((a) => textOf(a, 'fullName', textOf(a, 'name', '')))
+              .map(
+                (a) => textOf(
+                  a,
+                  'userFullName',
+                  textOf(a, 'fullName', textOf(a, 'name', '')),
+                ),
+              )
               .where((s) => s.isNotEmpty)
               .toList()
         : const <String>[];

@@ -185,15 +185,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
         'png': 'image/png',
         'jpg': 'image/jpeg',
         'jpeg': 'image/jpeg',
-        'webp': 'image/webp',
       };
       if (!mime.containsKey(ext)) {
-        throw const ApiException('Chọn ảnh định dạng PNG, JPG hoặc WebP.');
+        throw const ApiException('Chọn ảnh định dạng PNG hoặc JPG.');
       }
       final length = await file.length();
-      const maxAvatarBytes = 2621440; // 2.5 MiB matching BE policy
+      const maxAvatarBytes =
+          2 * 1024 * 1024; // 2 MiB matching BE UploadPolicies.AvatarLimit
       if (length == null || length <= 0 || length > maxAvatarBytes) {
-        throw const ApiException('Ảnh đại diện tối đa 2.5 MB.');
+        throw const ApiException('Ảnh đại diện tối đa 2 MB.');
       }
       final bytes = await file.readAsBytes();
       if (bytes.isEmpty) {
@@ -322,7 +322,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       isScrollControlled: true,
       builder: (sheet) => KeyboardSafeSheet(
         title: 'Ảnh đại diện',
-        subtitle: 'Hỗ trợ PNG, JPG hoặc WebP (tối đa 2.5 MB)',
+        subtitle: 'Hỗ trợ PNG hoặc JPG (tối đa 2 MB)',
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

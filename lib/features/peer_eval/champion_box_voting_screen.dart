@@ -232,7 +232,7 @@ class _PeerEvaluationScreenState extends State<PeerEvaluationScreen> {
             !hasMilestone4Round &&
             (hasResolvedAuthority
                 ? roleCtx.canOpenMilestone4Voting
-                : !_isStudent);
+                : !_isStudent && !(widget.auth.user?.isAdmin ?? false));
 
         return [
           if (_notice != null) ...[
@@ -506,7 +506,12 @@ class _ChampionBoxVotingFormScreenState
   int get _totalPoints =>
       _roster.fold<int>(0, (sum, m) => sum + (_points[idOf(m, 'userId')] ?? 0));
 
-  int get _lowThreshold => _roster.isEmpty ? 0 : (70 / _roster.length).floor();
+  /// Exact BE integer comparison (`pts * N < 70`), avoiding `(70 / N).floor()`
+  /// off-by-one when 70 is not divisible by N (e.g. N=3: 23*3=69 < 70).
+  bool _isLowPoints(int pts) =>
+      _roster.isNotEmpty && (pts * _roster.length) < 70;
+
+  int get _lowThreshold => _roster.isEmpty ? 0 : (70 / _roster.length).ceil();
 
   @override
   void initState() {
@@ -520,6 +525,10 @@ class _ChampionBoxVotingFormScreenState
   }
 
   void _initDefaults() {
+    for (final ctrl in _comments.values) {
+      ctrl.dispose();
+    }
+    _comments.clear();
     final members = _roster;
     if (members.isEmpty) return;
     final base = 100 ~/ members.length;
@@ -665,7 +674,7 @@ class _ChampionBoxVotingFormScreenState
       final uid = idOf(member, 'userId');
       final pts = _points[uid] ?? 0;
       final note = _comments[uid]?.text.trim() ?? '';
-      if (pts < _lowThreshold && note.length < 30) {
+      if (_isLowPoints(pts) && note.length < 30) {
         return 'Phân bổ $ptsđ (< $_lowThresholdđ) cho ${textOf(member, 'fullName')} cần giải trình tối thiểu 30 ký tự (${note.length}/30).';
       }
     }
@@ -674,15 +683,15 @@ class _ChampionBoxVotingFormScreenState
 
   Future<void> _save({required bool submit}) async {
     if (_saving || _readOnly) return;
-    if (submit) {
-      final validation = _validateForSubmit();
-      if (validation != null) {
-        setState(() {
-          _error = validation;
-          _shakeTrigger++;
-        });
-        return;
-      }
+    // Backend PeerEvaluationService.Save validates 100-point budget and 1 Champion
+    // on both draft PUT and final submit POST.
+    final validation = _validateForSubmit();
+    if (validation != null) {
+      setState(() {
+        _error = validation;
+        _shakeTrigger++;
+      });
+      return;
     }
     setState(() {
       _saving = true;
@@ -1215,9 +1224,9 @@ class _ChampionBoxVotingFormScreenState
     final majorCode = textOf(member, 'majorCode', '');
     final pts = _points[uid] ?? 0;
     final isChampion = _championUserId == uid;
-    final lowPoints = pts < _lowThreshold;
-    final commentCtrl = _comments.putIfAbsent(uid, TextEditingController.new);
-    final noteLength = commentCtrl.text.trim().length;
+    final lowPoints = _isLowPoints(pts);
+    final commentCtrl = _comments[uid];
+    final noteLength = commentCtrl?.text.trim().length ?? 0;
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -1402,75 +1411,85 @@ class _ChampionBoxVotingFormScreenState
               }),
             ),
             const SizedBox(height: 10),
-            AnimatedSize(
-              duration: AppMotion.duration(context, AppMotion.standard),
-              curve: AppMotion.standardCurve,
-              alignment: Alignment.topCenter,
-              child: lowPoints
-                  ? Container(
-                      key: Key('box-low-reason-wrap-$uid'),
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: AppColors.warningBg,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: AppColors.warningBorder),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Wrap(
-                            alignment: WrapAlignment.spaceBetween,
-                            spacing: 8,
-                            runSpacing: 4,
-                            children: [
-                              Text(
-                                'Giải trình bắt buộc (< $_lowThresholdđ)',
-                                style: const TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.warning,
+            Builder(
+              builder: (ctx) {
+                final reasonField = lowPoints
+                    ? Container(
+                        key: Key('box-low-reason-wrap-$uid'),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AppColors.warningBg,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: AppColors.warningBorder),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              spacing: 8,
+                              runSpacing: 4,
+                              children: [
+                                Text(
+                                  'Giải trình bắt buộc (< $_lowThresholdđ)',
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.warning,
+                                  ),
                                 ),
-                              ),
-                              StatusBadge(
-                                '$noteLength/30',
-                                tone: noteLength >= 30
-                                    ? StatusTone.success
-                                    : StatusTone.warning,
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          TextField(
-                            key: Key('box-reason-$uid'),
-                            controller: commentCtrl,
-                            enabled: !_readOnly && !_saving,
-                            minLines: 2,
-                            maxLines: 4,
-                            maxLength: 2000,
-                            onChanged: (_) => setState(() => _dirty = true),
-                            decoration: const InputDecoration(
-                              hintText: 'Nêu lý do khách quan phân bổ thấp (tối thiểu 30 ký tự)…',
+                                StatusBadge(
+                                  '$noteLength/30',
+                                  tone: noteLength >= 30
+                                      ? StatusTone.success
+                                      : StatusTone.warning,
+                                ),
+                              ],
                             ),
-                          ),
-                        ],
-                      ),
-                    )
-                  : TextField(
-                      key: Key('box-reason-$uid'),
-                      controller: commentCtrl,
-                      enabled: !_readOnly && !_saving,
-                      minLines: 1,
-                      maxLines: 3,
-                      maxLength: 2000,
-                      onChanged: (_) {
-                        if (!_dirty) setState(() => _dirty = true);
-                      },
-                      decoration: InputDecoration(
-                        labelText: isChampion
-                            ? 'Lời ghi nhận cho Champion (tùy chọn)'
-                            : 'Ghi chú đóng góp (tùy chọn)',
-                      ),
-                    ),
+                            const SizedBox(height: 8),
+                            TextField(
+                              key: Key('box-reason-$uid'),
+                              controller: commentCtrl,
+                              enabled: !_readOnly && !_saving,
+                              minLines: 2,
+                              maxLines: 4,
+                              maxLength: 2000,
+                              onChanged: (_) => setState(() => _dirty = true),
+                              decoration: const InputDecoration(
+                                hintText: 'Nêu lý do khách quan phân bổ thấp (tối thiểu 30 ký tự)…',
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    : TextField(
+                        key: Key('box-reason-$uid'),
+                        controller: commentCtrl,
+                        enabled: !_readOnly && !_saving,
+                        minLines: 1,
+                        maxLines: 3,
+                        maxLength: 2000,
+                        onChanged: (_) {
+                          if (!_dirty) setState(() => _dirty = true);
+                        },
+                        decoration: InputDecoration(
+                          labelText: isChampion
+                              ? 'Lời ghi nhận cho Champion (tùy chọn)'
+                              : 'Ghi chú đóng góp (tùy chọn)',
+                        ),
+                      );
+                final animDuration = AppMotion.duration(
+                  ctx,
+                  AppMotion.standard,
+                );
+                if (animDuration == Duration.zero) return reasonField;
+                return AnimatedSize(
+                  duration: animDuration,
+                  curve: AppMotion.standardCurve,
+                  alignment: Alignment.topCenter,
+                  child: reasonField,
+                );
+              },
             ),
           ],
         ),

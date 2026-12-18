@@ -204,6 +204,7 @@ void main() {
         await tester.pumpAndSettle();
 
         // Empty submit fails validation without calling API.
+        await tester.ensureVisible(find.byKey(const Key('reset-submit-btn')));
         await tester.tap(find.byKey(const Key('reset-submit-btn')));
         await tester.pumpAndSettle();
         expect(sentPayload, isNull);

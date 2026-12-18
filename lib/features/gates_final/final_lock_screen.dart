@@ -258,10 +258,18 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
       _serverBlockers = const [];
     });
     try {
+      final mentorReviews = lockStatus['mentorReviews'] is List
+          ? recordsOf(lockStatus['mentorReviews'])
+          : const <Json>[];
+      // For multi-mentor projects, send ONLY this mentor's review concurrencyToken
+      // rather than overwriting with draftConcurrencyToken.
       final token =
-          reviewConcurrencyToken ??
-          lockStatus['draftConcurrencyToken'] ??
-          lockStatus['concurrencyToken'];
+          (reviewConcurrencyToken != null && reviewConcurrencyToken.isNotEmpty)
+          ? reviewConcurrencyToken
+          : (mentorReviews.isEmpty
+                ? (lockStatus['draftConcurrencyToken'] ??
+                      lockStatus['concurrencyToken'])
+                : null);
       await widget.auth.request(
         '/api/v1/projects/${widget.projectId}/final-submission/mentor-review',
         method: 'POST',
@@ -732,18 +740,21 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
         final isMentorMktActor =
             _isLecturer &&
             isPendingMentor &&
-            (roleCtx.isDisciplineMentor ||
-                lockStatus['canMentorReview'] == true ||
-                lockStatus['isDisciplineMentor'] == true ||
-                myPendingMentorReview != null);
+            (myPendingMentorReview != null ||
+                (mentorReviews.isEmpty &&
+                    (roleCtx.isDisciplineMentor ||
+                        lockStatus['canMentorReview'] == true ||
+                        lockStatus['isDisciplineMentor'] == true)));
 
         final isPrimarySupervisor =
             _isLecturer &&
+            !roleCtx.isStageReviewer &&
             !isMentorMktActor &&
             !isAssignedMentorReviewer &&
             (hasResolvedSup
                 ? roleCtx.isPrimarySupervisor
-                : lockStatus['isPrimarySupervisor'] != false);
+                : (lockStatus['isPrimarySupervisor'] != false &&
+                      lockStatus['isDisciplineMentor'] != true));
         final canSupervisorConfirm =
             isPrimarySupervisor &&
             isPendingSupervisor &&
@@ -1258,6 +1269,7 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
                     key: const Key('edunext-receipt-code-field'),
                     controller: _receiptCodeCtrl,
                     enabled: !_savingReceipt,
+                    maxLength: 120,
                     decoration: const InputDecoration(
                       labelText: 'Mã biên nhận EduNext',
                       hintText: 'Ví dụ: EDUNEXT-2026-SE28',
@@ -1268,6 +1280,7 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
                     key: const Key('edunext-receipt-url-field'),
                     controller: _receiptUrlCtrl,
                     enabled: !_savingReceipt,
+                    maxLength: 500,
                     keyboardType: TextInputType.url,
                     decoration: const InputDecoration(
                       labelText: 'Đường dẫn bài nộp (tùy chọn)',

@@ -149,9 +149,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
           final roundStatus = latestRound == null
               ? ''
               : textOf(latestRound, 'status', '').toUpperCase();
+          final lockBoxStatus = lockObj != null
+              ? textOf(lockObj, 'boxVotingStatus', '').toUpperCase()
+              : '';
+          final myBallotDone =
+              latestRound != null &&
+              (latestRound['hasSubmitted'] == true ||
+                  latestRound['hasVoted'] == true ||
+                  textOf(latestRound, 'myStatus', '').toUpperCase() ==
+                      'SUBMITTED');
           final hasActionVoting = actions.any(
             (a) => textOf(a, 'kind', '').toUpperCase().contains('PEER'),
           );
+          final boxVotingNeedsAction =
+              !myBallotDone &&
+              (roundStatus == 'OPEN' ||
+                  lockBoxStatus == 'OPEN' ||
+                  hasActionVoting);
           final lockStatus = lockObj != null
               ? textOf(
                   lockObj,
@@ -159,17 +173,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   textOf(lockObj, 'status', ''),
                 )
               : '';
+          final receiptObj = lockObj?['edunextReceipt'] is Map
+              ? objectOf(lockObj!['edunextReceipt'])
+              : null;
           final hasEdunext =
               lockObj != null &&
               (lockObj['edunextSubmittedAt'] != null ||
-                  lockObj['edunextReceipt'] != null ||
-                  textOf(lockObj, 'edunextSubmissionUrl', '').isNotEmpty);
+                  textOf(lockObj, 'edunextSubmissionUrl', '').isNotEmpty ||
+                  (receiptObj != null &&
+                      (receiptObj['submittedAt'] != null ||
+                          textOf(receiptObj, 'submissionUrl', '').isNotEmpty ||
+                          textOf(receiptObj, 'receiptCode', '').isNotEmpty)));
           enrichedDashboardJson = {
             ...dashboardJson,
             'project': {
               ...rawProj,
-              if (roundStatus == 'OPEN' || hasActionVoting)
-                'boxVotingStatus': 'OPEN',
+              if (boxVotingNeedsAction) 'boxVotingStatus': 'OPEN',
               if (lockStatus.isNotEmpty) 'lockWorkflowStatus': lockStatus,
               if (hasEdunext) 'edunextSubmittedAt': 'SYNCED',
             },
@@ -207,17 +226,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
           'home',
         );
         if (cached != null && cached.data is Json) {
-          final map = cached.data as Json;
-          setState(() {
-            _data = StudentDashboard.fromJson(objectOf(map['dashboard']));
-            _nextActions = map['nextActions'] is List
-                ? recordsOf(map['nextActions'])
-                : const <Json>[];
-            _offlineSavedAt = cached.savedAtUtc;
-            _error = null;
-            _loading = false;
-          });
-          return;
+          try {
+            final map = cached.data as Json;
+            final parsedDashboard = StudentDashboard.fromJson(
+              objectOf(map['dashboard']),
+            );
+            setState(() {
+              _data = parsedDashboard;
+              _nextActions = map['nextActions'] is List
+                  ? recordsOf(map['nextActions'])
+                  : const <Json>[];
+              _offlineSavedAt = cached.savedAtUtc;
+              _error = null;
+              _loading = false;
+            });
+            return;
+          } catch (_) {
+            OfflineCacheStore.instance.wipeUser(accountId);
+          }
         }
       }
       setState(() {
@@ -1386,8 +1412,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   (String, StatusTone)? _countdownBadge(Object? rawDue, DateTime asOfUtc) {
     final due = parseUtcTimestamp(rawDue is String ? rawDue : '');
     if (due == null) return null;
+    if (due.isBefore(asOfUtc)) return ('Quá hạn', StatusTone.danger);
     final diffHours = due.difference(asOfUtc).inHours;
-    if (diffHours < 0) return ('Quá hạn', StatusTone.danger);
     if (diffHours <= 24) return ('Hôm nay', StatusTone.warning);
     final days = (diffHours / 24).ceil();
     if (days <= 3) return ('Còn $days ngày', StatusTone.warning);

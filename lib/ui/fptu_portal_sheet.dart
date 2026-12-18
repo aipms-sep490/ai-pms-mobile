@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../core/web_app_config.dart';
+import '../features/workspace/workspace_models.dart';
 import 'app_theme.dart';
 import 'keyboard_safe_sheet.dart';
 import 'mobile_components.dart';
@@ -15,18 +17,20 @@ Future<void> showFptuPortalSheet(
 }) {
   final resolvedFlm = (flmUrl != null && flmUrl.trim().isNotEmpty)
       ? flmUrl.trim()
-      : 'https://flm.fpt.edu.vn';
+      : defaultFlmPortalUrl;
   final resolvedEduNext = (edunextUrl != null && edunextUrl.trim().isNotEmpty)
       ? edunextUrl.trim()
-      : 'https://fu-edunext.fpt.edu.vn';
-  const resolvedFap = 'https://fap.fpt.edu.vn';
+      : defaultEduNextPortalUrl;
+  const resolvedFap = defaultFapPortalUrl;
 
   Future<void> launchPortal(BuildContext sheetCtx, String rawUrl) async {
-    final uri = Uri.tryParse(rawUrl);
-    if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) {
+    final uri = externalUri(rawUrl);
+    if (uri == null || uri.scheme != 'https') {
       if (sheetCtx.mounted) {
-        ScaffoldMessenger.of(sheetCtx).showSnackBar(
-          const SnackBar(content: Text('Liên kết cổng không hợp lệ.')),
+        showAppFeedbackSnackBar(
+          sheetCtx,
+          'Liên kết cổng không hợp lệ.',
+          tone: NoticeTone.problem,
         );
       }
       return;
@@ -37,18 +41,18 @@ Future<void> showFptuPortalSheet(
         mode: LaunchMode.externalApplication,
       );
       if (!launched && sheetCtx.mounted) {
-        ScaffoldMessenger.of(sheetCtx).showSnackBar(
-          const SnackBar(
-            content: Text('Không thể mở trình duyệt ngoài trên thiết bị này.'),
-          ),
+        showAppFeedbackSnackBar(
+          sheetCtx,
+          'Không thể mở trình duyệt ngoài trên thiết bị này.',
+          tone: NoticeTone.problem,
         );
       }
     } catch (_) {
       if (sheetCtx.mounted) {
-        ScaffoldMessenger.of(sheetCtx).showSnackBar(
-          const SnackBar(
-            content: Text('Không thể mở trình duyệt ngoài trên thiết bị này.'),
-          ),
+        showAppFeedbackSnackBar(
+          sheetCtx,
+          'Không thể mở trình duyệt ngoài trên thiết bị này.',
+          tone: NoticeTone.problem,
         );
       }
     }

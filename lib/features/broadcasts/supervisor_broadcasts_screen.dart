@@ -5,6 +5,7 @@ import '../../core/api_client.dart';
 import '../../core/auth/project_role_context.dart';
 import '../../core/sync/sync_bus_mixin.dart';
 import '../../core/sync/workspace_sync_bus.dart';
+import '../../core/upload_policy_helper.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/keyboard_safe_sheet.dart';
 import '../../ui/mobile_components.dart';
@@ -264,7 +265,7 @@ class _LecturerBroadcastsScreenState extends State<LecturerBroadcastsScreen>
                               firstDate: now,
                               lastDate: now.add(const Duration(days: 365)),
                             );
-                            if (picked != null) {
+                            if (picked != null && sheetCtx.mounted) {
                               setSheet(
                                 () => dueAt = DateTime(
                                   picked.year,
@@ -361,7 +362,15 @@ class _LecturerBroadcastsScreenState extends State<LecturerBroadcastsScreen>
                             ),
                           ),
                           subtitle: Text(
-                            '${textOf(p, 'projectCode', '#$pid')} · ${textOf(p, 'teamName', '')}',
+                            () {
+                              final code = textOf(
+                                p,
+                                'code',
+                                textOf(p, 'projectCode', '#$pid'),
+                              );
+                              final team = textOf(p, 'teamName', '');
+                              return team.isEmpty ? code : '$code · $team';
+                            }(),
                             style: const TextStyle(
                               fontSize: 12,
                               color: AppColors.textMuted,
@@ -431,59 +440,83 @@ class _LecturerBroadcastsScreenState extends State<LecturerBroadcastsScreen>
         initialValues: const [''],
         builder: (sheetCtx, ctrls) {
           final noteCtrl = ctrls[0];
-          return KeyboardSafeSheet(
-            title: isApprove
-                ? 'Xác nhận đạt mốc kiểm tra'
-                : 'Yêu cầu nhóm bổ sung',
-            footer: Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () => Navigator.pop(sheetCtx),
-                    child: const Text('Hủy'),
+          String? formError;
+          return StatefulBuilder(
+            builder: (sheetCtx, setSheet) => KeyboardSafeSheet(
+              title: isApprove
+                  ? 'Xác nhận đạt mốc kiểm tra'
+                  : 'Yêu cầu nhóm bổ sung',
+              footer: Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(sheetCtx),
+                      child: const Text('Hủy'),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: FilledButton(
-                    key: const Key('broadcast-verify-submit-btn'),
-                    style: isApprove
-                        ? ActionIntent.confirm.style
-                        : ActionIntent.danger.style,
-                    onPressed: () =>
-                        Navigator.pop(sheetCtx, noteCtrl.text.trim()),
-                    child: Text(isApprove ? 'Xác nhận đạt' : 'Gửi yêu cầu sửa'),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton(
+                      key: const Key('broadcast-verify-submit-btn'),
+                      style: isApprove
+                          ? ActionIntent.confirm.style
+                          : ActionIntent.danger.style,
+                      onPressed: () {
+                        final note = noteCtrl.text.trim();
+                        if (!isApprove && note.isEmpty) {
+                          setSheet(
+                            () => formError =
+                                'Vui lòng nêu rõ nội dung cần nhóm bổ sung.',
+                          );
+                          return;
+                        }
+                        Navigator.pop(sheetCtx, note);
+                      },
+                      child: Text(
+                        isApprove ? 'Xác nhận đạt' : 'Gửi yêu cầu sửa',
+                      ),
+                    ),
                   ),
-                ),
-              ],
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  'Nhóm: ${textOf(target, 'teamName', textOf(target, 'projectCode', '#$targetId'))}',
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.text,
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Nhóm: ${textOf(target, 'teamName', textOf(target, 'projectCode', '#$targetId'))}',
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.text,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  key: const Key('broadcast-verify-note-field'),
-                  controller: noteCtrl,
-                  maxLength: 1000,
-                  maxLines: 3,
-                  decoration: InputDecoration(
-                    labelText: isApprove
-                        ? 'Nhận xét xác nhận (tùy chọn)'
-                        : 'Nội dung cần nhóm bổ sung',
-                    hintText: isApprove
-                        ? 'Ví dụ: Hồ sơ đầy đủ, tiếp tục triển khai Chặng kế tiếp.'
-                        : 'Ví dụ: Bổ sung biểu đồ kiến trúc và file SRS bản cập nhật.',
+                  if (formError != null) ...[
+                    const SizedBox(height: 10),
+                    AcademicNotice(
+                      message: formError!,
+                      tone: NoticeTone.problem,
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  TextField(
+                    key: const Key('broadcast-verify-note-field'),
+                    controller: noteCtrl,
+                    maxLength: 1000,
+                    maxLines: 3,
+                    onChanged: (_) {
+                      if (formError != null) setSheet(() => formError = null);
+                    },
+                    decoration: InputDecoration(
+                      labelText: isApprove
+                          ? 'Nhận xét xác nhận (tùy chọn)'
+                          : 'Nội dung cần nhóm bổ sung *',
+                      hintText: isApprove
+                          ? 'Ví dụ: Hồ sơ đầy đủ, tiếp tục triển khai Chặng kế tiếp.'
+                          : 'Ví dụ: Bổ sung biểu đồ kiến trúc và file SRS bản cập nhật.',
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           );
         },
@@ -818,6 +851,15 @@ class _BroadcastTargetRow extends StatelessWidget {
         status == 'UNREAD' ||
         status == 'ACKNOWLEDGED' ||
         status == 'NEEDS_REVISION';
+    final lastRemindedAt = parseApiUtcTimestamp(target['lastRemindedAt']);
+    final remindCooldown =
+        lastRemindedAt != null &&
+        auth.api.serverNowUtc().difference(lastRemindedAt) <
+            const Duration(hours: 12);
+    final remainingHours = lastRemindedAt == null
+        ? 0
+        : (12 - auth.api.serverNowUtc().difference(lastRemindedAt).inHours)
+              .clamp(1, 12);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -924,12 +966,16 @@ class _BroadcastTargetRow extends StatelessWidget {
               if (canRemind)
                 OutlinedButton.icon(
                   key: Key('broadcast-remind-$targetId'),
-                  onPressed: mutating ? null : onRemind,
+                  onPressed: mutating || remindCooldown ? null : onRemind,
                   icon: const Icon(
                     Icons.notifications_active_outlined,
                     size: 16,
                   ),
-                  label: const Text('Nhắc nhở'),
+                  label: Text(
+                    remindCooldown
+                        ? 'Đã nhắc (chờ ~${remainingHours}h)'
+                        : 'Nhắc nhở',
+                  ),
                 ),
               if (linkedTaskId != null && linkedTaskId > 0)
                 TextButton.icon(
@@ -983,6 +1029,8 @@ class _ProjectBroadcastsScreenState extends State<ProjectBroadcastsScreen>
   bool _mutating = false;
   bool _failed = false;
   String? _notice;
+  bool _projectActive = true;
+  bool _isStageReviewer = false;
 
   bool get _isStudent => widget.auth.user?.isStudent ?? false;
   bool get _isLecturer => widget.auth.user?.isLecturer ?? false;
@@ -1003,10 +1051,26 @@ class _ProjectBroadcastsScreenState extends State<ProjectBroadcastsScreen>
   }
 
   Future<List<Json>> _load() async {
-    final raw = await widget.auth.request(
-      '/api/v1/projects/${widget.projectId}/broadcasts',
-    );
-    return recordsOf(raw);
+    final results = await Future.wait<Object?>([
+      widget.auth.request('/api/v1/projects/${widget.projectId}/broadcasts'),
+      widget.auth
+          .request('/api/v1/projects/${widget.projectId}')
+          .catchError((_) => null),
+      if (_isLecturer)
+        ProjectRoleContext.resolve(widget.auth, widget.projectId)
+      else
+        Future<ProjectRoleContext?>.value(null),
+    ]);
+    final proj = results[1] is Map ? objectOf(results[1]) : null;
+    final roleCtx = results[2] as ProjectRoleContext?;
+    final st = proj != null ? textOf(proj, 'status', '').toUpperCase() : '';
+    if (mounted) {
+      setState(() {
+        _projectActive = st.isEmpty || st == 'ACTIVE';
+        _isStageReviewer = roleCtx?.isStageReviewer ?? false;
+      });
+    }
+    return recordsOf(results[0]);
   }
 
   Future<void> _acknowledge(Json item) async {
@@ -1027,9 +1091,17 @@ class _ProjectBroadcastsScreenState extends State<ProjectBroadcastsScreen>
 
     bool createTask = !hasLinkedTask;
     bool pinWeeklyFocus = !hasLinkedTask;
-    int? selectedMilestoneId = milestones.isNotEmpty
-        ? idOf(milestones.first)
-        : null;
+    final broadcastDue = parseApiUtcTimestamp(item['dueAt']);
+    int? selectedMilestoneId;
+    for (final m in milestones) {
+      final st = textOf(m, 'status', '').toUpperCase();
+      if (st == 'COMPLETED' || st == 'CANCELLED') continue;
+      final mDue = parseApiUtcTimestamp(m['dueDate'] ?? m['endDate']);
+      if (broadcastDue == null || mDue == null || !broadcastDue.isAfter(mDue)) {
+        selectedMilestoneId = idOf(m);
+        break;
+      }
+    }
 
     final body = await showModalBottomSheet<Json>(
       context: context,
@@ -1292,8 +1364,21 @@ class _ProjectBroadcastsScreenState extends State<ProjectBroadcastsScreen>
                               : () async {
                                   try {
                                     final picked = await FilePicker.pickFile();
-                                    if (picked == null) return;
+                                    if (picked == null || !sheetCtx.mounted) {
+                                      return;
+                                    }
+                                    final size = await picked.length();
+                                    final checked =
+                                        UploadPolicyHelper.validateProjectFile(
+                                          picked.name,
+                                          size ?? 0,
+                                        );
+                                    if (checked.error != null) {
+                                      setSheet(() => formError = checked.error);
+                                      return;
+                                    }
                                     final bytes = await picked.readAsBytes();
+                                    if (!sheetCtx.mounted) return;
                                     setSheet(() {
                                       uploading = true;
                                       formError = null;
@@ -1309,8 +1394,10 @@ class _ProjectBroadcastsScreenState extends State<ProjectBroadcastsScreen>
                                         picked.name,
                                         bytes,
                                         field: 'File',
+                                        contentType: checked.mimeType!,
                                       ),
                                     );
+                                    if (!sheetCtx.mounted) return;
                                     final newFile = objectOf(created);
                                     final newId = idOf(newFile);
                                     setSheet(() {
@@ -1324,10 +1411,12 @@ class _ProjectBroadcastsScreenState extends State<ProjectBroadcastsScreen>
                                       uploading = false;
                                     });
                                   } catch (err) {
-                                    setSheet(() {
-                                      formError = errorText(err);
-                                      uploading = false;
-                                    });
+                                    if (sheetCtx.mounted) {
+                                      setSheet(() {
+                                        formError = errorText(err);
+                                        uploading = false;
+                                      });
+                                    }
                                   }
                                 },
                           icon: const Icon(
@@ -1335,7 +1424,7 @@ class _ProjectBroadcastsScreenState extends State<ProjectBroadcastsScreen>
                             size: 16,
                           ),
                           label: Text(
-                            uploading ? 'Đang tải...' : 'Tải lên Task',
+                            uploading ? 'Đang tải...' : 'Đính kèm minh chứng',
                           ),
                         ),
                     ],
@@ -1430,11 +1519,11 @@ class _ProjectBroadcastsScreenState extends State<ProjectBroadcastsScreen>
       appBar: AppBar(
         title: const Text('Mốc kiểm tra chung'),
         actions: [
-          if (_isLecturer)
+          if (_isLecturer && !_isStageReviewer)
             TextButton(
               onPressed: () => Navigator.push(
                 context,
-                MaterialPageRoute<void>(
+                AppPageRoute<void>(
                   builder: (_) => LecturerBroadcastsScreen(
                     auth: widget.auth,
                     onChanged: widget.onChanged,
@@ -1471,7 +1560,7 @@ class _ProjectBroadcastsScreenState extends State<ProjectBroadcastsScreen>
                   auth: widget.auth,
                   projectId: widget.projectId,
                   item: item,
-                  isStudent: _isStudent,
+                  isStudent: _isStudent && _projectActive,
                   mutating: _mutating,
                   onAcknowledge: () => _acknowledge(item),
                   onRespond: () => _respond(item),

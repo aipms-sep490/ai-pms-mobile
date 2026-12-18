@@ -27,7 +27,7 @@ class MeetingReminderReceiver : BroadcastReceiver() {
         val reminderKey = intent.getStringExtra(AipmsNotificationHelper.EXTRA_REMINDER_KEY)
             ?: "${sourceType}_${meetingId}_${startAtMs}"
 
-        if (AipmsNotificationPrefs.isMeetingMuted(context, meetingId)) return
+        if (AipmsNotificationPrefs.isMeetingMuted(context, meetingId, sourceType)) return
         if (AipmsNotificationPrefs.isMeetingFired(context, reminderKey)) return
         AipmsNotificationPrefs.markMeetingFired(context, reminderKey)
 

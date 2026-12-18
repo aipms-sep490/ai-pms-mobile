@@ -256,7 +256,8 @@ class AipmsBackgroundSyncService : Service() {
         }
         val fromIso = URLEncoder.encode(fmt.format(Date(nowMs)), "UTF-8")
         val toIso = URLEncoder.encode(fmt.format(Date(nowMs + 14L * 24L * 3600L * 1000L)), "UTF-8")
-        val url = "$baseUrl/api/v1/calendar?from=$fromIso&to=$toIso&sourceType=MEETING&pageSize=40"
+        // Omit sourceType query param so both MEETING and STAGE_REVIEW_SESSION reminders are synced.
+        val url = "$baseUrl/api/v1/calendar?from=$fromIso&to=$toIso&pageSize=40"
         val (code, body) = httpGetJson(url, token)
         if (code != 200 || body.isNullOrBlank()) return
 
@@ -265,6 +266,8 @@ class AipmsBackgroundSyncService : Service() {
         val scheduled = JSONArray()
         for (i in 0 until items.length()) {
             val item = items.optJSONObject(i) ?: continue
+            val sourceType = item.optString("sourceType", "MEETING").uppercase(Locale.ROOT)
+            if (sourceType != "MEETING" && sourceType != "STAGE_REVIEW_SESSION") continue
             val status = item.optString("status", "").uppercase(Locale.ROOT)
             if (status == "CANCELLED" || status == "COMPLETED") continue
             val id = item.optLong("sourceId", 0L)
@@ -279,34 +282,51 @@ class AipmsBackgroundSyncService : Service() {
                     .put("title", item.optString("title", "Cuộc họp đồ án"))
                     .put("projectCode", item.optString("projectCode", ""))
                     .put("startAtMs", startMs)
-                    .put("sourceType", item.optString("sourceType", "MEETING")),
+                    .put("sourceType", sourceType),
             )
         }
-        if (scheduled.length() > 0) {
-            AipmsNotificationHelper.syncMeetingReminders(this, scheduled)
-        }
+        // Always sync (even when empty) so cancelled/completed meetings clear stale alarms.
+        AipmsNotificationHelper.syncMeetingReminders(this, scheduled)
     }
 
     private fun parseIsoUtcMs(raw: String): Long? {
-        val clean = raw.trim()
-        if (clean.isEmpty()) return null
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        // Normalize .NET 7-digit ticks (e.g. .1234567Z -> .123Z) and 1-2 digit fractions
+        // so SimpleDateFormat (.SSS) never adds +20.5 minutes drift.
+        val normalized = trimmed
+            .replace(FRACTION_OVER_3_REGEX, ".$1")
+            .replace(FRACTION_1_OR_2_REGEX) { match ->
+                ".${match.groupValues[1].padEnd(3, '0')}"
+            }
         val patterns = listOf(
             "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
             "yyyy-MM-dd'T'HH:mm:ss'Z'",
             "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
             "yyyy-MM-dd'T'HH:mm:ssXXX",
+            "yyyy-MM-dd'T'HH:mm:ss.SSS",
+            "yyyy-MM-dd'T'HH:mm:ss",
         )
         for (pattern in patterns) {
             try {
                 val sdf = SimpleDateFormat(pattern, Locale.US).apply {
+                    isLenient = false
                     timeZone = TimeZone.getTimeZone("UTC")
                 }
-                val parsed = sdf.parse(clean)
+                val parsed = sdf.parse(normalized)
                 if (parsed != null) return parsed.time
             } catch (_: Throwable) {
             }
         }
         return null
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        // Android 15 (API 35) enforces a 6-hour limit on dataSync foreground services.
+        // Stop cleanly here to avoid RemoteServiceException crash.
+        scheduler?.shutdownNow()
+        scheduler = null
+        stopSelf()
     }
 
     override fun onDestroy() {
@@ -320,6 +340,8 @@ class AipmsBackgroundSyncService : Service() {
         private const val ACTION_STOP = "vn.edu.aipms.BG_SYNC_STOP"
         private const val FOREGROUND_NOTIF_ID = 90001
         private const val POLL_INTERVAL_SECONDS = 15L
+        private val FRACTION_OVER_3_REGEX = Regex("\\.(\\d{3})\\d+")
+        private val FRACTION_1_OR_2_REGEX = Regex("\\.(\\d{1,2})(?=[Zz+-]|$)")
 
         fun start(context: Context) {
             if (!AipmsNotificationPrefs.hasActiveSession(context)) return

@@ -35,19 +35,35 @@ class PushNotificationPayload {
   final int? projectId;
   final String? title;
 
+  /// Aggregate / top-level screens that legitimately have no numeric entity ID
+  /// (e.g., native Android notification taps for Inbox, Chat Inbox, Calendar,
+  /// or fallback/test Meeting Alarm taps).
+  static const Set<String> _idlessEntityTypes = <String>{
+    'INBOX',
+    'CHAT_INBOX',
+    'CALENDAR',
+    'MEETING',
+    'STAGE_REVIEW_SESSION',
+  };
+
   static PushNotificationPayload? fromMap(Map<String, dynamic> data) {
     final rawType = data['relatedEntityType'] ?? data['entityType'];
     if (rawType is! String || rawType.trim().isEmpty) return null;
+    final normalizedType = rawType.trim().toUpperCase();
     final entityId =
         DeepLinkRouter.parseEntityId(
           data['relatedEntityId'] ?? data['entityId'],
         ) ??
         0;
     final projectId = DeepLinkRouter.parseEntityId(data['projectId']);
-    if (entityId <= 0 && (projectId == null || projectId <= 0)) return null;
+    if (entityId <= 0 &&
+        (projectId == null || projectId <= 0) &&
+        !_idlessEntityTypes.contains(normalizedType)) {
+      return null;
+    }
     return PushNotificationPayload(
-      entityType: rawType.trim().toUpperCase(),
-      entityId: entityId > 0 ? entityId : projectId!,
+      entityType: normalizedType,
+      entityId: entityId > 0 ? entityId : (projectId ?? 0),
       projectId: projectId,
       title: data['title'] is String ? data['title'] as String : null,
     );

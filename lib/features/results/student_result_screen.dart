@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/sync/sync_bus_mixin.dart';
+import '../../core/sync/workspace_sync_bus.dart';
 import '../../core/web_app_config.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
@@ -26,7 +28,7 @@ typedef _ExternalResultData = ({
 /// Reads `GET /api/v1/projects/$projectId/external-result` (`ExternalResultDto`)
 /// directly from live Backend V5.2; real network/API errors surface via
 /// [RemotePage] retry UI while keeping the official FAP portal link accessible.
-class StudentResultScreen extends StatelessWidget {
+class StudentResultScreen extends StatefulWidget {
   const StudentResultScreen({
     super.key,
     required this.auth,
@@ -38,14 +40,41 @@ class StudentResultScreen extends StatelessWidget {
   final int projectId;
   final VoidCallback? onChanged;
 
+  @override
+  State<StudentResultScreen> createState() => _StudentResultScreenState();
+}
+
+class _StudentResultScreenState extends State<StudentResultScreen>
+    with SyncBusMixin<StudentResultScreen> {
+  int _revision = 0;
+
+  @override
+  Set<SyncTopic> get syncTopics => const {
+    SyncTopic.gates,
+    SyncTopic.project,
+    SyncTopic.results,
+  };
+
+  @override
+  int? get syncProjectId => widget.projectId;
+
+  @override
+  void onSyncBusEvent(SyncEvent event) {
+    if (mounted) setState(() => _revision++);
+  }
+
   Future<_ExternalResultData> _load() async {
     final results = await Future.wait<Object?>([
-      auth.getJson('/api/v1/projects/$projectId/external-result'),
-      auth
-          .request('/api/v1/projects/$projectId/final-submission/lock-status')
+      widget.auth.getJson(
+        '/api/v1/projects/${widget.projectId}/external-result',
+      ),
+      widget.auth
+          .request(
+            '/api/v1/projects/${widget.projectId}/final-submission/lock-status',
+          )
           .catchError((_) => null),
-      auth
-          .request('/api/v1/projects/$projectId/review-gates')
+      widget.auth
+          .request('/api/v1/projects/${widget.projectId}/review-gates')
           .catchError((_) => null),
     ]);
     final raw = objectOf(results[0]);
@@ -142,18 +171,18 @@ class StudentResultScreen extends StatelessWidget {
         mode: LaunchMode.externalApplication,
       );
       if (!launched && context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Không thể mở cổng FAP trên thiết bị này.'),
-          ),
+        showAppFeedbackSnackBar(
+          context,
+          'Không thể mở cổng FAP trên thiết bị này.',
+          tone: NoticeTone.problem,
         );
       }
     } catch (_) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Không thể mở cổng FAP trên thiết bị này.'),
-          ),
+        showAppFeedbackSnackBar(
+          context,
+          'Không thể mở cổng FAP trên thiết bị này.',
+          tone: NoticeTone.problem,
         );
       }
     }
@@ -206,6 +235,7 @@ class StudentResultScreen extends StatelessWidget {
     body: RemotePage<_ExternalResultData>(
       title: 'Kết quả đồ án (FAP)',
       showHeading: false,
+      revision: _revision,
       load: _load,
       errorActions: [
         const SizedBox(height: 12),

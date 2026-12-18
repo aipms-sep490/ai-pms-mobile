@@ -3,6 +3,7 @@ package vn.edu.aipms.ai_pms_mobile
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -12,6 +13,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
+import android.text.InputFilter
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -72,6 +74,8 @@ class ChatHeadOverlayService : Service() {
         val senderName: String,
         val body: String,
         val isOwn: Boolean,
+        val canEdit: Boolean,
+        val canRecall: Boolean,
         val recalled: Boolean,
         val edited: Boolean,
         val replyBody: String?,
@@ -133,7 +137,9 @@ class ChatHeadOverlayService : Service() {
     private var conversations: List<ConvItem> = emptyList()
     private var recipients: List<PersonItem> = emptyList()
     private var messages: List<MsgItem> = emptyList()
+    private var canSendInActiveThread: Boolean = true
     private var selectedMsgForActions: MsgItem? = null
+    private var pendingRecallMsgId: String? = null
     private var replyToMsg: MsgItem? = null
     private var editingMsg: MsgItem? = null
 
@@ -307,9 +313,13 @@ class ChatHeadOverlayService : Service() {
         }
 
         attachBubbleTouchListener(root, params)
-        windowManager.addView(root, params)
-        bubbleContainer = root
-        bubbleParams = params
+        try {
+            windowManager.addView(root, params)
+            bubbleContainer = root
+            bubbleParams = params
+        } catch (_: Throwable) {
+            stopSelf()
+        }
     }
 
     private fun attachBubbleTouchListener(view: View, params: WindowManager.LayoutParams) {
@@ -460,9 +470,13 @@ class ChatHeadOverlayService : Service() {
                 x = if (isRightSide) maxOf(dp(10), bParams.x - widthPx - dp(8)) else bParams.x + bParams.width + dp(8)
                 y = bParams.y + dp(4)
             }
-            windowManager.addView(card, pParams)
-            previewView = card
-            previewParams = pParams
+            try {
+                windowManager.addView(card, pParams)
+                previewView = card
+                previewParams = pParams
+            } catch (_: Throwable) {
+                return
+            }
         } else {
             val pParams = previewParams
             if (pParams != null) {
@@ -517,9 +531,12 @@ class ChatHeadOverlayService : Service() {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
             y = dp(48)
         }
-        windowManager.addView(zone, params)
-        dismissZoneView = zone
-        dismissZoneParams = params
+        try {
+            windowManager.addView(zone, params)
+            dismissZoneView = zone
+            dismissZoneParams = params
+        } catch (_: Throwable) {
+        }
     }
 
     private fun showPopup() {
@@ -566,6 +583,7 @@ class ChatHeadOverlayService : Service() {
             setOnClickListener {
                 clearReplyAndEdit()
                 selectedMsgForActions = null
+                pendingRecallMsgId = null
                 popupMode = PopupMode.CONVERSATIONS
                 renderCurrentMode(fetch = true)
             }
@@ -761,6 +779,7 @@ class ChatHeadOverlayService : Service() {
             setTextColor(Color.parseColor("#0F172A"))
             setHintTextColor(Color.parseColor("#94A3B8"))
             maxLines = 3
+            setFilters(arrayOf<InputFilter>(InputFilter.LengthFilter(4000)))
             setPadding(dp(12), dp(8), dp(12), dp(8))
             background = GradientDrawable().apply {
                 cornerRadius = dp(12).toFloat()
@@ -818,11 +837,40 @@ class ChatHeadOverlayService : Service() {
             }
         }
 
-        windowManager.addView(card, pParams)
-        popupContainer = card
-        popupParams = pParams
-        popupExpanded = true
-        renderCurrentMode(fetch = true)
+        try {
+            windowManager.addView(card, pParams)
+            popupContainer = card
+            popupParams = pParams
+            popupExpanded = true
+            renderCurrentMode(fetch = true)
+        } catch (_: Throwable) {
+            popupExpanded = false
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val screenW = resources.displayMetrics.widthPixels
+        val screenH = resources.displayMetrics.heightPixels
+        val bView = bubbleContainer
+        val bParams = bubbleParams
+        if (bView != null && bParams != null) {
+            bParams.x = bParams.x.coerceIn(0, maxOf(0, screenW - bParams.width))
+            bParams.y = bParams.y.coerceIn(dp(24), maxOf(dp(24), screenH - bParams.height - dp(24)))
+            try {
+                windowManager.updateViewLayout(bView, bParams)
+            } catch (_: Throwable) {
+            }
+        }
+        val pView = popupContainer
+        val pParams = popupParams
+        if (pView != null && pParams != null) {
+            pParams.width = minOf(dp(360), maxOf(dp(260), screenW - dp(20)))
+            try {
+                windowManager.updateViewLayout(pView, pParams)
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     private fun renderCurrentMode(fetch: Boolean) {
@@ -839,6 +887,15 @@ class ChatHeadOverlayService : Service() {
         filterBar?.visibility = if (popupMode == PopupMode.CONVERSATIONS) View.VISIBLE else View.GONE
         searchBarRow?.visibility = if (popupMode == PopupMode.RECIPIENTS) View.VISIBLE else View.GONE
         composerRow?.visibility = if (inThread) View.VISIBLE else View.GONE
+        if (inThread) {
+            composerInput?.isEnabled = canSendInActiveThread
+            composerSendBtn?.isEnabled = canSendInActiveThread && !busy
+            composerInput?.hint = if (canSendInActiveThread) {
+                "Nhập tin nhắn…"
+            } else {
+                "Hội thoại chỉ xem — không thể gửi tin."
+            }
+        }
         if (!inThread) {
             replyEditBanner?.visibility = View.GONE
         } else {
@@ -993,6 +1050,16 @@ class ChatHeadOverlayService : Service() {
     }
 
     // --- Network helpers ---
+    private fun friendlyError(code: Int, fallback: String): String = when (code) {
+        401 -> "Phiên đăng nhập đã hết hạn. Mở AI-PMS để đăng nhập lại."
+        403 -> "Bạn không có quyền thực hiện thao tác này."
+        400, 422 -> "Nội dung không hợp lệ hoặc vượt giới hạn ký tự."
+        409 -> "Dữ liệu vừa thay đổi. Bấm ↻ để làm mới."
+        429 -> "Bạn gửi quá nhanh. Vui lòng thử lại sau ít giây."
+        -1 -> "Mất kết nối mạng. Vui lòng kiểm tra Wi-Fi hoặc 4G."
+        else -> fallback
+    }
+
     private fun apiRequest(
         method: String,
         path: String,
@@ -1067,7 +1134,7 @@ class ChatHeadOverlayService : Service() {
                     conversations = parsed
                     setStatus(null)
                 } else {
-                    setStatus("Không tải được hội thoại. Mở AI-PMS để làm mới phiên đăng nhập.", isError = true)
+                    setStatus(friendlyError(code, "Không tải được hội thoại. Bấm ↻ để thử lại."), isError = true)
                 }
                 if (popupMode == PopupMode.CONVERSATIONS) renderConversationsList()
             }
@@ -1106,7 +1173,7 @@ class ChatHeadOverlayService : Service() {
                     recipients = parsed
                     setStatus(null)
                 } else {
-                    setStatus("Chưa tải được danh sách người nhận.", isError = true)
+                    setStatus(friendlyError(code, "Chưa tải được danh sách người nhận."), isError = true)
                 }
                 if (popupMode == PopupMode.RECIPIENTS) renderRecipientsList()
             }
@@ -1142,7 +1209,7 @@ class ChatHeadOverlayService : Service() {
                     setStatus(null)
                     renderCurrentMode(fetch = true)
                 } else {
-                    setStatus("Không thể mở cuộc trò chuyện với ${person.fullName}.", isError = true)
+                    setStatus(friendlyError(code, "Không thể mở cuộc trò chuyện với ${person.fullName}."), isError = true)
                 }
             }
         }
@@ -1155,9 +1222,14 @@ class ChatHeadOverlayService : Service() {
             val (code, raw) = apiRequest("GET", "/api/v1/chat/conversations/$convId/messages?pageSize=30")
             val parsed = mutableListOf<MsgItem>()
             var latestId = ""
+            var parsedCanSend = true
             if (code == 200 && !raw.isNullOrBlank()) {
                 try {
-                    val items = JSONObject(raw).optJSONArray("items") ?: JSONArray()
+                    val rootObj = JSONObject(raw)
+                    if (rootObj.has("canSend")) {
+                        parsedCanSend = rootObj.optBoolean("canSend", true)
+                    }
+                    val items = rootObj.optJSONArray("items") ?: JSONArray()
                     for (i in 0 until items.length()) {
                         val obj = items.optJSONObject(i) ?: continue
                         val id = obj.optString("id", "").trim()
@@ -1201,13 +1273,18 @@ class ChatHeadOverlayService : Service() {
                             }
                         }
 
+                        val isOwn = senderId == selfId
+                        val canEdit = if (obj.has("canEdit")) obj.optBoolean("canEdit", false) else (isOwn && !recalled)
+                        val canRecall = if (obj.has("canRecall")) obj.optBoolean("canRecall", false) else (isOwn && !recalled)
                         parsed.add(
                             MsgItem(
                                 id = id,
                                 senderId = senderId,
                                 senderName = senderName,
                                 body = body,
-                                isOwn = senderId == selfId,
+                                isOwn = isOwn,
+                                canEdit = canEdit,
+                                canRecall = canRecall,
                                 recalled = recalled,
                                 edited = edited,
                                 replyBody = replyBody,
@@ -1233,9 +1310,17 @@ class ChatHeadOverlayService : Service() {
                 if (!popupExpanded) return@post
                 if (code == 200) {
                     messages = parsed
+                    canSendInActiveThread = parsedCanSend
+                    composerInput?.isEnabled = parsedCanSend
+                    composerSendBtn?.isEnabled = parsedCanSend && !busy
+                    composerInput?.hint = if (parsedCanSend) {
+                        "Nhập tin nhắn…"
+                    } else {
+                        "Hội thoại chỉ xem — không thể gửi tin."
+                    }
                     setStatus(null)
                 } else {
-                    setStatus("Chưa tải được tin nhắn. Bấm ↻ để thử lại.", isError = true)
+                    setStatus(friendlyError(code, "Chưa tải được tin nhắn. Bấm ↻ để thử lại."), isError = true)
                 }
                 if (popupMode == PopupMode.THREAD) renderThreadMessages()
             }
@@ -1244,9 +1329,17 @@ class ChatHeadOverlayService : Service() {
 
     private fun submitComposer() {
         if (busy) return
+        if (!canSendInActiveThread && editingMsg == null) {
+            setStatus("Bạn không có quyền gửi tin nhắn trong hội thoại này.", isError = true)
+            return
+        }
         val input = composerInput ?: return
         val text = input.text?.toString()?.trim().orEmpty()
         if (text.isEmpty()) return
+        if (text.length > 4000) {
+            setStatus("Tin nhắn không vượt quá 4.000 ký tự.", isError = true)
+            return
+        }
 
         val convId = activeConversationId
         if (convId.isEmpty() || convId == "0") {
@@ -1287,7 +1380,7 @@ class ChatHeadOverlayService : Service() {
                     updateReplyEditBanner()
                     loadThreadMessages(convId)
                 } else {
-                    setStatus("Chưa gửi được lúc này (HTTP $code). Hãy thử lại.", isError = true)
+                    setStatus(friendlyError(code, "Chưa gửi được tin nhắn lúc này. Hãy thử lại."), isError = true)
                 }
             }
         }
@@ -1316,7 +1409,7 @@ class ChatHeadOverlayService : Service() {
                 if (code in 200..299) {
                     loadThreadMessages(convId)
                 } else {
-                    setStatus("Chưa thả biểu cảm được lúc này.", isError = true)
+                    setStatus(friendlyError(code, "Chưa thả biểu cảm được lúc này."), isError = true)
                 }
             }
         }
@@ -1338,10 +1431,11 @@ class ChatHeadOverlayService : Service() {
                 busy = false
                 if (!popupExpanded) return@post
                 selectedMsgForActions = null
+                pendingRecallMsgId = null
                 if (code in 200..299) {
                     loadThreadMessages(convId)
                 } else {
-                    setStatus("Không thể thu hồi tin nhắn này.", isError = true)
+                    setStatus(friendlyError(code, "Không thể thu hồi tin nhắn này."), isError = true)
                 }
             }
         }
@@ -1624,6 +1718,7 @@ class ChatHeadOverlayService : Service() {
                 if (!msg.recalled) {
                     setOnClickListener {
                         selectedMsgForActions = if (selectedMsgForActions?.id == msg.id) null else msg
+                        pendingRecallMsgId = null
                         renderThreadMessages()
                     }
                 }
@@ -1704,7 +1799,7 @@ class ChatHeadOverlayService : Service() {
                         setStroke(dp(1), Color.parseColor("#CBD5E1"))
                     }
                 }
-                for (emoji in listOf("👍", "❤️", "😂", "🎉", "🙏")) {
+                for (emoji in listOf("👍", "❤️", "😂", "😮", "😢", "🙏")) {
                     actionRow.addView(
                         TextView(this).apply {
                             text = emoji
@@ -1714,16 +1809,19 @@ class ChatHeadOverlayService : Service() {
                         },
                     )
                 }
-                actionRow.addView(
-                    makeInlineActionBtn("Trả lời", "#0066B3") {
-                        editingMsg = null
-                        replyToMsg = msg
-                        selectedMsgForActions = null
-                        updateReplyEditBanner()
-                        renderThreadMessages()
-                    },
-                )
-                if (msg.isOwn) {
+                if (canSendInActiveThread) {
+                    actionRow.addView(
+                        makeInlineActionBtn("Trả lời", "#0066B3") {
+                            editingMsg = null
+                            replyToMsg = msg
+                            selectedMsgForActions = null
+                            pendingRecallMsgId = null
+                            updateReplyEditBanner()
+                            renderThreadMessages()
+                        },
+                    )
+                }
+                if (msg.canEdit) {
                     actionRow.addView(
                         makeInlineActionBtn("Sửa", "#0B7B52") {
                             replyToMsg = null
@@ -1731,13 +1829,26 @@ class ChatHeadOverlayService : Service() {
                             composerInput?.setText(msg.body)
                             composerInput?.setSelection(msg.body.length)
                             selectedMsgForActions = null
+                            pendingRecallMsgId = null
                             updateReplyEditBanner()
                             renderThreadMessages()
                         },
                     )
+                }
+                if (msg.canRecall) {
+                    val confirming = pendingRecallMsgId == msg.id
                     actionRow.addView(
-                        makeInlineActionBtn("Thu hồi", "#BE2638") {
-                            recallMessage(msg)
+                        makeInlineActionBtn(
+                            if (confirming) "Xác nhận thu hồi?" else "Thu hồi",
+                            "#BE2638",
+                        ) {
+                            if (pendingRecallMsgId == msg.id) {
+                                pendingRecallMsgId = null
+                                recallMessage(msg)
+                            } else {
+                                pendingRecallMsgId = msg.id
+                                renderThreadMessages()
+                            }
                         },
                     )
                 }
@@ -1840,6 +1951,7 @@ class ChatHeadOverlayService : Service() {
         composerSendBtn = null
         popupExpanded = false
         selectedMsgForActions = null
+        pendingRecallMsgId = null
         clearReplyAndEdit()
     }
 

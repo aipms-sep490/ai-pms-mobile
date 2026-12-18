@@ -219,7 +219,6 @@ class _DefenseMockScreenState extends State<DefenseMockScreen> {
                           'CHAIR': 'Chủ tịch',
                           'REVIEWER': 'Phản biện',
                           'SECRETARY': 'Thư ký',
-                          'INDUSTRY': 'Doanh nghiệp',
                         }.entries)
                           ChoiceChip(
                             label: Text(entry.value),
@@ -247,6 +246,7 @@ class _DefenseMockScreenState extends State<DefenseMockScreen> {
                     TextField(
                       controller: _topicCtrl,
                       enabled: !_generating,
+                      maxLength: 300,
                       decoration: const InputDecoration(
                         labelText: 'Chủ đề trọng tâm (không bắt buộc)',
                         hintText: 'Ví dụ: Kiến trúc DB, bảo mật JWT, AI RAG…',
@@ -1370,6 +1370,20 @@ Future<Json?> showTaskBreakdownAiSheet(
   required String description,
   int? milestoneId,
 }) async {
+  final cleanTitle = title.trim();
+  if (cleanTitle.length < 3) {
+    if (context.mounted) {
+      showAppFeedbackSnackBar(
+        context,
+        'Tên công việc cần tối thiểu 3 ký tự để AI phân tích.',
+        tone: NoticeTone.waiting,
+      );
+    }
+    return null;
+  }
+  final boundedTitle = cleanTitle.length > 500
+      ? cleanTitle.substring(0, 500)
+      : cleanTitle;
   try {
     final result = objectOf(
       await auth.request(
@@ -1377,7 +1391,7 @@ Future<Json?> showTaskBreakdownAiSheet(
         method: 'POST',
         body: {
           'taskId': ?taskId,
-          'title': title,
+          'title': boundedTitle,
           if (description.isNotEmpty) 'description': description,
           'milestoneId': ?milestoneId,
         },
@@ -1558,7 +1572,8 @@ String _fairnessSignalLabel(String raw) => switch (raw.toUpperCase()) {
   'BALANCED' => 'Cân bằng',
   'OVERLOADED_BURNOUT' => 'Nguy cơ quá tải',
   'LOW_ENGAGEMENT_RISK' => 'Ít tham gia',
-  'PEER_MISMATCH' => 'Lệch đánh giá chéo',
+  'HIGH_SYSTEM_LOW_PEER' => 'Tiến độ cao · Đánh giá chéo thấp',
+  'LOW_SYSTEM_HIGH_PEER' => 'Tiến độ thấp · Đánh giá chéo cao',
   _ => humanizeDisplayText(raw),
 };
 

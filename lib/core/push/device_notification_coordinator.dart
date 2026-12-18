@@ -56,6 +56,7 @@ class DeviceNotificationCoordinator extends ChangeNotifier {
   bool _permissionRequested = false;
   bool _disposed = false;
   int? _bootstrappedUserId;
+  int _syncedTokenVersion = -1;
   Timer? _previewTimer;
   Timer? _meetingSyncDebounce;
   StreamSubscription<LiveNotificationEvent>? _notifSub;
@@ -114,10 +115,17 @@ class DeviceNotificationCoordinator extends ChangeNotifier {
     if (auth.status == SessionStatus.authenticated) {
       final uid = auth.user?.id;
       if (uid != null && uid != _bootstrappedUserId) {
+        _syncedTokenVersion = auth.tokenVersion;
         unawaited(_bootstrapForSignedInUser());
+      } else if (uid != null && auth.tokenVersion != _syncedTokenVersion) {
+        // Re-sync freshly rotated JWT access token to native Android services
+        // so Chat Head overlay & Background Sync never stick on a stale 401 token.
+        _syncedTokenVersion = auth.tokenVersion;
+        unawaited(syncCredentialsToNative());
       }
     } else if (auth.status == SessionStatus.anonymous) {
       _bootstrappedUserId = null;
+      _syncedTokenVersion = -1;
       _activePreview = null;
       _activeMeetingAlarm = null;
       _mutedMeetingIds = const {};
@@ -129,6 +137,7 @@ class DeviceNotificationCoordinator extends ChangeNotifier {
 
   Future<void> _clearBeforeSignOut() async {
     _bootstrappedUserId = null;
+    _syncedTokenVersion = -1;
     _activePreview = null;
     _activeMeetingAlarm = null;
     _mutedMeetingIds = const {};

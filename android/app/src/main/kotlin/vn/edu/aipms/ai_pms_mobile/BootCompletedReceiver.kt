@@ -19,10 +19,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
         if (!AipmsNotificationPrefs.hasActiveSession(context)) return
         AipmsNotificationHelper.ensureChannels(context)
         AipmsNotificationHelper.rescheduleStoredMeetings(context)
-        if (AipmsNotificationPrefs.isBackgroundSyncEnabled(context) &&
-            AipmsNotificationPrefs.isNotificationsEnabled(context)
-        ) {
-            AipmsBackgroundSyncService.start(context)
-        }
+        // Android 15 (API 35) forbids launching dataSync ForegroundServices from BOOT_COMPLETED;
+        // scheduled exact alarms remain armed above and background sync resumes on next app open.
     }
 }

@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/api_client.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/keyboard_safe_sheet.dart';
 import '../../ui/mobile_components.dart';
@@ -116,7 +117,12 @@ class _LecturerAvailabilitySheetState
           final dash = await widget.auth.getJson(
             '/api/v1/dashboards/supervisor?page=1&pageSize=5',
           );
-          final semObj = dash['semester'];
+          final ctxObj = dash['context'] is Json
+              ? dash['context'] as Json
+              : null;
+          final semObj = (ctxObj != null && ctxObj['selectedSemester'] is Json
+              ? ctxObj['selectedSemester']
+              : dash['semester']);
           if (semObj is Json) {
             semesterId = _intOf(semObj['id']);
           }
@@ -238,6 +244,34 @@ class _LecturerAvailabilitySheetState
         _notice = 'Thời điểm kết thúc phải sau thời điểm bắt đầu.';
       });
       return;
+    }
+    final nowLocal = widget.auth.api.serverNowUtc().toLocal();
+    if (_endLocal.isBefore(nowLocal)) {
+      HapticFeedback.heavyImpact();
+      setState(() {
+        _shakeTrigger++;
+        _noticeError = true;
+        _notice = 'Khung giờ bận đã kết thúc trong quá khứ. Vui lòng chọn khung giờ mới.';
+      });
+      return;
+    }
+    final startUtc = _startLocal.toUtc();
+    final endUtc = _endLocal.toUtc();
+    for (final existing in _blocks) {
+      final exStart = parseApiUtcTimestamp(existing['startAt']);
+      final exEnd = parseApiUtcTimestamp(existing['endAt']);
+      if (exStart != null &&
+          exEnd != null &&
+          startUtc.isBefore(exEnd) &&
+          endUtc.isAfter(exStart)) {
+        HapticFeedback.heavyImpact();
+        setState(() {
+          _shakeTrigger++;
+          _noticeError = true;
+          _notice = 'Khung giờ bận bị trùng với lịch bận đã đăng ký trước đó.';
+        });
+        return;
+      }
     }
 
     setState(() {

@@ -16,6 +16,19 @@ import 'anchored_comments_sheet.dart';
 import 'document_annotations_sheet.dart';
 import 'reference_rubric_sheet.dart';
 
+int _parsePositiveInt(Object? raw) {
+  if (raw is int) return raw > 0 ? raw : 0;
+  if (raw is num) {
+    final v = raw.toInt();
+    return v > 0 ? v : 0;
+  }
+  if (raw is String) {
+    final v = int.tryParse(raw.trim()) ?? 0;
+    return v > 0 ? v : 0;
+  }
+  return 0;
+}
+
 typedef _StageDetailData = ({
   Json? gate,
   Json? checklist,
@@ -101,13 +114,21 @@ class _GateDetailScreenState extends State<GateDetailScreen>
         );
         return raw is Json ? raw : null;
       } on ApiException catch (e) {
-        if (e.statusCode == 404 || e.statusCode == 410) return null;
+        // BE N6 returns 403 for Students when a gate's tailored checklist is
+        // still DRAFT (unpublished), and 404/410 when absent. Fall back to the
+        // gate's standard requirements from /review-gates cleanly.
+        if (e.statusCode == 403 || e.statusCode == 404 || e.statusCode == 410) {
+          return null;
+        }
         rethrow;
       }
     }
 
     Future<Json?> loadGateFromList() async {
-      if (widget.initialGate != null &&
+      // Only reuse initialGate on the initial load (_revision == 0); pull-to-refresh
+      // and SyncBus reloads must always fetch live requirements/artifacts from BE.
+      if (_revision == 0 &&
+          widget.initialGate != null &&
           widget.initialGate!['requirements'] is List) {
         return widget.initialGate;
       }
@@ -144,7 +165,7 @@ class _GateDetailScreenState extends State<GateDetailScreen>
             : raw is Json && raw['items'] is List
             ? recordsOf(raw['items'])
             : const <Json>[];
-        final gateId = (gate?['id'] as num?)?.toInt();
+        final gateId = _parsePositiveInt(gate?['id']);
         final targetCode = widget.gateCode.trim().toUpperCase();
         final seqMatch = RegExp(r'^[GR](\d+)$').firstMatch(targetCode);
         final targetSeq =
@@ -152,11 +173,11 @@ class _GateDetailScreenState extends State<GateDetailScreen>
             (seqMatch != null ? int.tryParse(seqMatch.group(1)!) : null);
         Json? best;
         for (final s in list) {
-          final sGateId = (s['gateInstanceId'] as num?)?.toInt();
+          final sGateId = _parsePositiveInt(s['gateInstanceId']);
           final sCode = textOf(s, 'gateCode', '').trim().toUpperCase();
           final sSeq = (s['sequence'] as num?)?.toInt();
           final matches =
-              (gateId != null && gateId > 0 && sGateId == gateId) ||
+              (gateId > 0 && sGateId == gateId) ||
               (targetCode.isNotEmpty && sCode == targetCode) ||
               (targetSeq != null && sSeq == targetSeq);
           if (!matches) continue;
@@ -189,22 +210,36 @@ class _GateDetailScreenState extends State<GateDetailScreen>
         : checklistJson != null && checklistJson['requirements'] is List
         ? recordsOf(checklistJson['requirements'])
         : const <Json>[];
-    final evIds = <int>{};
+    final gateTargetIds = <int>{};
     final fileIds = <int>{};
     for (final req in reqs) {
-      final evId = (req['latestEvidenceId'] as num?)?.toInt() ?? idOf(req);
-      if (evId > 0) evIds.add(evId);
-      final rawFile = req['latestFileId'] ?? req['fileId'];
-      if (rawFile is num && rawFile.toInt() > 0) fileIds.add(rawFile.toInt());
+      // StudentGateRequirementDto.Id is serialized as a numeric string on BE;
+      // use stable RequirementId as GATE_EVIDENCE targetId so v1->v2 revision
+      // checklists and summary badges stay consistent across evidence uploads.
+      final reqId = _parsePositiveInt(req['requirementId']) > 0
+          ? _parsePositiveInt(req['requirementId'])
+          : _parsePositiveInt(req['id']);
+      final artifact = req['latestArtifact'] is Map
+          ? objectOf(req['latestArtifact'])
+          : null;
+      final evId = _parsePositiveInt(
+        artifact?['evidenceId'] ?? req['latestEvidenceId'],
+      );
+      if (reqId > 0) gateTargetIds.add(reqId);
+      if (evId > 0) gateTargetIds.add(evId);
+      final fid = _parsePositiveInt(
+        artifact?['fileId'] ?? req['latestFileId'] ?? req['fileId'],
+      );
+      if (fid > 0) fileIds.add(fid);
     }
     final secondary = await Future.wait<Object?>([
       loadSession(loadedGate),
-      evIds.isNotEmpty
+      gateTargetIds.isNotEmpty
           ? fetchDocumentAnnotationSummary(
               widget.auth,
               widget.projectId,
               targetType: 'GATE_EVIDENCE',
-              targetIds: evIds.toList(),
+              targetIds: gateTargetIds.toList(),
             )
           : Future<Map<int, Json>>.value(const {}),
       fileIds.isNotEmpty
@@ -551,7 +586,9 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                   );
                   final artifact = req['latestArtifact'] is Map
                       ? objectOf(req['latestArtifact'])
-                      : null;
+                      : (req['latestVersion'] is Map
+                            ? objectOf(req['latestVersion'])
+                            : null);
                   final statusRaw =
                       (req['verificationStatus'] ??
                               req['status'] ??
@@ -586,25 +623,64 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                       artifact?['fileId'] ??
                       req['latestFileId'] ??
                       req['fileId'];
-                  final fileId = rawFileId is int && rawFileId > 0
-                      ? rawFileId
-                      : null;
-                  final reqId =
-                      (req['requirementId'] as num?)?.toInt() ?? idOf(req);
-                  final evId =
-                      (artifact?['evidenceId'] as num?)?.toInt() ??
-                      (req['latestEvidenceId'] as num?)?.toInt() ??
-                      0;
-                  final version =
-                      (artifact?['version'] as num?)?.toInt() ??
-                      (req['latestVersion'] as num?)?.toInt() ??
-                      1;
+                  final parsedFileId = _parsePositiveInt(rawFileId);
+                  final fileId = parsedFileId > 0 ? parsedFileId : null;
+                  final reqId = _parsePositiveInt(req['requirementId']) > 0
+                      ? _parsePositiveInt(req['requirementId'])
+                      : _parsePositiveInt(req['id']);
+                  final evId = _parsePositiveInt(
+                    artifact?['evidenceId'] ?? req['latestEvidenceId'],
+                  );
+                  final rawVersion =
+                      artifact?['version'] ??
+                      artifact?['versionNumber'] ??
+                      (req['latestVersion'] is Map
+                          ? null
+                          : req['latestVersion']);
+                  final parsedVersion = _parsePositiveInt(rawVersion);
+                  final version = parsedVersion > 0 ? parsedVersion : 1;
+                  final linkUrl = textOf(
+                    artifact ?? const <String, dynamic>{},
+                    'linkUrl',
+                    textOf(
+                      artifact ?? const <String, dynamic>{},
+                      'externalUrl',
+                      textOf(req, 'linkUrl', ''),
+                    ),
+                  );
+                  final downloadUrl = textOf(
+                    artifact ?? const <String, dynamic>{},
+                    'downloadUrl',
+                    '',
+                  );
+                  final isLinkOnlyArtifact =
+                      artifact != null &&
+                      (artifact['isLinkOnlyArtifact'] == true ||
+                          (linkUrl.isNotEmpty &&
+                              downloadUrl.isEmpty &&
+                              fileId == null &&
+                              fileName.isEmpty));
                   final hasGateArtifact =
-                      artifact != null && reqId > 0 && version > 0;
-                  final canPreview = hasGateArtifact || fileId != null;
+                      artifact != null &&
+                      reqId > 0 &&
+                      version > 0 &&
+                      !isLinkOnlyArtifact;
+                  final canPreview =
+                      hasGateArtifact || fileId != null || isLinkOnlyArtifact;
                   final gateEvBase =
                       '/api/v1/projects/${widget.projectId}/review-gates/${Uri.encodeComponent(widget.gateCode)}/requirements/$reqId/evidence/$version';
+                  final gateStatus = textOf(
+                    data.gate ?? const <String, dynamic>{},
+                    'status',
+                    '',
+                  ).toUpperCase();
+                  final gateImmutable =
+                      gateStatus == 'PASSED' || gateStatus == 'FAILED';
+                  final annTargetId = reqId > 0 ? reqId : evId;
                   final annSummary =
+                      (reqId > 0
+                          ? data.gateAnnotationSummaries[reqId]
+                          : null) ??
                       (evId > 0 ? data.gateAnnotationSummaries[evId] : null) ??
                       (fileId != null
                           ? data.fileAnnotationSummaries[fileId]
@@ -627,11 +703,22 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                       if (textOf(req, 'code', '').isNotEmpty)
                         textOf(req, 'code'),
                       if (fileName.isNotEmpty) 'Tệp mới nhất: $fileName',
+                      if (isLinkOnlyArtifact) 'Liên kết minh chứng: $linkUrl',
                       if (textOf(req, 'description', '').isNotEmpty)
                         textOf(req, 'description'),
                     ].join('\n'),
                     onTap: !canPreview
                         ? null
+                        : isLinkOnlyArtifact
+                        ? () async {
+                            final uri = externalUri(linkUrl);
+                            if (uri != null) {
+                              await launchUrl(
+                                uri,
+                                mode: LaunchMode.externalApplication,
+                              );
+                            }
+                          }
                         : () => showSafeDocumentPreviewSheet(
                             context,
                             auth: widget.auth,
@@ -648,8 +735,11 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                             streamPdfPath: hasGateArtifact
                                 ? '$gateEvBase/stream-pdf'
                                 : null,
+                            streamPdfTokenPath: hasGateArtifact
+                                ? '$gateEvBase/preview-token'
+                                : null,
                             onOpenDocumentAnnotations: () async {
-                              final useGateEv = evId > 0;
+                              final useGateEv = annTargetId > 0;
                               if (!useGateEv && fileId == null) return;
                               final changed =
                                   await showDocumentAnnotationsSheet(
@@ -659,12 +749,13 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                                     targetType: useGateEv
                                         ? 'GATE_EVIDENCE'
                                         : 'PROJECT_FILE',
-                                    targetId: useGateEv ? evId : fileId!,
+                                    targetId: useGateEv ? annTargetId : fileId!,
                                     documentTitle: fileName.isNotEmpty
                                         ? fileName
                                         : title,
                                     fileVersion: version,
                                     gateCode: widget.gateCode,
+                                    readOnly: gateImmutable,
                                   );
                               if (changed && mounted) {
                                 widget.onChanged?.call();

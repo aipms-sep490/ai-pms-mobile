@@ -328,8 +328,13 @@ class _AddPinnedResourceDialogState extends State<_AddPinnedResourceDialog> {
               labelText: 'Liên kết (https://…)',
               hintText: 'https://flm.fpt.edu.vn/…',
             ),
-            validator: (v) =>
-                externalUri(v) == null ? 'Nhập liên kết https hợp lệ.' : null,
+            validator: (v) {
+              final uri = externalUri(v);
+              if (uri == null || uri.scheme != 'https') {
+                return 'Nhập liên kết https:// hợp lệ.';
+              }
+              return null;
+            },
           ),
         ],
       ),

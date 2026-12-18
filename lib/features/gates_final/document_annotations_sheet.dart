@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/auth/project_role_context.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/keyboard_safe_sheet.dart';
@@ -150,6 +151,7 @@ Future<bool> showDocumentAnnotationsSheet(
   required String documentTitle,
   int fileVersion = 1,
   String? gateCode,
+  bool readOnly = false,
 }) async {
   final changed = await showModalBottomSheet<bool>(
     context: context,
@@ -163,6 +165,7 @@ Future<bool> showDocumentAnnotationsSheet(
       documentTitle: documentTitle,
       fileVersion: fileVersion,
       gateCode: gateCode,
+      readOnly: readOnly,
     ),
   );
   return changed == true;
@@ -178,6 +181,7 @@ class DocumentAnnotationsSheet extends StatefulWidget {
     required this.documentTitle,
     this.fileVersion = 1,
     this.gateCode,
+    this.readOnly = false,
   });
 
   final AuthController auth;
@@ -187,6 +191,7 @@ class DocumentAnnotationsSheet extends StatefulWidget {
   final String documentTitle;
   final int fileVersion;
   final String? gateCode;
+  final bool readOnly;
 
   @override
   State<DocumentAnnotationsSheet> createState() =>
@@ -203,9 +208,24 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
   String? _notice;
   Json? _data;
   Json? _revisionChecklist;
+  ProjectRoleContext? _roleCtx;
 
   bool get _isStudent => widget.auth.user?.isStudent ?? false;
   bool get _isLecturer => widget.auth.user?.isLecturer ?? false;
+  bool get _canAuthor {
+    if (widget.readOnly) return false;
+    final ctx = _roleCtx;
+    if (ctx != null &&
+        (ctx.isPrimarySupervisor ||
+            ctx.isDisciplineMentor ||
+            ctx.isStageReviewer ||
+            ctx.isDepartmentStaff ||
+            ctx.isAdmin)) {
+      return ctx.canAuthorAnnotations;
+    }
+    return _isLecturer;
+  }
+
   int get _currentUserId => widget.auth.user?.id ?? 0;
 
   @override
@@ -227,7 +247,7 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
           'fileVersion': '${widget.fileVersion}',
         },
       ).query;
-      final futures = <Future<Json?>>[
+      final futures = <Future<Object?>>[
         widget.auth.getJson(
           '/api/v1/projects/${widget.projectId}/document-annotations?$query',
         ),
@@ -236,14 +256,26 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
               .getJson(
                 '/api/v1/projects/${widget.projectId}/document-annotations/revision-checklist?${Uri(queryParameters: {'targetType': widget.targetType, 'targetId': '${widget.targetId}', 'previousVersion': '${widget.fileVersion - 1}'}).query}',
               )
-              .then<Json?>((v) => v)
-              .catchError((_) => null),
+              .then<Object?>((v) => v)
+              .catchError((_) => null)
+        else
+          Future<Object?>.value(null),
+        if (_isLecturer && widget.projectId > 0)
+          ProjectRoleContext.resolve(
+            widget.auth,
+            widget.projectId,
+          ).then<Object?>((v) => v).catchError((_) => null)
+        else
+          Future<Object?>.value(null),
       ];
-      final results = await Future.wait(futures);
+      final results = await Future.wait<Object?>(futures);
       if (!mounted) return;
       setState(() {
-        _data = results[0];
-        _revisionChecklist = results.length > 1 ? results[1] : null;
+        _data = results[0] is Json ? results[0] as Json : null;
+        _revisionChecklist = results[1] is Json ? results[1] as Json : null;
+        _roleCtx = results[2] is ProjectRoleContext
+            ? results[2] as ProjectRoleContext
+            : null;
         _loading = false;
       });
     } catch (error) {
@@ -1113,7 +1145,7 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                       ),
                       DropdownMenuItem(value: 'HIGH', child: Text('Cao')),
                       DropdownMenuItem(
-                        value: 'URGENT',
+                        value: 'CRITICAL',
                         child: Text('Khẩn cấp'),
                       ),
                     ],
@@ -1344,6 +1376,9 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
       };
     }).toList();
 
+    final offline = OfflineReadOnlyScope.isOfflineOf(context);
+    final canAuthorNow = _canAuthor && !offline;
+
     return PopScope<bool>(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -1352,7 +1387,7 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
       child: KeyboardSafeSheet(
         title: 'Nhận xét tài liệu',
         maxHeightFraction: 0.92,
-        footer: _isLecturer
+        footer: canAuthorNow
             ? SizedBox(
                 width: double.infinity,
                 child: FilledButton.icon(
@@ -1435,6 +1470,9 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                     final ratio = totalPrev > 0
                         ? (resolvedPrev / totalPrev).clamp(0.0, 1.0)
                         : 0.0;
+                    final prevItems = _revisionChecklist!['items'] is List
+                        ? recordsOf(_revisionChecklist!['items'])
+                        : const <Json>[];
                     return Surface(
                       key: const Key('annotation-revision-checklist-card'),
                       color: AppColors.infoBg,
@@ -1472,13 +1510,65 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                                 ? AppColors.confirm
                                 : AppColors.primary,
                           ),
+                          if (prevItems.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            for (final prev in prevItems.take(5))
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Icon(
+                                      const {
+                                            'VERIFIED',
+                                            'RESOLVED_BY_STUDENT',
+                                          }.contains(
+                                            textOf(
+                                              prev,
+                                              'status',
+                                              '',
+                                            ).toUpperCase(),
+                                          )
+                                          ? Icons.check_circle_outline
+                                          : Icons.radio_button_unchecked,
+                                      size: 15,
+                                      color:
+                                          const {
+                                            'VERIFIED',
+                                            'RESOLVED_BY_STUDENT',
+                                          }.contains(
+                                            textOf(
+                                              prev,
+                                              'status',
+                                              '',
+                                            ).toUpperCase(),
+                                          )
+                                          ? AppColors.confirm
+                                          : AppColors.warning,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        'Tr.${prev['pageNumber'] ?? 1}: ${textOf(prev, 'commentText', textOf(prev, 'body', 'Nhận xét'))}',
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          color: AppColors.textSoft,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
                         ],
                       ),
                     );
                   },
                 ),
               ],
-              if (_isLecturer && draftCount > 0) ...[
+              if (canAuthorNow && draftCount > 0) ...[
                 const SizedBox(height: 12),
                 Surface(
                   color: AppColors.infoBg,
@@ -1552,8 +1642,8 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                     auth: widget.auth,
                     projectId: widget.projectId,
                     item: item,
-                    isStudent: _isStudent,
-                    isLecturer: _isLecturer,
+                    isStudent: _isStudent && !offline && !widget.readOnly,
+                    isLecturer: canAuthorNow,
                     currentUserId: _currentUserId,
                     mutating: _mutating,
                     onResolve: () => _updateStatus(item, 'RESOLVED_BY_STUDENT'),

@@ -4,6 +4,7 @@ import '../../core/api_client.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
 import '../auth/auth_controller.dart';
+import '../auth/password_policy.dart';
 import '../workspace/workspace_models.dart';
 
 /// Opens a keyboard-safe modal bottom sheet allowing the authenticated user to
@@ -197,10 +198,11 @@ class _ChangePasswordSheetState extends State<_ChangePasswordSheet> {
                       autocorrect: false,
                       enableSuggestions: false,
                       autofillHints: const [AutofillHints.newPassword],
+                      onChanged: (_) => setState(() {}),
                       textInputAction: TextInputAction.next,
                       onFieldSubmitted: (_) => _confirmFocus.requestFocus(),
                       decoration: InputDecoration(
-                        labelText: 'Mật khẩu mới (tối thiểu 8 ký tự)',
+                        labelText: 'Mật khẩu mới (10–128 ký tự)',
                         suffixIcon: IconButton(
                           tooltip: _hideNext
                               ? 'Hiện mật khẩu mới'
@@ -214,16 +216,10 @@ class _ChangePasswordSheetState extends State<_ChangePasswordSheet> {
                           ),
                         ),
                       ),
-                      validator: (v) {
-                        if (v == null || v.isEmpty) return 'Nhập mật khẩu mới.';
-                        if (v.length < 8) {
-                          return 'Mật khẩu mới cần tối thiểu 8 ký tự.';
-                        }
-                        if (v == _currentCtrl.text) {
-                          return 'Mật khẩu mới cần khác mật khẩu hiện tại.';
-                        }
-                        return null;
-                      },
+                      validator: (v) => PasswordPolicy.validateNewPassword(
+                        v,
+                        currentPassword: _currentCtrl.text,
+                      ),
                     ),
                     const SizedBox(height: 12),
                     TextFormField(
@@ -235,6 +231,7 @@ class _ChangePasswordSheetState extends State<_ChangePasswordSheet> {
                       autocorrect: false,
                       enableSuggestions: false,
                       autofillHints: const [AutofillHints.newPassword],
+                      onChanged: (_) => setState(() {}),
                       textInputAction: TextInputAction.done,
                       onFieldSubmitted: (_) => _submit(),
                       decoration: InputDecoration(
@@ -255,6 +252,11 @@ class _ChangePasswordSheetState extends State<_ChangePasswordSheet> {
                       validator: (v) => v != _nextCtrl.text
                           ? 'Mật khẩu xác nhận không khớp.'
                           : null,
+                    ),
+                    const SizedBox(height: 10),
+                    PasswordCriteriaBadges(
+                      password: _nextCtrl.text,
+                      confirmPassword: _confirmCtrl.text,
                     ),
                     const SizedBox(height: 18),
                     FilledButton(

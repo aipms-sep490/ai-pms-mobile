@@ -6,12 +6,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -37,6 +40,8 @@ class MeetingAlarmRingService : Service() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var mediaPlayer: MediaPlayer? = null
+    private var audioManager: AudioManager? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
     private var vibrator: Vibrator? = null
     private var autoStopRunnable: Runnable? = null
 
@@ -134,10 +139,10 @@ class MeetingAlarmRingService : Service() {
             piFlags,
         )
 
-        val stopIntent = Intent(this, MeetingAlarmRingService::class.java).apply {
+        val stopIntent = Intent(this, MeetingAlarmStopReceiver::class.java).apply {
             action = ACTION_STOP_ALARM
         }
-        val stopPending = PendingIntent.getService(
+        val stopPending = PendingIntent.getBroadcast(
             this,
             39500,
             stopIntent,
@@ -169,7 +174,7 @@ class MeetingAlarmRingService : Service() {
                 startForeground(
                     ALARM_NOTIFICATION_ID,
                     notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
                 )
             } else {
                 startForeground(ALARM_NOTIFICATION_ID, notification)
@@ -201,29 +206,56 @@ class MeetingAlarmRingService : Service() {
     }
 
     private fun startAlarmAudio() {
+        val alarmAttrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            audioManager = am
+            if (am != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                        .setAudioAttributes(alarmAttrs)
+                        .setWillPauseWhenDucked(false)
+                        .build()
+                    audioFocusRequest = req
+                    am.requestAudioFocus(req)
+                } else {
+                    @Suppress("DEPRECATION")
+                    am.requestAudioFocus(
+                        null,
+                        AudioManager.STREAM_ALARM,
+                        AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK,
+                    )
+                }
+            }
+        } catch (_: Throwable) {
+        }
+
         val uris = listOfNotNull(
             RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
             RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
             RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
         )
         for (uri in uris) {
+            var candidate: MediaPlayer? = null
             try {
-                val player = MediaPlayer().apply {
-                    setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ALARM)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build(),
-                    )
+                candidate = MediaPlayer().apply {
+                    setAudioAttributes(alarmAttrs)
                     setDataSource(this@MeetingAlarmRingService, uri)
                     isLooping = true
                     prepare()
                     start()
                 }
-                mediaPlayer = player
+                mediaPlayer = candidate
                 return
             } catch (_: Throwable) {
-                // Try next fallback ringtone URI cleanly.
+                try {
+                    candidate?.release()
+                } catch (_: Throwable) {
+                }
+                // Try next fallback ringtone URI cleanly without leaking MediaPlayer.
             }
         }
     }
@@ -239,7 +271,13 @@ class MeetingAlarmRingService : Service() {
             }
             vibrator = vib
             val pattern = longArrayOf(0L, 550L, 350L, 550L, 900L)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val effect = VibrationEffect.createWaveform(pattern, 0)
+                val attrs = VibrationAttributes.Builder()
+                    .setUsage(VibrationAttributes.USAGE_ALARM)
+                    .build()
+                vib?.vibrate(effect, attrs)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 vib?.vibrate(VibrationEffect.createWaveform(pattern, 0))
             } else {
                 @Suppress("DEPRECATION")
@@ -262,6 +300,20 @@ class MeetingAlarmRingService : Service() {
         } catch (_: Throwable) {
         }
         mediaPlayer = null
+        try {
+            val am = audioManager
+            if (am != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+                } else {
+                    @Suppress("DEPRECATION")
+                    am.abandonAudioFocus(null)
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        audioFocusRequest = null
+        audioManager = null
         try {
             vibrator?.cancel()
         } catch (_: Throwable) {
@@ -287,6 +339,10 @@ class MeetingAlarmRingService : Service() {
         }
         MainActivity.notifyMeetingAlarmChanged(mapOf("ringing" to false))
         stopSelf()
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopRingingAndShutdown()
     }
 
     override fun onDestroy() {
@@ -349,16 +405,9 @@ class MeetingAlarmRingService : Service() {
                 NotificationManagerCompat.from(context).cancel(ALARM_NOTIFICATION_ID)
             } catch (_: Throwable) {
             }
-            val intent = Intent(context, MeetingAlarmRingService::class.java).apply {
-                action = ACTION_STOP_ALARM
-            }
             try {
-                context.startService(intent)
+                context.stopService(Intent(context, MeetingAlarmRingService::class.java))
             } catch (_: Throwable) {
-                try {
-                    context.stopService(Intent(context, MeetingAlarmRingService::class.java))
-                } catch (_: Throwable) {
-                }
             }
             MainActivity.notifyMeetingAlarmChanged(mapOf("ringing" to false))
         }

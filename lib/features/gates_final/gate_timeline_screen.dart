@@ -98,9 +98,22 @@ class _GateTimelineScreenState extends State<GateTimelineScreen>
     return match != null ? int.tryParse(match.group(1)!) : null;
   }
 
+  int? _parsePositiveInt(Object? raw) {
+    if (raw is int) return raw > 0 ? raw : null;
+    if (raw is num) {
+      final v = raw.toInt();
+      return v > 0 ? v : null;
+    }
+    if (raw is String) {
+      final v = int.tryParse(raw.trim());
+      return (v != null && v > 0) ? v : null;
+    }
+    return null;
+  }
+
   Json? _matchSessionForStage(Json stage, List<Json> sessions) {
     if (sessions.isEmpty) return null;
-    final gateId = (stage['id'] as num?)?.toInt();
+    final gateId = _parsePositiveInt(stage['id']);
     final gateCode = textOf(
       stage,
       'gateCode',
@@ -112,7 +125,7 @@ class _GateTimelineScreenState extends State<GateTimelineScreen>
     );
     Json? best;
     for (final s in sessions) {
-      final sGateId = (s['gateInstanceId'] as num?)?.toInt();
+      final sGateId = _parsePositiveInt(s['gateInstanceId']);
       final sCode = textOf(s, 'gateCode', '').trim().toUpperCase();
       final sSeq = _extractStageSequence(sCode, s['sequence']);
       final matches =
@@ -355,7 +368,9 @@ class _GateTimelineScreenState extends State<GateTimelineScreen>
 
     final session =
         matchedSession ??
-        (stage['reviewSession'] is Json
+        (stage['scheduledSession'] is Json
+            ? stage['scheduledSession'] as Json
+            : stage['reviewSession'] is Json
             ? stage['reviewSession'] as Json
             : null);
     final meetingUrl = textOf(

@@ -722,12 +722,14 @@ Future<bool> deleteTaskWithUndo(
               }
             } on ApiException catch (error) {
               if (messenger.mounted) {
-                messenger.showSnackBar(SnackBar(content: Text(error.message)));
+                messenger.showSnackBar(
+                  SnackBar(content: Text(errorText(error))),
+                );
               }
-            } catch (_) {
+            } catch (error) {
               if (messenger.mounted) {
                 messenger.showSnackBar(
-                  const SnackBar(content: Text('Không thể hoàn tác lúc này.')),
+                  SnackBar(content: Text(errorText(error))),
                 );
               }
             }

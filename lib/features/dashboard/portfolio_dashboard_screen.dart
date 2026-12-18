@@ -151,18 +151,27 @@ class _DepartmentExecutiveBriefScreenState
                             color: AppColors.text,
                           ),
                         ),
-                        if (brief != null &&
-                            (brief['generatedAt'] != null ||
-                                brief['createdAt'] != null)) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            'Cập nhật: ${displayDate(brief['generatedAt'] ?? brief['createdAt'])}',
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              color: AppColors.textMuted,
-                            ),
-                          ),
-                        ],
+                        if (brief != null)
+                          ...() {
+                            final meta = brief['meta'] is Map
+                                ? objectOf(brief['meta'])
+                                : null;
+                            final ts =
+                                meta?['generatedAt'] ??
+                                brief['generatedAt'] ??
+                                brief['createdAt'];
+                            if (ts == null) return const <Widget>[];
+                            return [
+                              const SizedBox(height: 4),
+                              Text(
+                                'Cập nhật: ${displayDate(ts)}',
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  color: AppColors.textMuted,
+                                ),
+                              ),
+                            ];
+                          }(),
                         if (brief != null) ...[
                           const SizedBox(height: 12),
                           Wrap(
@@ -402,6 +411,7 @@ class _PortfolioOverviewSectionState extends State<PortfolioOverviewSection> {
   int _loadVersion = 0;
   int _page = 1;
   int _totalPages = 1;
+  int? _totalFilteredCount;
   String _riskFilter = '';
   Json? _portfolio;
   final List<Json> _projects = <Json>[];
@@ -432,9 +442,8 @@ class _PortfolioOverviewSectionState extends State<PortfolioOverviewSection> {
         _error = null;
       }
     });
-    final basePath = widget.isAdmin
-        ? '/api/v1/dashboards/admin'
-        : '/api/v1/dashboards/department';
+    // Backend authorizes both DEPARTMENT_STAFF and ADMIN on /dashboards/department.
+    const basePath = '/api/v1/dashboards/department';
     final query = Uri(
       queryParameters: {
         'page': '$page',
@@ -454,10 +463,12 @@ class _PortfolioOverviewSectionState extends State<PortfolioOverviewSection> {
           ? recordsOf(projectsPage['items'])
           : const <Json>[];
       final totalPages = (projectsPage['totalPages'] as num?)?.toInt() ?? 1;
+      final totalCount = (projectsPage['totalCount'] as num?)?.toInt();
       setState(() {
         _portfolio = map;
         _page = page;
         _totalPages = totalPages;
+        _totalFilteredCount = totalCount;
         if (!append) _projects.clear();
         _projects.addAll(incoming);
         _loading = false;
@@ -580,13 +591,14 @@ class _PortfolioOverviewSectionState extends State<PortfolioOverviewSection> {
           SectionHeader(
             'Đồ án cần chú ý',
             icon: Icons.folder_outlined,
-            trailing: StatusBadge('${projects.length}'),
+            trailing: StatusBadge('${_totalFilteredCount ?? projects.length}'),
           ),
           const SizedBox(height: 8),
           HorizontalChoices(
             children: [
               for (final entry in const {
                 '': 'Tất cả',
+                'CRITICAL': 'Nghiêm trọng',
                 'HIGH': 'Rủi ro cao',
                 'MEDIUM': 'Trung bình',
                 'LOW': 'Ổn định',
@@ -842,7 +854,10 @@ class _AdminPlatformOverviewSectionState
 
     final sysStatus = textOf(_system ?? const {}, 'status', 'Đang hoạt động');
     final sysVersion = textOf(_system ?? const {}, 'version', '');
-    final activeUsers = (_meSummary?['activeUsersCount'] as num?)?.toInt();
+    // BE ActorDashboardDto returns `activeAccounts`; fall back to legacy test key.
+    final activeUsers =
+        (_meSummary?['activeAccounts'] as num?)?.toInt() ??
+        (_meSummary?['activeUsersCount'] as num?)?.toInt();
     final sentEmails =
         (_emailSummary?['sentCount'] as num?)?.toInt() ??
         (_emailSummary?['sent'] as num?)?.toInt();
@@ -977,17 +992,23 @@ class _AdminPlatformOverviewSectionState
     final summary = textOf(log, 'summary', textOf(log, 'detail', ''));
     if (summary.isNotEmpty) return humanizeDisplayText(summary);
     final action = textOf(log, 'action', 'Hoạt động hệ thống');
-    return switch (action.toUpperCase()) {
-      'LOGIN_SUCCESS' => 'Đăng nhập hệ thống thành công',
-      'LOGIN_FAILED' => 'Đăng nhập thất bại',
+    final base = switch (action.toUpperCase()) {
+      'LOGIN_SUCCESS' ||
+      'AUTH_LOGIN_SUCCESS' => 'Đăng nhập hệ thống thành công',
+      'LOGIN_FAILED' || 'AUTH_LOGIN_FAILED' => 'Đăng nhập thất bại',
       'USER_CREATED' => 'Tạo tài khoản người dùng mới',
       'USER_UPDATED' => 'Cập nhật thông tin tài khoản',
       'ROLE_ASSIGNED' => 'Gán vai trò hệ thống',
       'ROLE_REVOKED' => 'Thu hồi vai trò hệ thống',
       'PASSWORD_CHANGED' => 'Thay đổi mật khẩu tài khoản',
       'PASSWORD_RESET' => 'Đặt lại mật khẩu tài khoản',
+      'PROJECT_LOCKED' ||
+      'FINAL_SUBMISSION_CONFIRMED' => 'Xác nhận khóa bản nộp cuối',
+      'GATE_REVIEW_SUBMITTED' => 'Gửi đánh giá Chặng',
       _ => humanizeDisplayText(action.replaceAll('_', ' ')),
     };
+    final entityName = textOf(log, 'entityDisplayName', '');
+    return entityName.isNotEmpty ? '$base · $entityName' : base;
   }
 
   String _auditOutcomeLabel(String outcome) => switch (outcome.toUpperCase()) {
