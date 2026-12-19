@@ -1069,7 +1069,7 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                     : null,
                 subtitle: [
                   if (textOf(fb, 'scope', '').isNotEmpty)
-                    'Phạm vi: ${textOf(fb, 'scope')}',
+                    'Phạm vi: ${_gateScopeLabel(textOf(fb, 'scope'))}',
                   if (textOf(fb, 'notes', '').isNotEmpty) textOf(fb, 'notes'),
                   if (fb['decidedAt'] != null)
                     'Thời gian: ${displayDate(fb['decidedAt'])}',
@@ -1230,7 +1230,9 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                       (artifact?['contentType'] ?? req['contentType'])
                           as String?;
                   final reqScope = textOf(req, 'scope', '');
+                  final reqScopeText = _gateScopeLabel(reqScope);
                   final reqType = textOf(req, 'type', '');
+                  final reqTypeText = _artifactTypeLabel(reqType);
                   final verifications = req['verifications'] is List
                       ? recordsOf(req['verifications'])
                       : const <Json>[];
@@ -1271,13 +1273,13 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                     secondaryBadge:
                         reqReviewerCount > 1 || verifications.isNotEmpty
                         ? '${verifications.length}/$reqReviewerCount PB'
-                        : (reqScope.isNotEmpty ? reqScope : null),
+                        : (reqScopeText.isNotEmpty ? reqScopeText : null),
                     subtitle: [
                       [
                         if (textOf(req, 'code', '').isNotEmpty)
                           textOf(req, 'code'),
-                        if (reqType.isNotEmpty) reqType,
-                        if (reqScope.isNotEmpty) 'Phạm vi: $reqScope',
+                        if (reqTypeText.isNotEmpty) reqTypeText,
+                        if (reqScopeText.isNotEmpty) 'Phạm vi: $reqScopeText',
                       ].join(' · '),
                       if (fileName.isNotEmpty)
                         'Tệp v$version: $fileName${sizeBytes != null && sizeBytes > 0 ? ' (${formatFileSize(sizeBytes)})' : ''}',
@@ -1511,4 +1513,30 @@ class _GateDetailScreenState extends State<GateDetailScreen>
       },
     ),
   );
+}
+
+String _gateScopeLabel(String raw) {
+  final clean = raw.trim();
+  if (clean.isEmpty) return '';
+  return switch (clean.toUpperCase()) {
+    'COMMON' => 'Chung',
+    'MAJOR_SPECIFIC' => 'Theo chuyên ngành',
+    'INDIVIDUAL' => 'Cá nhân',
+    'INTEGRATION' => 'Tích hợp IT & MKT',
+    'IT' => 'Kỹ thuật (IT)',
+    'MKT' => 'Marketing (MKT)',
+    _ => clean,
+  };
+}
+
+String _artifactTypeLabel(String raw) {
+  final clean = raw.trim();
+  if (clean.isEmpty) return '';
+  return switch (clean.toUpperCase()) {
+    'FILE' => 'Tệp đính kèm',
+    'LINK' => 'Liên kết',
+    'DELIVERABLE' => 'Sản phẩm bàn giao',
+    'TEXT' => 'Văn bản',
+    _ => clean,
+  };
 }

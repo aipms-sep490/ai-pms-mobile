@@ -1124,7 +1124,7 @@ class _SupervisorProjectsScreenState extends State<SupervisorProjectsScreen> {
   _load() async {
     final roster = await LecturerProjectRoster.load(
       widget.auth,
-      pageSize: 100,
+      pageSize: 50,
       status: _status.isEmpty ? null : _status,
       search: _search.isEmpty ? null : _search,
     );

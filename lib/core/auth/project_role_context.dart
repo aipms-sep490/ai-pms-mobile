@@ -364,10 +364,13 @@ class LecturerProjectRoster {
     String? status,
     String? search,
   }) async {
+    // BE /api/v1/dashboards/supervisor validates 1 <= pageSize <= 50;
+    // clamping prevents HTTP 400 VALIDATION_FAILED from wiping analysis/progress.
+    final safeDashPageSize = pageSize.clamp(1, 50);
     final dashQuery = Uri(
       queryParameters: {
         'page': '$page',
-        'pageSize': '$pageSize',
+        'pageSize': '$safeDashPageSize',
         if (semesterId != null && semesterId > 0) 'semesterId': '$semesterId',
         if (status != null && status.trim().isNotEmpty) 'status': status.trim(),
         if (search != null && search.trim().isNotEmpty) 'search': search.trim(),

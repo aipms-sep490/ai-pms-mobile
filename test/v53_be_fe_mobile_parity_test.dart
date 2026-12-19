@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:ai_pms_mobile/core/api_client.dart';
+import 'package:ai_pms_mobile/core/auth/project_role_context.dart';
 import 'package:ai_pms_mobile/core/refresh_token_store.dart';
 import 'package:ai_pms_mobile/core/routing/deep_link_router.dart';
 import 'package:ai_pms_mobile/features/ai/ai_screen.dart';
@@ -13,6 +14,7 @@ import 'package:ai_pms_mobile/features/gates_final/final_lock_screen.dart';
 import 'package:ai_pms_mobile/features/gates_final/gate_detail_screen.dart';
 import 'package:ai_pms_mobile/features/gates_final/gate_timeline_screen.dart';
 import 'package:ai_pms_mobile/features/lecturer/lecturer_assignments_screen.dart';
+import 'package:ai_pms_mobile/features/lecturer/lecturer_health_heatmap_screen.dart';
 import 'package:ai_pms_mobile/features/meetings/meeting_editor_screen.dart';
 import 'package:ai_pms_mobile/features/peer_eval/champion_box_voting_screen.dart';
 import 'package:ai_pms_mobile/features/supervisor/supervisor_screens.dart';
@@ -861,7 +863,7 @@ void main() {
         expect(capturedVerify?['concurrencyToken'], 'tok-rv-1');
 
         // Choose PASSED and submit with rotated token tok-rv-2 (ZERO score fields!)
-        await tester.tap(find.text('Đạt Chặng (PASSED)'));
+        await tester.tap(find.text('Đạt Chặng'));
         await tester.pumpAndSettle();
         await tester.enterText(
           find.byKey(const Key('reviewer-decision-notes-field')),
@@ -1343,6 +1345,135 @@ void main() {
           await tester.pumpAndSettle();
         }
         expect(errors, isEmpty);
+      },
+    );
+
+    test('E2E-REG-1: LecturerProjectRoster clamps dashboards/supervisor pageSize to <= 50', () async {
+      String? capturedPageSize;
+      final auth = await _signedInAs(_lecturerUser, (req) async {
+        if (req.url.path == '/api/v1/dashboards/supervisor') {
+          capturedPageSize = req.url.queryParameters['pageSize'];
+          final ps = int.tryParse(capturedPageSize ?? '') ?? 0;
+          if (ps > 50) return _json({'code': 'VALIDATION_FAILED'}, 400);
+          return _json({
+            'projects': {
+              'items': [
+                {
+                  'id': 130019,
+                  'code': 'PRJ-19B43970',
+                  'title': 'Full E2E',
+                  'status': 'FINAL_SUBMISSION',
+                  'analysis': {
+                    'progressSummary': {'progressPercentage': 50.0},
+                  },
+                },
+              ],
+            },
+          });
+        }
+        return _json({'items': const []});
+      });
+      addTearDown(auth.dispose);
+
+      final roster = await LecturerProjectRoster.load(auth, pageSize: 100);
+      expect(capturedPageSize, '50');
+      expect(roster.projects.length, 1);
+      final analysis = roster.projects.first['analysis'] as Map;
+      expect((analysis['progressSummary'] as Map)['progressPercentage'], 50.0);
+    });
+
+    test('E2E-REG-2: StudentDashboard parses array periods & preserves progressPercentage when totalTasks > 0', () {
+      final parsed = StudentDashboard.fromJson({
+        'asOfUtc': '2026-12-19T09:50:25Z',
+        'context': {
+          'selectedSemester': {'id': 60004, 'name': 'Fall 2026'},
+          'periods': [
+            {
+              'id': 70014,
+              'name': 'Đợt Đăng ký & Lập nhóm',
+              'periodType': 'REGISTRATION',
+              'status': 'ACTIVE',
+              'startAtUtc': '2026-09-24T17:00:00Z',
+              'endAtUtc': '2027-02-02T16:59:59Z',
+            },
+          ],
+          'currentTeam': {'id': 120024, 'name': 'EcoCart', 'isLeader': true},
+        },
+        'project': {
+          'id': 120017,
+          'code': 'PRJ-E65FDC75',
+          'title': 'EcoCart AI',
+          'status': 'ACTIVE',
+          'analysis': {
+            'dataStatus': 'INSUFFICIENT_DATA',
+            'progressSummary': {
+              'totalTasks': 3,
+              'doneTasks': 1,
+              'progressPercentage': 33.33,
+            },
+          },
+        },
+        'unreadNotifications': 5,
+        'assignedOpenTasks': 1,
+        'assignedOverdueTasks': 0,
+        'taskDeadlines': const [],
+        'milestoneDeadlines': const [],
+      });
+
+      expect(parsed.registrationWindow, isNotNull);
+      expect(parsed.registrationWindow!.status, 'ACTIVE');
+      expect(parsed.registrationWindow!.endAt, '2027-02-02T16:59:59Z');
+      expect(parsed.project!.progressPercentage, 33.33);
+      expect(parsed.project!.doneTasks, 1);
+      expect(parsed.project!.totalTasks, 3);
+    });
+
+    testWidgets(
+      'E2E-REG-3: LecturerHealthHeatmapScreen resolves majorId from project majors instead of raw Ngành #id',
+      (tester) async {
+        final auth = await _signedInAs(_lecturerUser, (req) async {
+          if (req.url.path == '/api/v1/projects/130019/hub/health-pulse') {
+            return _json({
+              'status': 'GREEN',
+              'summary': 'Ổn định',
+              'signals': const [],
+            });
+          }
+          if (req.url.path ==
+              '/api/v1/projects/130019/hub/contribution-heatmap') {
+            return _json({
+              'members': [
+                {
+                  'userId': 1,
+                  'fullName': 'Sinh viên MKT',
+                  'majorId': 20003,
+                  'totalActions': 0,
+                  'isSilent': true,
+                  'weeklyCounts': [0, 0, 0, 0],
+                },
+              ],
+            });
+          }
+          if (req.url.path == '/api/v1/projects/130019') {
+            return _json({
+              'id': 130019,
+              'majors': [
+                {'majorId': 20002, 'majorCode': 'SE', 'majorName': 'KTPM'},
+                {'majorId': 20003, 'majorCode': 'MKT', 'majorName': 'MKT'},
+              ],
+            });
+          }
+          return _json({}, 404);
+        });
+        addTearDown(auth.dispose);
+
+        await tester.pumpWidget(
+          _themed(LecturerHealthHeatmapScreen(auth: auth, projectId: 130019)),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('MKT'), findsOneWidget);
+        expect(find.textContaining('Ngành #20003'), findsNothing);
       },
     );
   });

@@ -9,7 +9,11 @@ import '../chat/chat_screen.dart';
 import '../dashboard/dashboard_model.dart';
 import '../workspace/workspace_models.dart';
 
-typedef _HealthHeatmapData = ({Json pulse, Json? heatmap});
+typedef _HealthHeatmapData = ({
+  Json pulse,
+  Json? heatmap,
+  Map<int, String> majorLabels,
+});
 
 /// Lecturer-only Project Health Pulse (4 deterministic states) & 4-week Contribution Heatmap
 /// with `Silent Member > 10d` alerting and 1-tap direct chat.
@@ -57,10 +61,32 @@ class _LecturerHealthHeatmapScreenState
             '/api/v1/projects/${widget.projectId}/hub/contribution-heatmap?weeks=$_weeks',
           )
           .catchError((_) => null),
+      widget.auth
+          .request('/api/v1/projects/${widget.projectId}')
+          .catchError((_) => null),
     ]);
+    final majorLabels = <int, String>{};
+    if (results[2] is Json) {
+      final proj = results[2] as Json;
+      final majors = proj['majors'] is List
+          ? recordsOf(proj['majors'])
+          : const <Json>[];
+      for (final mj in majors) {
+        final id = int.tryParse('${mj['majorId'] ?? mj['id'] ?? ''}') ?? 0;
+        final label = textOf(
+          mj,
+          'majorCode',
+          textOf(mj, 'code', textOf(mj, 'majorName', textOf(mj, 'name', ''))),
+        );
+        if (id > 0 && label.isNotEmpty) {
+          majorLabels[id] = label;
+        }
+      }
+    }
     return (
       pulse: objectOf(results[0]),
       heatmap: results[1] is Json ? results[1] as Json : null,
+      majorLabels: majorLabels,
     );
   }
 
@@ -426,17 +452,31 @@ class _LecturerHealthHeatmapScreenState
                                     textOf(m, 'majorName', ''),
                                   ).isNotEmpty ||
                                   m['majorId'] != null)
-                                MajorTag(
-                                  textOf(
-                                    m,
-                                    'majorCode',
-                                    textOf(
+                                Builder(
+                                  builder: (_) {
+                                    final mId =
+                                        int.tryParse('${m['majorId'] ?? ''}') ??
+                                        0;
+                                    final resolved =
+                                        data.majorLabels[mId] ?? '';
+                                    final displayLabel = textOf(
                                       m,
-                                      'majorName',
-                                      'Ngành #${m['majorId']}',
-                                    ),
-                                  ),
-                                  code: textOf(m, 'majorCode', ''),
+                                      'majorCode',
+                                      textOf(
+                                        m,
+                                        'majorName',
+                                        resolved.isNotEmpty
+                                            ? resolved
+                                            : 'Ngành #${m['majorId']}',
+                                      ),
+                                    );
+                                    final code = textOf(
+                                      m,
+                                      'majorCode',
+                                      resolved,
+                                    );
+                                    return MajorTag(displayLabel, code: code);
+                                  },
                                 ),
                               if (silent)
                                 const StatusBadge(

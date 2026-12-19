@@ -530,7 +530,7 @@ class _LecturerAssignmentsScreenState extends State<LecturerAssignmentsScreen> {
                     ],
                     const SizedBox(height: 12),
                     const Text(
-                      'Quyết định phản biện Chặng (Phi chấm điểm V5.2)',
+                      'Quyết định phản biện Chặng (Phi chấm điểm)',
                       style: TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w700,
@@ -543,7 +543,7 @@ class _LecturerAssignmentsScreenState extends State<LecturerAssignmentsScreen> {
                       runSpacing: 6,
                       children: [
                         ChoiceChip(
-                          label: const Text('Đạt Chặng (PASSED)'),
+                          label: const Text('Đạt Chặng'),
                           selected: selectedDecision == 'PASSED',
                           onSelected: mutating
                               ? null
@@ -641,6 +641,8 @@ class _LecturerAssignmentsScreenState extends State<LecturerAssignmentsScreen> {
     final raw = textOf(row, 'scope', textOf(row, 'majorName', '')).trim();
     return switch (raw.toUpperCase()) {
       'COMMON' => 'Chung',
+      'MAJOR_SPECIFIC' => 'Theo chuyên ngành',
+      'INDIVIDUAL' => 'Cá nhân',
       'INTEGRATION' => 'Tích hợp IT & MKT',
       'IT' => 'Kỹ thuật (IT)',
       'MKT' => 'Marketing (MKT)',
@@ -896,7 +898,7 @@ class _LecturerAssignmentsScreenState extends State<LecturerAssignmentsScreen> {
           const AcademicNotice(
             tone: NoticeTone.info,
             title: 'Không gian Phản biện Chặng (Quy chế D17 COI)',
-            message: 'Chỉ hiển thị các nhóm không thuộc phạm vi hướng dẫn của bạn. Xem minh chứng, Rubric và gắn góp ý ngay trên app; quyết định chính thức mở trên Web.',
+            message: 'Chỉ hiển thị các nhóm không thuộc phạm vi hướng dẫn của bạn. Xem minh chứng, kiểm tra Rubric và gửi quyết định phản biện ngay trên ứng dụng.',
           ),
           const SizedBox(height: 14),
           if (rows.isEmpty)

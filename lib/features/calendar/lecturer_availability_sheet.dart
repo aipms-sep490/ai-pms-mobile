@@ -398,7 +398,7 @@ class _LecturerAvailabilitySheetState
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const FeedbackBanner(
-          'Khai báo khung giờ bận để Bộ môn tránh xếp trùng lịch Review Chặng và Đề xuất Hội đồng.',
+          'Khai báo khung giờ bận để Bộ môn tránh xếp trùng lịch Phản biện Chặng và Đề xuất Hội đồng.',
           tone: StatusTone.info,
         ),
         const SizedBox(height: 12),

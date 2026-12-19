@@ -197,13 +197,28 @@ class StudentDashboard {
     }
     DashboardRegistrationWindow? regWindow;
     final rawPeriods = context['periods'];
-    if (rawPeriods is Map<String, dynamic>) {
-      final reg = rawPeriods['registration'] is Map<String, dynamic>
+    Map<String, dynamic>? reg;
+    if (rawPeriods is List) {
+      for (final item in rawPeriods) {
+        if (item is Map<String, dynamic>) {
+          final pType = (item['periodType'] as String?)?.trim().toUpperCase();
+          if (pType == 'REGISTRATION') {
+            reg = item;
+            break;
+          }
+        }
+      }
+    } else if (rawPeriods is Map<String, dynamic>) {
+      reg = rawPeriods['registration'] is Map<String, dynamic>
           ? rawPeriods['registration'] as Map<String, dynamic>
           : rawPeriods;
+    }
+    if (reg != null) {
       final st = reg['status'] as String?;
-      final start = (reg['startAt'] ?? reg['startDate']) as String?;
-      final end = (reg['endAt'] ?? reg['endDate']) as String?;
+      final start =
+          (reg['startAtUtc'] ?? reg['startAt'] ?? reg['startDate']) as String?;
+      final end =
+          (reg['endAtUtc'] ?? reg['endAt'] ?? reg['endDate']) as String?;
       final name = reg['name'] as String?;
       if (st != null || start != null || end != null) {
         regWindow = DashboardRegistrationWindow(
@@ -336,25 +351,30 @@ class DashboardProject {
       final dataStatus = (analysisValue['dataStatus'] as String?)
           ?.trim()
           .toUpperCase();
-      if ((dataStatus == 'SUFFICIENT' || dataStatus == 'PARTIAL') &&
-          analysisValue['progressSummary'] is Map<String, dynamic>) {
+      if (analysisValue['progressSummary'] is Map<String, dynamic>) {
         final summary =
             analysisValue['progressSummary'] as Map<String, dynamic>;
-        final value = summary['progressPercentage'];
-        if (value is num && value.isFinite) {
-          progress = value.clamp(0, 100).toDouble();
-        }
         final rawDone = summary['doneTasks'] ?? summary['completedTasks'];
         final rawTotal = summary['totalTasks'];
-        if (rawDone is num && rawTotal is num && rawTotal.toInt() > 0) {
-          doneTasks = rawDone.toInt();
-          totalTasks = rawTotal.toInt();
+        final hasRealTasks = rawTotal is num && rawTotal.toInt() > 0;
+        if (dataStatus == 'SUFFICIENT' ||
+            dataStatus == 'PARTIAL' ||
+            hasRealTasks) {
+          final value = summary['progressPercentage'];
+          if (value is num && value.isFinite) {
+            progress = value.clamp(0, 100).toDouble();
+          }
+          if (rawDone is num && hasRealTasks) {
+            doneTasks = rawDone.toInt();
+            totalTasks = rawTotal.toInt();
+          }
+          blockedTasks = (summary['blockedTasks'] as num?)?.toInt();
+          overdueTasks = (summary['overdueTasks'] as num?)?.toInt();
+          unassignedTasks = (summary['unassignedTasks'] as num?)?.toInt();
+          completedMilestones = (summary['completedMilestones'] as num?)
+              ?.toInt();
+          totalMilestones = (summary['totalMilestones'] as num?)?.toInt();
         }
-        blockedTasks = (summary['blockedTasks'] as num?)?.toInt();
-        overdueTasks = (summary['overdueTasks'] as num?)?.toInt();
-        unassignedTasks = (summary['unassignedTasks'] as num?)?.toInt();
-        completedMilestones = (summary['completedMilestones'] as num?)?.toInt();
-        totalMilestones = (summary['totalMilestones'] as num?)?.toInt();
       }
       blockedTasks ??= (analysisValue['blockedTasks'] as num?)?.toInt();
       overdueTasks ??= (analysisValue['overdueTasks'] as num?)?.toInt();

@@ -3148,13 +3148,59 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                         runSpacing: 6,
                         children: [
                           for (final d in data.disciplines)
-                            StatusBadge(
-                              '${textOf(d, 'majorCode', textOf(d, 'majorName', 'Ngành #${d['majorId']}'))} · ${textOf(d, 'role', '').toUpperCase() == 'PRIMARY' ? 'Chính' : 'Hỗ trợ'}',
-                              tone:
-                                  textOf(d, 'role', '').toUpperCase() ==
-                                      'PRIMARY'
-                                  ? StatusTone.primary
-                                  : StatusTone.info,
+                            Builder(
+                              builder: (_) {
+                                final mId =
+                                    int.tryParse('${d['majorId'] ?? ''}') ?? 0;
+                                final matchedMajor = mId > 0
+                                    ? data.projectMajors.cast<Json?>().firstWhere(
+                                        (pm) =>
+                                            pm != null &&
+                                            (int.tryParse(
+                                                      '${pm['majorId'] ?? pm['id'] ?? ''}',
+                                                    ) ??
+                                                    0) ==
+                                                mId,
+                                        orElse: () => null,
+                                      )
+                                    : null;
+                                final majorLabel = textOf(
+                                  d,
+                                  'majorCode',
+                                  textOf(
+                                    d,
+                                    'majorName',
+                                    matchedMajor != null
+                                        ? textOf(
+                                            matchedMajor,
+                                            'majorCode',
+                                            textOf(
+                                              matchedMajor,
+                                              'code',
+                                              textOf(
+                                                matchedMajor,
+                                                'majorName',
+                                                textOf(
+                                                  matchedMajor,
+                                                  'name',
+                                                  'Ngành #$mId',
+                                                ),
+                                              ),
+                                            ),
+                                          )
+                                        : 'Ngành #${d['majorId']}',
+                                  ),
+                                );
+                                final isPrimary =
+                                    textOf(d, 'role', '').toUpperCase() ==
+                                    'PRIMARY';
+                                return StatusBadge(
+                                  '$majorLabel · ${isPrimary ? 'Chính' : 'Hỗ trợ'}',
+                                  tone: isPrimary
+                                      ? StatusTone.primary
+                                      : StatusTone.info,
+                                );
+                              },
                             ),
                         ],
                       ),
