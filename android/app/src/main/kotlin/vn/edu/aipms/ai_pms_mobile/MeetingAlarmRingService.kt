@@ -66,6 +66,8 @@ class MeetingAlarmRingService : Service() {
                 val projectId = intent.getLongExtra(AipmsNotificationHelper.EXTRA_PROJECT_ID, 0L)
                 val sourceType = intent.getStringExtra(AipmsNotificationHelper.EXTRA_ENTITY_TYPE)
                     ?: "MEETING"
+                val reminderStage = intent.getStringExtra(AipmsNotificationHelper.EXTRA_REMINDER_STAGE)
+                    ?: AipmsNotificationHelper.STAGE_PRE_30M
 
                 startRinging(
                     meetingId = if (meetingId > 0L) meetingId else 1L,
@@ -74,6 +76,7 @@ class MeetingAlarmRingService : Service() {
                     startAtMs = startAtMs,
                     projectId = if (projectId > 0L) projectId else null,
                     sourceType = sourceType,
+                    reminderStage = reminderStage,
                 )
                 return START_NOT_STICKY
             }
@@ -92,9 +95,14 @@ class MeetingAlarmRingService : Service() {
         startAtMs: Long,
         projectId: Long?,
         sourceType: String,
+        reminderStage: String = AipmsNotificationHelper.STAGE_PRE_30M,
     ) {
         stopAudioAndVibration()
         AipmsNotificationHelper.ensureChannels(this)
+
+        val normalizedStage = reminderStage.trim().uppercase(Locale.ROOT)
+            .ifEmpty { AipmsNotificationHelper.STAGE_PRE_30M }
+        val isStartSoon = normalizedStage == AipmsNotificationHelper.STAGE_START_SOON_2M
 
         AipmsNotificationPrefs.saveActiveMeetingAlarm(
             context = this,
@@ -104,19 +112,31 @@ class MeetingAlarmRingService : Service() {
             startAtMs = startAtMs,
             projectId = projectId,
             sourceType = sourceType,
+            reminderStage = normalizedStage,
         )
 
         val nowMs = System.currentTimeMillis()
-        val diffMin = ((startAtMs - nowMs) / 60000L).toInt()
-        val leadLabel = when {
-            diffMin <= 1 -> "Sắp bắt đầu ngay"
-            diffMin in 27..33 -> "Chuông nhắc họp · còn 30 phút"
-            else -> "Chuông nhắc họp · còn $diffMin phút"
+        val diffMin = kotlin.math.ceil((startAtMs - nowMs).toDouble() / 60000.0).toInt().coerceAtLeast(0)
+        val leadLabel = if (isStartSoon) {
+            when {
+                diffMin <= 1 -> "Sắp bắt đầu ngay · Chưa tham dự"
+                else -> "Còn $diffMin phút · Bạn chưa tham dự"
+            }
+        } else {
+            when {
+                diffMin <= 1 -> "Sắp bắt đầu ngay"
+                diffMin in 27..33 -> "Chuông nhắc họp · còn 30 phút"
+                else -> "Chuông nhắc họp · còn $diffMin phút"
+            }
         }
         val formattedTime = SimpleDateFormat("HH:mm · dd/MM", Locale.getDefault())
             .format(Date(startAtMs))
         val prefix = if (!projectCode.isNullOrBlank()) "$projectCode · " else ""
-        val body = "${prefix}Bắt đầu lúc $formattedTime. Chạm để tắt chuông và mở lịch họp."
+        val body = if (isStartSoon) {
+            "${prefix}Cuộc họp bắt đầu lúc $formattedTime. Bạn chưa tham dự — chạm để tắt chuông và tham gia ngay!"
+        } else {
+            "${prefix}Bắt đầu lúc $formattedTime. Chạm để tắt chuông và mở lịch họp."
+        }
 
         val openAndSilenceIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -154,7 +174,7 @@ class MeetingAlarmRingService : Service() {
             AipmsNotificationHelper.CHANNEL_MEETING_ALARM,
         )
             .setSmallIcon(R.drawable.ic_stat_aipms)
-            .setColor(0xFF0066B3.toInt())
+            .setColor(if (isStartSoon) 0xFFBE2638.toInt() else 0xFF0066B3.toInt())
             .setContentTitle("$leadLabel: $title")
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -166,7 +186,7 @@ class MeetingAlarmRingService : Service() {
             .setContentIntent(openPending)
             .setDeleteIntent(stopPending)
             .addAction(0, "Tắt chuông", stopPending)
-            .addAction(0, "Mở lịch họp", openPending)
+            .addAction(0, if (isStartSoon) "Tham gia ngay" else "Mở lịch họp", openPending)
             .build()
 
         try {
@@ -197,6 +217,7 @@ class MeetingAlarmRingService : Service() {
                 "startAtMs" to startAtMs,
                 "projectId" to (projectId ?: 0L),
                 "sourceType" to sourceType,
+                "reminderStage" to normalizedStage,
             ),
         )
 
@@ -365,6 +386,7 @@ class MeetingAlarmRingService : Service() {
             startAtMs: Long,
             projectId: Long?,
             sourceType: String = "MEETING",
+            reminderStage: String = AipmsNotificationHelper.STAGE_PRE_30M,
         ) {
             val intent = Intent(context, MeetingAlarmRingService::class.java).apply {
                 action = ACTION_START_ALARM
@@ -378,6 +400,7 @@ class MeetingAlarmRingService : Service() {
                     putExtra(AipmsNotificationHelper.EXTRA_PROJECT_ID, projectId)
                 }
                 putExtra(AipmsNotificationHelper.EXTRA_ENTITY_TYPE, sourceType)
+                putExtra(AipmsNotificationHelper.EXTRA_REMINDER_STAGE, reminderStage)
             }
             try {
                 ContextCompat.startForegroundService(context, intent)
@@ -394,6 +417,7 @@ class MeetingAlarmRingService : Service() {
                         startAtMs = startAtMs,
                         projectId = projectId,
                         sourceType = sourceType,
+                        reminderStage = reminderStage,
                     )
                 }
             }

@@ -1,7 +1,7 @@
 /// Build-time environment configuration helpers for Web companion links & app version.
 const String appVersion = String.fromEnvironment(
   'APP_VERSION',
-  defaultValue: '1.4.7',
+  defaultValue: '1.4.8',
 );
 
 const String webAppBaseUrl = String.fromEnvironment(

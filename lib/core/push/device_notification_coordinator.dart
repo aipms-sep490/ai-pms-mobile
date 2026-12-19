@@ -51,6 +51,7 @@ class DeviceNotificationCoordinator extends ChangeNotifier {
   NativeChatBubblePayload? _activePreview;
   ActiveMeetingAlarm? _activeMeetingAlarm;
   Set<int> _mutedMeetingIds = const {};
+  Set<int> _attendedMeetingIds = const {};
   bool _inAppBubbleVisible = true;
   bool _appInBackground = false;
   bool _permissionRequested = false;
@@ -73,6 +74,9 @@ class DeviceNotificationCoordinator extends ChangeNotifier {
   bool get isMeetingAlarmRinging => _activeMeetingAlarm != null;
   Set<int> get mutedMeetingIds => _mutedMeetingIds;
   bool isMeetingMuted(int meetingId) => _mutedMeetingIds.contains(meetingId);
+  Set<int> get attendedMeetingIds => _attendedMeetingIds;
+  bool isMeetingAttended(int meetingId) =>
+      _attendedMeetingIds.contains(meetingId);
   bool get inAppBubbleVisible => _inAppBubbleVisible;
   bool get isSupported => bridge.isSupported;
   Stream<PushNotificationPayload> get tapPayloads => _tapPayloads.stream;
@@ -129,6 +133,7 @@ class DeviceNotificationCoordinator extends ChangeNotifier {
       _activePreview = null;
       _activeMeetingAlarm = null;
       _mutedMeetingIds = const {};
+      _attendedMeetingIds = const {};
       _previewTimer?.cancel();
       unawaited(bridge.clearSessionCredentials());
       _notify();
@@ -141,6 +146,7 @@ class DeviceNotificationCoordinator extends ChangeNotifier {
     _activePreview = null;
     _activeMeetingAlarm = null;
     _mutedMeetingIds = const {};
+    _attendedMeetingIds = const {};
     _previewTimer?.cancel();
     await bridge.clearSessionCredentials();
     _notify();
@@ -167,6 +173,7 @@ class DeviceNotificationCoordinator extends ChangeNotifier {
     await syncUpcomingMeetingReminders();
     _activeMeetingAlarm = await bridge.getActiveMeetingAlarm();
     _mutedMeetingIds = await bridge.getMutedMeetingIds();
+    _attendedMeetingIds = await bridge.getAttendedMeetingIds();
 
     final initial = await bridge.consumeInitialLaunchPayload();
     if (initial != null) {
@@ -180,6 +187,7 @@ class DeviceNotificationCoordinator extends ChangeNotifier {
     _status = await bridge.getStatus();
     _activeMeetingAlarm = await bridge.getActiveMeetingAlarm();
     _mutedMeetingIds = await bridge.getMutedMeetingIds();
+    _attendedMeetingIds = await bridge.getAttendedMeetingIds();
     _notify();
   }
 
@@ -200,6 +208,7 @@ class DeviceNotificationCoordinator extends ChangeNotifier {
   Future<void> updatePreferences({
     bool? notificationsEnabled,
     bool? meetingRemindersEnabled,
+    bool? meetingStartSoonAlertEnabled,
     bool? meetingAlarmSoundEnabled,
     bool? chatBubbleEnabled,
     bool? backgroundSyncEnabled,
@@ -207,6 +216,7 @@ class DeviceNotificationCoordinator extends ChangeNotifier {
     _status = await bridge.updatePreferences(
       notificationsEnabled: notificationsEnabled,
       meetingRemindersEnabled: meetingRemindersEnabled,
+      meetingStartSoonAlertEnabled: meetingStartSoonAlertEnabled,
       meetingAlarmSoundEnabled: meetingAlarmSoundEnabled,
       chatBubbleEnabled: chatBubbleEnabled,
       backgroundSyncEnabled: backgroundSyncEnabled,
@@ -216,7 +226,8 @@ class DeviceNotificationCoordinator extends ChangeNotifier {
         notificationsEnabled == false) {
       _activeMeetingAlarm = null;
     }
-    if (meetingRemindersEnabled == true) {
+    if (meetingRemindersEnabled == true ||
+        meetingStartSoonAlertEnabled == true) {
       unawaited(syncUpcomingMeetingReminders());
     }
     _notify();
@@ -245,17 +256,50 @@ class DeviceNotificationCoordinator extends ChangeNotifier {
     return nextMuted;
   }
 
-  /// Triggers a live ringing 30-minute meeting alarm bell so the user can hear
-  /// and test tap-to-silence immediately.
+  /// Marks whether the current user has already joined/attended a meeting so the
+  /// 2-minute unattended-start bell is suppressed and any ringing alarm for it stops.
+  Future<void> markMeetingAttended(
+    int meetingId, {
+    bool attended = true,
+    String sourceType = 'MEETING',
+  }) async {
+    if (_disposed || meetingId <= 0) return;
+    final alreadyMatches = isMeetingAttended(meetingId) == attended;
+    final ringingMatches =
+        attended && _activeMeetingAlarm?.meetingId == meetingId;
+    if (alreadyMatches && !ringingMatches) return;
+    final updated = await bridge.markMeetingAttended(
+      meetingId,
+      attended: attended,
+      sourceType: sourceType,
+    );
+    if (_disposed) return;
+    if (updated.isNotEmpty || !attended) {
+      _attendedMeetingIds = updated;
+    } else {
+      _attendedMeetingIds = {..._attendedMeetingIds, meetingId};
+    }
+    if (attended && _activeMeetingAlarm?.meetingId == meetingId) {
+      _activeMeetingAlarm = null;
+    }
+    _notify();
+  }
+
+  /// Triggers a live ringing meeting alarm bell (30-min prior or 2-min unattended start)
+  /// so the user can hear and test tap-to-silence immediately.
   Future<bool> triggerTestMeetingAlarmBell({
     int meetingId = 0,
     String title = 'Họp rà soát tiến độ tuần',
     String projectCode = 'AI-PMS',
     int? projectId,
+    String reminderStage = MeetingReminderStage.pre30m,
   }) async {
     if (!bridge.isSupported) return false;
     await syncCredentialsToNative();
-    final sampleStart = DateTime.now().toUtc().add(const Duration(minutes: 30));
+    final isStartSoon = reminderStage == MeetingReminderStage.startSoon2m;
+    final sampleStart = DateTime.now().toUtc().add(
+      isStartSoon ? const Duration(minutes: 2) : const Duration(minutes: 30),
+    );
     final sourceType = meetingId > 0 ? 'MEETING' : 'CALENDAR';
     final alarm = ActiveMeetingAlarm(
       meetingId: meetingId,
@@ -264,6 +308,7 @@ class DeviceNotificationCoordinator extends ChangeNotifier {
       startAtUtc: sampleStart,
       projectId: projectId,
       sourceType: sourceType,
+      reminderStage: reminderStage,
     );
     _activeMeetingAlarm = alarm;
     _notify();
@@ -274,6 +319,7 @@ class DeviceNotificationCoordinator extends ChangeNotifier {
       startAtUtc: sampleStart,
       projectId: projectId,
       sourceType: sourceType,
+      reminderStage: reminderStage,
       ringAlarm: true,
     );
     return true;

@@ -312,13 +312,10 @@ class _WorkspaceState extends State<_Workspace> {
       await Navigator.push(
         context,
         AppPageRoute<void>(
-          builder: (_) => Scaffold(
-            appBar: AppBar(title: const Text('Lịch tổng hợp')),
-            body: CalendarScreen(
-              auth: widget.auth,
-              onChanged: _changed,
-              realtime: widget.realtime,
-            ),
+          builder: (_) => CalendarScreen(
+            auth: widget.auth,
+            onChanged: _changed,
+            realtime: widget.realtime,
           ),
         ),
       );
@@ -963,19 +960,28 @@ class _MeetingAlarmRingingBannerState extends State<_MeetingAlarmRingingBanner>
     final localStart = widget.alarm.startAtUtc.toLocal();
     final hh = localStart.hour.toString().padLeft(2, '0');
     final mm = localStart.minute.toString().padLeft(2, '0');
+    final isStartSoon = widget.alarm.isStartSoonUnattended;
+    final accent = isStartSoon ? AppColors.danger : AppColors.warning;
+    final bgColor = isStartSoon ? AppColors.dangerSoft : AppColors.warningBg;
+    final borderColor = isStartSoon
+        ? AppColors.dangerBorder
+        : AppColors.warningBorder;
+    final headline = isStartSoon
+        ? 'Sắp bắt đầu lúc $hh:$mm · Bạn chưa tham dự'
+        : 'Sắp họp lúc $hh:$mm · Chạm để tắt chuông';
     return Semantics(
       liveRegion: true,
       container: true,
-      label: 'Chuông nhắc họp đang reo: ${widget.alarm.title}',
+      label: isStartSoon
+          ? 'Cảnh báo sắp bắt đầu cuộc họp, bạn chưa tham dự: ${widget.alarm.title}'
+          : 'Chuông nhắc họp đang reo: ${widget.alarm.title}',
       child: Container(
         key: const Key('meeting-alarm-ringing-banner'),
         width: double.infinity,
         padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-        decoration: const BoxDecoration(
-          color: AppColors.warningBg,
-          border: Border(
-            bottom: BorderSide(color: AppColors.warningBorder, width: 1.5),
-          ),
+        decoration: BoxDecoration(
+          color: bgColor,
+          border: Border(bottom: BorderSide(color: borderColor, width: 1.5)),
         ),
         child: Row(
           children: [
@@ -991,14 +997,14 @@ class _MeetingAlarmRingingBannerState extends State<_MeetingAlarmRingingBanner>
                 width: 36,
                 height: 36,
                 decoration: BoxDecoration(
-                  color: AppColors.warning.withAlpha(32),
+                  color: accent.withAlpha(32),
                   shape: BoxShape.circle,
                 ),
                 alignment: Alignment.center,
-                child: const Icon(
+                child: Icon(
                   Icons.notifications_active,
                   size: 20,
-                  color: AppColors.warning,
+                  color: accent,
                 ),
               ),
             ),
@@ -1011,13 +1017,13 @@ class _MeetingAlarmRingingBannerState extends State<_MeetingAlarmRingingBanner>
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      'Sắp họp lúc $hh:$mm · Chạm để tắt chuông',
+                      headline,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w800,
-                        color: AppColors.warning,
+                        color: accent,
                       ),
                     ),
                     Text(

@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/api_client.dart';
 import '../../core/network/offline_cache_store.dart';
 import '../../core/push/device_notification_coordinator.dart';
+import '../../core/push/native_notification_bridge.dart';
 import '../../core/update/apk_update_service.dart';
 import '../../core/web_app_config.dart';
 import '../../ui/app_theme.dart';
@@ -768,7 +769,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     return FormSectionCard(
                       key: const Key('profile-notifications-card'),
                       title: 'Thông báo di động & Bong bóng chat',
-                      subtitle: 'Nhận thông báo hệ thống ngoài app, nhắc lịch họp trước 30 phút và bong bóng tin nhắn nổi.',
+                      subtitle: 'Nhận thông báo hệ thống ngoài app, nhắc lịch họp trước 30p & 2p (nếu chưa tham dự) và bong bóng tin nhắn nổi.',
                       icon: Icons.notifications_active_outlined,
                       children: [
                         if (coord.isSupported) ...[
@@ -839,17 +840,41 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               : null,
                         ),
                         SwitchListTile(
-                          key: const Key('pref-meeting-alarm-sound-switch'),
+                          key: const Key('pref-meeting-start-soon-switch'),
                           contentPadding: EdgeInsets.zero,
                           title: const Text(
-                            'Chuông reo nhắc lịch họp (trước 30 phút)',
+                            'Nhắc khẩn trước 2 phút nếu chưa tham dự',
                             style: TextStyle(
                               fontSize: 14,
                               fontWeight: FontWeight.w600,
                             ),
                           ),
                           subtitle: const Text(
-                            'Phát chuông & rung khi sắp đến giờ họp; chạm thông báo hoặc nút Tắt chuông để dừng.',
+                            'Báo & reo chuông trước 1–2 phút khi cuộc họp sắp bắt đầu mà bạn chưa vào phòng hoặc chưa điểm danh.',
+                          ),
+                          value: st.meetingStartSoonAlertEnabled,
+                          onChanged:
+                              st.notificationsEnabled &&
+                                  st.meetingRemindersEnabled
+                              ? (v) => unawaited(
+                                  coord.updatePreferences(
+                                    meetingStartSoonAlertEnabled: v,
+                                  ),
+                                )
+                              : null,
+                        ),
+                        SwitchListTile(
+                          key: const Key('pref-meeting-alarm-sound-switch'),
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text(
+                            'Chuông reo nhắc lịch họp (30p & 2p)',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          subtitle: const Text(
+                            'Phát chuông & rung khi sắp đến giờ họp (trước 30p và trước 2p nếu chưa tham dự); chạm để dừng.',
                           ),
                           value: st.meetingAlarmSoundEnabled,
                           onChanged:
@@ -1002,6 +1027,32 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                       : 'Thử chuông báo họp',
                                 ),
                               ),
+                              if (!coord.isMeetingAlarmRinging &&
+                                  st.meetingStartSoonAlertEnabled)
+                                OutlinedButton.icon(
+                                  key: const Key(
+                                    'profile-test-meeting-start-soon-btn',
+                                  ),
+                                  onPressed: () async {
+                                    await coord.triggerTestMeetingAlarmBell(
+                                      reminderStage:
+                                          MeetingReminderStage.startSoon2m,
+                                    );
+                                    if (!context.mounted) return;
+                                    showAppFeedbackSnackBar(
+                                      context,
+                                      'Đang phát chuông nhắc khẩn trước 2 phút (chưa tham dự) — chạm "Tắt chuông" để dừng.',
+                                      tone: NoticeTone.problem,
+                                    );
+                                  },
+                                  icon: const Icon(
+                                    Icons.notifications_active_outlined,
+                                    size: 18,
+                                  ),
+                                  label: const Text(
+                                    'Thử chuông chưa tham dự (2p)',
+                                  ),
+                                ),
                               OutlinedButton.icon(
                                 key: const Key('profile-test-notif-bubble-btn'),
                                 onPressed: () async {

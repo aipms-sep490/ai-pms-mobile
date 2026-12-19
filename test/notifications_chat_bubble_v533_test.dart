@@ -27,6 +27,7 @@ class _FakeNotificationBridge implements PlatformNotificationBridge {
   bool notificationsGranted = true;
   bool notificationsEnabled = true;
   bool meetingRemindersEnabled = true;
+  bool meetingStartSoonAlertEnabled = true;
   bool meetingAlarmSoundEnabled = true;
   bool chatBubbleEnabled = true;
   bool backgroundSyncEnabled = true;
@@ -38,6 +39,7 @@ class _FakeNotificationBridge implements PlatformNotificationBridge {
   int stopAlarmCalls = 0;
   ActiveMeetingAlarm? activeAlarm;
   final Set<int> mutedMeetingIds = <int>{};
+  final Set<int> attendedMeetingIds = <int>{};
   String? syncedAccessToken;
   int? syncedUserId;
   final List<Map<String, Object?>> shownNotifications = [];
@@ -55,6 +57,7 @@ class _FakeNotificationBridge implements PlatformNotificationBridge {
     overlayGranted: overlayGranted,
     notificationsEnabled: notificationsEnabled,
     meetingRemindersEnabled: meetingRemindersEnabled,
+    meetingStartSoonAlertEnabled: meetingStartSoonAlertEnabled,
     meetingAlarmSoundEnabled: meetingAlarmSoundEnabled,
     chatBubbleEnabled: chatBubbleEnabled,
     backgroundSyncEnabled: backgroundSyncEnabled,
@@ -96,6 +99,7 @@ class _FakeNotificationBridge implements PlatformNotificationBridge {
   Future<NativeNotificationStatus> updatePreferences({
     bool? notificationsEnabled,
     bool? meetingRemindersEnabled,
+    bool? meetingStartSoonAlertEnabled,
     bool? meetingAlarmSoundEnabled,
     bool? chatBubbleEnabled,
     bool? backgroundSyncEnabled,
@@ -105,6 +109,9 @@ class _FakeNotificationBridge implements PlatformNotificationBridge {
     }
     if (meetingRemindersEnabled != null) {
       this.meetingRemindersEnabled = meetingRemindersEnabled;
+    }
+    if (meetingStartSoonAlertEnabled != null) {
+      this.meetingStartSoonAlertEnabled = meetingStartSoonAlertEnabled;
     }
     if (meetingAlarmSoundEnabled != null) {
       this.meetingAlarmSoundEnabled = meetingAlarmSoundEnabled;
@@ -166,6 +173,7 @@ class _FakeNotificationBridge implements PlatformNotificationBridge {
     required DateTime startAtUtc,
     int? projectId,
     String sourceType = 'MEETING',
+    String reminderStage = MeetingReminderStage.pre30m,
     bool? ringAlarm,
   }) async {
     shownMeetingReminders.add({
@@ -174,6 +182,7 @@ class _FakeNotificationBridge implements PlatformNotificationBridge {
       'projectCode': projectCode,
       'startAtUtc': startAtUtc,
       'sourceType': sourceType,
+      'reminderStage': reminderStage,
       'ringAlarm': ringAlarm,
     });
     if (ringAlarm ?? meetingAlarmSoundEnabled) {
@@ -184,6 +193,7 @@ class _FakeNotificationBridge implements PlatformNotificationBridge {
         startAtUtc: startAtUtc,
         projectId: projectId,
         sourceType: sourceType,
+        reminderStage: reminderStage,
       );
       _alarms.add(activeAlarm);
     }
@@ -211,6 +221,28 @@ class _FakeNotificationBridge implements PlatformNotificationBridge {
 
   @override
   Future<Set<int>> getMutedMeetingIds() async => Set<int>.of(mutedMeetingIds);
+
+  @override
+  Future<Set<int>> markMeetingAttended(
+    int meetingId, {
+    bool attended = true,
+    String sourceType = 'MEETING',
+  }) async {
+    if (attended) {
+      attendedMeetingIds.add(meetingId);
+      if (activeAlarm?.meetingId == meetingId) {
+        activeAlarm = null;
+        _alarms.add(null);
+      }
+    } else {
+      attendedMeetingIds.remove(meetingId);
+    }
+    return Set<int>.of(attendedMeetingIds);
+  }
+
+  @override
+  Future<Set<int>> getAttendedMeetingIds() async =>
+      Set<int>.of(attendedMeetingIds);
 
   @override
   Future<void> showChatNotification({

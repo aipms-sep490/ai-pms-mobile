@@ -21,10 +21,12 @@ internal object AipmsNotificationPrefs {
 
     private const val KEY_NOTIFICATIONS_ENABLED = "notifications_enabled"
     private const val KEY_MEETING_REMINDERS_ENABLED = "meeting_reminders_enabled"
+    private const val KEY_MEETING_START_SOON_ALERT_ENABLED = "meeting_start_soon_alert_enabled"
     private const val KEY_MEETING_ALARM_SOUND_ENABLED = "meeting_alarm_sound_enabled"
     private const val KEY_CHAT_BUBBLE_ENABLED = "chat_bubble_enabled"
     private const val KEY_BACKGROUND_SYNC_ENABLED = "background_sync_enabled"
     private const val KEY_MUTED_MEETING_IDS = "muted_meeting_ids"
+    private const val KEY_ATTENDED_MEETING_IDS = "attended_meeting_ids"
     private const val KEY_ACTIVE_ALARM_JSON = "active_meeting_alarm_json"
 
     private const val KEY_API_BASE_URL = "session_api_base_url"
@@ -54,6 +56,9 @@ internal object AipmsNotificationPrefs {
     fun isMeetingRemindersEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_MEETING_REMINDERS_ENABLED, true)
 
+    fun isMeetingStartSoonAlertEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_MEETING_START_SOON_ALERT_ENABLED, true)
+
     fun isMeetingAlarmSoundEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_MEETING_ALARM_SOUND_ENABLED, true)
 
@@ -67,6 +72,7 @@ internal object AipmsNotificationPrefs {
         context: Context,
         notificationsEnabled: Boolean? = null,
         meetingRemindersEnabled: Boolean? = null,
+        meetingStartSoonAlertEnabled: Boolean? = null,
         meetingAlarmSoundEnabled: Boolean? = null,
         chatBubbleEnabled: Boolean? = null,
         backgroundSyncEnabled: Boolean? = null,
@@ -74,6 +80,7 @@ internal object AipmsNotificationPrefs {
         val editor = prefs(context).edit()
         notificationsEnabled?.let { editor.putBoolean(KEY_NOTIFICATIONS_ENABLED, it) }
         meetingRemindersEnabled?.let { editor.putBoolean(KEY_MEETING_REMINDERS_ENABLED, it) }
+        meetingStartSoonAlertEnabled?.let { editor.putBoolean(KEY_MEETING_START_SOON_ALERT_ENABLED, it) }
         meetingAlarmSoundEnabled?.let { editor.putBoolean(KEY_MEETING_ALARM_SOUND_ENABLED, it) }
         chatBubbleEnabled?.let { editor.putBoolean(KEY_CHAT_BUBBLE_ENABLED, it) }
         backgroundSyncEnabled?.let { editor.putBoolean(KEY_BACKGROUND_SYNC_ENABLED, it) }
@@ -174,6 +181,48 @@ internal object AipmsNotificationPrefs {
         }.distinct()
     }
 
+    fun isMeetingAttended(context: Context, meetingId: Long, sourceType: String? = null): Boolean {
+        if (meetingId <= 0L) return false
+        val set = prefs(context).getStringSet(KEY_ATTENDED_MEETING_IDS, emptySet()) ?: emptySet()
+        val scopedKey = sourceType?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }?.let { "$it:$meetingId" }
+        return (scopedKey != null && set.contains(scopedKey)) || set.contains(meetingId.toString())
+    }
+
+    fun setMeetingAttended(
+        context: Context,
+        meetingId: Long,
+        attended: Boolean,
+        sourceType: String? = null,
+    ): Set<String> {
+        val current = (prefs(context).getStringSet(KEY_ATTENDED_MEETING_IDS, emptySet()) ?: emptySet())
+            .toMutableSet()
+        val scopedKey = sourceType?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }?.let { "$it:$meetingId" }
+        if (attended) {
+            if (scopedKey != null) {
+                current.add(scopedKey)
+            } else {
+                current.add(meetingId.toString())
+            }
+        } else {
+            current.remove(meetingId.toString())
+            if (scopedKey != null) {
+                current.remove(scopedKey)
+            }
+            current.removeAll { it.endsWith(":$meetingId") }
+        }
+        val trimmed = if (current.size > 120) current.toList().takeLast(120).toSet() else current
+        prefs(context).edit().putStringSet(KEY_ATTENDED_MEETING_IDS, trimmed).apply()
+        return trimmed
+    }
+
+    fun getAttendedMeetingIds(context: Context): List<Long> {
+        val set = prefs(context).getStringSet(KEY_ATTENDED_MEETING_IDS, emptySet()) ?: emptySet()
+        return set.mapNotNull { entry ->
+            val numeric = entry.substringAfter(':', entry)
+            numeric.toLongOrNull()
+        }.distinct()
+    }
+
     fun saveActiveMeetingAlarm(
         context: Context,
         meetingId: Long,
@@ -182,6 +231,7 @@ internal object AipmsNotificationPrefs {
         startAtMs: Long,
         projectId: Long?,
         sourceType: String,
+        reminderStage: String = AipmsNotificationHelper.STAGE_PRE_30M,
     ) {
         val obj = JSONObject()
             .put("ringing", true)
@@ -191,6 +241,7 @@ internal object AipmsNotificationPrefs {
             .put("startAtMs", startAtMs)
             .put("projectId", projectId ?: 0L)
             .put("sourceType", sourceType)
+            .put("reminderStage", reminderStage)
         prefs(context).edit().putString(KEY_ACTIVE_ALARM_JSON, obj.toString()).apply()
     }
 
@@ -207,6 +258,7 @@ internal object AipmsNotificationPrefs {
                 "startAtMs" to obj.optLong("startAtMs", 0L),
                 "projectId" to obj.optLong("projectId", 0L),
                 "sourceType" to obj.optString("sourceType", "MEETING"),
+                "reminderStage" to obj.optString("reminderStage", AipmsNotificationHelper.STAGE_PRE_30M),
             )
         } catch (_: Throwable) {
             null
@@ -245,6 +297,7 @@ internal object AipmsNotificationPrefs {
             editor
                 .remove(KEY_SCHEDULED_MEETINGS)
                 .remove(KEY_FIRED_MEETING_KEYS)
+                .remove(KEY_ATTENDED_MEETING_IDS)
                 .remove(KEY_LAST_NOTIF_ID)
                 .remove(KEY_SEEN_NOTIF_IDS)
                 .remove(KEY_LAST_CHAT_MAP)
@@ -267,6 +320,7 @@ internal object AipmsNotificationPrefs {
             .remove(KEY_LAST_CHAT_MAP)
             .remove(KEY_CHAT_HISTORY_MAP)
             .remove(KEY_MUTED_MEETING_IDS)
+            .remove(KEY_ATTENDED_MEETING_IDS)
             .remove(KEY_ACTIVE_ALARM_JSON)
             .apply()
     }

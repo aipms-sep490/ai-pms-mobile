@@ -3,6 +3,12 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+/// Standardized meeting reminder trigger stages synced between Dart and Android.
+class MeetingReminderStage {
+  static const String pre30m = 'PRE_30M';
+  static const String startSoon2m = 'START_SOON_2M';
+}
+
 /// Current Android OS notification, overlay bubble, and alarm permissions/preferences.
 class NativeNotificationStatus {
   const NativeNotificationStatus({
@@ -11,6 +17,7 @@ class NativeNotificationStatus {
     this.overlayGranted = false,
     this.notificationsEnabled = true,
     this.meetingRemindersEnabled = true,
+    this.meetingStartSoonAlertEnabled = true,
     this.meetingAlarmSoundEnabled = true,
     this.chatBubbleEnabled = true,
     this.backgroundSyncEnabled = true,
@@ -23,6 +30,7 @@ class NativeNotificationStatus {
   final bool overlayGranted;
   final bool notificationsEnabled;
   final bool meetingRemindersEnabled;
+  final bool meetingStartSoonAlertEnabled;
   final bool meetingAlarmSoundEnabled;
   final bool chatBubbleEnabled;
   final bool backgroundSyncEnabled;
@@ -35,6 +43,7 @@ class NativeNotificationStatus {
     bool? overlayGranted,
     bool? notificationsEnabled,
     bool? meetingRemindersEnabled,
+    bool? meetingStartSoonAlertEnabled,
     bool? meetingAlarmSoundEnabled,
     bool? chatBubbleEnabled,
     bool? backgroundSyncEnabled,
@@ -47,6 +56,8 @@ class NativeNotificationStatus {
     notificationsEnabled: notificationsEnabled ?? this.notificationsEnabled,
     meetingRemindersEnabled:
         meetingRemindersEnabled ?? this.meetingRemindersEnabled,
+    meetingStartSoonAlertEnabled:
+        meetingStartSoonAlertEnabled ?? this.meetingStartSoonAlertEnabled,
     meetingAlarmSoundEnabled:
         meetingAlarmSoundEnabled ?? this.meetingAlarmSoundEnabled,
     chatBubbleEnabled: chatBubbleEnabled ?? this.chatBubbleEnabled,
@@ -63,6 +74,8 @@ class NativeNotificationStatus {
         overlayGranted: map['overlayGranted'] == true,
         notificationsEnabled: map['notificationsEnabled'] != false,
         meetingRemindersEnabled: map['meetingRemindersEnabled'] != false,
+        meetingStartSoonAlertEnabled:
+            map['meetingStartSoonAlertEnabled'] != false,
         meetingAlarmSoundEnabled: map['meetingAlarmSoundEnabled'] != false,
         chatBubbleEnabled: map['chatBubbleEnabled'] != false,
         backgroundSyncEnabled: map['backgroundSyncEnabled'] != false,
@@ -73,7 +86,8 @@ class NativeNotificationStatus {
       );
 }
 
-/// Active ringing 30-minute meeting alarm bell state pushed from native Android.
+/// Active ringing meeting alarm bell state pushed from native Android
+/// (both 30-minute advance notice and 2-minute unattended-start urgent alert).
 class ActiveMeetingAlarm {
   const ActiveMeetingAlarm({
     required this.meetingId,
@@ -82,6 +96,7 @@ class ActiveMeetingAlarm {
     this.projectCode = '',
     this.projectId,
     this.sourceType = 'MEETING',
+    this.reminderStage = MeetingReminderStage.pre30m,
   });
 
   final int meetingId;
@@ -90,16 +105,23 @@ class ActiveMeetingAlarm {
   final String projectCode;
   final int? projectId;
   final String sourceType;
+  final String reminderStage;
+
+  bool get isStartSoonUnattended =>
+      reminderStage.trim().toUpperCase() == MeetingReminderStage.startSoon2m;
 
   static ActiveMeetingAlarm? fromMap(Map<Object?, Object?>? map) {
     if (map == null || map['ringing'] != true) return null;
     final id = map['meetingId'] is num ? (map['meetingId'] as num).toInt() : 0;
+    final stage = '${map['reminderStage'] ?? MeetingReminderStage.pre30m}'
+        .trim()
+        .toUpperCase();
+    final defaultLead = stage == MeetingReminderStage.startSoon2m
+        ? const Duration(minutes: 2)
+        : const Duration(minutes: 30);
     final startMs = map['startAtMs'] is num
         ? (map['startAtMs'] as num).toInt()
-        : DateTime.now()
-              .toUtc()
-              .add(const Duration(minutes: 30))
-              .millisecondsSinceEpoch;
+        : DateTime.now().toUtc().add(defaultLead).millisecondsSinceEpoch;
     final pid = map['projectId'] is num ? (map['projectId'] as num).toInt() : 0;
     return ActiveMeetingAlarm(
       meetingId: id > 0 ? id : 0,
@@ -108,11 +130,12 @@ class ActiveMeetingAlarm {
       startAtUtc: DateTime.fromMillisecondsSinceEpoch(startMs, isUtc: true),
       projectId: pid > 0 ? pid : null,
       sourceType: '${map['sourceType'] ?? 'MEETING'}'.trim().toUpperCase(),
+      reminderStage: stage.isNotEmpty ? stage : MeetingReminderStage.pre30m,
     );
   }
 }
 
-/// Meeting payload sent to Android AlarmManager for exact 30-minute prior reminders.
+/// Meeting payload sent to Android AlarmManager for 30-min prior & 2-min unattended reminders.
 class MeetingReminderScheduleItem {
   const MeetingReminderScheduleItem({
     required this.id,
@@ -131,6 +154,9 @@ class MeetingReminderScheduleItem {
   final String sourceType;
 
   DateTime get triggerAtUtc => startAtUtc.subtract(const Duration(minutes: 30));
+
+  DateTime get startSoonTriggerAtUtc =>
+      startAtUtc.subtract(const Duration(minutes: 2));
 
   Map<String, Object?> toMap() => {
     'id': id,
@@ -174,6 +200,7 @@ abstract class PlatformNotificationBridge {
   Future<NativeNotificationStatus> updatePreferences({
     bool? notificationsEnabled,
     bool? meetingRemindersEnabled,
+    bool? meetingStartSoonAlertEnabled,
     bool? meetingAlarmSoundEnabled,
     bool? chatBubbleEnabled,
     bool? backgroundSyncEnabled,
@@ -205,6 +232,7 @@ abstract class PlatformNotificationBridge {
     required DateTime startAtUtc,
     int? projectId,
     String sourceType = 'MEETING',
+    String reminderStage = MeetingReminderStage.pre30m,
     bool? ringAlarm,
   });
 
@@ -215,6 +243,14 @@ abstract class PlatformNotificationBridge {
   Future<Set<int>> setMeetingMuted(int meetingId, bool muted) async => const {};
 
   Future<Set<int>> getMutedMeetingIds() async => const {};
+
+  Future<Set<int>> markMeetingAttended(
+    int meetingId, {
+    bool attended = true,
+    String sourceType = 'MEETING',
+  }) async => const {};
+
+  Future<Set<int>> getAttendedMeetingIds() async => const {};
 
   Future<void> showChatNotification({
     required String conversationId,
@@ -330,6 +366,7 @@ class MethodChannelNotificationBridge implements PlatformNotificationBridge {
   Future<NativeNotificationStatus> updatePreferences({
     bool? notificationsEnabled,
     bool? meetingRemindersEnabled,
+    bool? meetingStartSoonAlertEnabled,
     bool? meetingAlarmSoundEnabled,
     bool? chatBubbleEnabled,
     bool? backgroundSyncEnabled,
@@ -337,6 +374,7 @@ class MethodChannelNotificationBridge implements PlatformNotificationBridge {
     final map = await _invoke<Map<Object?, Object?>>('updatePreferences', {
       'notificationsEnabled': ?notificationsEnabled,
       'meetingRemindersEnabled': ?meetingRemindersEnabled,
+      'meetingStartSoonAlertEnabled': ?meetingStartSoonAlertEnabled,
       'meetingAlarmSoundEnabled': ?meetingAlarmSoundEnabled,
       'chatBubbleEnabled': ?chatBubbleEnabled,
       'backgroundSyncEnabled': ?backgroundSyncEnabled,
@@ -394,6 +432,7 @@ class MethodChannelNotificationBridge implements PlatformNotificationBridge {
     required DateTime startAtUtc,
     int? projectId,
     String sourceType = 'MEETING',
+    String reminderStage = MeetingReminderStage.pre30m,
     bool? ringAlarm,
   }) async {
     await _invoke<bool>('showMeetingReminder', {
@@ -403,6 +442,7 @@ class MethodChannelNotificationBridge implements PlatformNotificationBridge {
       'startAtMs': startAtUtc.millisecondsSinceEpoch,
       'projectId': ?projectId,
       'sourceType': sourceType,
+      'reminderStage': reminderStage,
       'ringAlarm': ?ringAlarm,
     });
   }
@@ -431,6 +471,28 @@ class MethodChannelNotificationBridge implements PlatformNotificationBridge {
   @override
   Future<Set<int>> getMutedMeetingIds() async {
     final raw = await _invoke<List<Object?>>('getMutedMeetingIds');
+    if (raw == null) return const {};
+    return raw.whereType<num>().map((e) => e.toInt()).toSet();
+  }
+
+  @override
+  Future<Set<int>> markMeetingAttended(
+    int meetingId, {
+    bool attended = true,
+    String sourceType = 'MEETING',
+  }) async {
+    final raw = await _invoke<List<Object?>>('markMeetingAttended', {
+      'meetingId': meetingId,
+      'attended': attended,
+      'sourceType': sourceType,
+    });
+    if (raw == null) return const {};
+    return raw.whereType<num>().map((e) => e.toInt()).toSet();
+  }
+
+  @override
+  Future<Set<int>> getAttendedMeetingIds() async {
+    final raw = await _invoke<List<Object?>>('getAttendedMeetingIds');
     if (raw == null) return const {};
     return raw.whereType<num>().map((e) => e.toInt()).toSet();
   }

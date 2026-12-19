@@ -64,12 +64,15 @@ class _AlarmFakeBridge implements PlatformNotificationBridge {
   bool overlayGranted = true;
   bool notificationsEnabled = true;
   bool meetingRemindersEnabled = true;
+  bool meetingStartSoonAlertEnabled = true;
   bool meetingAlarmSoundEnabled = true;
   bool chatBubbleEnabled = true;
   bool backgroundSyncEnabled = true;
   int stopCalls = 0;
   ActiveMeetingAlarm? activeAlarm;
   final Set<int> mutedIds = <int>{};
+  final Set<int> attendedIds = <int>{};
+  String? lastReminderStage;
 
   final _taps = StreamController<Map<String, dynamic>>.broadcast();
   final _alarms = StreamController<ActiveMeetingAlarm?>.broadcast();
@@ -80,6 +83,7 @@ class _AlarmFakeBridge implements PlatformNotificationBridge {
     overlayGranted: overlayGranted,
     notificationsEnabled: notificationsEnabled,
     meetingRemindersEnabled: meetingRemindersEnabled,
+    meetingStartSoonAlertEnabled: meetingStartSoonAlertEnabled,
     meetingAlarmSoundEnabled: meetingAlarmSoundEnabled,
     chatBubbleEnabled: chatBubbleEnabled,
     backgroundSyncEnabled: backgroundSyncEnabled,
@@ -115,6 +119,7 @@ class _AlarmFakeBridge implements PlatformNotificationBridge {
   Future<NativeNotificationStatus> updatePreferences({
     bool? notificationsEnabled,
     bool? meetingRemindersEnabled,
+    bool? meetingStartSoonAlertEnabled,
     bool? meetingAlarmSoundEnabled,
     bool? chatBubbleEnabled,
     bool? backgroundSyncEnabled,
@@ -124,6 +129,9 @@ class _AlarmFakeBridge implements PlatformNotificationBridge {
     }
     if (meetingRemindersEnabled != null) {
       this.meetingRemindersEnabled = meetingRemindersEnabled;
+    }
+    if (meetingStartSoonAlertEnabled != null) {
+      this.meetingStartSoonAlertEnabled = meetingStartSoonAlertEnabled;
     }
     if (meetingAlarmSoundEnabled != null) {
       this.meetingAlarmSoundEnabled = meetingAlarmSoundEnabled;
@@ -146,6 +154,7 @@ class _AlarmFakeBridge implements PlatformNotificationBridge {
   @override
   Future<void> clearSessionCredentials() async {
     activeAlarm = null;
+    attendedIds.clear();
     _alarms.add(null);
   }
 
@@ -168,8 +177,10 @@ class _AlarmFakeBridge implements PlatformNotificationBridge {
     required DateTime startAtUtc,
     int? projectId,
     String sourceType = 'MEETING',
+    String reminderStage = MeetingReminderStage.pre30m,
     bool? ringAlarm,
   }) async {
+    lastReminderStage = reminderStage;
     if (ringAlarm ?? meetingAlarmSoundEnabled) {
       activeAlarm = ActiveMeetingAlarm(
         meetingId: meetingId,
@@ -178,6 +189,7 @@ class _AlarmFakeBridge implements PlatformNotificationBridge {
         startAtUtc: startAtUtc,
         projectId: projectId,
         sourceType: sourceType,
+        reminderStage: reminderStage,
       );
       _alarms.add(activeAlarm);
     }
@@ -205,6 +217,27 @@ class _AlarmFakeBridge implements PlatformNotificationBridge {
 
   @override
   Future<Set<int>> getMutedMeetingIds() async => Set<int>.of(mutedIds);
+
+  @override
+  Future<Set<int>> markMeetingAttended(
+    int meetingId, {
+    bool attended = true,
+    String sourceType = 'MEETING',
+  }) async {
+    if (attended) {
+      attendedIds.add(meetingId);
+      if (activeAlarm?.meetingId == meetingId) {
+        activeAlarm = null;
+        _alarms.add(null);
+      }
+    } else {
+      attendedIds.remove(meetingId);
+    }
+    return Set<int>.of(attendedIds);
+  }
+
+  @override
+  Future<Set<int>> getAttendedMeetingIds() async => Set<int>.of(attendedIds);
 
   @override
   Future<void> showChatNotification({
@@ -1028,6 +1061,196 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    test('MeetingReminderScheduleItem computes 30m & 2m triggers and ActiveMeetingAlarm distinguishes START_SOON_2M', () {
+      final start = DateTime.utc(2026, 12, 20, 10, 0);
+      final item = MeetingReminderScheduleItem(
+        id: 88,
+        title: 'Họp Sprint 4',
+        startAtUtc: start,
+      );
+      expect(item.triggerAtUtc, DateTime.utc(2026, 12, 20, 9, 30));
+      expect(item.startSoonTriggerAtUtc, DateTime.utc(2026, 12, 20, 9, 58));
+
+      final alarm30 = ActiveMeetingAlarm.fromMap({
+        'ringing': true,
+        'meetingId': 88,
+        'title': 'Họp Sprint 4',
+        'startAtMs': start.millisecondsSinceEpoch,
+        'reminderStage': MeetingReminderStage.pre30m,
+      });
+      expect(alarm30?.isStartSoonUnattended, isFalse);
+
+      final alarm2 = ActiveMeetingAlarm.fromMap({
+        'ringing': true,
+        'meetingId': 88,
+        'title': 'Họp Sprint 4',
+        'startAtMs': start.millisecondsSinceEpoch,
+        'reminderStage': MeetingReminderStage.startSoon2m,
+      });
+      expect(alarm2?.isStartSoonUnattended, isTrue);
+    });
+
+    testWidgets(
+      '2-min unattended start bell shows urgent banner, silences on markMeetingAttended, and respects Profile toggle',
+      (tester) async {
+        final bridge = _AlarmFakeBridge();
+        final auth = await _signedInAs(user, (req) async {
+          if (req.url.path == '/api/v1/dashboards/student') {
+            return _json(dashboard());
+          }
+          if (req.url.path == '/api/v1/notifications/unread-count') {
+            return _json({'unreadCount': 0});
+          }
+          if (req.url.path == '/api/v1/calendar') {
+            return _json({'items': const [], 'hasMore': false});
+          }
+          if (req.url.path == '/api/v1/notifications') {
+            return _json(pageFixture(const []));
+          }
+          return _json({}, 404);
+        });
+        final coord = DeviceNotificationCoordinator(auth: auth, bridge: bridge);
+        DeviceNotificationCoordinator.activeInstance = coord;
+        addTearDown(() {
+          if (identical(DeviceNotificationCoordinator.activeInstance, coord)) {
+            DeviceNotificationCoordinator.activeInstance = null;
+          }
+          coord.dispose();
+          bridge.dispose();
+          auth.dispose();
+        });
+
+        await tester.pumpWidget(
+          AiPmsApp(
+            auth: auth,
+            notificationCoordinator: coord,
+            enableRealtime: false,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Trigger the 2-minute unattended urgent bell
+        await coord.triggerTestMeetingAlarmBell(
+          meetingId: 50,
+          title: 'Họp chốt kiến trúc',
+          reminderStage: MeetingReminderStage.startSoon2m,
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 120));
+
+        expect(bridge.lastReminderStage, MeetingReminderStage.startSoon2m);
+        expect(coord.activeMeetingAlarm?.isStartSoonUnattended, isTrue);
+        expect(find.textContaining('Bạn chưa tham dự'), findsOneWidget);
+
+        // Marking meeting attended immediately stops the ringing alarm & tracks attendance
+        await coord.markMeetingAttended(50);
+        await tester.pumpAndSettle();
+        expect(coord.isMeetingAttended(50), isTrue);
+        expect(bridge.attendedIds.contains(50), isTrue);
+        expect(coord.activeMeetingAlarm, isNull);
+        expect(
+          find.byKey(const Key('meeting-alarm-ringing-banner')),
+          findsNothing,
+        );
+
+        // Preference toggle persists cleanly to native bridge
+        await coord.updatePreferences(meetingStartSoonAlertEnabled: false);
+        expect(bridge.meetingStartSoonAlertEnabled, isFalse);
+        expect(coord.status.meetingStartSoonAlertEnabled, isFalse);
+
+        await coord.updatePreferences(meetingStartSoonAlertEnabled: true);
+        expect(bridge.meetingStartSoonAlertEnabled, isTrue);
+        expect(coord.status.meetingStartSoonAlertEnabled, isTrue);
+      },
+    );
+
+    testWidgets(
+      'MeetingDetailScreen bell card shows both 30p & 2p triggers when unattended and switches to Đã tham dự once attended',
+      (tester) async {
+        final bridge = _AlarmFakeBridge();
+        final futureStart = DateTime.now()
+            .toUtc()
+            .add(const Duration(hours: 1))
+            .toIso8601String();
+        final futureEnd = DateTime.now()
+            .toUtc()
+            .add(const Duration(hours: 2))
+            .toIso8601String();
+
+        final auth = await _signedInAs(user, (req) async {
+          if (req.url.path == '/api/v1/meetings/51') {
+            return _json({
+              'id': 51,
+              'projectId': 1,
+              'title': 'Họp chưa tham dự',
+              'status': 'SCHEDULED',
+              'startAt': futureStart,
+              'endAt': futureEnd,
+              'feedbacks': const [],
+              'participants': [
+                {
+                  'userId': 17,
+                  'fullName': 'Sinh viên kiểm thử',
+                  'rsvpStatus': 'ACCEPTED',
+                  'attendanceStatus': 'INVITED',
+                },
+              ],
+            });
+          }
+          if (req.url.path == '/api/v1/meetings/51/collaboration') {
+            return _json({'myRsvp': null, 'notesVersion': 0});
+          }
+          if (req.url.path == '/api/v1/projects/1') {
+            return _json({'id': 1, 'teamId': 5, 'status': 'ACTIVE'});
+          }
+          return _json({}, 404);
+        });
+        final coord = DeviceNotificationCoordinator(auth: auth, bridge: bridge);
+        DeviceNotificationCoordinator.activeInstance = coord;
+        addTearDown(() {
+          if (identical(DeviceNotificationCoordinator.activeInstance, coord)) {
+            DeviceNotificationCoordinator.activeInstance = null;
+          }
+          coord.dispose();
+          bridge.dispose();
+          auth.dispose();
+        });
+
+        await tester.pumpWidget(
+          _themed(MeetingDetailScreen(auth: auth, id: 51, onChanged: () {})),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('meeting-alarm-bell-card')),
+          180,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.textContaining('Trước 30 phút'), findsOneWidget);
+        expect(
+          find.textContaining('Trước 2 phút (nếu chưa tham dự)'),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('meeting-bell-test-start-soon-btn')),
+          findsOneWidget,
+        );
+
+        // Once user attends (e.g., joins LiveKit room), card immediately switches to Đã tham dự & hides 2p test trigger
+        await coord.markMeetingAttended(51);
+        await tester.pumpAndSettle();
+        expect(find.text('Đã tham dự'), findsOneWidget);
+        expect(
+          find.textContaining('Đã tham dự (tự tắt nhắc khẩn)'),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('meeting-bell-test-start-soon-btn')),
+          findsNothing,
+        );
       },
     );
   });

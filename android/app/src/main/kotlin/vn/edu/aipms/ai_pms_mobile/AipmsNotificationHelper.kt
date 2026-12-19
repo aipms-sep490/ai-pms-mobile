@@ -23,10 +23,16 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 import kotlin.math.abs
+import kotlin.math.ceil
 
 /**
  * Central Android OS notification, exact 30-minute meeting alarm, Direct Reply, and
@@ -47,11 +53,24 @@ internal object AipmsNotificationHelper {
     const val EXTRA_START_AT_MS = "aipms_start_at_ms"
     const val EXTRA_PROJECT_CODE = "aipms_project_code"
     const val EXTRA_REMINDER_KEY = "aipms_reminder_key"
+    const val EXTRA_REMINDER_STAGE = "aipms_reminder_stage"
     const val EXTRA_STOP_ALARM = "aipms_stop_meeting_alarm"
     const val KEY_DIRECT_REPLY = "aipms_direct_reply_text"
 
+    const val STAGE_PRE_30M = "PRE_30M"
+    const val STAGE_START_SOON_2M = "START_SOON_2M"
+
     private const val THIRTY_MIN_MS = 30L * 60L * 1000L
+    private const val TWO_MIN_MS = 2L * 60L * 1000L
     private const val FPT_PRIMARY_BLUE = 0xFF0066B3.toInt()
+    private const val FPT_DANGER_RED = 0xFFBE2638.toInt()
+    private val attendanceCheckExecutor = Executors.newSingleThreadExecutor()
+
+    enum class AttendanceCheckDecision {
+        NOT_ATTENDED,
+        ALREADY_ATTENDED_OR_DECLINED,
+        MEETING_INACTIVE,
+    }
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -59,10 +78,10 @@ internal object AipmsNotificationHelper {
 
         val meetings = NotificationChannel(
             CHANNEL_MEETINGS,
-            "Nhắc lịch họp (trước 30 phút)",
+            "Nhắc lịch họp (trước 30p & 2p)",
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
-            description = "Thông báo nhắc trước 30 phút khi sắp đến giờ họp đồ án hoặc Review Chặng."
+            description = "Thông báo trước 30 phút và nhắc khẩn trước 2 phút nếu chưa tham dự cuộc họp đồ án."
             enableVibration(true)
             enableLights(true)
             lightColor = FPT_PRIMARY_BLUE
@@ -71,10 +90,10 @@ internal object AipmsNotificationHelper {
 
         val meetingAlarm = NotificationChannel(
             CHANNEL_MEETING_ALARM,
-            "Chuông báo lịch họp (trước 30 phút)",
+            "Chuông báo lịch họp (trước 30p & 2p)",
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
-            description = "Phát chuông báo thức trước 30 phút khi sắp đến giờ họp; chạm để tắt chuông."
+            description = "Phát chuông báo thức trước 30 phút và nhắc lại trước 2 phút nếu chưa tham dự; chạm để tắt chuông."
             enableVibration(false)
             setSound(null, null)
             enableLights(true)
@@ -220,27 +239,41 @@ internal object AipmsNotificationHelper {
         startAtMs: Long,
         projectId: Long?,
         sourceType: String = "MEETING",
+        reminderStage: String = STAGE_PRE_30M,
     ) {
         if (!AipmsNotificationPrefs.isNotificationsEnabled(context)) return
         if (!AipmsNotificationPrefs.isMeetingRemindersEnabled(context)) return
         if (!isNotificationsPermissionGranted(context)) return
         ensureChannels(context)
 
+        val isStartSoon = reminderStage.trim().uppercase(Locale.ROOT) == STAGE_START_SOON_2M
         val nowMs = System.currentTimeMillis()
-        val diffMin = ((startAtMs - nowMs) / 60000L).toInt()
-        val leadLabel = when {
-            diffMin <= 1 -> "Sắp bắt đầu ngay"
-            diffMin in 27..33 -> "Sắp họp sau 30 phút"
-            else -> "Sắp họp sau $diffMin phút"
+        val diffMin = ceil((startAtMs - nowMs).toDouble() / 60000.0).toInt().coerceAtLeast(0)
+        val leadLabel = if (isStartSoon) {
+            when {
+                diffMin <= 1 -> "Sắp bắt đầu ngay (chưa tham dự)"
+                else -> "Sắp bắt đầu sau $diffMin phút (chưa tham dự)"
+            }
+        } else {
+            when {
+                diffMin <= 1 -> "Sắp bắt đầu ngay"
+                diffMin in 27..33 -> "Sắp họp sau 30 phút"
+                else -> "Sắp họp sau $diffMin phút"
+            }
         }
         val timeFmt = SimpleDateFormat("HH:mm · dd/MM", Locale.getDefault())
         val formattedTime = timeFmt.format(Date(startAtMs))
         val safeMeetingTitle = title.trim().ifEmpty { "Cuộc họp đồ án" }
         val prefix = if (!projectCode.isNullOrBlank()) "$projectCode · " else ""
         val notifTitle = "$leadLabel: $safeMeetingTitle"
-        val notifBody = "${prefix}Bắt đầu lúc $formattedTime. Nhấn để mở chi tiết lịch họp và vào phòng video."
+        val notifBody = if (isStartSoon) {
+            "${prefix}Bắt đầu lúc $formattedTime · Bạn chưa tham dự cuộc họp. Nhấn để mở và tham gia ngay!"
+        } else {
+            "${prefix}Bắt đầu lúc $formattedTime. Nhấn để mở chi tiết lịch họp và vào phòng video."
+        }
 
-        val notifId = 30000 + abs((meetingId % 10000).toInt())
+        val notifBase = if (isStartSoon) 35000 else 30000
+        val notifId = notifBase + abs((meetingId % 4500).toInt())
         val pendingIntent = createDeepLinkPendingIntent(
             context = context,
             requestCode = notifId,
@@ -252,18 +285,18 @@ internal object AipmsNotificationHelper {
 
         val builder = NotificationCompat.Builder(context, CHANNEL_MEETINGS)
             .setSmallIcon(R.drawable.ic_stat_aipms)
-            .setColor(FPT_PRIMARY_BLUE)
+            .setColor(if (isStartSoon) FPT_DANGER_RED else FPT_PRIMARY_BLUE)
             .setContentTitle(notifTitle)
             .setContentText(notifBody)
             .setStyle(NotificationCompat.BigTextStyle().bigText(notifBody))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_EVENT)
+            .setPriority(if (isStartSoon) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_HIGH)
+            .setCategory(if (isStartSoon) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_EVENT)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
             .addAction(
                 0,
-                "Mở chi tiết họp",
+                if (isStartSoon) "Tham gia ngay" else "Mở chi tiết họp",
                 pendingIntent,
             )
 
@@ -469,6 +502,7 @@ internal object AipmsNotificationHelper {
     }
 
     fun rescheduleStoredMeetings(context: Context): Int {
+        cancelAllMeetingReminders(context, clearStorage = false)
         if (!AipmsNotificationPrefs.hasActiveSession(context)) return 0
         if (!AipmsNotificationPrefs.isNotificationsEnabled(context) ||
             !AipmsNotificationPrefs.isMeetingRemindersEnabled(context)
@@ -481,6 +515,7 @@ internal object AipmsNotificationHelper {
     private fun scheduleArray(context: Context, meetings: JSONArray): Int {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val nowMs = System.currentTimeMillis()
+        val startSoonEnabled = AipmsNotificationPrefs.isMeetingStartSoonAlertEnabled(context)
         var scheduledCount = 0
 
         for (i in 0 until meetings.length()) {
@@ -493,83 +528,369 @@ internal object AipmsNotificationHelper {
             val projectCode = item.optString("projectCode", "")
             val projectId = item.optLong("projectId", 0L)
             val sourceType = item.optString("sourceType", "MEETING")
-            val reminderKey = "${sourceType}_${id}_${startAtMs}"
-            val triggerAtMs = startAtMs - THIRTY_MIN_MS
+            val muted = AipmsNotificationPrefs.isMeetingMuted(context, id, sourceType)
+            val attended = AipmsNotificationPrefs.isMeetingAttended(context, id, sourceType)
 
-            if (triggerAtMs <= nowMs) {
-                // Meeting starts within the next 30 minutes: honor mute & alarm-sound settings.
-                if (AipmsNotificationPrefs.isMeetingMuted(context, id, sourceType)) {
-                    continue
+            var scheduledThisMeeting = false
+
+            // Stage 1: 30-minute pre-meeting reminder (skip immediate fire if already in the final 2-min window).
+            val key30m = "${sourceType}_${id}_${startAtMs}"
+            val trigger30m = startAtMs - THIRTY_MIN_MS
+            val trigger2m = startAtMs - TWO_MIN_MS
+
+            if (trigger30m <= nowMs) {
+                if (!muted && !attended && nowMs < trigger2m &&
+                    !AipmsNotificationPrefs.isMeetingFired(context, key30m)
+                ) {
+                    AipmsNotificationPrefs.markMeetingFired(context, key30m)
+                    dispatchMeetingAlert(
+                        context = context,
+                        meetingId = id,
+                        title = title,
+                        projectCode = projectCode,
+                        startAtMs = startAtMs,
+                        projectId = if (projectId > 0L) projectId else null,
+                        sourceType = sourceType,
+                        reminderStage = STAGE_PRE_30M,
+                    )
                 }
-                if (!AipmsNotificationPrefs.isMeetingFired(context, reminderKey)) {
-                    AipmsNotificationPrefs.markMeetingFired(context, reminderKey)
-                    if (AipmsNotificationPrefs.isMeetingAlarmSoundEnabled(context)) {
-                        MeetingAlarmRingService.startAlarm(
-                            context = context,
-                            meetingId = id,
-                            title = title,
-                            projectCode = projectCode,
-                            startAtMs = startAtMs,
-                            projectId = if (projectId > 0L) projectId else null,
-                            sourceType = sourceType,
-                        )
-                    } else {
-                        showMeetingReminderNotification(
-                            context = context,
-                            meetingId = id,
-                            title = title,
-                            projectCode = projectCode,
-                            startAtMs = startAtMs,
-                            projectId = if (projectId > 0L) projectId else null,
-                            sourceType = sourceType,
-                        )
-                    }
+            } else if (!muted) {
+                if (armSingleAlarm(
+                        alarmManager = alarmManager,
+                        context = context,
+                        meetingId = id,
+                        title = title,
+                        projectCode = projectCode,
+                        startAtMs = startAtMs,
+                        projectId = projectId,
+                        sourceType = sourceType,
+                        reminderKey = key30m,
+                        reminderStage = STAGE_PRE_30M,
+                        triggerAtMs = trigger30m,
+                    )
+                ) {
+                    scheduledThisMeeting = true
                 }
-                continue
             }
 
-            val pendingIntent = buildMeetingAlarmIntent(
+            // Stage 2: 2-minute pre-start alert when user has NOT attended yet.
+            if (startSoonEnabled && !muted && !attended) {
+                val key2m = "${sourceType}_${id}_${startAtMs}_START2M"
+                if (trigger2m <= nowMs) {
+                    if (!AipmsNotificationPrefs.isMeetingFired(context, key2m)) {
+                        dispatchStartSoonIfUnattendedAsync(
+                            context = context.applicationContext,
+                            meetingId = id,
+                            title = title,
+                            projectCode = projectCode,
+                            startAtMs = startAtMs,
+                            projectId = if (projectId > 0L) projectId else null,
+                            sourceType = sourceType,
+                            reminderKey = key2m,
+                        )
+                    }
+                } else {
+                    if (armSingleAlarm(
+                            alarmManager = alarmManager,
+                            context = context,
+                            meetingId = id,
+                            title = title,
+                            projectCode = projectCode,
+                            startAtMs = startAtMs,
+                            projectId = projectId,
+                            sourceType = sourceType,
+                            reminderKey = key2m,
+                            reminderStage = STAGE_START_SOON_2M,
+                            triggerAtMs = trigger2m,
+                        )
+                    ) {
+                        scheduledThisMeeting = true
+                    }
+                }
+            }
+
+            if (scheduledThisMeeting) {
+                scheduledCount++
+            }
+        }
+        return scheduledCount
+    }
+
+    private fun armSingleAlarm(
+        alarmManager: AlarmManager,
+        context: Context,
+        meetingId: Long,
+        title: String,
+        projectCode: String,
+        startAtMs: Long,
+        projectId: Long,
+        sourceType: String,
+        reminderKey: String,
+        reminderStage: String,
+        triggerAtMs: Long,
+    ): Boolean {
+        val pendingIntent = buildMeetingAlarmIntent(
+            context = context,
+            meetingId = meetingId,
+            title = title,
+            projectCode = projectCode,
+            startAtMs = startAtMs,
+            projectId = projectId,
+            sourceType = sourceType,
+            reminderKey = reminderKey,
+            reminderStage = reminderStage,
+        )
+        return try {
+            val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                alarmManager.canScheduleExactAlarms()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                if (canExact) {
+                    alarmManager.setExactAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        triggerAtMs,
+                        pendingIntent,
+                    )
+                } else {
+                    alarmManager.setAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        triggerAtMs,
+                        pendingIntent,
+                    )
+                }
+            } else {
+                alarmManager.setExact(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
+            }
+            true
+        } catch (_: Throwable) {
+            try {
+                alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
+                true
+            } catch (_: Throwable) {
+                false
+            }
+        }
+    }
+
+    fun dispatchMeetingAlert(
+        context: Context,
+        meetingId: Long,
+        title: String,
+        projectCode: String?,
+        startAtMs: Long,
+        projectId: Long?,
+        sourceType: String,
+        reminderStage: String,
+    ) {
+        if (AipmsNotificationPrefs.isMeetingAlarmSoundEnabled(context)) {
+            MeetingAlarmRingService.startAlarm(
                 context = context,
-                meetingId = id,
+                meetingId = meetingId,
                 title = title,
                 projectCode = projectCode,
                 startAtMs = startAtMs,
                 projectId = projectId,
                 sourceType = sourceType,
-                reminderKey = reminderKey,
+                reminderStage = reminderStage,
             )
+        } else {
+            showMeetingReminderNotification(
+                context = context,
+                meetingId = meetingId,
+                title = title,
+                projectCode = projectCode,
+                startAtMs = startAtMs,
+                projectId = projectId,
+                sourceType = sourceType,
+                reminderStage = reminderStage,
+            )
+        }
+    }
 
+    fun dispatchStartSoonIfUnattendedAsync(
+        context: Context,
+        meetingId: Long,
+        title: String,
+        projectCode: String?,
+        startAtMs: Long,
+        projectId: Long?,
+        sourceType: String,
+        reminderKey: String,
+        onFinished: (() -> Unit)? = null,
+    ) {
+        val appCtx = context.applicationContext
+        attendanceCheckExecutor.execute {
             try {
-                val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-                    alarmManager.canScheduleExactAlarms()
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    if (canExact) {
-                        alarmManager.setExactAndAllowWhileIdle(
-                            AlarmManager.RTC_WAKEUP,
-                            triggerAtMs,
-                            pendingIntent,
-                        )
-                    } else {
-                        alarmManager.setAndAllowWhileIdle(
-                            AlarmManager.RTC_WAKEUP,
-                            triggerAtMs,
-                            pendingIntent,
+                if (!AipmsNotificationPrefs.hasActiveSession(appCtx) ||
+                    !AipmsNotificationPrefs.isNotificationsEnabled(appCtx) ||
+                    !AipmsNotificationPrefs.isMeetingRemindersEnabled(appCtx) ||
+                    !AipmsNotificationPrefs.isMeetingStartSoonAlertEnabled(appCtx)
+                ) {
+                    return@execute
+                }
+                if (AipmsNotificationPrefs.isMeetingMuted(appCtx, meetingId, sourceType) ||
+                    AipmsNotificationPrefs.isMeetingAttended(appCtx, meetingId, sourceType) ||
+                    AipmsNotificationPrefs.isMeetingFired(appCtx, reminderKey)
+                ) {
+                    return@execute
+                }
+
+                when (checkBackendAttendanceStatus(appCtx, meetingId, sourceType)) {
+                    AttendanceCheckDecision.ALREADY_ATTENDED_OR_DECLINED -> {
+                        AipmsNotificationPrefs.setMeetingAttended(appCtx, meetingId, true, sourceType)
+                        AipmsNotificationPrefs.markMeetingFired(appCtx, reminderKey)
+                        return@execute
+                    }
+
+                    AttendanceCheckDecision.MEETING_INACTIVE -> {
+                        AipmsNotificationPrefs.markMeetingFired(appCtx, reminderKey)
+                        return@execute
+                    }
+
+                    AttendanceCheckDecision.NOT_ATTENDED -> {
+                        AipmsNotificationPrefs.markMeetingFired(appCtx, reminderKey)
+                        dispatchMeetingAlert(
+                            context = appCtx,
+                            meetingId = meetingId,
+                            title = title,
+                            projectCode = projectCode,
+                            startAtMs = startAtMs,
+                            projectId = projectId,
+                            sourceType = sourceType,
+                            reminderStage = STAGE_START_SOON_2M,
                         )
                     }
-                } else {
-                    alarmManager.setExact(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
                 }
-                scheduledCount++
             } catch (_: Throwable) {
-                // Fallback gracefully if OEM blocks exact alarm.
+                // Fail-open on unexpected errors so a real meeting start alert is never silently lost.
+            } finally {
+                onFinished?.invoke()
+            }
+        }
+    }
+
+    /**
+     * Checks live BE meeting status, participant attendance/RSVP, and LiveKit video presence
+     * before firing the 2-minute unattended alarm. Fails open (NOT_ATTENDED) when offline or
+     * transient HTTP errors occur so students/lecturers don't miss meetings due to brief blips.
+     */
+    fun checkBackendAttendanceStatus(
+        context: Context,
+        meetingId: Long,
+        sourceType: String,
+    ): AttendanceCheckDecision {
+        if (sourceType.uppercase(Locale.ROOT) != "MEETING" || meetingId <= 0L) {
+            return AttendanceCheckDecision.NOT_ATTENDED
+        }
+        val baseUrl = AipmsNotificationPrefs.getApiBaseUrl(context) ?: return AttendanceCheckDecision.NOT_ATTENDED
+        val token = AipmsNotificationPrefs.getAccessToken(context) ?: return AttendanceCheckDecision.NOT_ATTENDED
+        val selfUserId = AipmsNotificationPrefs.getUserId(context)
+        if (selfUserId <= 0L) return AttendanceCheckDecision.NOT_ATTENDED
+
+        val (detailCode, detailBody) = httpGetQuick("$baseUrl/api/v1/meetings/$meetingId", token)
+        if (detailCode == 404 || detailCode == 410) {
+            return AttendanceCheckDecision.MEETING_INACTIVE
+        }
+        var isInAppVideo = false
+        if (detailCode == 200 && !detailBody.isNullOrBlank()) {
+            try {
+                val obj = JSONObject(detailBody)
+                val meetingStatus = obj.optString("status", "").trim().uppercase(Locale.ROOT)
+                if (meetingStatus == "CANCELLED" || meetingStatus == "COMPLETED") {
+                    return AttendanceCheckDecision.MEETING_INACTIVE
+                }
+                isInAppVideo = obj.optString("videoChannel", "").trim().uppercase(Locale.ROOT) == "IN_APP_VIDEO"
+                val participants = obj.optJSONArray("participants")
+                if (participants != null) {
+                    for (i in 0 until participants.length()) {
+                        val p = participants.optJSONObject(i) ?: continue
+                        if (p.optLong("userId", 0L) != selfUserId) continue
+                        val att = p.optString("attendanceStatus", "").trim().uppercase(Locale.ROOT)
+                        val rsvp = p.optString("rsvpStatus", "").trim().uppercase(Locale.ROOT)
+                        if (att == "ATTENDED" || att == "PRESENT" || att == "JOINED" || rsvp == "DECLINED") {
+                            return AttendanceCheckDecision.ALREADY_ATTENDED_OR_DECLINED
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+
+        if (isInAppVideo) {
+            val (presCode, presBody) = httpGetQuick("$baseUrl/api/v1/meetings/$meetingId/video/presence", token)
+            if (presCode == 200 && !presBody.isNullOrBlank()) {
                 try {
-                    alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
-                    scheduledCount++
+                    val obj = JSONObject(presBody)
+                    val list = obj.optJSONArray("participants")
+                    if (list != null) {
+                        for (i in 0 until list.length()) {
+                            val p = list.optJSONObject(i) ?: continue
+                            if (p.optLong("userId", 0L) != selfUserId) continue
+                            val firstJoined = p.optString("firstJoinedAt", "").trim()
+                            val connCount = p.optInt("connectionCount", 0)
+                            val totalSec = p.optLong("totalConnectedSeconds", 0L)
+                            if ((firstJoined.isNotEmpty() && firstJoined != "null") || connCount > 0 || totalSec > 0L) {
+                                return AttendanceCheckDecision.ALREADY_ATTENDED_OR_DECLINED
+                            }
+                        }
+                    }
                 } catch (_: Throwable) {
                 }
             }
         }
-        return scheduledCount
+
+        return AttendanceCheckDecision.NOT_ATTENDED
+    }
+
+    private fun httpGetQuick(urlStr: String, token: String): Pair<Int, String?> {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 3500
+                readTimeout = 3500
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Accept", "application/json")
+            }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                Pair(code, null)
+            } else {
+                val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8))
+                    .use { it.readText() }
+                Pair(code, body)
+            }
+        } catch (_: Throwable) {
+            Pair(-1, null)
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    fun cancelMeetingStartSoonAlarm(
+        context: Context,
+        meetingId: Long,
+        sourceType: String = "MEETING",
+    ) {
+        if (meetingId <= 0L) return
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val pi = buildMeetingAlarmIntent(
+            context = context,
+            meetingId = meetingId,
+            title = "",
+            projectCode = "",
+            startAtMs = 0L,
+            projectId = 0L,
+            sourceType = sourceType,
+            reminderKey = "",
+            reminderStage = STAGE_START_SOON_2M,
+        )
+        alarmManager.cancel(pi)
+        pi.cancel()
+        val notifId = 35000 + abs((meetingId % 4500).toInt())
+        try {
+            NotificationManagerCompat.from(context).cancel(notifId)
+        } catch (_: Throwable) {
+        }
     }
 
     fun cancelAllMeetingReminders(context: Context, clearStorage: Boolean = true) {
@@ -581,18 +902,22 @@ internal object AipmsNotificationHelper {
             val startAtMs = item.optLong("startAtMs", 0L)
             val sourceType = item.optString("sourceType", "MEETING")
             if (id <= 0L) continue
-            val pi = buildMeetingAlarmIntent(
-                context = context,
-                meetingId = id,
-                title = item.optString("title", ""),
-                projectCode = item.optString("projectCode", ""),
-                startAtMs = startAtMs,
-                projectId = item.optLong("projectId", 0L),
-                sourceType = sourceType,
-                reminderKey = "${sourceType}_${id}_${startAtMs}",
-            )
-            alarmManager.cancel(pi)
-            pi.cancel()
+            for (stage in listOf(STAGE_PRE_30M, STAGE_START_SOON_2M)) {
+                val suffix = if (stage == STAGE_START_SOON_2M) "_START2M" else ""
+                val pi = buildMeetingAlarmIntent(
+                    context = context,
+                    meetingId = id,
+                    title = item.optString("title", ""),
+                    projectCode = item.optString("projectCode", ""),
+                    startAtMs = startAtMs,
+                    projectId = item.optLong("projectId", 0L),
+                    sourceType = sourceType,
+                    reminderKey = "${sourceType}_${id}_${startAtMs}$suffix",
+                    reminderStage = stage,
+                )
+                alarmManager.cancel(pi)
+                pi.cancel()
+            }
         }
         if (clearStorage) {
             AipmsNotificationPrefs.saveScheduledMeetings(context, JSONArray())
@@ -608,9 +933,11 @@ internal object AipmsNotificationHelper {
         projectId: Long,
         sourceType: String,
         reminderKey: String,
+        reminderStage: String = STAGE_PRE_30M,
     ): PendingIntent {
+        val normalizedStage = reminderStage.trim().uppercase(Locale.ROOT).ifEmpty { STAGE_PRE_30M }
         val intent = Intent(context, MeetingReminderReceiver::class.java).apply {
-            action = "vn.edu.aipms.ACTION_MEETING_REMINDER_$sourceType"
+            action = "vn.edu.aipms.ACTION_MEETING_REMINDER_${sourceType}_$normalizedStage"
             putExtra(EXTRA_ENTITY_TYPE, sourceType)
             putExtra(EXTRA_ENTITY_ID, meetingId)
             putExtra(EXTRA_PROJECT_ID, projectId)
@@ -618,8 +945,10 @@ internal object AipmsNotificationHelper {
             putExtra(EXTRA_PROJECT_CODE, projectCode)
             putExtra(EXTRA_START_AT_MS, startAtMs)
             putExtra(EXTRA_REMINDER_KEY, reminderKey)
+            putExtra(EXTRA_REMINDER_STAGE, normalizedStage)
         }
-        val reqCode = 70000 + abs("${sourceType}_$meetingId".hashCode() % 20000)
+        val baseCode = if (normalizedStage == STAGE_START_SOON_2M) 85000 else 70000
+        val reqCode = baseCode + abs("${sourceType}_${normalizedStage}_$meetingId".hashCode() % 14000)
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
         return PendingIntent.getBroadcast(context, reqCode, intent, flags)

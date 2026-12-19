@@ -4,6 +4,7 @@ import 'package:livekit_client/livekit_client.dart' as lk;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/push/device_notification_coordinator.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/mobile_components.dart';
@@ -270,6 +271,13 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
         await _cleanupRoom(room);
         return;
       }
+      // User has officially joined the live meeting room — silence any ringing
+      // alarm and suppress the 2-minute unattended-start bell for this meeting.
+      unawaited(
+        DeviceNotificationCoordinator.activeInstance?.markMeetingAttended(
+          widget.meetingId,
+        ),
+      );
       _startCallClock();
       final mediaWarnings = <String>[];
       if (_joinWithMic && _publishAudio) {

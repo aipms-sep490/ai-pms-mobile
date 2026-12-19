@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -6,6 +8,7 @@ import '../../core/api_client.dart';
 import '../../core/auth/project_role_context.dart';
 import '../../core/formatting/vietnamese_humanizer.dart';
 import '../../core/push/device_notification_coordinator.dart';
+import '../../core/push/native_notification_bridge.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/impact_diff_sheet.dart';
@@ -598,10 +601,35 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
       projectId,
       project: project,
     ).catchError((_) => ProjectRoleContext(projectId: projectId));
-    recordsOf(meeting['participants']);
+    final participants = recordsOf(meeting['participants']);
     recordsOf(meeting['feedbacks']);
-    if (collaboration['myRsvp'] != null) {
-      objectOf(collaboration['myRsvp']);
+    final myRsvp = collaboration['myRsvp'] != null
+        ? objectOf(collaboration['myRsvp'])
+        : null;
+    final selfUid = widget.auth.user?.id;
+    if (selfUid != null) {
+      var myAttendedOrDeclined =
+          textOf(myRsvp ?? const {}, 'status', '').toUpperCase() == 'DECLINED';
+      for (final p in participants) {
+        if ((p['userId'] as num?)?.toInt() != selfUid) continue;
+        final att = textOf(p, 'attendanceStatus', '').trim().toUpperCase();
+        final rsvp = textOf(p, 'rsvpStatus', '').trim().toUpperCase();
+        if (att == 'ATTENDED' ||
+            att == 'PRESENT' ||
+            att == 'JOINED' ||
+            rsvp == 'DECLINED') {
+          myAttendedOrDeclined = true;
+          break;
+        }
+      }
+      if (myAttendedOrDeclined) {
+        unawaited(
+          DeviceNotificationCoordinator.activeInstance?.markMeetingAttended(
+            widget.id,
+            attended: true,
+          ),
+        );
+      }
     }
     final rawDecisions = data[2];
     final decisions = rawDecisions is Json && rawDecisions['items'] is List
@@ -1141,6 +1169,21 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
         },
       );
       widget.onChanged();
+      if (status.toUpperCase() == 'DECLINED') {
+        unawaited(
+          DeviceNotificationCoordinator.activeInstance?.markMeetingAttended(
+            widget.id,
+            attended: true,
+          ),
+        );
+      } else if (status.toUpperCase() == 'ACCEPTED') {
+        unawaited(
+          DeviceNotificationCoordinator.activeInstance?.markMeetingAttended(
+            widget.id,
+            attended: false,
+          ),
+        );
+      }
       WorkspaceSyncBus.instance.emit(const {
         SyncTopic.meetings,
         SyncTopic.calendar,
@@ -1548,6 +1591,16 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
           'concurrencyToken': meeting['concurrencyToken'],
         },
       );
+      final selfUid = widget.auth.user?.id;
+      if (selfUid != null && result.containsKey(selfUid)) {
+        final myAtt = result[selfUid]?.toUpperCase();
+        unawaited(
+          DeviceNotificationCoordinator.activeInstance?.markMeetingAttended(
+            widget.id,
+            attended: myAtt == 'ATTENDED' || myAtt == 'DECLINED',
+          ),
+        );
+      }
       widget.onChanged();
       WorkspaceSyncBus.instance.emit(const {
         SyncTopic.meetings,
@@ -1936,24 +1989,73 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                 listenable: notifCoord,
                 builder: (context, _) {
                   final muted = notifCoord.isMeetingMuted(widget.id);
-                  final isRingingThis =
-                      notifCoord.activeMeetingAlarm?.meetingId == widget.id;
-                  final triggerLocal = startUtc
+                  final selfUid = widget.auth.user?.id;
+                  final backendAttended =
+                      selfUid != null &&
+                      participants.any((p) {
+                        if ((p['userId'] as num?)?.toInt() != selfUid) {
+                          return false;
+                        }
+                        final att = textOf(
+                          p,
+                          'attendanceStatus',
+                          '',
+                        ).toUpperCase();
+                        return att == 'ATTENDED' ||
+                            att == 'PRESENT' ||
+                            att == 'JOINED';
+                      });
+                  final attended =
+                      backendAttended ||
+                      notifCoord.isMeetingAttended(widget.id);
+                  final activeAlarm = notifCoord.activeMeetingAlarm;
+                  final isRingingThis = activeAlarm?.meetingId == widget.id;
+                  final isRingingStartSoon =
+                      isRingingThis &&
+                      (activeAlarm?.isStartSoonUnattended ?? false);
+                  final startSoonOn =
+                      notifCoord.status.meetingStartSoonAlertEnabled;
+                  String fmtLocal(DateTime dt) =>
+                      '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')} · ${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}';
+                  final trigger30Local = startUtc
                       ?.subtract(const Duration(minutes: 30))
                       .toLocal();
-                  final triggerLabel = triggerLocal == null
-                      ? 'Trước giờ họp 30 phút'
-                      : 'Chuông reo lúc ${triggerLocal.hour.toString().padLeft(2, '0')}:${triggerLocal.minute.toString().padLeft(2, '0')} · ${triggerLocal.day.toString().padLeft(2, '0')}/${triggerLocal.month.toString().padLeft(2, '0')} (trước 30 phút)';
+                  final trigger2Local = startUtc
+                      ?.subtract(const Duration(minutes: 2))
+                      .toLocal();
+                  final trigger30Line = trigger30Local == null
+                      ? '• Trước 30 phút'
+                      : '• Trước 30 phút: ${fmtLocal(trigger30Local)}';
+                  final trigger2Line = attended
+                      ? '• Trước 2 phút: Đã tham dự (tự tắt nhắc khẩn)'
+                      : !startSoonOn
+                      ? '• Trước 2 phút: Đang tắt trong Cài đặt'
+                      : trigger2Local == null
+                      ? '• Trước 2 phút (nếu chưa tham dự)'
+                      : '• Trước 2 phút (nếu chưa tham dự): ${fmtLocal(trigger2Local)}';
+                  final cardAccent = isRingingStartSoon
+                      ? AppColors.danger
+                      : isRingingThis
+                      ? AppColors.warning
+                      : muted
+                      ? AppColors.borderStrong
+                      : AppColors.primary;
+                  final cardBg = isRingingStartSoon
+                      ? AppColors.dangerSoft
+                      : isRingingThis
+                      ? AppColors.warningBg
+                      : AppColors.surface;
+                  final iconColor = isRingingStartSoon
+                      ? AppColors.danger
+                      : isRingingThis
+                      ? AppColors.warning
+                      : muted
+                      ? AppColors.textMuted
+                      : AppColors.primary;
                   return Surface(
                     key: const Key('meeting-alarm-bell-card'),
-                    accentColor: isRingingThis
-                        ? AppColors.warning
-                        : muted
-                        ? AppColors.borderStrong
-                        : AppColors.primary,
-                    color: isRingingThis
-                        ? AppColors.warningBg
-                        : AppColors.surface,
+                    accentColor: cardAccent,
+                    color: cardBg,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -1963,13 +2065,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                               width: 36,
                               height: 36,
                               decoration: BoxDecoration(
-                                color:
-                                    (isRingingThis
-                                            ? AppColors.warning
-                                            : muted
-                                            ? AppColors.textMuted
-                                            : AppColors.primary)
-                                        .withAlpha(24),
+                                color: iconColor.withAlpha(24),
                                 borderRadius: BorderRadius.circular(10),
                               ),
                               alignment: Alignment.center,
@@ -1980,11 +2076,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                                     ? Icons.notifications_off_outlined
                                     : Icons.alarm_on_outlined,
                                 size: 20,
-                                color: isRingingThis
-                                    ? AppColors.warning
-                                    : muted
-                                    ? AppColors.textMuted
-                                    : AppColors.primary,
+                                color: iconColor,
                               ),
                             ),
                             const SizedBox(width: 10),
@@ -1992,23 +2084,39 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
-                                    isRingingThis
-                                        ? 'Chuông báo họp đang reo!'
-                                        : 'Chuông báo trước 30 phút',
-                                    style: const TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                      color: AppColors.navy,
-                                    ),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      Text(
+                                        isRingingStartSoon
+                                            ? 'Sắp bắt đầu — Bạn chưa tham dự!'
+                                            : isRingingThis
+                                            ? 'Chuông báo họp đang reo!'
+                                            : 'Chuông báo lịch họp (30p & 2p)',
+                                        style: const TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppColors.navy,
+                                        ),
+                                      ),
+                                      if (attended && !muted && !isRingingThis)
+                                        const StatusBadge(
+                                          'Đã tham dự',
+                                          tone: StatusTone.success,
+                                        ),
+                                    ],
                                   ),
-                                  const SizedBox(height: 2),
+                                  const SizedBox(height: 3),
                                   Text(
                                     muted
                                         ? 'Đã tắt chuông nhắc cho cuộc họp này.'
-                                        : triggerLabel,
+                                        : '$trigger30Line\n$trigger2Line',
                                     style: const TextStyle(
                                       fontSize: 12.5,
+                                      height: 1.4,
                                       color: AppColors.textMuted,
                                     ),
                                   ),
@@ -2066,7 +2174,31 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                                     Icons.volume_up_outlined,
                                     size: 18,
                                   ),
-                                  label: const Text('Nghe thử chuông'),
+                                  label: const Text('Nghe thử 30p'),
+                                ),
+                              if (!muted &&
+                                  !attended &&
+                                  startSoonOn &&
+                                  notifCoord.isSupported)
+                                TextButton.icon(
+                                  key: const Key(
+                                    'meeting-bell-test-start-soon-btn',
+                                  ),
+                                  onPressed: () =>
+                                      notifCoord.triggerTestMeetingAlarmBell(
+                                        meetingId: widget.id,
+                                        title: humanizeDisplayText(
+                                          textOf(meeting, 'title'),
+                                        ),
+                                        projectId: projectId,
+                                        reminderStage:
+                                            MeetingReminderStage.startSoon2m,
+                                      ),
+                                  icon: const Icon(
+                                    Icons.notifications_active_outlined,
+                                    size: 18,
+                                  ),
+                                  label: const Text('Nghe thử 2p'),
                                 ),
                             ],
                           ],

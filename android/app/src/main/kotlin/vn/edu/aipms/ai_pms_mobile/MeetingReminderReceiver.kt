@@ -5,7 +5,8 @@ import android.content.Context
 import android.content.Intent
 
 /**
- * Fires exact 30-minute pre-meeting OS notifications via AlarmManager even when AI-PMS is closed.
+ * Fires exact 30-minute pre-meeting and 2-minute unattended-start OS notifications/alarms
+ * via AlarmManager even when AI-PMS is closed.
  */
 class MeetingReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -24,33 +25,52 @@ class MeetingReminderReceiver : BroadcastReceiver() {
         val projectCode = intent.getStringExtra(AipmsNotificationHelper.EXTRA_PROJECT_CODE)
         val projectId = intent.getLongExtra(AipmsNotificationHelper.EXTRA_PROJECT_ID, 0L)
         val sourceType = intent.getStringExtra(AipmsNotificationHelper.EXTRA_ENTITY_TYPE) ?: "MEETING"
+        val reminderStage = intent.getStringExtra(AipmsNotificationHelper.EXTRA_REMINDER_STAGE)
+            ?.trim()?.uppercase()
+            ?.takeIf { it.isNotEmpty() }
+            ?: AipmsNotificationHelper.STAGE_PRE_30M
+        val isStartSoon = reminderStage == AipmsNotificationHelper.STAGE_START_SOON_2M
+        val suffix = if (isStartSoon) "_START2M" else ""
         val reminderKey = intent.getStringExtra(AipmsNotificationHelper.EXTRA_REMINDER_KEY)
-            ?: "${sourceType}_${meetingId}_${startAtMs}"
+            ?: "${sourceType}_${meetingId}_${startAtMs}$suffix"
 
         if (AipmsNotificationPrefs.isMeetingMuted(context, meetingId, sourceType)) return
         if (AipmsNotificationPrefs.isMeetingFired(context, reminderKey)) return
-        AipmsNotificationPrefs.markMeetingFired(context, reminderKey)
 
-        if (AipmsNotificationPrefs.isMeetingAlarmSoundEnabled(context)) {
-            MeetingAlarmRingService.startAlarm(
-                context = context,
+        if (isStartSoon) {
+            if (!AipmsNotificationPrefs.isMeetingStartSoonAlertEnabled(context)) return
+            if (AipmsNotificationPrefs.isMeetingAttended(context, meetingId, sourceType)) return
+
+            val pendingResult = goAsync()
+            AipmsNotificationHelper.dispatchStartSoonIfUnattendedAsync(
+                context = context.applicationContext,
                 meetingId = meetingId,
                 title = title,
                 projectCode = projectCode,
                 startAtMs = startAtMs,
                 projectId = if (projectId > 0L) projectId else null,
                 sourceType = sourceType,
+                reminderKey = reminderKey,
+                onFinished = {
+                    try {
+                        pendingResult.finish()
+                    } catch (_: Throwable) {
+                    }
+                },
             )
-        } else {
-            AipmsNotificationHelper.showMeetingReminderNotification(
-                context = context,
-                meetingId = meetingId,
-                title = title,
-                projectCode = projectCode,
-                startAtMs = startAtMs,
-                projectId = if (projectId > 0L) projectId else null,
-                sourceType = sourceType,
-            )
+            return
         }
+
+        AipmsNotificationPrefs.markMeetingFired(context, reminderKey)
+        AipmsNotificationHelper.dispatchMeetingAlert(
+            context = context,
+            meetingId = meetingId,
+            title = title,
+            projectCode = projectCode,
+            startAtMs = startAtMs,
+            projectId = if (projectId > 0L) projectId else null,
+            sourceType = sourceType,
+            reminderStage = reminderStage,
+        )
     }
 }
