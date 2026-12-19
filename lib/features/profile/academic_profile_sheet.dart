@@ -151,8 +151,14 @@ class _AcademicProfileCardState extends State<AcademicProfileCard> {
       }
     } catch (error) {
       if (mounted) {
+        final isLocked =
+            error is ApiException &&
+            (error.errorCode?.toUpperCase() == 'ACADEMIC_PROFILE_LOCKED' ||
+                error.statusCode == 409);
         setState(() {
-          _error = errorText(error);
+          _error = isLocked
+              ? 'Hồ sơ học vụ đã bị khóa (đã được Bộ môn xác minh hoặc bạn đang tham gia nhóm đồ án hoạt động). Liên hệ Cán bộ Bộ môn nếu cần điều chỉnh.'
+              : errorText(error);
         });
         if (error is ApiException && error.statusCode == 409) {
           await _load();
@@ -173,9 +179,19 @@ class _AcademicProfileCardState extends State<AcademicProfileCard> {
       return Notice(_loadError!, retry: _loading ? null : _load);
     }
     final profile = _profile!;
+    final isStudent = widget.auth.user?.isStudent == true;
     final status = textOf(profile, 'status', 'PENDING').toUpperCase();
     final verified = status == 'VERIFIED';
     final rejectedReason = textOf(profile, 'rejectionReason', '');
+    final specCode = textOf(profile, 'specializationCode', '').trim();
+    final specName = textOf(profile, 'specializationName', '').trim();
+    final specLabel = specCode.isNotEmpty && specName.isNotEmpty
+        ? '$specCode · $specName'
+        : specName.isNotEmpty
+        ? specName
+        : specCode.isNotEmpty
+        ? specCode
+        : 'Chưa chọn';
 
     return Surface(
       accentColor: verified
@@ -194,25 +210,24 @@ class _AcademicProfileCardState extends State<AcademicProfileCard> {
                   style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
                 ),
               ),
-              StatusBadge(
-                statusText(status),
-                tone: StatusBadge.toneForStatus(status),
-              ),
+              if (isStudent)
+                StatusBadge(
+                  statusText(status),
+                  tone: StatusBadge.toneForStatus(status),
+                ),
             ],
           ),
           const SizedBox(height: 10),
-          _InfoRow('Mã sinh viên', textOf(profile, 'studentCode')),
+          if (textOf(profile, 'studentCode', '').isNotEmpty)
+            _InfoRow('Mã sinh viên', textOf(profile, 'studentCode')),
+          if (textOf(profile, 'employeeCode', '').isNotEmpty)
+            _InfoRow('Mã giảng viên / CB', textOf(profile, 'employeeCode')),
           _InfoRow('Khoa / Bộ môn', textOf(profile, 'departmentName')),
           _InfoRow('Ngành', textOf(profile, 'majorName')),
-          _InfoRow('Lớp', textOf(profile, 'classCode', 'Chưa khai báo')),
-          _InfoRow(
-            'Chuyên ngành hẹp',
-            textOf(
-              profile,
-              'specializationName',
-              textOf(profile, 'specializationCode', 'Chưa chọn'),
-            ),
-          ),
+          if (isStudent) ...[
+            _InfoRow('Lớp', textOf(profile, 'classCode', 'Chưa khai báo')),
+            _InfoRow('Chuyên ngành hẹp', specLabel),
+          ],
           if (textOf(profile, 'curriculumCode', '').isNotEmpty)
             _InfoRow('Chương trình đào tạo', textOf(profile, 'curriculumCode')),
           if (rejectedReason.isNotEmpty) ...[
@@ -251,34 +266,39 @@ class _AcademicProfileCardState extends State<AcademicProfileCard> {
               ),
             ),
           ],
-          const SizedBox(height: 12),
-          if (verified)
-            const Row(
-              children: [
-                Icon(Icons.lock_outline, size: 16, color: AppColors.success),
-                SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    'Hồ sơ học vụ đã được xác minh và khóa cố định.',
-                    style: TextStyle(fontSize: 13, color: AppColors.textMuted),
+          if (isStudent) ...[
+            const SizedBox(height: 12),
+            if (verified)
+              const Row(
+                children: [
+                  Icon(Icons.lock_outline, size: 16, color: AppColors.success),
+                  SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Hồ sơ học vụ đã được xác minh và khóa cố định.',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
                   ),
+                ],
+              )
+            else
+              OutlinedButton.icon(
+                key: const Key('edit-academic-profile-btn'),
+                onPressed: _saving ? null : _openEditSheet,
+                icon: _saving
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.edit_outlined, size: 18),
+                label: Text(
+                  _saving ? 'Đang lưu…' : 'Cập nhật lớp & chuyên ngành',
                 ),
-              ],
-            )
-          else
-            OutlinedButton.icon(
-              key: const Key('edit-academic-profile-btn'),
-              onPressed: _saving ? null : _openEditSheet,
-              icon: _saving
-                  ? const SizedBox.square(
-                      dimension: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.edit_outlined, size: 18),
-              label: Text(
-                _saving ? 'Đang lưu…' : 'Cập nhật lớp & chuyên ngành',
               ),
-            ),
+          ],
         ],
       ),
     );
@@ -368,15 +388,19 @@ class _AcademicProfileEditSheetState extends State<_AcademicProfileEditSheet> {
           TextFormField(
             key: const Key('academic-class-code-field'),
             controller: _classCtrl,
-            maxLength: 32,
+            maxLength: 50,
             textCapitalization: TextCapitalization.characters,
             decoration: const InputDecoration(
               labelText: 'Mã lớp sinh hoạt',
               hintText: 'Ví dụ: SE1801',
             ),
             validator: (value) {
-              if (value == null || value.trim().isEmpty) {
+              final trimmed = value?.trim().toUpperCase() ?? '';
+              if (trimmed.isEmpty) {
                 return 'Nhập mã lớp của bạn.';
+              }
+              if (!RegExp(r'^[A-Z0-9][A-Z0-9._ /-]{0,49}$').hasMatch(trimmed)) {
+                return 'Mã lớp chỉ gồm chữ hoa, số, dấu cách, ., _, /, - (tối đa 50 ký tự).';
               }
               return null;
             },
@@ -422,7 +446,7 @@ class _AcademicProfileEditSheetState extends State<_AcademicProfileEditSheet> {
                 onPressed: () {
                   if (_formKey.currentState!.validate()) {
                     Navigator.pop(context, (
-                      classCode: _classCtrl.text.trim(),
+                      classCode: _classCtrl.text.trim().toUpperCase(),
                       specId: _specId,
                     ));
                   }

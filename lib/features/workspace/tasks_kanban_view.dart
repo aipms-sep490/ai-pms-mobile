@@ -33,6 +33,8 @@ class TasksKanbanView extends StatefulWidget {
     required this.onOpenTask,
     required this.onMutated,
     this.offline = false,
+    this.hasMore = false,
+    this.onLoadMore,
   });
 
   final AuthController auth;
@@ -42,6 +44,8 @@ class TasksKanbanView extends StatefulWidget {
   final Future<void> Function(int taskId) onOpenTask;
   final Future<void> Function() onMutated;
   final bool offline;
+  final bool hasMore;
+  final VoidCallback? onLoadMore;
 
   @override
   State<TasksKanbanView> createState() => _TasksKanbanViewState();
@@ -423,6 +427,15 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
             ),
             const SizedBox(height: 10),
           ],
+        if (widget.hasMore && widget.onLoadMore != null) ...[
+          const SizedBox(height: 4),
+          OutlinedButton.icon(
+            key: const Key('kanban-load-more-btn'),
+            onPressed: widget.onLoadMore,
+            icon: const Icon(Icons.expand_more, size: 18),
+            label: const Text('Tải thêm công việc vào bảng cột'),
+          ),
+        ],
       ],
     );
   }
@@ -453,6 +466,16 @@ class _KanbanTaskCard extends StatelessWidget {
     final code = textOf(task, 'taskCode', textOf(task, 'code', '#$taskId'));
     final priority = textOf(task, 'priority', '').toUpperCase();
     final isCoreGate = task['isCoreGateTask'] == true;
+    final isWeeklyFocus = task['isWeeklyFocus'] == true;
+    final milestoneTitle = textOf(task, 'milestoneTitle', '').trim();
+    final storyPoints = (task['storyPoints'] as num?)?.toInt();
+    final handoff = textOf(task, 'handoffFlag', '').toUpperCase();
+    final labels = (task['labels'] is List)
+        ? (task['labels'] as List)
+              .map((e) => '$e'.trim())
+              .where((s) => s.isNotEmpty)
+              .toList()
+        : const <String>[];
     final dueRaw = task['dueAt'];
     final dueDt = parseApiUtcTimestamp(dueRaw);
     final overdue =
@@ -486,7 +509,7 @@ class _KanbanTaskCard extends StatelessWidget {
     return Surface(
       key: Key('kanban-card-$taskId'),
       accentColor: accentColor,
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -498,7 +521,7 @@ class _KanbanTaskCard extends StatelessWidget {
               children: [
                 Wrap(
                   spacing: 6,
-                  runSpacing: 6,
+                  runSpacing: 4,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     StatusBadge(code, tone: StatusTone.neutral),
@@ -519,9 +542,29 @@ class _KanbanTaskCard extends StatelessWidget {
                         tone: StatusTone.info,
                         icon: Icons.lock_outline,
                       ),
+                    if (isWeeklyFocus)
+                      const StatusBadge(
+                        '★ Trọng tâm',
+                        tone: StatusTone.warning,
+                      ),
+                    if (storyPoints != null)
+                      StatusBadge('$storyPoints SP', tone: StatusTone.neutral),
+                    if (handoff.isNotEmpty && handoff != 'NONE')
+                      StatusBadge(
+                        statusText(handoff),
+                        tone: StatusTone.warning,
+                      ),
+                    if (milestoneTitle.isNotEmpty)
+                      StatusBadge(
+                        milestoneTitle,
+                        tone: StatusTone.primary,
+                        icon: Icons.flag_outlined,
+                      ),
+                    for (final lbl in labels.take(3))
+                      StatusBadge('#$lbl', tone: StatusTone.neutral),
                   ],
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
                 Text(
                   textOf(task, 'title'),
                   maxLines: 2,
@@ -532,7 +575,7 @@ class _KanbanTaskCard extends StatelessWidget {
                     color: AppColors.text,
                   ),
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 4),
                 Wrap(
                   spacing: 10,
                   runSpacing: 4,
@@ -563,7 +606,7 @@ class _KanbanTaskCard extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           Wrap(
             spacing: 8,
             runSpacing: 8,

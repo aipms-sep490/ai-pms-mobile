@@ -13,15 +13,16 @@ import 'remote_page.dart';
 
 /// Displays the backend antivirus / safe-preview scan status (`CL-06`).
 class ScanStatusBadge extends StatelessWidget {
-  const ScanStatusBadge(this.scanStatus, {super.key});
+  const ScanStatusBadge(this.scanStatus, {super.key, this.scanDetails});
 
   final String? scanStatus;
+  final String? scanDetails;
 
   @override
   Widget build(BuildContext context) {
     final normalized = (scanStatus ?? '').trim().toUpperCase();
     if (normalized.isEmpty) return const SizedBox.shrink();
-    return switch (normalized) {
+    final badge = switch (normalized) {
       'READY' || 'CLEAN' => const StatusBadge(
         'Đã quét an toàn',
         tone: StatusTone.success,
@@ -39,6 +40,9 @@ class ScanStatusBadge extends StatelessWidget {
       ),
       _ => StatusBadge(statusText(normalized), tone: StatusTone.neutral),
     };
+    final details = scanDetails?.trim() ?? '';
+    if (details.isEmpty) return badge;
+    return Tooltip(message: details, child: badge);
   }
 }
 
@@ -56,6 +60,7 @@ Future<void> showSafeDocumentPreviewSheet(
   required String fileName,
   String? contentType,
   String? scanStatus,
+  String? scanDetails,
   String? safePreviewPath,
   String? binaryDownloadPath,
   int? streamPdfFileId,
@@ -74,6 +79,7 @@ Future<void> showSafeDocumentPreviewSheet(
     fileName: fileName,
     contentType: contentType,
     scanStatus: scanStatus,
+    scanDetails: scanDetails,
     safePreviewPath: safePreviewPath,
     binaryDownloadPath: binaryDownloadPath,
     streamPdfFileId: streamPdfFileId,
@@ -93,6 +99,7 @@ class SafeDocumentPreviewSheet extends StatefulWidget {
     required this.fileName,
     this.contentType,
     this.scanStatus,
+    this.scanDetails,
     this.safePreviewPath,
     this.binaryDownloadPath,
     this.streamPdfFileId,
@@ -108,6 +115,7 @@ class SafeDocumentPreviewSheet extends StatefulWidget {
   final String fileName;
   final String? contentType;
   final String? scanStatus;
+  final String? scanDetails;
   final String? safePreviewPath;
   final String? binaryDownloadPath;
   final int? streamPdfFileId;
@@ -440,6 +448,17 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
                   color: AppColors.text,
                 ),
               ),
+              if (widget.scanDetails != null &&
+                  widget.scanDetails!.trim().isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Chi tiết quét: ${widget.scanDetails!.trim()}',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: AppColors.textSoft,
+                  ),
+                ),
+              ],
               if (isScanning &&
                   (widget.safePreviewPath != null || _isImage)) ...[
                 const SizedBox(height: 12),
@@ -729,6 +748,17 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
                         ),
                       ),
                     ),
+                  if (zipEntries.length > 80) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      '+${zipEntries.length - 80} mục khác (tải tệp về máy để xem toàn bộ gói nén).',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontStyle: FontStyle.italic,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -894,7 +924,10 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
             spacing: 8,
             runSpacing: 6,
             children: [
-              ScanStatusBadge(widget.scanStatus),
+              ScanStatusBadge(
+                widget.scanStatus,
+                scanDetails: widget.scanDetails,
+              ),
               StatusBadge(formatPill, tone: StatusTone.info),
             ],
           ),

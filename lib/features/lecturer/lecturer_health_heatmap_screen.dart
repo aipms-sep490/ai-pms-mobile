@@ -144,12 +144,16 @@ class _LecturerHealthHeatmapScreenState
               signals.add({
                 'code': 'evidenceReadyPercent',
                 'label': 'Tỷ lệ minh chứng Chặng sẵn sàng',
-                'status': pct >= 80
+                'status': reqCount == 0
+                    ? 'INFO'
+                    : pct >= 80
                     ? 'HEALTHY'
                     : pct >= 50
                     ? 'WARNING'
                     : 'AT_RISK',
-                'detail': reqCount != null && reqCount > 0
+                'detail': reqCount == 0
+                    ? '0 yêu cầu bắt buộc'
+                    : reqCount != null && reqCount > 0
                     ? '${pct.round()}% ($reqCount mục bắt buộc)'
                     : '${pct.round()}%',
               });
@@ -169,26 +173,25 @@ class _LecturerHealthHeatmapScreenState
             }
             if (map['weeklyReportsLast14Days'] is num) {
               final reports = (map['weeklyReportsLast14Days'] as num).toInt();
+              // Exact BE ProjectHealthPulseCalculator thresholds: 0 = YELLOW, >= 1 = GREEN.
               signals.add({
                 'code': 'weeklyReportsLast14Days',
                 'label': 'Báo cáo tuần trong 14 ngày qua',
-                'status': reports >= 2
-                    ? 'HEALTHY'
-                    : reports == 1
-                    ? 'WARNING'
-                    : 'AT_RISK',
+                'status': reports >= 1 ? 'HEALTHY' : 'WARNING',
                 'detail': '$reports báo cáo',
               });
             }
             if (map['interdisciplinaryBalanceRatio'] is num) {
               final ratio = (map['interdisciplinaryBalanceRatio'] as num)
                   .toDouble();
+              // Exact BE ProjectHealthPulseCalculator thresholds:
+              // < 0.25 = RED, < 0.50 = YELLOW, >= 0.50 = GREEN.
               signals.add({
                 'code': 'interdisciplinaryBalanceRatio',
                 'label': 'Cân bằng đóng góp liên ngành',
-                'status': ratio >= 0.4
+                'status': ratio >= 0.50
                     ? 'HEALTHY'
-                    : ratio >= 0.2
+                    : ratio >= 0.25
                     ? 'WARNING'
                     : 'AT_RISK',
                 'detail': '${(ratio * 100).round()}%',
@@ -315,6 +318,16 @@ class _LecturerHealthHeatmapScreenState
                     color: AppColors.textSoft,
                   ),
                 ),
+                if (pulse['evaluatedAtUtc'] != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    'Đánh giá lúc: ${displayDate(pulse['evaluatedAtUtc'])}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -345,7 +358,7 @@ class _LecturerHealthHeatmapScreenState
           const SizedBox(height: 8),
           HorizontalChoices(
             children: [
-              for (final w in const [2, 4, 8])
+              for (final w in const [2, 4, 8, 12])
                 ChoiceChip(
                   label: Text('$w tuần gần nhất'),
                   selected: _weeks == w,
@@ -407,6 +420,24 @@ class _LecturerHealthHeatmapScreenState
                                   fontSize: 15,
                                 ),
                               ),
+                              if (textOf(
+                                    m,
+                                    'majorCode',
+                                    textOf(m, 'majorName', ''),
+                                  ).isNotEmpty ||
+                                  m['majorId'] != null)
+                                MajorTag(
+                                  textOf(
+                                    m,
+                                    'majorCode',
+                                    textOf(
+                                      m,
+                                      'majorName',
+                                      'Ngành #${m['majorId']}',
+                                    ),
+                                  ),
+                                  code: textOf(m, 'majorCode', ''),
+                                ),
                               if (silent)
                                 const StatusBadge(
                                   'Ít hoạt động > 10 ngày',
@@ -417,7 +448,13 @@ class _LecturerHealthHeatmapScreenState
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            'Tổng hoạt động: $totalActions${m['lastActivityAt'] != null ? ' · Gần nhất: ${displayDate(m['lastActivityAt'])}' : ''}',
+                            [
+                              'Tổng hoạt động: $totalActions',
+                              if (m['daysSinceLastActivity'] is num)
+                                'Im lặng ${(m['daysSinceLastActivity'] as num).toInt()} ngày',
+                              if (m['lastActivityAt'] != null)
+                                'Gần nhất: ${displayDate(m['lastActivityAt'])}',
+                            ].join(' · '),
                             style: const TextStyle(
                               fontSize: 13,
                               color: AppColors.textMuted,

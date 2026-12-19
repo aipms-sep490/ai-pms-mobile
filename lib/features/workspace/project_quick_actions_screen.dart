@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/api_client.dart';
+import '../../core/auth/project_role_context.dart';
 import '../../core/sync/sync_bus_mixin.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
@@ -14,6 +15,7 @@ import '../../ui/remote_page.dart';
 import '../../ui/safe_document_preview_sheet.dart';
 import '../auth/auth_controller.dart';
 import '../gates_final/document_annotations_sheet.dart';
+import 'pinned_resources_screen.dart';
 import 'workspace_models.dart';
 
 export '../peer_eval/champion_box_voting_screen.dart' show PeerEvaluationScreen;
@@ -98,6 +100,343 @@ class _WorkingAgreementScreenState extends State<WorkingAgreementScreen> {
     ];
   }
 
+  String _humanizeAgreementReason(String raw) => switch (raw.toUpperCase()) {
+    'WORKING_AGREEMENT_REQUIRED' =>
+      'Cần ban hành và đạt đồng thuận Quy ước làm việc để kích hoạt đồ án.',
+    'WORKING_AGREEMENT_PENDING_ACCEPTANCES' =>
+      'Vẫn còn thành viên chưa ký đồng thuận quy ước làm việc.',
+    'WORKING_AGREEMENT_DRAFT_NOT_PUBLISHED' =>
+      'Bản nháp quy ước chưa được Trưởng nhóm ban hành.',
+    'WORKING_AGREEMENT_ALREADY_ACCEPTED' =>
+      'Bạn đã ký đồng thuận phiên bản quy ước này.',
+    'WORKING_AGREEMENT_LOCKED' => 'Quy ước làm việc đã được khóa hiệu lực.',
+    _ => statusText(raw),
+  };
+
+  Future<void> _openDraftEditor(Json? existing) async {
+    if (_saving) return;
+    final sections = existing != null
+        ? _parseSections(existing)
+        : const <Json>[];
+    final initialBody = sections.isNotEmpty
+        ? sections
+              .map(
+                (s) =>
+                    '## ${textOf(s, 'title', 'Điều khoản')}\n${textOf(s, 'body', '')}',
+              )
+              .join('\n\n')
+        : '## Thời gian họp & phản hồi\nHọp định kỳ hàng tuần, phản hồi tin nhắn trong 24 giờ.\n\n## Phân công & chất lượng\nĐính kèm minh chứng rõ ràng trước khi chuyển Chờ duyệt.';
+    final bodyCtrl = TextEditingController(text: initialBody);
+    bool draftingAi = false;
+    final result = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (context, setSheet) => KeyboardSafeSheet(
+          title: existing == null
+              ? 'Soạn Quy ước làm việc'
+              : 'Chỉnh sửa bản nháp Quy ước',
+          subtitle: 'Mỗi mục bắt đầu bằng "## Tiêu đề" (hoặc dùng Gợi ý AI).',
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  key: const Key('agreement-ai-draft-btn'),
+                  onPressed: draftingAi
+                      ? null
+                      : () async {
+                          setSheet(() => draftingAi = true);
+                          try {
+                            final raw = await widget.auth.request(
+                              '/api/v1/ai-suite/projects/${widget.projectId}/working-agreement/draft',
+                              method: 'POST',
+                              body: const {},
+                            );
+                            if (raw is Map) {
+                              final m = objectOf(raw);
+                              final rawText = textOf(
+                                m,
+                                'content',
+                                textOf(m, 'draftMarkdown', ''),
+                              );
+                              if (rawText.isNotEmpty) {
+                                bodyCtrl.text = rawText;
+                              } else if (m['sections'] is List) {
+                                final secs = recordsOf(m['sections']);
+                                bodyCtrl.text = secs
+                                    .map(
+                                      (s) =>
+                                          '## ${textOf(s, 'title', 'Điều khoản')}\n${textOf(s, 'body', '')}',
+                                    )
+                                    .join('\n\n');
+                              }
+                            }
+                          } catch (e) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(errorText(e))),
+                              );
+                            }
+                          } finally {
+                            if (context.mounted) {
+                              setSheet(() => draftingAi = false);
+                            }
+                          }
+                        },
+                  icon: draftingAi
+                      ? const SizedBox.square(
+                          dimension: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.auto_awesome_outlined, size: 17),
+                  label: Text(
+                    draftingAi ? 'AI đang soạn…' : 'Gợi ý điều khoản bằng AI',
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                key: const Key('agreement-draft-content-field'),
+                controller: bodyCtrl,
+                minLines: 6,
+                maxLines: 12,
+                maxLength: 8000,
+                decoration: const InputDecoration(
+                  labelText: 'Nội dung các điều khoản',
+                  alignLabelWithHint: true,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                alignment: WrapAlignment.end,
+                children: [
+                  OutlinedButton(
+                    onPressed: () => Navigator.pop(sheetCtx),
+                    child: const Text('Hủy'),
+                  ),
+                  FilledButton(
+                    key: const Key('agreement-draft-save-btn'),
+                    onPressed: () =>
+                        Navigator.pop(sheetCtx, bodyCtrl.text.trim()),
+                    child: const Text('Lưu bản nháp'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    bodyCtrl.dispose();
+    if (!mounted || result == null || result.isEmpty) return;
+    setState(() {
+      _saving = true;
+      _message = null;
+    });
+    try {
+      // Parse "## Heading" blocks into structured sections JSON
+      final parsedSections = <Json>[];
+      final blocks = result.split(RegExp(r'\n(?=#{1,3}\s+)'));
+      for (final block in blocks) {
+        final lines = block.trim().split('\n');
+        if (lines.isEmpty) continue;
+        final first = lines.first.trim();
+        if (first.startsWith('#')) {
+          final title = first.replaceFirst(RegExp(r'^#+\s*'), '').trim();
+          final body = lines.skip(1).join('\n').trim();
+          parsedSections.add({
+            'title': title.isEmpty ? 'Điều khoản' : title,
+            'body': body,
+          });
+        } else {
+          parsedSections.add({
+            'title': 'Nội dung quy ước',
+            'body': block.trim(),
+          });
+        }
+      }
+      await widget.auth.request(
+        '/api/v1/projects/${widget.projectId}/working-agreement/draft',
+        method: 'PUT',
+        body: {
+          'contentJson': jsonEncode({'sections': parsedSections}),
+          if (existing != null &&
+              textOf(existing, 'concurrencyToken', '').isNotEmpty)
+            'concurrencyToken': textOf(existing, 'concurrencyToken', ''),
+        },
+      );
+      widget.onChanged();
+      if (mounted) {
+        setState(() {
+          _failed = false;
+          _message = 'Đã lưu bản nháp Quy ước làm việc.';
+          _revision++;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _message = errorText(error);
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _publishDraft(Json agreement) async {
+    if (_saving) return;
+    setState(() {
+      _saving = true;
+      _message = null;
+    });
+    try {
+      await widget.auth.request(
+        '/api/v1/projects/${widget.projectId}/working-agreement/publish',
+        method: 'POST',
+        body: {
+          'agreementId': idOf(agreement),
+          'concurrencyToken': textOf(agreement, 'concurrencyToken', ''),
+        },
+      );
+      widget.onChanged();
+      if (mounted) {
+        setState(() {
+          _failed = false;
+          _message =
+              'Đã ban hành Quy ước làm việc để các thành viên ký xác nhận.';
+          _revision++;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _message = errorText(error);
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _forceActivate() async {
+    if (_saving) return;
+    final reasonCtrl = TextEditingController();
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        scrollable: true,
+        title: const Text('Kích hoạt đồ án cưỡng chế?'),
+        content: TextField(
+          controller: reasonCtrl,
+          minLines: 2,
+          maxLines: 4,
+          maxLength: 500,
+          decoration: const InputDecoration(
+            labelText: 'Lý do Bộ môn chủ trì kích hoạt (bắt buộc)',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final text = reasonCtrl.text.trim();
+              if (text.length >= 10) Navigator.pop(dialog, text);
+            },
+            child: const Text('Xác nhận kích hoạt'),
+          ),
+        ],
+      ),
+    );
+    reasonCtrl.dispose();
+    if (!mounted || reason == null) return;
+    setState(() {
+      _saving = true;
+      _message = null;
+    });
+    try {
+      await widget.auth.request(
+        '/api/v1/projects/${widget.projectId}/working-agreement/force-activate',
+        method: 'POST',
+        body: {'reason': reason},
+      );
+      widget.onChanged();
+      if (mounted) {
+        setState(() {
+          _failed = false;
+          _message = 'Đã kích hoạt đồ án theo quyền Bộ môn chủ trì.';
+          _revision++;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _message = errorText(error);
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _openHistorySheet() async {
+    List<Json> items = const [];
+    try {
+      final raw = await widget.auth.request(
+        '/api/v1/projects/${widget.projectId}/working-agreement/history?page=1&pageSize=20',
+      );
+      items = raw is Map && raw['items'] is List
+          ? recordsOf(raw['items'])
+          : raw is List
+          ? recordsOf(raw)
+          : const <Json>[];
+    } catch (_) {}
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetCtx) => KeyboardSafeSheet(
+        title: 'Lịch sử phiên bản Quy ước',
+        child: items.isEmpty
+            ? const Text('Chưa có lịch sử phiên bản trước đó.')
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final item in items)
+                    RecordTile(
+                      title: 'Phiên bản v${item['version'] ?? 1}',
+                      icon: Icons.history_outlined,
+                      badge: statusText(item['status']),
+                      badgeTone: StatusBadge.toneForStatus(
+                        item['status'] as String?,
+                      ),
+                      subtitle: [
+                        if (item['publishedAt'] != null)
+                          'Ban hành: ${displayDate(item['publishedAt'])}',
+                        if (item['updatedAt'] != null)
+                          'Cập nhật: ${displayDate(item['updatedAt'])}',
+                      ].join(' · '),
+                    ),
+                ],
+              ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: !_saving,
@@ -105,32 +444,126 @@ class _WorkingAgreementScreenState extends State<WorkingAgreementScreen> {
       appBar: AppBar(
         title: const Text('Quy ước làm việc'),
         automaticallyImplyLeading: !_saving,
+        actions: [
+          IconButton(
+            key: const Key('agreement-history-btn'),
+            tooltip: 'Lịch sử phiên bản',
+            onPressed: _saving ? null : _openHistorySheet,
+            icon: const Icon(Icons.history_outlined),
+          ),
+        ],
       ),
-      body: RemotePage<Json?>(
+      body: RemotePage<({Json? agreement, Json? activeFallback, ProjectRoleContext roleCtx})>(
         title: 'Quy ước làm việc',
         showHeading: false,
         revision: _revision,
         load: () async {
-          final result = await widget.auth.request(
-            '/api/v1/projects/${widget.projectId}/working-agreement',
+          final results = await Future.wait<Object?>([
+            widget.auth.request(
+              '/api/v1/projects/${widget.projectId}/working-agreement',
+            ),
+            ProjectRoleContext.resolve(
+              widget.auth,
+              widget.projectId,
+            ).catchError(
+              (_) => ProjectRoleContext(projectId: widget.projectId),
+            ),
+          ]);
+          final agreement = results[0] == null ? null : objectOf(results[0]);
+          final roleCtx = results[1] as ProjectRoleContext;
+          Json? activeFallback;
+          // Preserve displaying active agreement when a newer DRAFT exists
+          if (agreement != null &&
+              textOf(agreement, 'status', '').toUpperCase() == 'DRAFT') {
+            try {
+              final hist = await widget.auth.request(
+                '/api/v1/projects/${widget.projectId}/working-agreement/history?page=1&pageSize=10',
+              );
+              final list = hist is Map && hist['items'] is List
+                  ? recordsOf(hist['items'])
+                  : hist is List
+                  ? recordsOf(hist)
+                  : const <Json>[];
+              for (final h in list) {
+                final st = textOf(h, 'status', '').toUpperCase();
+                if (st == 'ACTIVE' || st == 'PUBLISHED') {
+                  activeFallback = h;
+                  break;
+                }
+              }
+            } catch (_) {}
+          }
+          return (
+            agreement: agreement,
+            activeFallback: activeFallback,
+            roleCtx: roleCtx,
           );
-          return result == null ? null : objectOf(result);
         },
-        content: (context, agreement, refresh) {
+        content: (context, bundle, refresh) {
+          final agreement = bundle.agreement;
+          final roleCtx = bundle.roleCtx;
+          final memberNameById = <int, String>{
+            for (final m in roleCtx.teamMembers)
+              if (((m['userId'] ?? m['studentUserId']) as num?) != null)
+                ((m['userId'] ?? m['studentUserId']) as num).toInt(): textOf(
+                  m,
+                  'fullName',
+                  'Thành viên',
+                ),
+          };
           if (agreement == null) {
-            return const [
+            return [
+              if (_message != null) ...[
+                FeedbackBanner(_message!, failed: _failed),
+                const SizedBox(height: 14),
+              ],
               EmptyStateCard(
                 icon: Icons.handshake_outlined,
                 tone: StatusTone.info,
-                title: 'Nhóm chưa phát hành quy ước làm việc. Trưởng nhóm có thể tạo trên web.',
+                title: 'Nhóm chưa phát hành quy ước làm việc.',
+                subtitle: roleCtx.isTeamLeader
+                    ? 'Trưởng nhóm có thể soạn ngay quy ước hoặc dùng AI gợi ý.'
+                    : 'Trưởng nhóm có thể soạn và phát hành quy ước ngay trên ứng dụng hoặc web.',
+                action: roleCtx.isTeamLeader
+                    ? FilledButton.icon(
+                        key: const Key('agreement-create-draft-btn'),
+                        onPressed: _saving
+                            ? null
+                            : () => _openDraftEditor(null),
+                        icon: const Icon(Icons.edit_note_outlined, size: 18),
+                        label: const Text('Soạn Quy ước làm việc'),
+                      )
+                    : null,
               ),
+              if (roleCtx.isLeadDepartmentStaff) ...[
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  key: const Key('agreement-force-activate-btn'),
+                  onPressed: _saving ? null : _forceActivate,
+                  icon: const Icon(Icons.bolt_outlined, size: 18),
+                  label: const Text('Kích hoạt đồ án cưỡng chế (Bộ môn)'),
+                ),
+              ],
             ];
           }
           final acceptedByMe = agreement['acceptedByMe'] == true;
           final acceptances = agreement['acceptances'] is List
               ? recordsOf(agreement['acceptances'])
               : const <Json>[];
-          final memberCount = (agreement['memberCount'] as num?)?.toInt() ?? 0;
+          final signedUserIds = acceptances
+              .map((a) => (a['userId'] as num?)?.toInt() ?? 0)
+              .where((id) => id > 0)
+              .toSet();
+          final pendingMembers = roleCtx.teamMembers.where((m) {
+            final uid =
+                (m['userId'] as num?)?.toInt() ??
+                (m['studentUserId'] as num?)?.toInt() ??
+                0;
+            return uid > 0 && !signedUserIds.contains(uid);
+          }).toList();
+          final memberCount =
+              (agreement['memberCount'] as num?)?.toInt() ??
+              (roleCtx.teamMembers.isNotEmpty ? roleCtx.teamMembers.length : 0);
           final sections = _parseSections(agreement);
           final status = textOf(agreement, 'status').toUpperCase();
           final actions = agreement['actions'] is List
@@ -165,6 +598,16 @@ class _WorkingAgreementScreenState extends State<WorkingAgreementScreen> {
             if (_message != null) ...[
               FeedbackBanner(_message!, failed: _failed),
               const SizedBox(height: 14),
+            ],
+            if (bundle.activeFallback != null) ...[
+              AcademicNotice(
+                tone: NoticeTone.info,
+                title:
+                    'Bản hiệu lực hiện hành: v${bundle.activeFallback!['version'] ?? 1}',
+                message:
+                    'Nhóm đang soạn bản nháp mới v${agreement['version'] ?? 2}. Bản hiệu lực cũ vẫn áp dụng cho đến khi bản mới được ban hành.',
+              ),
+              const SizedBox(height: 12),
             ],
             AcademicHeroCard(
               child: Column(
@@ -208,7 +651,43 @@ class _WorkingAgreementScreenState extends State<WorkingAgreementScreen> {
                 ],
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
+            if (roleCtx.isTeamLeader || roleCtx.isLeadDepartmentStaff) ...[
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (roleCtx.isTeamLeader)
+                    OutlinedButton.icon(
+                      key: const Key('agreement-edit-draft-btn'),
+                      onPressed: _saving
+                          ? null
+                          : () => _openDraftEditor(agreement),
+                      icon: const Icon(Icons.edit_outlined, size: 17),
+                      label: Text(
+                        status == 'DRAFT' ? 'Sửa bản nháp' : 'Soạn bản mới',
+                      ),
+                    ),
+                  if (roleCtx.isTeamLeader && status == 'DRAFT')
+                    FilledButton.icon(
+                      key: const Key('agreement-publish-btn'),
+                      onPressed: _saving
+                          ? null
+                          : () => _publishDraft(agreement),
+                      icon: const Icon(Icons.publish_outlined, size: 17),
+                      label: const Text('Ban hành quy ước'),
+                    ),
+                  if (roleCtx.isLeadDepartmentStaff)
+                    OutlinedButton.icon(
+                      key: const Key('agreement-force-activate-btn'),
+                      onPressed: _saving ? null : _forceActivate,
+                      icon: const Icon(Icons.bolt_outlined, size: 17),
+                      label: const Text('Kích hoạt cưỡng chế'),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 14),
+            ],
             if (canAccept) ...[
               AcademicAction(
                 buttonKey: const Key('accept-agreement-button'),
@@ -229,7 +708,9 @@ class _WorkingAgreementScreenState extends State<WorkingAgreementScreen> {
               AcademicNotice(
                 tone: NoticeTone.info,
                 title: 'Trạng thái quy ước nhóm',
-                message: readinessReasons.map(statusText).join(' · '),
+                message: readinessReasons
+                    .map(_humanizeAgreementReason)
+                    .join(' · '),
               ),
               const SizedBox(height: 18),
             ],
@@ -246,29 +727,56 @@ class _WorkingAgreementScreenState extends State<WorkingAgreementScreen> {
               ),
               const SizedBox(height: 8),
               for (final acc in acceptances)
-                RecordTile(
-                  title: textOf(
-                    acc,
-                    'fullName',
-                    textOf(
-                      acc,
-                      'userName',
-                      'Thành viên #${acc['userId'] ?? ''}',
-                    ),
-                  ),
-                  leadingWidget: InitialsAvatar(
-                    name: textOf(
+                Builder(
+                  builder: (_) {
+                    final uid = (acc['userId'] as num?)?.toInt() ?? 0;
+                    final displayName = textOf(
                       acc,
                       'fullName',
-                      textOf(acc, 'userName', 'TV'),
-                    ),
+                      textOf(
+                        acc,
+                        'userName',
+                        memberNameById[uid] ?? 'Thành viên #$uid',
+                      ),
+                    );
+                    return RecordTile(
+                      title: displayName,
+                      leadingWidget: InitialsAvatar(
+                        name: displayName,
+                        size: 36,
+                      ),
+                      badge: 'Đã đồng thuận',
+                      badgeTone: StatusTone.success,
+                      subtitle: acc['acceptedAt'] != null
+                          ? 'Xác nhận lúc ${displayDate(acc['acceptedAt'])}'
+                          : 'Đã ký quy ước nhóm',
+                    );
+                  },
+                ),
+              const SizedBox(height: 12),
+            ],
+            if (pendingMembers.isNotEmpty) ...[
+              SectionHeader(
+                'Đang chờ ký xác nhận',
+                icon: Icons.hourglass_bottom_outlined,
+                trailing: StatusBadge(
+                  '${pendingMembers.length} người',
+                  tone: StatusTone.warning,
+                ),
+              ),
+              const SizedBox(height: 8),
+              for (final m in pendingMembers)
+                RecordTile(
+                  title: textOf(m, 'fullName', 'Thành viên'),
+                  leadingWidget: InitialsAvatar(
+                    name: textOf(m, 'fullName', 'TV'),
                     size: 36,
                   ),
-                  badge: 'Đã đồng thuận',
-                  badgeTone: StatusTone.success,
-                  subtitle: acc['acceptedAt'] != null
-                      ? 'Xác nhận lúc ${displayDate(acc['acceptedAt'])}'
-                      : 'Đã ký quy ước nhóm',
+                  badge: 'Chờ ký',
+                  badgeTone: StatusTone.warning,
+                  subtitle: m['isLeader'] == true
+                      ? 'Trưởng nhóm'
+                      : 'Thành viên',
                 ),
               const SizedBox(height: 14),
             ],
@@ -312,10 +820,19 @@ class ActionItemsScreen extends StatefulWidget {
 
 class _ActionItemsScreenState extends State<ActionItemsScreen>
     with SyncBusMixin<ActionItemsScreen> {
+  final _searchCtrl = TextEditingController();
   String _statusFilter = '';
+  String _sourceFilter = '';
+  String _search = '';
   int _revision = 0;
   bool _saving = false;
   bool _openingCreate = false;
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   Set<SyncTopic> get syncTopics => const {
@@ -364,6 +881,7 @@ class _ActionItemsScreenState extends State<ActionItemsScreen>
   Future<void> _changeStatus(Json item) async {
     if (_saving) return;
     final current = textOf(item, 'status', 'TODO').toUpperCase();
+    final terminal = current == 'DONE' || current == 'CANCELLED';
     final options = _allowedNextStatuses(current);
     final nextStatus = await showModalBottomSheet<String>(
       context: context,
@@ -376,6 +894,22 @@ class _ActionItemsScreenState extends State<ActionItemsScreen>
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (!terminal) ...[
+              ListTile(
+                key: ValueKey('edit-action-item-${idOf(item)}'),
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(
+                  Icons.edit_outlined,
+                  color: AppColors.primary,
+                ),
+                title: const Text('Chỉnh sửa nội dung & hạn'),
+                subtitle: const Text(
+                  'Cập nhật tiêu đề, mô tả, người phụ trách, hạn hoặc liên kết',
+                ),
+                onTap: () => Navigator.pop(sheet, '__EDIT__'),
+              ),
+              const Divider(height: 8),
+            ],
             for (final target in options)
               ListTile(
                 contentPadding: EdgeInsets.zero,
@@ -401,6 +935,10 @@ class _ActionItemsScreenState extends State<ActionItemsScreen>
       ),
     );
     if (!mounted || nextStatus == null) return;
+    if (nextStatus == '__EDIT__') {
+      await _create(editingItem: item);
+      return;
+    }
 
     if (nextStatus == 'DONE' || nextStatus == 'CANCELLED') {
       final confirmed = await showDialog<bool>(
@@ -462,44 +1000,92 @@ class _ActionItemsScreenState extends State<ActionItemsScreen>
     }
   }
 
-  Future<void> _create() async {
+  Future<
+    ({
+      List<Json> meetings,
+      List<Json> reports,
+      List<Json> members,
+      List<Json> tasks,
+      List<Json> milestones,
+    })
+  >
+  _fetchFormCatalogs({required bool needSources}) async {
+    final results = await Future.wait<Object?>([
+      if (needSources)
+        widget.auth
+            .request(
+              '/api/v1/projects/${widget.projectId}/meetings?page=1&pageSize=20',
+            )
+            .catchError((_) => null)
+      else
+        Future<Object?>.value(null),
+      if (needSources)
+        widget.auth
+            .request(
+              '/api/v1/projects/${widget.projectId}/progress-reports?page=1&pageSize=20',
+            )
+            .catchError((_) => null)
+      else
+        Future<Object?>.value(null),
+      ProjectRoleContext.resolve(
+        widget.auth,
+        widget.projectId,
+      ).catchError((_) => ProjectRoleContext(projectId: widget.projectId)),
+      widget.auth
+          .request(
+            '/api/v1/tasks/project/${widget.projectId}?page=1&pageSize=40',
+          )
+          .catchError((_) => null),
+      widget.auth
+          .request('/api/v1/milestones/project/${widget.projectId}')
+          .catchError((_) => null),
+    ]);
+    final meetings = results[0] is Json && (results[0] as Json)['items'] is List
+        ? recordsOf((results[0] as Json)['items'])
+              .where((m) => m['status'] != 'CANCELLED')
+              .toList()
+        : const <Json>[];
+    final reports = results[1] is Json && (results[1] as Json)['items'] is List
+        ? recordsOf((results[1] as Json)['items'])
+        : const <Json>[];
+    final roleCtx = results[2] as ProjectRoleContext;
+    final tasks = results[3] is Json && (results[3] as Json)['items'] is List
+        ? recordsOf((results[3] as Json)['items'])
+        : const <Json>[];
+    final milestones = results[4] is List
+        ? recordsOf(results[4])
+        : const <Json>[];
+    return (
+      meetings: meetings,
+      reports: reports,
+      members: roleCtx.teamMembers,
+      tasks: tasks,
+      milestones: milestones,
+    );
+  }
+
+  Future<void> _create({Json? editingItem}) async {
     if (_saving || _openingCreate) return;
     _openingCreate = true;
-    List<Json> meetings = const [];
-    List<Json> reports = const [];
     try {
-      if (widget.meetingId == null && widget.progressReportId == null) {
-        final sources = await Future.wait<Object?>([
-          widget.auth
-              .request(
-                '/api/v1/projects/${widget.projectId}/meetings?page=1&pageSize=20',
-              )
-              .catchError((_) => null),
-          widget.auth
-              .request(
-                '/api/v1/projects/${widget.projectId}/progress-reports?page=1&pageSize=20',
-              )
-              .catchError((_) => null),
-        ]);
-        if (!mounted) return;
-        if (sources[0] is Json && (sources[0] as Json)['items'] is List) {
-          meetings = recordsOf((sources[0] as Json)['items'])
-              .where((m) => m['status'] != 'CANCELLED')
-              .toList();
-        }
-        if (sources[1] is Json && (sources[1] as Json)['items'] is List) {
-          reports = recordsOf((sources[1] as Json)['items']);
-        }
-        if (meetings.isEmpty && reports.isEmpty) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                'Cần có ít nhất một cuộc họp hoặc báo cáo tiến độ để gắn mục hành động.',
-              ),
+      final isEdit = editingItem != null;
+      final needSources =
+          !isEdit &&
+          widget.meetingId == null &&
+          widget.progressReportId == null;
+      final catalogs = await _fetchFormCatalogs(needSources: needSources);
+      if (!mounted) return;
+      if (needSources &&
+          catalogs.meetings.isEmpty &&
+          catalogs.reports.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Cần có ít nhất một cuộc họp hoặc báo cáo tiến độ để gắn mục hành động.',
             ),
-          );
-          return;
-        }
+          ),
+        );
+        return;
       }
 
       final payload = await showDialog<Json>(
@@ -507,17 +1093,33 @@ class _ActionItemsScreenState extends State<ActionItemsScreen>
         builder: (_) => _CreateActionItemDialog(
           fixedMeetingId: widget.meetingId,
           fixedReportId: widget.progressReportId,
-          meetings: meetings,
-          reports: reports,
+          meetings: catalogs.meetings,
+          reports: catalogs.reports,
+          members: catalogs.members,
+          tasks: catalogs.tasks,
+          milestones: catalogs.milestones,
+          editingItem: editingItem,
         ),
       );
       if (!mounted || payload == null) return;
       setState(() => _saving = true);
-      await widget.auth.request(
-        '/api/v1/projects/${widget.projectId}/action-items',
-        method: 'POST',
-        body: payload,
-      );
+      if (isEdit) {
+        await widget.auth.request(
+          '/api/v1/projects/${widget.projectId}/action-items/${idOf(editingItem)}',
+          method: 'PUT',
+          body: {
+            ...payload,
+            if (editingItem['concurrencyToken'] != null)
+              'concurrencyToken': editingItem['concurrencyToken'],
+          },
+        );
+      } else {
+        await widget.auth.request(
+          '/api/v1/projects/${widget.projectId}/action-items',
+          method: 'POST',
+          body: payload,
+        );
+      }
       widget.onChanged();
       WorkspaceSyncBus.instance.emit(const {
         SyncTopic.project,
@@ -539,6 +1141,96 @@ class _ActionItemsScreenState extends State<ActionItemsScreen>
     }
   }
 
+  int get _extraFilterCount =>
+      (_search.isNotEmpty ? 1 : 0) + (_sourceFilter.isNotEmpty ? 1 : 0);
+
+  Future<void> _openFilterSheet() async {
+    var draftSearch = _search;
+    var draftSource = _sourceFilter;
+    final ctrl = TextEditingController(text: _search);
+    await showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sheetCtx, setSheet) => KeyboardSafeSheet(
+          title: 'Tìm kiếm & lọc việc cần làm',
+          footer: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () {
+                    setState(() {
+                      _search = '';
+                      _sourceFilter = '';
+                      _searchCtrl.clear();
+                    });
+                    Navigator.pop(sheetCtx);
+                  },
+                  child: const Text('Đặt lại'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton(
+                  onPressed: () {
+                    setState(() {
+                      _search = draftSearch.trim();
+                      _sourceFilter = draftSource;
+                      _searchCtrl.text = _search;
+                    });
+                    Navigator.pop(sheetCtx);
+                  },
+                  child: const Text('Áp dụng'),
+                ),
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                key: const Key('action-items-search-input'),
+                controller: ctrl,
+                decoration: const InputDecoration(
+                  labelText: 'Tìm theo tiêu đề, mô tả hoặc người phụ trách',
+                  prefixIcon: Icon(Icons.search),
+                ),
+                onChanged: (v) => draftSearch = v,
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Nguồn phát sinh',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final entry in const {
+                    '': 'Mọi nguồn',
+                    'MEETING': 'Cuộc họp',
+                    'PROGRESS_REPORT': 'Báo cáo tuần',
+                    'DOCUMENT_ANNOTATION': 'Nhận xét tài liệu',
+                    'SUPERVISOR_BROADCAST': 'Mốc kiểm tra chung',
+                  }.entries)
+                    ChoiceChip(
+                      label: Text(entry.value),
+                      selected: draftSource == entry.key,
+                      onSelected: (_) =>
+                          setSheet(() => draftSource = entry.key),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    ctrl.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final queryMap = <String, String>{
@@ -557,6 +1249,17 @@ class _ActionItemsScreenState extends State<ActionItemsScreen>
           title: const Text('Việc cần làm sau họp'),
           automaticallyImplyLeading: !_saving,
           actions: [
+            Badge(
+              isLabelVisible: _extraFilterCount > 0,
+              label: Text('$_extraFilterCount'),
+              backgroundColor: AppColors.primary,
+              child: IconButton(
+                key: const Key('action-items-filter-btn'),
+                tooltip: 'Tìm & lọc theo nguồn',
+                onPressed: _saving ? null : _openFilterSheet,
+                icon: const Icon(Icons.filter_list),
+              ),
+            ),
             IconButton(
               tooltip: 'Thêm việc cần làm',
               onPressed: _saving ? null : _create,
@@ -594,15 +1297,50 @@ class _ActionItemsScreenState extends State<ActionItemsScreen>
                   ),
               ],
             ),
-            const SizedBox(height: 14),
+            if (_extraFilterCount > 0) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  if (_search.isNotEmpty)
+                    InputChip(
+                      label: Text('Tìm: $_search'),
+                      onDeleted: () => setState(() {
+                        _search = '';
+                        _searchCtrl.clear();
+                      }),
+                    ),
+                  if (_sourceFilter.isNotEmpty)
+                    InputChip(
+                      label: Text('Nguồn: ${statusText(_sourceFilter)}'),
+                      onDeleted: () => setState(() => _sourceFilter = ''),
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 10),
           ],
           item: (context, item, refresh) {
             final status = textOf(item, 'status', 'TODO').toUpperCase();
             if (_statusFilter.isNotEmpty && status != _statusFilter) {
               return const SizedBox.shrink();
             }
-            final terminal = status == 'DONE' || status == 'CANCELLED';
             final sourceType = textOf(item, 'sourceType', '').toUpperCase();
+            if (_sourceFilter.isNotEmpty && sourceType != _sourceFilter) {
+              return const SizedBox.shrink();
+            }
+            if (_search.isNotEmpty) {
+              final q = _search.toLowerCase();
+              final hay =
+                  '${textOf(item, 'title', '')} ${textOf(item, 'description', '')} ${textOf(item, 'ownerName', '')}'
+                      .toLowerCase();
+              if (!hay.contains(q)) return const SizedBox.shrink();
+            }
+            final terminal = status == 'DONE' || status == 'CANCELLED';
+            final desc = textOf(item, 'description', '').trim();
+            final linkedTaskId = (item['taskId'] as num?)?.toInt();
+            final linkedMilestoneId = (item['milestoneId'] as num?)?.toInt();
             final sourceBadge = switch (sourceType) {
               'DOCUMENT_ANNOTATION' => (
                 'Từ Nhận xét tài liệu',
@@ -631,8 +1369,17 @@ class _ActionItemsScreenState extends State<ActionItemsScreen>
               badgeTone: StatusBadge.toneForStatus(status),
               secondaryBadge: sourceBadge?.$1,
               secondaryBadgeTone: sourceBadge?.$2 ?? StatusTone.neutral,
-              subtitle:
-                  '${textOf(item, 'ownerName', 'Chưa phân công')}${item['dueAt'] != null ? ' · Hạn ${displayDate(item['dueAt'])}' : ''}${terminal ? ' · Chạm để mở lại nếu có quyền' : ' · Chạm để đổi trạng thái'}',
+              subtitle: [
+                '${textOf(item, 'ownerName', 'Chưa phân công')}${item['dueAt'] != null ? ' · Hạn ${displayDate(item['dueAt'])}' : ''}',
+                if (desc.isNotEmpty) desc,
+                if (linkedTaskId != null && linkedTaskId > 0)
+                  'Liên kết việc #$linkedTaskId',
+                if (linkedMilestoneId != null && linkedMilestoneId > 0)
+                  'Liên kết mốc #$linkedMilestoneId',
+                terminal
+                    ? 'Chạm để mở lại nếu có quyền'
+                    : 'Chạm để đổi trạng thái',
+              ].join('\n'),
               onTap: _saving ? null : () => _changeStatus(item),
             );
           },
@@ -648,12 +1395,20 @@ class _CreateActionItemDialog extends StatefulWidget {
     this.fixedReportId,
     required this.meetings,
     required this.reports,
+    this.members = const [],
+    this.tasks = const [],
+    this.milestones = const [],
+    this.editingItem,
   });
 
   final int? fixedMeetingId;
   final int? fixedReportId;
   final List<Json> meetings;
   final List<Json> reports;
+  final List<Json> members;
+  final List<Json> tasks;
+  final List<Json> milestones;
+  final Json? editingItem;
 
   @override
   State<_CreateActionItemDialog> createState() =>
@@ -662,18 +1417,39 @@ class _CreateActionItemDialog extends StatefulWidget {
 
 class _CreateActionItemDialogState extends State<_CreateActionItemDialog> {
   final _titleCtrl = TextEditingController();
+  final _descCtrl = TextEditingController();
   late String _sourceType;
   int? _meetingId;
   int? _reportId;
+  int? _ownerId;
+  int? _taskId;
+  int? _milestoneId;
+  DateTime? _dueAt;
   String? _error;
+  bool _showAdvanced = false;
 
+  bool get _isEditing => widget.editingItem != null;
   bool get _hasFixedSource =>
-      widget.fixedMeetingId != null || widget.fixedReportId != null;
+      _isEditing ||
+      widget.fixedMeetingId != null ||
+      widget.fixedReportId != null;
 
   @override
   void initState() {
     super.initState();
-    if (widget.fixedMeetingId != null) {
+    final edit = widget.editingItem;
+    if (edit != null) {
+      _showAdvanced = true;
+      _titleCtrl.text = textOf(edit, 'title', '');
+      _descCtrl.text = textOf(edit, 'description', '');
+      _sourceType = textOf(edit, 'sourceType', 'MEETING');
+      _meetingId = (edit['meetingId'] as num?)?.toInt();
+      _reportId = (edit['progressReportId'] as num?)?.toInt();
+      _ownerId = (edit['ownerId'] as num?)?.toInt();
+      _taskId = (edit['taskId'] as num?)?.toInt();
+      _milestoneId = (edit['milestoneId'] as num?)?.toInt();
+      _dueAt = parseApiUtcTimestamp(edit['dueAt'])?.toLocal();
+    } else if (widget.fixedMeetingId != null) {
       _sourceType = 'MEETING';
       _meetingId = widget.fixedMeetingId;
     } else if (widget.fixedReportId != null) {
@@ -691,7 +1467,44 @@ class _CreateActionItemDialogState extends State<_CreateActionItemDialog> {
   @override
   void dispose() {
     _titleCtrl.dispose();
+    _descCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickDue() async {
+    final now = DateTime.now();
+    final initial = _dueAt != null && _dueAt!.isAfter(now)
+        ? _dueAt!
+        : now.add(const Duration(days: 2));
+    final date = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: now,
+      lastDate: DateTime(2100),
+    );
+    if (date == null || !mounted) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(_dueAt ?? initial),
+    );
+    if (time == null || !mounted) return;
+    final chosen = DateTime(
+      date.year,
+      date.month,
+      date.day,
+      time.hour,
+      time.minute,
+    );
+    if (!chosen.isAfter(DateTime.now())) {
+      setState(
+        () => _error = 'Hạn hoàn thành phải ở thời điểm trong tương lai.',
+      );
+      return;
+    }
+    setState(() {
+      _dueAt = chosen;
+      _error = null;
+    });
   }
 
   void _submit() {
@@ -700,114 +1513,273 @@ class _CreateActionItemDialogState extends State<_CreateActionItemDialog> {
       setState(() => _error = 'Nhập nội dung việc cần làm.');
       return;
     }
-    if (_sourceType == 'MEETING' && _meetingId == null) {
-      setState(() => _error = 'Chọn cuộc họp liên quan.');
+    if (!_isEditing) {
+      if (_sourceType == 'MEETING' && _meetingId == null) {
+        setState(() => _error = 'Chọn cuộc họp liên quan.');
+        return;
+      }
+      if (_sourceType == 'PROGRESS_REPORT' && _reportId == null) {
+        setState(() => _error = 'Chọn báo cáo tiến độ liên quan.');
+        return;
+      }
+    }
+    if (_dueAt != null && !_dueAt!.isAfter(DateTime.now())) {
+      setState(
+        () => _error = 'Hạn hoàn thành phải ở thời điểm trong tương lai.',
+      );
       return;
     }
-    if (_sourceType == 'PROGRESS_REPORT' && _reportId == null) {
-      setState(() => _error = 'Chọn báo cáo tiến độ liên quan.');
-      return;
-    }
+    final desc = _descCtrl.text.trim();
     Navigator.pop<Json>(context, {
-      'sourceType': _sourceType,
-      if (_sourceType == 'MEETING') 'meetingId': _meetingId,
-      if (_sourceType == 'PROGRESS_REPORT') 'progressReportId': _reportId,
+      if (!_isEditing) 'sourceType': _sourceType,
+      if (!_isEditing && _sourceType == 'MEETING') 'meetingId': _meetingId,
+      if (!_isEditing && _sourceType == 'PROGRESS_REPORT')
+        'progressReportId': _reportId,
       'title': title,
+      'description': desc.isEmpty ? null : desc,
+      'ownerId': _ownerId,
+      'dueAt': _dueAt?.toUtc().toIso8601String(),
+      'taskId': _taskId,
+      'milestoneId': _milestoneId,
     });
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    scrollable: true,
-    title: const Text('Thêm việc cần làm'),
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (!_hasFixedSource) ...[
-          if (widget.meetings.isNotEmpty && widget.reports.isNotEmpty) ...[
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                ChoiceChip(
-                  label: const Text('Từ cuộc họp'),
-                  selected: _sourceType == 'MEETING',
-                  onSelected: (_) => setState(() {
-                    _sourceType = 'MEETING';
-                    _meetingId ??= idOf(widget.meetings.first);
-                    _error = null;
-                  }),
-                ),
-                ChoiceChip(
-                  label: const Text('Từ báo cáo'),
-                  selected: _sourceType == 'PROGRESS_REPORT',
-                  onSelected: (_) => setState(() {
-                    _sourceType = 'PROGRESS_REPORT';
-                    _reportId ??= idOf(widget.reports.first);
-                    _error = null;
-                  }),
-                ),
-              ],
-            ),
+  Widget build(BuildContext context) {
+    final validMemberIds = widget.members
+        .map((m) => (m['userId'] as num?)?.toInt() ?? 0)
+        .toSet();
+    final validTaskIds = widget.tasks.map(idOf).toSet();
+    final validMilestoneIds = widget.milestones.map(idOf).toSet();
+    return AlertDialog(
+      scrollable: true,
+      title: Text(_isEditing ? 'Chỉnh sửa việc cần làm' : 'Thêm việc cần làm'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!_hasFixedSource) ...[
+            if (widget.meetings.isNotEmpty && widget.reports.isNotEmpty) ...[
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  ChoiceChip(
+                    label: const Text('Từ cuộc họp'),
+                    selected: _sourceType == 'MEETING',
+                    onSelected: (_) => setState(() {
+                      _sourceType = 'MEETING';
+                      _meetingId ??= idOf(widget.meetings.first);
+                      _error = null;
+                    }),
+                  ),
+                  ChoiceChip(
+                    label: const Text('Từ báo cáo'),
+                    selected: _sourceType == 'PROGRESS_REPORT',
+                    onSelected: (_) => setState(() {
+                      _sourceType = 'PROGRESS_REPORT';
+                      _reportId ??= idOf(widget.reports.first);
+                      _error = null;
+                    }),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+            ],
+            if (_sourceType == 'MEETING' && widget.meetings.isNotEmpty)
+              DropdownButtonFormField<int>(
+                initialValue: _meetingId,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Cuộc họp nguồn'),
+                items: [
+                  for (final m in widget.meetings)
+                    DropdownMenuItem(
+                      value: idOf(m),
+                      child: Text(
+                        textOf(m, 'title', 'Cuộc họp #${idOf(m)}'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _meetingId = v),
+              ),
+            if (_sourceType == 'PROGRESS_REPORT' && widget.reports.isNotEmpty)
+              DropdownButtonFormField<int>(
+                initialValue: _reportId,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Báo cáo nguồn'),
+                items: [
+                  for (final r in widget.reports)
+                    DropdownMenuItem(
+                      value: idOf(r),
+                      child: Text(
+                        '${statusText(r['reportType'])} · ${displayDate(r['periodStart'])}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _reportId = v),
+              ),
             const SizedBox(height: 12),
           ],
-          if (_sourceType == 'MEETING' && widget.meetings.isNotEmpty)
-            DropdownButtonFormField<int>(
-              initialValue: _meetingId,
-              isExpanded: true,
-              decoration: const InputDecoration(labelText: 'Cuộc họp nguồn'),
-              items: [
-                for (final m in widget.meetings)
-                  DropdownMenuItem(
-                    value: idOf(m),
-                    child: Text(
-                      textOf(m, 'title', 'Cuộc họp #${idOf(m)}'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-              ],
-              onChanged: (v) => setState(() => _meetingId = v),
+          TextField(
+            key: const Key('action-item-title-field'),
+            controller: _titleCtrl,
+            maxLength: 300,
+            decoration: InputDecoration(
+              labelText: 'Nội dung việc cần làm *',
+              errorText: _error,
             ),
-          if (_sourceType == 'PROGRESS_REPORT' && widget.reports.isNotEmpty)
-            DropdownButtonFormField<int>(
-              initialValue: _reportId,
-              isExpanded: true,
-              decoration: const InputDecoration(labelText: 'Báo cáo nguồn'),
-              items: [
-                for (final r in widget.reports)
-                  DropdownMenuItem(
-                    value: idOf(r),
-                    child: Text(
-                      '${statusText(r['reportType'])} · ${displayDate(r['periodStart'])}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-              ],
-              onChanged: (v) => setState(() => _reportId = v),
-            ),
-          const SizedBox(height: 12),
-        ],
-        TextField(
-          controller: _titleCtrl,
-          maxLength: 200,
-          decoration: InputDecoration(
-            labelText: 'Nội dung việc cần làm',
-            errorText: _error,
           ),
+          const SizedBox(height: 6),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              key: const Key('action-item-toggle-advanced'),
+              onPressed: () => setState(() => _showAdvanced = !_showAdvanced),
+              icon: Icon(
+                _showAdvanced ? Icons.expand_less : Icons.tune_outlined,
+                size: 18,
+              ),
+              label: Text(
+                _showAdvanced
+                    ? 'Thu gọn tùy chọn nâng cao'
+                    : 'Mô tả, người phụ trách, hạn & liên kết',
+              ),
+            ),
+          ),
+          if (_showAdvanced) ...[
+            const SizedBox(height: 8),
+            TextField(
+              key: const Key('action-item-desc-field'),
+              controller: _descCtrl,
+              minLines: 2,
+              maxLines: 4,
+              maxLength: 2000,
+              decoration: const InputDecoration(
+                labelText: 'Mô tả chi tiết (không bắt buộc)',
+              ),
+            ),
+            if (widget.members.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              DropdownButtonFormField<int?>(
+                initialValue:
+                    _ownerId != null && validMemberIds.contains(_ownerId)
+                    ? _ownerId
+                    : null,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Người phụ trách'),
+                items: [
+                  const DropdownMenuItem<int?>(
+                    value: null,
+                    child: Text('Chưa phân công'),
+                  ),
+                  for (final m in widget.members)
+                    DropdownMenuItem<int?>(
+                      value: (m['userId'] as num?)?.toInt(),
+                      child: Text(
+                        textOf(m, 'fullName', 'Thành viên'),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _ownerId = v),
+              ),
+            ],
+            const SizedBox(height: 10),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.event_outlined),
+              title: const Text('Hạn hoàn thành'),
+              subtitle: Text(
+                _dueAt == null
+                    ? 'Chưa đặt hạn'
+                    : displayDate(_dueAt!.toUtc().toIso8601String()),
+              ),
+              onTap: _pickDue,
+              trailing: _dueAt != null
+                  ? IconButton(
+                      tooltip: 'Xóa hạn',
+                      icon: const Icon(Icons.clear),
+                      onPressed: () => setState(() => _dueAt = null),
+                    )
+                  : const Icon(Icons.chevron_right),
+            ),
+            if (widget.tasks.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              DropdownButtonFormField<int?>(
+                initialValue: _taskId != null && validTaskIds.contains(_taskId)
+                    ? _taskId
+                    : null,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Liên kết Công việc (tùy chọn)',
+                ),
+                items: [
+                  const DropdownMenuItem<int?>(
+                    value: null,
+                    child: Text('Không liên kết'),
+                  ),
+                  for (final t in widget.tasks)
+                    DropdownMenuItem<int?>(
+                      value: idOf(t),
+                      child: Text(
+                        textOf(t, 'title', 'Việc #${idOf(t)}'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _taskId = v),
+              ),
+            ],
+            if (widget.milestones.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              DropdownButtonFormField<int?>(
+                initialValue:
+                    _milestoneId != null &&
+                        validMilestoneIds.contains(_milestoneId)
+                    ? _milestoneId
+                    : null,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Liên kết Mốc tiến độ (tùy chọn)',
+                ),
+                items: [
+                  const DropdownMenuItem<int?>(
+                    value: null,
+                    child: Text('Không liên kết'),
+                  ),
+                  for (final ms in widget.milestones)
+                    DropdownMenuItem<int?>(
+                      value: idOf(ms),
+                      child: Text(
+                        textOf(ms, 'title', 'Mốc #${idOf(ms)}'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _milestoneId = v),
+              ),
+            ],
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Hủy'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: Text(_isEditing ? 'Lưu' : 'Tạo'),
         ),
       ],
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Hủy'),
-      ),
-      FilledButton(onPressed: _submit, child: const Text('Tạo')),
-    ],
-  );
+    );
+  }
 }
 
 /// Read-only hub tracking: Health Pulse (lecturer), Pinned Resources, Deliverables & Reference Documents.
@@ -816,10 +1788,12 @@ class ProjectTrackingScreen extends StatefulWidget {
     super.key,
     required this.auth,
     required this.projectId,
+    this.initialTab = 'hub',
   });
 
   final AuthController auth;
   final int projectId;
+  final String initialTab;
 
   @override
   State<ProjectTrackingScreen> createState() => _ProjectTrackingScreenState();
@@ -827,7 +1801,8 @@ class ProjectTrackingScreen extends StatefulWidget {
 
 class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
     with SyncBusMixin<ProjectTrackingScreen> {
-  String _tab = 'hub';
+  late String _tab = widget.initialTab;
+  String _deliverableStatusFilter = '';
   int _revision = 0;
 
   @override
@@ -974,11 +1949,35 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
       'pins': results[1],
       'deliverables': results[2],
       'projectFiles': results[3],
+      'projectStatus': projectDetail != null
+          ? textOf(projectDetail, 'status', 'ACTIVE').toUpperCase()
+          : 'ACTIVE',
       'fileAnnotationSummaries': fileAnnotationSummaries,
       'departmentDocuments': deptDocs,
       'flmUrl': externalUri(flmRaw) != null ? flmRaw : null,
       'errors': errors,
     };
+  }
+
+  Future<void> _openDeliverableDetail(
+    Json item,
+    String projectStatus,
+    Future<void> Function() refresh,
+  ) async {
+    final deliverableId = idOf(item);
+    if (deliverableId <= 0) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (_) => _DeliverableDetailSheet(
+        auth: widget.auth,
+        projectId: widget.projectId,
+        deliverable: item,
+        projectActive: projectStatus == 'ACTIVE',
+      ),
+    );
+    if (mounted) await refresh();
   }
 
   Future<void> _openUrl(String raw) async {
@@ -1092,14 +2091,117 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
                         height: 1.5,
                       ),
                     ),
+                    if (pulse['evaluatedAtUtc'] != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'Đánh giá lúc: ${displayDate(pulse['evaluatedAtUtc'])}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                    ],
+                    if (pulse['signals'] is Map) ...[
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: () {
+                          final sig = objectOf(pulse['signals']);
+                          final chips = <Widget>[];
+                          if (sig['evidenceReadyPercent'] is num) {
+                            final p = (sig['evidenceReadyPercent'] as num)
+                                .round();
+                            final req =
+                                (sig['totalMandatoryGateRequirements'] as num?)
+                                    ?.toInt();
+                            chips.add(
+                              StatusBadge(
+                                req == 0
+                                    ? 'Minh chứng: 0 mục bắt buộc'
+                                    : 'Minh chứng: $p%${req != null ? ' ($req mục)' : ''}',
+                                tone: req == 0
+                                    ? StatusTone.neutral
+                                    : p >= 80
+                                    ? StatusTone.success
+                                    : p >= 50
+                                    ? StatusTone.warning
+                                    : StatusTone.danger,
+                              ),
+                            );
+                          }
+                          if (sig['blockedOver48hCount'] is num) {
+                            final b = (sig['blockedOver48hCount'] as num)
+                                .toInt();
+                            chips.add(
+                              StatusBadge(
+                                'Chặn >48h: $b',
+                                tone: b == 0
+                                    ? StatusTone.success
+                                    : b == 1
+                                    ? StatusTone.warning
+                                    : StatusTone.danger,
+                              ),
+                            );
+                          }
+                          if (sig['weeklyReportsLast14Days'] is num) {
+                            final r = (sig['weeklyReportsLast14Days'] as num)
+                                .toInt();
+                            chips.add(
+                              StatusBadge(
+                                'Báo cáo 14d: $r',
+                                tone: r >= 1
+                                    ? StatusTone.success
+                                    : StatusTone.warning,
+                              ),
+                            );
+                          }
+                          if (sig['interdisciplinaryBalanceRatio'] is num) {
+                            final ratio =
+                                (sig['interdisciplinaryBalanceRatio'] as num)
+                                    .toDouble();
+                            chips.add(
+                              StatusBadge(
+                                'Liên ngành: ${(ratio * 100).round()}%',
+                                tone: ratio >= 0.50
+                                    ? StatusTone.success
+                                    : ratio >= 0.25
+                                    ? StatusTone.warning
+                                    : StatusTone.danger,
+                              ),
+                            );
+                          }
+                          return chips;
+                        }(),
+                      ),
+                    ],
                   ],
                 ),
               ),
               const SizedBox(height: 18),
             ],
-            const SectionHeader(
+            SectionHeader(
               'Tài nguyên đã ghim',
               icon: Icons.push_pin_outlined,
+              trailing: TextButton.icon(
+                key: const Key('tracking-manage-pins-btn'),
+                onPressed: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => PinnedResourcesScreen(
+                        auth: widget.auth,
+                        projectId: widget.projectId,
+                        readOnly:
+                            textOf(data, 'projectStatus', 'ACTIVE') != 'ACTIVE',
+                      ),
+                    ),
+                  );
+                  if (mounted) setState(() => _revision++);
+                },
+                icon: const Icon(Icons.edit_outlined, size: 16),
+                label: const Text('Quản lý'),
+              ),
             ),
             const SizedBox(height: 10),
             if (pins.isEmpty)
@@ -1164,25 +2266,74 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
             const SizedBox(height: 14),
           ],
           const SectionHeader(
-            'Danh mục sản phẩm (chế độ đọc)',
+            'Danh mục sản phẩm bàn giao',
             icon: Icons.inventory_2_outlined,
           ),
+          if (deliverables.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            HorizontalChoices(
+              children: [
+                for (final entry in const {
+                  '': 'Tất cả',
+                  'DRAFT': 'Nháp',
+                  'SUBMITTED': 'Đã nộp',
+                  'APPROVED': 'Đã duyệt',
+                  'REVISION_REQUIRED': 'Cần sửa',
+                }.entries)
+                  ChoiceChip(
+                    label: Text(entry.value),
+                    selected: _deliverableStatusFilter == entry.key,
+                    onSelected: (_) =>
+                        setState(() => _deliverableStatusFilter = entry.key),
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: 10),
           if (deliverables.isEmpty)
             const EmptyStateCard(
               icon: Icons.inventory_2_outlined,
               title: 'Chưa có sản phẩm nào.',
-              subtitle: 'Tải lên gói hồ sơ dung lượng lớn được thực hiện trên web AI-PMS.',
+              subtitle: 'Các sản phẩm bàn giao & lịch sử phiên bản sẽ hiển thị tại đây.',
             )
           else
-            for (final item in deliverables)
-              RecordTile(
-                title: textOf(item, 'title', textOf(item, 'name')),
-                icon: Icons.inventory_2_outlined,
-                badge: statusText(item['status']),
-                badgeTone: StatusBadge.toneForStatus(item['status'] as String?),
-                subtitle:
+            for (final item in deliverables.where((d) {
+              if (_deliverableStatusFilter.isEmpty) return true;
+              return textOf(d, 'status', '').toUpperCase() ==
+                  _deliverableStatusFilter;
+            }))
+              Builder(
+                builder: (_) {
+                  final latestVer = item['latestVersion'] is Map
+                      ? objectOf(item['latestVersion'])
+                      : null;
+                  final dType = textOf(item, 'deliverableType', '');
+                  final eScope = textOf(item, 'evidenceScope', '');
+                  final isSupCreated = item['isSupervisorCreated'] == true;
+                  final subParts = <String>[
                     'Hạn: ${displayDate(item['dueAt'] ?? item['dueDate'])}',
+                    if (latestVer != null)
+                      'Bản v${latestVer['versionNumber'] ?? latestVer['version'] ?? 1}',
+                    if (dType.isNotEmpty) statusText(dType),
+                    if (eScope.isNotEmpty) statusText(eScope),
+                    if (isSupCreated) 'GVHD tạo',
+                  ];
+                  return RecordTile(
+                    key: ValueKey('deliverable-tile-${idOf(item)}'),
+                    title: textOf(item, 'title', textOf(item, 'name')),
+                    icon: Icons.inventory_2_outlined,
+                    badge: statusText(item['status']),
+                    badgeTone: StatusBadge.toneForStatus(
+                      item['status'] as String?,
+                    ),
+                    subtitle: subParts.join(' · '),
+                    onTap: () => _openDeliverableDetail(
+                      item,
+                      textOf(data, 'projectStatus', 'ACTIVE'),
+                      refresh,
+                    ),
+                  );
+                },
               ),
           ...() {
             final rawFiles = data['projectFiles'];
@@ -1310,4 +2461,437 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
       },
     ),
   );
+}
+
+class _DeliverableDetailSheet extends StatefulWidget {
+  const _DeliverableDetailSheet({
+    required this.auth,
+    required this.projectId,
+    required this.deliverable,
+    required this.projectActive,
+  });
+
+  final AuthController auth;
+  final int projectId;
+  final Json deliverable;
+  final bool projectActive;
+
+  @override
+  State<_DeliverableDetailSheet> createState() =>
+      _DeliverableDetailSheetState();
+}
+
+class _DeliverableDetailSheetState extends State<_DeliverableDetailSheet> {
+  bool _loading = true;
+  bool _saving = false;
+  List<Json> _versions = const [];
+  final Map<int, List<Json>> _feedbackByVersion = <int, List<Json>>{};
+  String? _error;
+  String? _notice;
+
+  int get _deliverableId => idOf(widget.deliverable);
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final raw = await widget.auth.request(
+        '/api/v1/deliverables/$_deliverableId/versions',
+      );
+      final list = raw is Map && raw['items'] is List
+          ? recordsOf(raw['items'])
+          : raw is List
+          ? recordsOf(raw)
+          : const <Json>[];
+      final fbMap = <int, List<Json>>{};
+      if (list.isNotEmpty) {
+        final fbRaw = await Future.wait<Object?>(
+          list
+              .take(5)
+              .map(
+                (v) => widget.auth
+                    .request('/api/v1/deliverable-versions/${idOf(v)}/feedback')
+                    .catchError((_) => null),
+              ),
+        );
+        for (var i = 0; i < fbRaw.length; i++) {
+          final vid = idOf(list[i]);
+          final r = fbRaw[i];
+          if (r is List) {
+            fbMap[vid] = recordsOf(r);
+          } else if (r is Map && r['items'] is List) {
+            fbMap[vid] = recordsOf(r['items']);
+          }
+        }
+      }
+      if (!mounted) return;
+      setState(() {
+        _versions = list;
+        _feedbackByVersion
+          ..clear()
+          ..addAll(fbMap);
+        _loading = false;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = errorText(e);
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _submitVersion() async {
+    if (_saving) return;
+    final summaryCtrl = TextEditingController();
+    final urlCtrl = TextEditingController();
+    final payload = await showDialog<Json>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        scrollable: true,
+        title: const Text('Nộp phiên bản sản phẩm mới'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              key: const Key('deliverable-version-summary'),
+              controller: summaryCtrl,
+              minLines: 2,
+              maxLines: 4,
+              maxLength: 2000,
+              decoration: const InputDecoration(
+                labelText: 'Tóm tắt thay đổi / ghi chú nộp *',
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              key: const Key('deliverable-version-url'),
+              controller: urlCtrl,
+              maxLength: 1000,
+              decoration: const InputDecoration(
+                labelText: 'Liên kết sản phẩm (tùy chọn)',
+                hintText: 'https://…',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final sum = summaryCtrl.text.trim();
+              if (sum.isEmpty) return;
+              Navigator.pop<Json>(dialog, {
+                'summary': sum,
+                if (urlCtrl.text.trim().isNotEmpty)
+                  'externalUrl': urlCtrl.text.trim(),
+              });
+            },
+            child: const Text('Nộp phiên bản'),
+          ),
+        ],
+      ),
+    );
+    summaryCtrl.dispose();
+    urlCtrl.dispose();
+    if (!mounted || payload == null) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+      _notice = null;
+    });
+    try {
+      await widget.auth.request(
+        '/api/v1/deliverables/$_deliverableId/versions',
+        method: 'POST',
+        body: payload,
+      );
+      if (mounted) {
+        setState(() => _notice = 'Đã nộp phiên bản sản phẩm mới.');
+        await _load();
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = errorText(e));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _reviewVersion(int versionId) async {
+    if (_saving) return;
+    var decision = 'APPROVED';
+    final commentCtrl = TextEditingController();
+    final payload = await showDialog<Json>(
+      context: context,
+      builder: (dialog) => StatefulBuilder(
+        builder: (context, setDlg) => AlertDialog(
+          scrollable: true,
+          title: const Text('Nhận xét phiên bản sản phẩm'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: decision,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Trạng thái duyệt',
+                ),
+                items: const [
+                  DropdownMenuItem(
+                    value: 'APPROVED',
+                    child: Text('Đạt / Duyệt'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'REVISION_REQUIRED',
+                    child: Text('Yêu cầu chỉnh sửa'),
+                  ),
+                ],
+                onChanged: (v) {
+                  if (v != null) setDlg(() => decision = v);
+                },
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: commentCtrl,
+                minLines: 2,
+                maxLines: 5,
+                maxLength: 2000,
+                decoration: const InputDecoration(
+                  labelText: 'Nhận xét chi tiết cho nhóm',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: const Text('Hủy'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop<Json>(dialog, {
+                'status': decision,
+                'comment': commentCtrl.text.trim().isEmpty
+                    ? null
+                    : commentCtrl.text.trim(),
+              }),
+              child: const Text('Gửi nhận xét'),
+            ),
+          ],
+        ),
+      ),
+    );
+    commentCtrl.dispose();
+    if (!mounted || payload == null) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+      _notice = null;
+    });
+    try {
+      await widget.auth.request(
+        '/api/v1/deliverable-versions/$versionId/review',
+        method: 'POST',
+        body: payload,
+      );
+      if (mounted) {
+        setState(() => _notice = 'Đã gửi nhận xét cho phiên bản sản phẩm.');
+        await _load();
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = errorText(e));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isStudent = widget.auth.user?.isStudent == true;
+    final isLecturer = widget.auth.user?.isLecturer == true;
+    return KeyboardSafeSheet(
+      title: textOf(
+        widget.deliverable,
+        'title',
+        textOf(widget.deliverable, 'name', 'Chi tiết sản phẩm'),
+      ),
+      subtitle:
+          'Trạng thái: ${statusText(widget.deliverable['status'])} · Hạn: ${displayDate(widget.deliverable['dueAt'] ?? widget.deliverable['dueDate'])}',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_notice != null) ...[
+            FeedbackBanner(_notice!),
+            const SizedBox(height: 10),
+          ],
+          if (_error != null) ...[
+            FeedbackBanner(_error!, failed: true),
+            const SizedBox(height: 10),
+          ],
+          if (textOf(widget.deliverable, 'description', '').isNotEmpty) ...[
+            ContentSection(
+              'Mô tả yêu cầu',
+              textOf(widget.deliverable, 'description'),
+            ),
+            const SizedBox(height: 10),
+          ],
+          if (isStudent && widget.projectActive) ...[
+            FilledButton.icon(
+              key: const Key('deliverable-submit-version-btn'),
+              onPressed: _saving ? null : _submitVersion,
+              icon: const Icon(Icons.upload_outlined, size: 18),
+              label: const Text('Nộp phiên bản mới'),
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (_loading)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 20),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (_versions.isEmpty)
+            const Text(
+              'Chưa có phiên bản nào được nộp cho sản phẩm này.',
+              style: TextStyle(color: AppColors.textMuted),
+            )
+          else
+            for (final v in _versions)
+              Builder(
+                builder: (_) {
+                  final vid = idOf(v);
+                  final files = v['files'] is List
+                      ? recordsOf(v['files'])
+                      : const <Json>[];
+                  final feedbacks = _feedbackByVersion[vid] ?? const <Json>[];
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Surface(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                'Phiên bản v${v['versionNumber'] ?? v['version'] ?? 1}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 14.5,
+                                ),
+                              ),
+                              StatusBadge(
+                                statusText(v['status'] ?? 'SUBMITTED'),
+                                tone: StatusBadge.toneForStatus(
+                                  v['status'] as String?,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            [
+                              if (textOf(v, 'submittedByName', '').isNotEmpty)
+                                'Nộp bởi ${textOf(v, 'submittedByName')}',
+                              if (v['submittedAt'] != null ||
+                                  v['createdAt'] != null)
+                                displayDate(v['submittedAt'] ?? v['createdAt']),
+                            ].join(' · '),
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppColors.textMuted,
+                            ),
+                          ),
+                          if (textOf(v, 'summary', '').isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              textOf(v, 'summary'),
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                color: AppColors.textSoft,
+                              ),
+                            ),
+                          ],
+                          for (final f in files)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: AcademicFileRow(
+                                fileName: textOf(f, 'fileName', 'Tệp đính kèm'),
+                                contentType: f['contentType'] as String?,
+                                sizeBytes: f['sizeBytes'] as num?,
+                                scanStatus: f['scanStatus'] as String?,
+                                onTap: idOf(f) > 0
+                                    ? () => showSafeDocumentPreviewSheet(
+                                        context,
+                                        auth: widget.auth,
+                                        fileName: textOf(
+                                          f,
+                                          'fileName',
+                                          'Tệp đính kèm',
+                                        ),
+                                        contentType:
+                                            f['contentType'] as String?,
+                                        scanStatus: f['scanStatus'] as String?,
+                                        safePreviewPath:
+                                            '/api/v1/files/${idOf(f)}/safe-preview',
+                                        binaryDownloadPath:
+                                            '/api/v1/files/${idOf(f)}/download',
+                                        streamPdfFileId: idOf(f),
+                                      )
+                                    : null,
+                              ),
+                            ),
+                          if (feedbacks.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            for (final fb in feedbacks)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 4),
+                                child: Text(
+                                  '• ${textOf(fb, 'reviewerName', 'GVHD')}: ${textOf(fb, 'comment', textOf(fb, 'content', ''))}',
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    color: AppColors.textSoft,
+                                  ),
+                                ),
+                              ),
+                          ],
+                          if (isLecturer && vid > 0) ...[
+                            const SizedBox(height: 8),
+                            OutlinedButton.icon(
+                              key: ValueKey('deliverable-review-btn-$vid'),
+                              onPressed: _saving
+                                  ? null
+                                  : () => _reviewVersion(vid),
+                              icon: const Icon(
+                                Icons.rate_review_outlined,
+                                size: 17,
+                              ),
+                              label: const Text('Nhận xét / Duyệt bản này'),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+        ],
+      ),
+    );
+  }
 }

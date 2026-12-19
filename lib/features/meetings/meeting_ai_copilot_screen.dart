@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/api_client.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
+import '../../ui/keyboard_safe_sheet.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
@@ -168,12 +169,16 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
 
   final _noteCtrl = TextEditingController();
   final _askCtrl = TextEditingController();
+  final _transcriptSearchCtrl = TextEditingController();
 
   _CopilotTab _tab = _CopilotTab.summary;
   bool _loading = true;
   bool _busy = false;
   bool _highlightOnly = false;
   bool _noteHighlighted = false;
+  String _transcriptSearch = '';
+  String _speakerFilter = '';
+  int? _focusedSegmentId;
   bool _aiAvailable = true;
   bool _audioSttConfigured = false;
   bool _inForeground = true;
@@ -195,6 +200,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
   String? _coachBusyMode;
   String? _summaryBusyMode;
   final _createdActionKeys = <String>{};
+  final _createdTaskKeys = <String>{};
   final _savedDecisions = <String>{};
   Timer? _pollTimer;
 
@@ -240,6 +246,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
     _pollTimer?.cancel();
     _noteCtrl.dispose();
     _askCtrl.dispose();
+    _transcriptSearchCtrl.dispose();
     super.dispose();
   }
 
@@ -711,6 +718,194 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
     }
   }
 
+  Future<void> _createTaskFromAi(Json item, String key) async {
+    final projectId = _resolvedProjectId;
+    if (_busy || projectId == null || projectId <= 0) return;
+    List<Json> milestones = const [];
+    try {
+      final raw = await widget.auth.request(
+        '/api/v1/milestones/project/$projectId',
+      );
+      milestones = recordsOf(raw).where((m) {
+        final st = textOf(m, 'status', '').toUpperCase();
+        return st != 'COMPLETED' && st != 'CANCELLED';
+      }).toList();
+    } catch (_) {}
+    if (!mounted) return;
+    if (milestones.isEmpty) {
+      setState(() {
+        _noticeFailed = true;
+        _notice = 'Đồ án chưa có Mốc tiến độ đang mở để tạo công việc mới.';
+      });
+      return;
+    }
+    int selectedMilestoneId = idOf(milestones.first);
+    final chosenMilestone = await showModalBottomSheet<int>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sheetCtx, setSheet) => KeyboardSafeSheet(
+          title: 'Tạo Công việc (Task) từ gợi ý AI',
+          subtitle: textOf(item, 'title'),
+          footer: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => Navigator.pop(sheetCtx),
+                  child: const Text('Hủy'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton(
+                  onPressed: () => Navigator.pop(sheetCtx, selectedMilestoneId),
+                  child: const Text('Tạo Task'),
+                ),
+              ),
+            ],
+          ),
+          child: DropdownButtonFormField<int>(
+            initialValue: selectedMilestoneId,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Chọn Mốc tiến độ *'),
+            items: [
+              for (final m in milestones)
+                DropdownMenuItem<int>(
+                  value: idOf(m),
+                  child: Text(
+                    textOf(m, 'title', 'Mốc #${idOf(m)}'),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+            onChanged: (v) {
+              if (v != null) setSheet(() => selectedMilestoneId = v);
+            },
+          ),
+        ),
+      ),
+    );
+    if (!mounted || chosenMilestone == null) return;
+    setState(() {
+      _busy = true;
+      _notice = null;
+    });
+    try {
+      final rawDue = item['dueAt'] is String
+          ? (item['dueAt'] as String).trim()
+          : '';
+      final parsedDue = rawDue.isNotEmpty ? parseApiUtcTimestamp(rawDue) : null;
+      final includeDue =
+          parsedDue != null &&
+          !parsedDue.isBefore(widget.auth.api.serverNowUtc());
+      final ownerUid = (item['assigneeUserId'] ?? item['ownerId']) as num?;
+      await widget.auth.request(
+        '/api/v1/projects/$projectId/tasks',
+        method: 'POST',
+        body: {
+          'title': textOf(item, 'title', 'Công việc mới'),
+          'milestoneId': chosenMilestone,
+          if (textOf(item, 'description', '').isNotEmpty)
+            'description': item['description'],
+          'priority': textOf(item, 'priority', 'MEDIUM').toUpperCase(),
+          if (ownerUid != null && ownerUid.toInt() > 0)
+            'assigneeUserIds': [ownerUid.toInt()],
+          if (includeDue) 'dueAt': rawDue,
+        },
+      );
+      widget.onChanged?.call();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.tasks,
+        SyncTopic.project,
+        SyncTopic.dashboard,
+      }, projectId: projectId);
+      if (mounted) {
+        setState(() {
+          _createdTaskKeys.add(key);
+          _noticeFailed = false;
+          _notice = 'Đã tạo Công việc (Task) từ gợi ý AI.';
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _noticeFailed = true;
+          _notice = errorText(error);
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _applyMinutesDirectly(String formattedMinutes) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _notice = null;
+    });
+    try {
+      if (widget.onApplyMinutesToNotes != null) {
+        await widget.onApplyMinutesToNotes!(formattedMinutes);
+      } else {
+        final fresh = await widget.auth.getJson(
+          '/api/v1/meetings/${widget.meetingId}',
+        );
+        final existingNotes = textOf(fresh, 'meetingNotes', '').trim();
+        await widget.auth.request(
+          '/api/v1/meetings/${widget.meetingId}/notes',
+          method: 'PUT',
+          body: {
+            'meetingNotes': existingNotes.isEmpty
+                ? formattedMinutes
+                : existingNotes,
+            'minutes': formattedMinutes,
+            'decisions': textOf(fresh, 'decisions', '').isEmpty
+                ? null
+                : fresh['decisions'],
+            'blockers': textOf(fresh, 'blockers', '').isEmpty
+                ? null
+                : fresh['blockers'],
+            'concurrencyToken': fresh['concurrencyToken'],
+          },
+        );
+        _resolvedToken = null;
+        widget.onChanged?.call();
+        WorkspaceSyncBus.instance.emit(const {
+          SyncTopic.meetings,
+          SyncTopic.project,
+        }, projectId: _resolvedProjectId);
+      }
+      if (mounted) {
+        setState(() {
+          _noticeFailed = false;
+          _notice = 'Đã áp dụng biên bản AI vào ghi chú & biên bản cuộc họp.';
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _noticeFailed = true;
+          _notice = errorText(error);
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _jumpToSegment(int segmentId) {
+    setState(() {
+      _focusedSegmentId = segmentId;
+      _highlightOnly = false;
+      _speakerFilter = '';
+      _transcriptSearch = '';
+      _transcriptSearchCtrl.clear();
+      _tab = _CopilotTab.transcript;
+    });
+  }
+
   Future<void> _saveDecisionFromAi(String decision, String decisionKey) async {
     if (_busy) return;
     setState(() {
@@ -863,9 +1058,26 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
   }
 
   List<Widget> _buildTranscriptTab() {
-    final visible = _highlightOnly
-        ? _segments.where((s) => s['isHighlighted'] == true).toList()
-        : _segments;
+    final speakers = _segments
+        .map((s) => textOf(s, 'speakerName', '').trim())
+        .where((s) => s.isNotEmpty)
+        .toSet()
+        .toList();
+    final visible = _segments.where((s) {
+      if (_highlightOnly && s['isHighlighted'] != true) return false;
+      if (_speakerFilter.isNotEmpty &&
+          textOf(s, 'speakerName', '').trim() != _speakerFilter) {
+        return false;
+      }
+      if (_transcriptSearch.isNotEmpty) {
+        final q = _transcriptSearch.toLowerCase();
+        final hay =
+            '${textOf(s, 'speakerName', '')} ${textOf(s, 'content', '')}'
+                .toLowerCase();
+        if (!hay.contains(q)) return false;
+      }
+      return true;
+    }).toList();
     return [
       FormSectionCard(
         title: 'Ghi chú trực tiếp vào lời thoại',
@@ -928,7 +1140,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
                 ),
               ),
               const SizedBox(height: 10),
-              for (final stat in _speakerStats.take(5)) ...[
+              for (final stat in _speakerStats) ...[
                 ProgressBarRow(
                   label: textOf(stat, 'speakerName', 'Thành viên'),
                   valueLabel:
@@ -960,6 +1172,47 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
           ),
         ],
       ),
+      if (_segments.length > 1) ...[
+        const SizedBox(height: 8),
+        TextField(
+          key: const Key('meeting-ai-transcript-search'),
+          controller: _transcriptSearchCtrl,
+          decoration: InputDecoration(
+            hintText: 'Tìm trong lời thoại…',
+            prefixIcon: const Icon(Icons.search, size: 18),
+            isDense: true,
+            suffixIcon: _transcriptSearch.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: 'Xóa tìm kiếm',
+                    icon: const Icon(Icons.clear, size: 18),
+                    onPressed: () => setState(() {
+                      _transcriptSearchCtrl.clear();
+                      _transcriptSearch = '';
+                    }),
+                  ),
+          ),
+          onChanged: (v) => setState(() => _transcriptSearch = v.trim()),
+        ),
+        if (speakers.length > 1) ...[
+          const SizedBox(height: 6),
+          HorizontalChoices(
+            children: [
+              ChoiceChip(
+                label: const Text('Mọi người'),
+                selected: _speakerFilter.isEmpty,
+                onSelected: (_) => setState(() => _speakerFilter = ''),
+              ),
+              for (final sp in speakers)
+                ChoiceChip(
+                  label: Text(sp),
+                  selected: _speakerFilter == sp,
+                  onSelected: (_) => setState(() => _speakerFilter = sp),
+                ),
+            ],
+          ),
+        ],
+      ],
       const SizedBox(height: 10),
       if (visible.isEmpty)
         EmptyStateCard(
@@ -976,10 +1229,14 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
             padding: const EdgeInsets.only(bottom: 10),
             child: Surface(
               padding: const EdgeInsets.all(14),
-              accentColor: seg['isHighlighted'] == true
+              accentColor: idOf(seg) == _focusedSegmentId
+                  ? AppColors.primary
+                  : seg['isHighlighted'] == true
                   ? AppColors.warning
                   : null,
-              color: seg['isHighlighted'] == true
+              color: idOf(seg) == _focusedSegmentId
+                  ? AppColors.infoBg
+                  : seg['isHighlighted'] == true
                   ? AppColors.warningBg
                   : AppColors.surface,
               child: Column(
@@ -1069,6 +1326,28 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
     final agendaCoverage = active != null && active['agendaCoverage'] is List
         ? recordsOf(active['agendaCoverage'])
         : const <Json>[];
+    final keyTopics = active != null && active['keyTopics'] is List
+        ? recordsOf(active['keyTopics'])
+        : const <Json>[];
+    final speakerInsights = active != null && active['speakerInsights'] is List
+        ? recordsOf(active['speakerInsights'])
+        : const <Json>[];
+    final suggestedNextQuestions =
+        active != null && active['suggestedNextQuestions'] is List
+        ? (active['suggestedNextQuestions'] as List)
+              .whereType<String>()
+              .toList()
+        : const <String>[];
+    final nextMeetingSuggestion =
+        active != null && active['nextMeetingSuggestion'] is Map
+        ? objectOf(active['nextMeetingSuggestion'])
+        : null;
+    final insightSegCount =
+        (active?['transcriptSegmentCount'] as num?)?.toInt() ?? 0;
+    final newSegmentsSinceSummary =
+        active != null && _segments.length > insightSegCount
+        ? _segments.length - insightSegCount
+        : 0;
     final formattedMinutes = active == null
         ? ''
         : textOf(active, 'formattedMinutes', '');
@@ -1147,6 +1426,37 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
           subtitle: 'Nhấn "Tạo biên bản đầy đủ" hoặc "Tóm tắt nhanh" phía trên để AI tổng hợp từ lời thoại và nội dung họp.',
         )
       else ...[
+        if (newSegmentsSinceSummary > 0) ...[
+          Surface(
+            accentColor: AppColors.info,
+            color: AppColors.infoBg,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '+$newSegmentsSinceSummary lượt nói mới từ sau bản tóm tắt này',
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.navy,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    onPressed: _busy
+                        ? null
+                        : () => _generateSummary('LIVE_PULSE'),
+                    icon: const Icon(Icons.refresh, size: 16),
+                    label: const Text('Cập nhật tóm tắt nhanh'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         Surface(
           accentColor: AppColors.primary,
           child: Column(
@@ -1196,36 +1506,14 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    if (widget.onApplyMinutesToNotes != null)
-                      FilledButton.icon(
-                        onPressed: _busy
-                            ? null
-                            : () async {
-                                setState(() => _busy = true);
-                                try {
-                                  await widget.onApplyMinutesToNotes!(
-                                    formattedMinutes,
-                                  );
-                                  if (mounted) {
-                                    setState(() {
-                                      _noticeFailed = false;
-                                      _notice = 'Đã áp dụng biên bản AI vào ghi chú cuộc họp.';
-                                    });
-                                  }
-                                } catch (error) {
-                                  if (mounted) {
-                                    setState(() {
-                                      _noticeFailed = true;
-                                      _notice = errorText(error);
-                                    });
-                                  }
-                                } finally {
-                                  if (mounted) setState(() => _busy = false);
-                                }
-                              },
-                        icon: const Icon(Icons.note_add_outlined, size: 18),
-                        label: const Text('Áp dụng vào biên bản'),
-                      ),
+                    FilledButton.icon(
+                      key: const Key('meeting-ai-apply-minutes-btn'),
+                      onPressed: _busy
+                          ? null
+                          : () => _applyMinutesDirectly(formattedMinutes),
+                      icon: const Icon(Icons.note_add_outlined, size: 18),
+                      label: const Text('Áp dụng vào biên bản'),
+                    ),
                     OutlinedButton.icon(
                       onPressed: () {
                         Clipboard.setData(
@@ -1265,30 +1553,28 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         SelectableBody('• ${decisions[i]}'),
-                        if (!widget.isLiveRoom) ...[
-                          const SizedBox(height: 8),
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: _savedDecisions.contains(decisionKey)
-                                ? const StatusBadge(
-                                    'Đã lưu quyết định',
-                                    tone: StatusTone.success,
-                                  )
-                                : OutlinedButton.icon(
-                                    onPressed: _busy
-                                        ? null
-                                        : () => _saveDecisionFromAi(
-                                            decisions[i],
-                                            decisionKey,
-                                          ),
-                                    icon: const Icon(
-                                      Icons.bookmark_add_outlined,
-                                      size: 16,
-                                    ),
-                                    label: const Text('Lưu quyết định'),
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: _savedDecisions.contains(decisionKey)
+                              ? const StatusBadge(
+                                  'Đã lưu quyết định',
+                                  tone: StatusTone.success,
+                                )
+                              : OutlinedButton.icon(
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _saveDecisionFromAi(
+                                          decisions[i],
+                                          decisionKey,
+                                        ),
+                                  icon: const Icon(
+                                    Icons.bookmark_add_outlined,
+                                    size: 16,
                                   ),
-                          ),
-                        ],
+                                  label: const Text('Lưu quyết định'),
+                                ),
+                        ),
                       ],
                     ),
                   ),
@@ -1310,8 +1596,12 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
                 final item = actions[i];
                 final key = '${idOf(active)}-$i';
                 final created = _createdActionKeys.contains(key);
+                final createdTask = _createdTaskKeys.contains(key);
                 final owner = textOf(item, 'ownerName', '');
                 final priority = textOf(item, 'priority', 'MEDIUM');
+                final evidenceQuote = textOf(item, 'evidenceQuote', '').trim();
+                final sourceSegmentId = (item['sourceSegmentId'] as num?)
+                    ?.toInt();
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 10),
                   child: Surface(
@@ -1361,26 +1651,80 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
                             ),
                           ),
                         ],
+                        if (evidenceQuote.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap:
+                                sourceSegmentId != null && sourceSegmentId > 0
+                                ? () => _jumpToSegment(sourceSegmentId)
+                                : null,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.surfaceMuted,
+                                borderRadius: BorderRadius.circular(8),
+                                border: const Border(
+                                  left: BorderSide(
+                                    color: AppColors.primary,
+                                    width: 3,
+                                  ),
+                                ),
+                              ),
+                              child: Text(
+                                '“$evidenceQuote”${sourceSegmentId != null && sourceSegmentId > 0 ? ' · Xem lời thoại →' : ''}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontStyle: FontStyle.italic,
+                                  color: AppColors.textSoft,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                         if (_resolvedProjectId != null) ...[
                           const SizedBox(height: 10),
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: created
-                                ? const StatusBadge(
-                                    'Đã tạo việc cần làm',
-                                    tone: StatusTone.success,
-                                  )
-                                : FilledButton.icon(
-                                    key: Key('meeting-ai-create-action-$i'),
-                                    onPressed: _busy
-                                        ? null
-                                        : () => _createActionItemFromAi(
-                                            item,
-                                            key,
-                                          ),
-                                    icon: const Icon(Icons.add_task, size: 16),
-                                    label: const Text('Tạo việc cần làm'),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            alignment: WrapAlignment.end,
+                            children: [
+                              if (createdTask)
+                                const StatusBadge(
+                                  'Đã tạo Task',
+                                  tone: StatusTone.success,
+                                )
+                              else
+                                OutlinedButton.icon(
+                                  key: Key('meeting-ai-create-task-$i'),
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _createTaskFromAi(item, key),
+                                  icon: const Icon(
+                                    Icons.playlist_add_outlined,
+                                    size: 16,
                                   ),
+                                  label: const Text('Tạo Task'),
+                                ),
+                              if (created)
+                                const StatusBadge(
+                                  'Đã tạo việc cần làm',
+                                  tone: StatusTone.success,
+                                )
+                              else
+                                FilledButton.icon(
+                                  key: Key('meeting-ai-create-action-$i'),
+                                  onPressed: _busy
+                                      ? null
+                                      : () =>
+                                            _createActionItemFromAi(item, key),
+                                  icon: const Icon(Icons.add_task, size: 16),
+                                  label: const Text('Tạo việc cần làm'),
+                                ),
+                            ],
                           ),
                         ],
                       ],
@@ -1407,6 +1751,179 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
               'Câu hỏi còn mở',
               openQuestions.map((e) => '• $e').join('\n'),
             ),
+          ),
+        ],
+        if (keyTopics.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          FormSectionCard(
+            title: 'Chủ đề thảo luận chính',
+            icon: Icons.topic_outlined,
+            trailing: StatusBadge('${keyTopics.length}'),
+            children: [
+              for (final topic in keyTopics)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        textOf(topic, 'title'),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.navy,
+                        ),
+                      ),
+                      if (textOf(topic, 'summary', '').isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          textOf(topic, 'summary'),
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: AppColors.textSoft,
+                          ),
+                        ),
+                      ],
+                      if (topic['speakers'] is List &&
+                          (topic['speakers'] as List).isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          'Tham gia: ${(topic['speakers'] as List).join(', ')}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ],
+        if (speakerInsights.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          FormSectionCard(
+            title: 'Tóm tắt đóng góp theo người nói',
+            icon: Icons.record_voice_over_outlined,
+            children: [
+              for (final si in speakerInsights)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        textOf(si, 'speakerName', 'Thành viên'),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.navy,
+                        ),
+                      ),
+                      if (textOf(si, 'summary', '').isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          textOf(si, 'summary'),
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: AppColors.textSoft,
+                          ),
+                        ),
+                      ],
+                      if (si['keyContributions'] is List)
+                        for (final c
+                            in (si['keyContributions'] as List)
+                                .whereType<String>())
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              '• $c',
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                color: AppColors.textMuted,
+                              ),
+                            ),
+                          ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ],
+        if (nextMeetingSuggestion != null &&
+            textOf(nextMeetingSuggestion, 'title', '').isNotEmpty) ...[
+          const SizedBox(height: 14),
+          Surface(
+            accentColor: AppColors.info,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Gợi ý buổi họp tiếp theo',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.primary,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  textOf(nextMeetingSuggestion, 'title'),
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.navy,
+                  ),
+                ),
+                if (textOf(nextMeetingSuggestion, 'purpose', '').isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      textOf(nextMeetingSuggestion, 'purpose'),
+                      style: const TextStyle(color: AppColors.textSoft),
+                    ),
+                  ),
+                if (textOf(
+                  nextMeetingSuggestion,
+                  'suggestedTimeNote',
+                  '',
+                ).isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      'Thời gian đề xuất: ${textOf(nextMeetingSuggestion, 'suggestedTimeNote')}',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+        if (suggestedNextQuestions.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          FormSectionCard(
+            title: 'Câu hỏi gợi ý tiếp theo',
+            icon: Icons.help_outline,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final q in suggestedNextQuestions)
+                    ActionChip(
+                      label: Text(q),
+                      onPressed: _busy
+                          ? null
+                          : () {
+                              setState(() => _tab = _CopilotTab.ask);
+                              _askMeetingAi(q);
+                            },
+                    ),
+                ],
+              ),
+            ],
           ),
         ],
         if (agendaCoverage.isNotEmpty) ...[

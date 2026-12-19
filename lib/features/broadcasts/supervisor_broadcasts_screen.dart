@@ -13,6 +13,7 @@ import '../../ui/motion_widgets.dart';
 import '../../ui/remote_page.dart';
 import '../../ui/safe_document_preview_sheet.dart';
 import '../auth/auth_controller.dart';
+import '../supervisor/supervisor_screens.dart';
 import '../workspace/tasks_screen.dart';
 import '../workspace/workspace_models.dart';
 
@@ -57,10 +58,12 @@ class LecturerBroadcastsScreen extends StatefulWidget {
     super.key,
     required this.auth,
     this.onChanged,
+    this.initialBroadcastId,
   });
 
   final AuthController auth;
   final VoidCallback? onChanged;
+  final int? initialBroadcastId;
 
   @override
   State<LecturerBroadcastsScreen> createState() =>
@@ -124,6 +127,24 @@ class _LecturerBroadcastsScreenState extends State<LecturerBroadcastsScreen>
 
     final selectedIds = activeProjects
         .take(30)
+        .map((p) => idOf(p, 'id') > 0 ? idOf(p, 'id') : idOf(p, 'projectId'))
+        .where((id) => id > 0)
+        .toSet();
+    final primaryProjectIds = activeProjects
+        .where(
+          (p) =>
+              textOf(p, 'assignmentRole', 'PRIMARY').toUpperCase() !=
+              'DISCIPLINE_MENTOR',
+        )
+        .map((p) => idOf(p, 'id') > 0 ? idOf(p, 'id') : idOf(p, 'projectId'))
+        .where((id) => id > 0)
+        .toSet();
+    final mentorProjectIds = activeProjects
+        .where(
+          (p) =>
+              textOf(p, 'assignmentRole', '').toUpperCase() ==
+              'DISCIPLINE_MENTOR',
+        )
         .map((p) => idOf(p, 'id') > 0 ? idOf(p, 'id') : idOf(p, 'projectId'))
         .where((id) => id > 0)
         .toSet();
@@ -266,13 +287,22 @@ class _LecturerBroadcastsScreenState extends State<LecturerBroadcastsScreen>
                               lastDate: now.add(const Duration(days: 365)),
                             );
                             if (picked != null && sheetCtx.mounted) {
+                              final pickedTime = await showTimePicker(
+                                context: sheetCtx,
+                                initialTime: dueAt != null
+                                    ? TimeOfDay.fromDateTime(dueAt!)
+                                    : const TimeOfDay(hour: 23, minute: 59),
+                              );
+                              if (!sheetCtx.mounted) return;
+                              final hour = pickedTime?.hour ?? 23;
+                              final minute = pickedTime?.minute ?? 59;
                               setSheet(
                                 () => dueAt = DateTime(
                                   picked.year,
                                   picked.month,
                                   picked.day,
-                                  23,
-                                  59,
+                                  hour,
+                                  minute,
                                 ),
                               );
                             }
@@ -281,7 +311,7 @@ class _LecturerBroadcastsScreenState extends State<LecturerBroadcastsScreen>
                           label: Text(
                             dueAt == null
                                 ? 'Chọn hạn chót (tùy chọn)'
-                                : 'Hạn: ${dueAt!.day.toString().padLeft(2, '0')}/${dueAt!.month.toString().padLeft(2, '0')}/${dueAt!.year}',
+                                : 'Hạn: ${dueAt!.day.toString().padLeft(2, '0')}/${dueAt!.month.toString().padLeft(2, '0')}/${dueAt!.year} ${dueAt!.hour.toString().padLeft(2, '0')}:${dueAt!.minute.toString().padLeft(2, '0')}',
                           ),
                         ),
                       ),
@@ -335,6 +365,36 @@ class _LecturerBroadcastsScreenState extends State<LecturerBroadcastsScreen>
                       ),
                     ],
                   ),
+                  if (primaryProjectIds.isNotEmpty &&
+                      mentorProjectIds.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        ActionChip(
+                          label: Text(
+                            'Chỉ GVHD Chính (${primaryProjectIds.length})',
+                          ),
+                          onPressed: () => setSheet(() {
+                            selectedIds
+                              ..clear()
+                              ..addAll(primaryProjectIds.take(30));
+                          }),
+                        ),
+                        ActionChip(
+                          label: Text(
+                            'Chỉ Cố vấn (${mentorProjectIds.length})',
+                          ),
+                          onPressed: () => setSheet(() {
+                            selectedIds
+                              ..clear()
+                              ..addAll(mentorProjectIds.take(30));
+                          }),
+                        ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 6),
                   for (final p in activeProjects)
                     Builder(
@@ -343,6 +403,9 @@ class _LecturerBroadcastsScreenState extends State<LecturerBroadcastsScreen>
                             ? idOf(p, 'id')
                             : idOf(p, 'projectId');
                         final checked = selectedIds.contains(pid);
+                        final roleTag = _senderRoleLabel(
+                          p['assignmentRole'] as String?,
+                        );
                         return CheckboxListTile(
                           dense: true,
                           contentPadding: EdgeInsets.zero,
@@ -369,7 +432,11 @@ class _LecturerBroadcastsScreenState extends State<LecturerBroadcastsScreen>
                                 textOf(p, 'projectCode', '#$pid'),
                               );
                               final team = textOf(p, 'teamName', '');
-                              return team.isEmpty ? code : '$code · $team';
+                              return [
+                                code,
+                                if (team.isNotEmpty) team,
+                                roleTag,
+                              ].join(' · ');
                             }(),
                             style: const TextStyle(
                               fontSize: 12,
@@ -437,7 +504,7 @@ class _LecturerBroadcastsScreenState extends State<LecturerBroadcastsScreen>
       useSafeArea: true,
       isScrollControlled: true,
       builder: (sheetCtx) => TextControllerScope(
-        initialValues: const [''],
+        initialValues: [!isApprove ? textOf(target, 'reviewerNote', '') : ''],
         builder: (sheetCtx, ctrls) {
           final noteCtrl = ctrls[0];
           String? formError;
@@ -698,6 +765,9 @@ class _LecturerBroadcastsScreenState extends State<LecturerBroadcastsScreen>
                 _LecturerBroadcastCard(
                   auth: widget.auth,
                   broadcast: b,
+                  highlighted:
+                      widget.initialBroadcastId != null &&
+                      idOf(b) == widget.initialBroadcastId,
                   mutating: _mutating,
                   onVerify: (target, decision) =>
                       _verifyTarget(idOf(b), target, decision),
@@ -716,6 +786,7 @@ class _LecturerBroadcastCard extends StatelessWidget {
   const _LecturerBroadcastCard({
     required this.auth,
     required this.broadcast,
+    this.highlighted = false,
     required this.mutating,
     required this.onVerify,
     required this.onRemind,
@@ -723,6 +794,7 @@ class _LecturerBroadcastCard extends StatelessWidget {
 
   final AuthController auth;
   final Json broadcast;
+  final bool highlighted;
   final bool mutating;
   final void Function(Json target, String decision) onVerify;
   final void Function(Json target) onRemind;
@@ -735,12 +807,21 @@ class _LecturerBroadcastCard extends StatelessWidget {
     final submitted = (broadcast['submittedCount'] as num?)?.toInt() ?? 0;
     final verified = (broadcast['verifiedCount'] as num?)?.toInt() ?? 0;
     final needsRev = (broadcast['needsRevisionCount'] as num?)?.toInt() ?? 0;
+    final overdue = (broadcast['overdueCount'] as num?)?.toInt() ?? 0;
+    final unread = (broadcast['unreadCount'] as num?)?.toInt() ?? 0;
+    final ack = (broadcast['acknowledgedCount'] as num?)?.toInt() ?? 0;
     final total =
         (broadcast['totalTargets'] as num?)?.toInt() ?? targets.length;
     final requireAttachment = broadcast['requireAttachment'] == true;
 
     return Card(
       margin: EdgeInsets.zero,
+      shape: highlighted
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AcademicTokens.radiusCard),
+              side: const BorderSide(color: AppColors.primary, width: 1.8),
+            )
+          : null,
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
@@ -767,6 +848,12 @@ class _LecturerBroadcastCard extends StatelessWidget {
                   ),
                 if (needsRev > 0)
                   StatusBadge('Cần sửa: $needsRev', tone: StatusTone.danger),
+                if (overdue > 0)
+                  StatusBadge('Quá hạn: $overdue', tone: StatusTone.danger),
+                if (ack > 0)
+                  StatusBadge('Đã tiếp nhận: $ack', tone: StatusTone.info),
+                if (unread > 0)
+                  StatusBadge('Chưa xem: $unread', tone: StatusTone.neutral),
                 if (requireAttachment)
                   const StatusBadge(
                     'Bắt buộc tệp',
@@ -877,12 +964,27 @@ class _BroadcastTargetRow extends StatelessWidget {
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Text(
-                '${textOf(target, 'projectCode', '#$projectId')} · ${textOf(target, 'teamName', textOf(target, 'projectTitle', ''))}',
-                style: const TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.text,
+              InkWell(
+                borderRadius: BorderRadius.circular(6),
+                onTap: projectId > 0
+                    ? () => Navigator.push(
+                        context,
+                        AppPageRoute<void>(
+                          builder: (_) => SupervisorProjectDetailScreen(
+                            auth: auth,
+                            projectId: projectId,
+                            onChanged: () {},
+                          ),
+                        ),
+                      )
+                    : null,
+                child: Text(
+                  '${textOf(target, 'projectCode', '#$projectId')} · ${textOf(target, 'teamName', textOf(target, 'projectTitle', ''))}${projectId > 0 ? ' ›' : ''}',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: projectId > 0 ? AppColors.primary : AppColors.text,
+                  ),
                 ),
               ),
               StatusBadge(
@@ -1012,11 +1114,13 @@ class ProjectBroadcastsScreen extends StatefulWidget {
     required this.auth,
     required this.projectId,
     this.onChanged,
+    this.initialBroadcastId,
   });
 
   final AuthController auth;
   final int projectId;
   final VoidCallback? onChanged;
+  final int? initialBroadcastId;
 
   @override
   State<ProjectBroadcastsScreen> createState() =>
@@ -1357,76 +1461,76 @@ class _ProjectBroadcastsScreenState extends State<ProjectBroadcastsScreen>
                           ),
                         ),
                       ),
-                      if (linkedTaskId != null && linkedTaskId > 0)
-                        TextButton.icon(
-                          onPressed: uploading
-                              ? null
-                              : () async {
-                                  try {
-                                    final picked = await FilePicker.pickFile();
-                                    if (picked == null || !sheetCtx.mounted) {
-                                      return;
-                                    }
-                                    final size = await picked.length();
-                                    final checked =
-                                        UploadPolicyHelper.validateProjectFile(
-                                          picked.name,
-                                          size ?? 0,
-                                        );
-                                    if (checked.error != null) {
-                                      setSheet(() => formError = checked.error);
-                                      return;
-                                    }
-                                    final bytes = await picked.readAsBytes();
-                                    if (!sheetCtx.mounted) return;
-                                    setSheet(() {
-                                      uploading = true;
-                                      formError = null;
-                                    });
-                                    final created = await widget.auth.request(
-                                      '/api/v1/files',
-                                      method: 'POST',
-                                      body: {
-                                        'ParentType': 'TASK',
-                                        'ParentId': '$linkedTaskId',
-                                      },
-                                      upload: ApiUpload(
+                      TextButton.icon(
+                        key: const Key('broadcast-respond-upload-btn'),
+                        onPressed: uploading
+                            ? null
+                            : () async {
+                                try {
+                                  final picked = await FilePicker.pickFile();
+                                  if (picked == null || !sheetCtx.mounted) {
+                                    return;
+                                  }
+                                  final size = await picked.length();
+                                  final checked =
+                                      UploadPolicyHelper.validateProjectFile(
                                         picked.name,
-                                        bytes,
-                                        field: 'File',
-                                        contentType: checked.mimeType!,
-                                      ),
-                                    );
-                                    if (!sheetCtx.mounted) return;
-                                    final newFile = objectOf(created);
-                                    final newId = idOf(newFile);
+                                        size ?? 0,
+                                      );
+                                  if (checked.error != null) {
+                                    setSheet(() => formError = checked.error);
+                                    return;
+                                  }
+                                  final bytes = await picked.readAsBytes();
+                                  if (!sheetCtx.mounted) return;
+                                  setSheet(() {
+                                    uploading = true;
+                                    formError = null;
+                                  });
+                                  final hasTask =
+                                      linkedTaskId != null && linkedTaskId > 0;
+                                  final created = await widget.auth.request(
+                                    '/api/v1/files',
+                                    method: 'POST',
+                                    body: {
+                                      'ParentType': hasTask
+                                          ? 'TASK'
+                                          : 'PROJECT',
+                                      'ParentId': hasTask
+                                          ? '$linkedTaskId'
+                                          : '${widget.projectId}',
+                                    },
+                                    upload: ApiUpload(
+                                      picked.name,
+                                      bytes,
+                                      field: 'File',
+                                      contentType: checked.mimeType!,
+                                    ),
+                                  );
+                                  if (!sheetCtx.mounted) return;
+                                  final newFile = objectOf(created);
+                                  final newId = idOf(newFile);
+                                  setSheet(() {
+                                    if (newId > 0) {
+                                      projectFiles = [newFile, ...projectFiles];
+                                      selectedFileId = newId;
+                                    }
+                                    uploading = false;
+                                  });
+                                } catch (err) {
+                                  if (sheetCtx.mounted) {
                                     setSheet(() {
-                                      if (newId > 0) {
-                                        projectFiles = [
-                                          newFile,
-                                          ...projectFiles,
-                                        ];
-                                        selectedFileId = newId;
-                                      }
+                                      formError = errorText(err);
                                       uploading = false;
                                     });
-                                  } catch (err) {
-                                    if (sheetCtx.mounted) {
-                                      setSheet(() {
-                                        formError = errorText(err);
-                                        uploading = false;
-                                      });
-                                    }
                                   }
-                                },
-                          icon: const Icon(
-                            Icons.upload_file_outlined,
-                            size: 16,
-                          ),
-                          label: Text(
-                            uploading ? 'Đang tải...' : 'Đính kèm minh chứng',
-                          ),
+                                }
+                              },
+                        icon: const Icon(Icons.upload_file_outlined, size: 16),
+                        label: Text(
+                          uploading ? 'Đang tải...' : 'Đính kèm minh chứng',
                         ),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 6),
@@ -1560,6 +1664,11 @@ class _ProjectBroadcastsScreenState extends State<ProjectBroadcastsScreen>
                   auth: widget.auth,
                   projectId: widget.projectId,
                   item: item,
+                  highlighted:
+                      widget.initialBroadcastId != null &&
+                      (idOf(item, 'broadcastId') == widget.initialBroadcastId ||
+                          idOf(item, 'targetId') == widget.initialBroadcastId ||
+                          idOf(item) == widget.initialBroadcastId),
                   isStudent: _isStudent && _projectActive,
                   mutating: _mutating,
                   onAcknowledge: () => _acknowledge(item),
@@ -1579,6 +1688,7 @@ class _ProjectBroadcastCard extends StatelessWidget {
     required this.auth,
     required this.projectId,
     required this.item,
+    this.highlighted = false,
     required this.isStudent,
     required this.mutating,
     required this.onAcknowledge,
@@ -1588,6 +1698,7 @@ class _ProjectBroadcastCard extends StatelessWidget {
   final AuthController auth;
   final int projectId;
   final Json item;
+  final bool highlighted;
   final bool isStudent;
   final bool mutating;
   final VoidCallback onAcknowledge;
@@ -1611,6 +1722,12 @@ class _ProjectBroadcastCard extends StatelessWidget {
 
     return Card(
       margin: EdgeInsets.zero,
+      shape: highlighted
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AcademicTokens.radiusCard),
+              side: const BorderSide(color: AppColors.primary, width: 1.8),
+            )
+          : null,
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(

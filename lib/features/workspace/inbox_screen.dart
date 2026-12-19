@@ -7,6 +7,7 @@ import '../../core/realtime_hub_manager.dart';
 import '../../core/routing/deep_link_router.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
+import '../../ui/keyboard_safe_sheet.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/paged_records.dart';
 import '../../ui/remote_page.dart';
@@ -40,6 +41,8 @@ class _InboxScreenState extends State<InboxScreen> {
   late bool _invites =
       widget.initialInvites && (widget.auth.user?.isStudent ?? false);
   bool _unread = false;
+  bool _actionableOnly = false;
+  String _search = '';
   String _category = '';
   bool _saving = false;
   bool _offline = false;
@@ -47,6 +50,108 @@ class _InboxScreenState extends State<InboxScreen> {
   String? _message;
   bool _failed = false;
   StreamSubscription<LiveNotificationEvent>? _notifSub;
+
+  int get _extraFilterCount =>
+      (_search.isNotEmpty ? 1 : 0) + (_actionableOnly ? 1 : 0);
+
+  Future<void> _openInboxFilterSheet() async {
+    var draftSearch = _search;
+    var draftActionable = _actionableOnly;
+    final ctrl = TextEditingController(text: _search);
+    await showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sheetCtx, setSheet) => KeyboardSafeSheet(
+          title: 'Tìm kiếm & lọc thông báo',
+          footer: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () {
+                    setState(() {
+                      _search = '';
+                      _actionableOnly = false;
+                    });
+                    Navigator.pop(sheetCtx);
+                  },
+                  child: const Text('Đặt lại'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton(
+                  onPressed: () {
+                    setState(() {
+                      _search = draftSearch.trim();
+                      _actionableOnly = draftActionable;
+                    });
+                    Navigator.pop(sheetCtx);
+                  },
+                  child: const Text('Áp dụng'),
+                ),
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                key: const Key('inbox-search-input'),
+                controller: ctrl,
+                decoration: const InputDecoration(
+                  labelText: 'Tìm tiêu đề hoặc nội dung thông báo',
+                  prefixIcon: Icon(Icons.search),
+                ),
+                onChanged: (v) => draftSearch = v,
+              ),
+              const SizedBox(height: 10),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Chỉ hiện mục cần xử lý'),
+                subtitle: const Text(
+                  'Thông báo có liên kết trực tiếp hoặc chưa đọc cần hành động.',
+                ),
+                value: draftActionable,
+                onChanged: (v) => setSheet(() => draftActionable = v),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    ctrl.dispose();
+  }
+
+  Future<void> _markSingleRead(Json item) async {
+    if (_saving || _offline || item['isRead'] == true) return;
+    final id = idOf(item);
+    if (id <= 0) return;
+    setState(() => _saving = true);
+    try {
+      await widget.auth.request(
+        '/api/v1/notifications/$id/read',
+        method: 'PATCH',
+      );
+      widget.onChanged();
+      unawaited(widget.realtime?.syncUnreadCounts());
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.inbox,
+        SyncTopic.dashboard,
+      });
+      if (mounted) setState(() => _revision++);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _message = errorText(error);
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
 
   bool get _canViewInvites => widget.auth.user?.isStudent ?? false;
 
@@ -84,6 +189,16 @@ class _InboxScreenState extends State<InboxScreen> {
   }
 
   bool _matchesCategory(Json item) {
+    if (_search.isNotEmpty) {
+      final q = _search.toLowerCase();
+      final hay = '${textOf(item, 'title', '')} ${textOf(item, 'content', '')}'
+          .toLowerCase();
+      if (!hay.contains(q)) return false;
+    }
+    if (_actionableOnly) {
+      final hasTarget = EntityTarget.fromNotification(item) != null;
+      if (!hasTarget && item['isRead'] == true) return false;
+    }
     if (_category.isEmpty) return true;
     final combined =
         '${textOf(item, 'notificationType', '')} ${textOf(item, 'relatedEntityType', '')} ${textOf(item, 'type', '')} ${textOf(item, 'entityType', '')} ${textOf(item, 'title', '')}'
@@ -281,6 +396,16 @@ class _InboxScreenState extends State<InboxScreen> {
                             ? null
                             : (value) => setState(() => _unread = value),
                       ),
+                      ActionChip(
+                        key: const Key('inbox-filter-btn'),
+                        avatar: const Icon(Icons.search, size: 16),
+                        label: Text(
+                          _extraFilterCount > 0
+                              ? 'Lọc ($_extraFilterCount)'
+                              : 'Tìm / Lọc',
+                        ),
+                        onPressed: _saving ? null : _openInboxFilterSheet,
+                      ),
                       TextButton(
                         onPressed: _saving || _offline
                             ? null
@@ -318,18 +443,77 @@ class _InboxScreenState extends State<InboxScreen> {
                   final timeLine = groupLabel == null
                       ? displayDate(item['createdAt'])
                       : '$groupLabel · ${displayDate(item['createdAt'])}';
+                  final directTarget = EntityTarget.fromNotification(item);
                   return RecordTile(
                     title: cleanTitle,
                     subtitle: snippet.isNotEmpty ? snippet : timeLine,
-                    footer: snippet.isNotEmpty
-                        ? Text(
+                    footer: Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (snippet.isNotEmpty)
+                          Text(
                             timeLine,
                             style: const TextStyle(
                               fontSize: 12,
                               color: AppColors.textMuted,
                             ),
-                          )
-                        : null,
+                          ),
+                        if (!isRead && !_offline)
+                          TextButton(
+                            key: ValueKey('inbox-quick-read-${idOf(item)}'),
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                              ),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            onPressed: _saving
+                                ? null
+                                : () => _markSingleRead(item),
+                            child: const Text(
+                              'Đã đọc',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        if (directTarget != null)
+                          TextButton(
+                            key: ValueKey('inbox-quick-open-${idOf(item)}'),
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                              ),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            onPressed: _saving
+                                ? null
+                                : () {
+                                    if (!isRead && !_offline) {
+                                      unawaited(_markSingleRead(item));
+                                    }
+                                    openEntity(
+                                      context,
+                                      widget.auth,
+                                      directTarget,
+                                      widget.onChanged,
+                                      realtime: widget.realtime,
+                                      projectId: DeepLinkRouter.parseEntityId(
+                                        item['projectId'],
+                                      ),
+                                    );
+                                  },
+                            child: const Text(
+                              'Mở ngay ›',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+                      ],
+                    ),
                     highlighted: !isRead,
                     badge: isRead ? null : 'Mới',
                     badgeTone: StatusTone.primary,

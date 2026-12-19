@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/auth/project_role_context.dart';
 import '../../core/formatting/vietnamese_humanizer.dart';
 import '../../core/network/offline_cache_store.dart';
 import '../../core/sync/workspace_sync_bus.dart';
@@ -25,8 +26,12 @@ typedef _TasksLoadResult = ({
   String projectStatus,
   DateTime asOfUtc,
   PageData? page,
+  Json? boardSummary,
   Json? capability,
   List<Json> sprints,
+  List<Json> milestones,
+  List<Json> members,
+  List<Json> majors,
   DateTime? offlineSavedAt,
 });
 
@@ -56,14 +61,35 @@ class TasksScreen extends StatefulWidget {
 
 class _TasksScreenState extends State<TasksScreen> {
   int _page = 1;
+  int _kanbanLimit = 60;
   late String _filter = widget.initialFilter;
-  int? _sprintId;
+  int? _sprintId; // -1 means Backlog (unassigned sprint)
+  String _priorityFilter = '';
+  int? _milestoneFilter;
+  int? _assigneeFilter;
+  int? _majorFilter;
+  String _disciplineRoleFilter = '';
+  bool _weeklyFocusOnly = false;
+  String _sortBy = 'default';
   String _search = '';
   bool _kanbanMode = false;
   late bool _mine =
       widget.projectId == null && (widget.auth.user?.isStudent ?? false);
   int _revision = 0;
   final _searchController = TextEditingController();
+
+  int get _advancedFilterCount {
+    var c = 0;
+    if (_priorityFilter.isNotEmpty) c++;
+    if (_milestoneFilter != null) c++;
+    if (_assigneeFilter != null) c++;
+    if (_majorFilter != null) c++;
+    if (_disciplineRoleFilter.isNotEmpty) c++;
+    if (_weeklyFocusOnly) c++;
+    if (_sortBy != 'default') c++;
+    if (_sprintId != null) c++;
+    return c;
+  }
 
   bool get _canFilterMine =>
       widget.milestoneId == null &&
@@ -99,10 +125,16 @@ class _TasksScreenState extends State<TasksScreen> {
                 parseUtcTimestamp(textOf(map, 'asOfUtc', '')) ??
                 widget.auth.api.serverNowUtc(),
             page: map['page'] is Json ? PageData.fromJson(map['page']) : null,
+            boardSummary: map['boardSummary'] is Json
+                ? map['boardSummary'] as Json
+                : null,
             capability: null,
             sprints: map['sprints'] is List
                 ? recordsOf(map['sprints'])
                 : const <Json>[],
+            milestones: const <Json>[],
+            members: const <Json>[],
+            majors: const <Json>[],
             offlineSavedAt: cached.savedAtUtc,
           );
         }
@@ -132,8 +164,12 @@ class _TasksScreenState extends State<TasksScreen> {
           projectStatus: '',
           asOfUtc: asOfUtc,
           page: null,
+          boardSummary: null,
           capability: null,
           sprints: const <Json>[],
+          milestones: const <Json>[],
+          members: const <Json>[],
+          majors: const <Json>[],
           offlineSavedAt: null,
         );
       }
@@ -154,8 +190,12 @@ class _TasksScreenState extends State<TasksScreen> {
           projectStatus: '',
           asOfUtc: asOfUtc,
           page: null,
+          boardSummary: null,
           capability: null,
           sprints: const <Json>[],
+          milestones: const <Json>[],
+          members: const <Json>[],
+          majors: const <Json>[],
           offlineSavedAt: null,
         );
       }
@@ -178,17 +218,35 @@ class _TasksScreenState extends State<TasksScreen> {
       }
     }
 
+    final isHandoffFilter = _filter == 'handoff_it' || _filter == 'handoff_mkt';
+    final effectiveMilestoneId = widget.milestoneId ?? _milestoneFilter;
+    final effectiveAssigneeId =
+        _assigneeFilter ??
+        (_canFilterMine && _mine && widget.auth.user != null
+            ? widget.auth.user!.id
+            : null);
     final query = Uri(
       queryParameters: {
-        'page': _kanbanMode ? '1' : '$_page',
-        'pageSize': _kanbanMode ? '60' : '20',
-        if (_canFilterMine && _mine && widget.auth.user != null)
-          'assigneeUserId': '${widget.auth.user!.id}',
-        if (widget.milestoneId != null) 'milestoneId': '${widget.milestoneId}',
-        if (_sprintId != null) 'sprintId': '$_sprintId',
+        'page': _kanbanMode || isHandoffFilter ? '1' : '$_page',
+        'pageSize': _kanbanMode
+            ? '$_kanbanLimit'
+            : isHandoffFilter
+            ? '100'
+            : '20',
+        if (effectiveAssigneeId != null)
+          'assigneeUserId': '$effectiveAssigneeId',
+        if (effectiveMilestoneId != null)
+          'milestoneId': '$effectiveMilestoneId',
+        if (_sprintId != null && _sprintId! > 0) 'sprintId': '$_sprintId',
+        if (_priorityFilter.isNotEmpty) 'priority': _priorityFilter,
+        if (_majorFilter != null) 'majorId': '$_majorFilter',
+        if (_disciplineRoleFilter.isNotEmpty)
+          'disciplineRole': _disciplineRoleFilter,
+        if (!_kanbanMode && _filter == 'todo') 'status': 'TODO',
         if (!_kanbanMode && _filter == 'progress') 'status': 'IN_PROGRESS',
         if (!_kanbanMode && _filter == 'review') 'status': 'IN_REVIEW',
         if (!_kanbanMode && _filter == 'done') 'status': 'DONE',
+        if (!_kanbanMode && _filter == 'cancelled') 'status': 'CANCELLED',
         if (!_kanbanMode && _filter == 'overdue') 'isOverdue': 'true',
         if (!_kanbanMode && _filter == 'blocked') 'isBlocked': 'true',
         if (_filter == 'handoff_it') 'handoffFlag': 'WAITING_FOR_IT',
@@ -203,21 +261,73 @@ class _TasksScreenState extends State<TasksScreen> {
           .catchError((_) => <String, dynamic>{}),
       widget.auth
           .request(
-            '/api/v1/projects/$resolvedProjectId/sprints?page=1&pageSize=20',
+            '/api/v1/projects/$resolvedProjectId/sprints?page=1&pageSize=30',
           )
+          .catchError((_) => null),
+      widget.auth
+          .request('/api/v1/projects/$resolvedProjectId/task-board/summary')
+          .catchError((_) => null),
+      widget.auth
+          .request('/api/v1/milestones/project/$resolvedProjectId')
+          .catchError((_) => null),
+      widget.auth
+          .request('/api/v1/projects/$resolvedProjectId')
           .catchError((_) => null),
     ]);
     var result = PageData.fromJson(responses[0]);
-    // Backend GET /api/v1/tasks/project/{id} does not currently bind `handoffFlag`,
-    // so apply deterministic client-side filtering when a handoff chip is active.
-    if (_filter == 'handoff_it' || _filter == 'handoff_mkt') {
+    var items = List<Json>.of(result.items);
+    if (_sprintId == -1) {
+      items = items.where((t) => t['sprintId'] == null).toList();
+    }
+    if (_weeklyFocusOnly) {
+      items = items.where((t) => t['isWeeklyFocus'] == true).toList();
+    }
+    if (isHandoffFilter) {
       final wanted = _filter == 'handoff_it'
           ? 'WAITING_FOR_IT'
           : 'WAITING_FOR_MKT';
-      final filtered = result.items
+      items = items
           .where((t) => textOf(t, 'handoffFlag', '').toUpperCase() == wanted)
           .toList();
-      result = PageData(filtered, result.page, 1, filtered.length);
+    }
+    if (_sortBy != 'default') {
+      int prioRank(String? p) => switch ((p ?? '').toUpperCase()) {
+        'CRITICAL' => 4,
+        'HIGH' => 3,
+        'MEDIUM' => 2,
+        'LOW' => 1,
+        _ => 0,
+      };
+      items.sort((a, b) {
+        return switch (_sortBy) {
+          'due_asc' =>
+            (parseUtcTimestamp(textOf(a, 'dueAt', '')) ?? DateTime.utc(9999))
+                .compareTo(
+                  parseUtcTimestamp(textOf(b, 'dueAt', '')) ??
+                      DateTime.utc(9999),
+                ),
+          'priority_desc' => prioRank(
+            b['priority'] as String?,
+          ).compareTo(prioRank(a['priority'] as String?)),
+          'updated_desc' =>
+            (parseUtcTimestamp(textOf(b, 'updatedAt', '')) ?? DateTime.utc(0))
+                .compareTo(
+                  parseUtcTimestamp(textOf(a, 'updatedAt', '')) ??
+                      DateTime.utc(0),
+                ),
+          _ => 0,
+        };
+      });
+    }
+    if (_sprintId == -1 || _weeklyFocusOnly || isHandoffFilter) {
+      result = PageData(items, 1, 1, items.length);
+    } else if (_sortBy != 'default') {
+      result = PageData(
+        items,
+        result.page,
+        result.totalPages,
+        result.totalCount,
+      );
     }
     if (mounted &&
         result.items.isEmpty &&
@@ -240,6 +350,24 @@ class _TasksScreenState extends State<TasksScreen> {
         : rawSprints is List
         ? recordsOf(rawSprints)
         : const <Json>[];
+    final boardSummary = responses[3] is Map ? objectOf(responses[3]) : null;
+    final milestonesList = responses[4] is List
+        ? recordsOf(responses[4])
+        : const <Json>[];
+    final projDetail = responses[5] is Map ? objectOf(responses[5]) : null;
+    final majorsList = projDetail != null && projDetail['majors'] is List
+        ? recordsOf(projDetail['majors'])
+        : const <Json>[];
+    List<Json> membersList = const [];
+    final tid = (projDetail?['teamId'] as num?)?.toInt();
+    if (tid != null && tid > 0) {
+      final tRaw = await widget.auth
+          .request('/api/v1/teams/$tid')
+          .catchError((_) => null);
+      if (tRaw is Map && tRaw['members'] is List) {
+        membersList = recordsOf(tRaw['members']);
+      }
+    }
     if (responses[0] is Json) {
       OfflineCacheStore.instance.save(userId, 'tasks', cacheKey, {
         'projectId': resolvedProjectId,
@@ -247,6 +375,7 @@ class _TasksScreenState extends State<TasksScreen> {
         'projectStatus': projectStatus,
         'asOfUtc': asOfUtc.toIso8601String(),
         'page': responses[0],
+        'boardSummary': ?boardSummary,
         'sprints': sprints,
       });
     }
@@ -256,8 +385,12 @@ class _TasksScreenState extends State<TasksScreen> {
       projectStatus: projectStatus,
       asOfUtc: asOfUtc,
       page: result,
+      boardSummary: boardSummary,
       capability: capability,
       sprints: sprints,
+      milestones: milestonesList,
+      members: membersList,
+      majors: majorsList,
       offlineSavedAt: null,
     );
   }
@@ -298,6 +431,13 @@ class _TasksScreenState extends State<TasksScreen> {
   void _resetFilters({bool restoreScope = false}) => setState(() {
     _filter = 'all';
     _sprintId = null;
+    _priorityFilter = '';
+    _milestoneFilter = null;
+    _assigneeFilter = null;
+    _majorFilter = null;
+    _disciplineRoleFilter = '';
+    _weeklyFocusOnly = false;
+    _sortBy = 'default';
     _search = '';
     _page = 1;
     if (restoreScope) _mine = _canFilterMine;
@@ -305,6 +445,7 @@ class _TasksScreenState extends State<TasksScreen> {
   });
 
   String _sprintLabel(List<Json> sprints, int sprintId) {
+    if (sprintId == -1) return 'Kho chờ (Backlog)';
     for (final s in sprints) {
       if (idOf(s) == sprintId) {
         final active = s['status'] == 'ACTIVE' ? ' · Đang chạy' : '';
@@ -314,61 +455,252 @@ class _TasksScreenState extends State<TasksScreen> {
     return 'Đợt #$sprintId';
   }
 
-  Future<void> _openSprintSheet(List<Json> sprints) async {
-    final chosen = await showModalBottomSheet<int?>(
+  Future<void> _openAdvancedFilterSheet(_TasksLoadResult data) async {
+    var nextSprint = _sprintId;
+    var nextPriority = _priorityFilter;
+    var nextMilestone = _milestoneFilter;
+    var nextAssignee = _assigneeFilter;
+    var nextMajor = _majorFilter;
+    var nextDiscRole = _disciplineRoleFilter;
+    var nextFocus = _weeklyFocusOnly;
+    var nextSort = _sortBy;
+    final applied = await showModalBottomSheet<bool>(
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
-      builder: (sheet) => KeyboardSafeSheet(
-        title: 'Lọc theo đợt làm việc',
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(
-                _sprintId == null
-                    ? Icons.radio_button_checked
-                    : Icons.radio_button_unchecked,
-                color: _sprintId == null
-                    ? AppColors.primary
-                    : AppColors.textMuted,
-              ),
-              title: const Text('Tất cả đợt làm việc'),
-              onTap: () => Navigator.pop(sheet, -1),
-            ),
-            for (final sprint in sprints)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(
-                  _sprintId == idOf(sprint)
-                      ? Icons.radio_button_checked
-                      : Icons.radio_button_unchecked,
-                  color: _sprintId == idOf(sprint)
-                      ? AppColors.primary
-                      : AppColors.textMuted,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (context, setSheet) => KeyboardSafeSheet(
+          title: 'Lọc & sắp xếp công việc',
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              DropdownButtonFormField<int?>(
+                initialValue: nextSprint,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Đợt làm việc (Sprint)',
                 ),
-                title: Text(textOf(sprint, 'name')),
-                trailing: sprint['status'] == 'ACTIVE'
-                    ? const StatusBadge('Đang chạy', tone: StatusTone.success)
-                    : null,
-                onTap: () => Navigator.pop(sheet, idOf(sprint)),
+                items: [
+                  const DropdownMenuItem<int?>(
+                    value: null,
+                    child: Text('Tất cả đợt'),
+                  ),
+                  const DropdownMenuItem<int?>(
+                    value: -1,
+                    child: Text('Kho chờ (chưa gắn đợt)'),
+                  ),
+                  for (final s in data.sprints)
+                    DropdownMenuItem<int?>(
+                      value: idOf(s),
+                      child: Text(
+                        '${textOf(s, 'name')}${s['status'] == 'ACTIVE' ? ' (Đang chạy)' : ''}',
+                      ),
+                    ),
+                ],
+                onChanged: (v) => setSheet(() => nextSprint = v),
               ),
-          ],
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: nextPriority,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Độ ưu tiên'),
+                items: const [
+                  DropdownMenuItem(value: '', child: Text('Tất cả độ ưu tiên')),
+                  DropdownMenuItem(value: 'CRITICAL', child: Text('Khẩn cấp')),
+                  DropdownMenuItem(value: 'HIGH', child: Text('Cao')),
+                  DropdownMenuItem(value: 'MEDIUM', child: Text('Trung bình')),
+                  DropdownMenuItem(value: 'LOW', child: Text('Thấp')),
+                ],
+                onChanged: (v) => setSheet(() => nextPriority = v ?? ''),
+              ),
+              if (widget.milestoneId == null && data.milestones.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                DropdownButtonFormField<int?>(
+                  initialValue: nextMilestone,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Mốc tiến độ'),
+                  items: [
+                    const DropdownMenuItem<int?>(
+                      value: null,
+                      child: Text('Tất cả mốc'),
+                    ),
+                    for (final m in data.milestones)
+                      DropdownMenuItem<int?>(
+                        value: idOf(m),
+                        child: Text(
+                          textOf(m, 'title'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (v) => setSheet(() => nextMilestone = v),
+                ),
+              ],
+              if (data.members.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                DropdownButtonFormField<int?>(
+                  initialValue: nextAssignee,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Người phụ trách',
+                  ),
+                  items: [
+                    const DropdownMenuItem<int?>(
+                      value: null,
+                      child: Text('Mọi thành viên'),
+                    ),
+                    for (final m in data.members)
+                      DropdownMenuItem<int?>(
+                        value: (m['userId'] as num?)?.toInt(),
+                        child: Text(textOf(m, 'fullName')),
+                      ),
+                  ],
+                  onChanged: (v) => setSheet(() => nextAssignee = v),
+                ),
+              ],
+              if (data.majors.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                DropdownButtonFormField<int?>(
+                  initialValue: nextMajor,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Ngành chuyên môn',
+                  ),
+                  items: [
+                    const DropdownMenuItem<int?>(
+                      value: null,
+                      child: Text('Tất cả ngành'),
+                    ),
+                    for (final mj in data.majors)
+                      DropdownMenuItem<int?>(
+                        value: (mj['majorId'] as num?)?.toInt() ?? idOf(mj),
+                        child: Text(
+                          textOf(mj, 'majorName', textOf(mj, 'name', '')),
+                        ),
+                      ),
+                  ],
+                  onChanged: (v) => setSheet(() => nextMajor = v),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: nextDiscRole,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Vai trò ngành'),
+                  items: const [
+                    DropdownMenuItem(value: '', child: Text('Tất cả')),
+                    DropdownMenuItem(
+                      value: 'PRIMARY',
+                      child: Text('Ngành chính'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'SUPPORTING',
+                      child: Text('Ngành hỗ trợ'),
+                    ),
+                  ],
+                  onChanged: (v) => setSheet(() => nextDiscRole = v ?? ''),
+                ),
+              ],
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: nextSort,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Sắp xếp theo'),
+                items: const [
+                  DropdownMenuItem(value: 'default', child: Text('Mặc định')),
+                  DropdownMenuItem(
+                    value: 'due_asc',
+                    child: Text('Hạn gần nhất trước'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'priority_desc',
+                    child: Text('Độ ưu tiên cao nhất'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'updated_desc',
+                    child: Text('Cập nhật gần nhất'),
+                  ),
+                ],
+                onChanged: (v) => setSheet(() => nextSort = v ?? 'default'),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Chỉ hiện việc Trọng tâm tuần (★)'),
+                value: nextFocus,
+                onChanged: (v) => setSheet(() => nextFocus = v),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.end,
+                children: [
+                  OutlinedButton(
+                    onPressed: () => setSheet(() {
+                      nextSprint = null;
+                      nextPriority = '';
+                      nextMilestone = null;
+                      nextAssignee = null;
+                      nextMajor = null;
+                      nextDiscRole = '';
+                      nextFocus = false;
+                      nextSort = 'default';
+                    }),
+                    child: const Text('Đặt lại'),
+                  ),
+                  FilledButton(
+                    key: const Key('tasks-filter-apply-btn'),
+                    onPressed: () => Navigator.pop(sheetCtx, true),
+                    child: const Text('Áp dụng'),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
-    if (!mounted || chosen == null) return;
-    setState(() {
-      _sprintId = chosen == -1 ? null : chosen;
-      _page = 1;
-    });
+    if (applied == true && mounted) {
+      setState(() {
+        _sprintId = nextSprint;
+        _priorityFilter = nextPriority;
+        _milestoneFilter = nextMilestone;
+        _assigneeFilter = nextAssignee;
+        _majorFilter = nextMajor;
+        _disciplineRoleFilter = nextDiscRole;
+        _weeklyFocusOnly = nextFocus;
+        _sortBy = nextSort;
+        _page = 1;
+      });
+    }
+  }
+
+  Future<void> _openSprintManagementSheet(
+    int projectId,
+    List<Json> sprints,
+    Future<void> Function() refresh,
+  ) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (_) => _SprintManagementSheet(
+        auth: widget.auth,
+        projectId: projectId,
+        initialSprints: sprints,
+        onMutated: () async {
+          widget.onChanged();
+          await refresh();
+        },
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) => RemotePage<_TasksLoadResult>(
     scopeKey:
-        '$_page/$_filter/$_search/$_mine/$_sprintId/$_kanbanMode/${widget.projectId}',
+        '$_page/$_kanbanLimit/$_filter/$_search/$_mine/$_sprintId/$_priorityFilter/$_milestoneFilter/$_assigneeFilter/$_majorFilter/$_disciplineRoleFilter/$_weeklyFocusOnly/$_sortBy/$_kanbanMode/${widget.projectId}',
     revision: widget.revision + _revision,
     showHeading: widget.showHeading,
     errorActions: [
@@ -419,7 +751,7 @@ class _TasksScreenState extends State<TasksScreen> {
           const SizedBox(height: 12),
         ],
         Surface(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -471,31 +803,52 @@ class _TasksScreenState extends State<TasksScreen> {
                   ],
                 ],
               ),
-              if (page.items.isNotEmpty) ...[
+              if (page.items.isNotEmpty || data.boardSummary != null) ...[
                 const SizedBox(height: 10),
                 Builder(
                   builder: (_) {
+                    final bs = data.boardSummary;
                     var todo = 0;
                     var inProg = 0;
                     var review = 0;
                     var done = 0;
                     var blocked = 0;
                     var cancelled = 0;
-                    for (final item in page.items) {
-                      switch (textOf(item, 'status', '').toUpperCase()) {
-                        case 'DONE':
-                          done++;
-                        case 'IN_PROGRESS':
-                          inProg++;
-                        case 'IN_REVIEW':
-                          review++;
-                        case 'BLOCKED':
-                          blocked++;
-                        case 'CANCELLED':
-                          cancelled++;
-                        case 'TODO':
-                        case 'BACKLOG':
-                          todo++;
+                    if (bs != null && bs['byStatus'] is Map) {
+                      final m = objectOf(bs['byStatus']);
+                      todo = (m['TODO'] as num?)?.toInt() ?? 0;
+                      inProg = (m['IN_PROGRESS'] as num?)?.toInt() ?? 0;
+                      review = (m['IN_REVIEW'] as num?)?.toInt() ?? 0;
+                      done = (m['DONE'] as num?)?.toInt() ?? 0;
+                      blocked = (m['BLOCKED'] as num?)?.toInt() ?? 0;
+                      cancelled = (m['CANCELLED'] as num?)?.toInt() ?? 0;
+                    } else if (bs != null &&
+                        (bs['doneCount'] is num ||
+                            bs['inProgressCount'] is num ||
+                            bs['todoCount'] is num)) {
+                      todo = (bs['todoCount'] as num?)?.toInt() ?? 0;
+                      inProg = (bs['inProgressCount'] as num?)?.toInt() ?? 0;
+                      review = (bs['inReviewCount'] as num?)?.toInt() ?? 0;
+                      done = (bs['doneCount'] as num?)?.toInt() ?? 0;
+                      blocked = (bs['blockedCount'] as num?)?.toInt() ?? 0;
+                      cancelled = (bs['cancelledCount'] as num?)?.toInt() ?? 0;
+                    } else {
+                      for (final item in page.items) {
+                        switch (textOf(item, 'status', '').toUpperCase()) {
+                          case 'DONE':
+                            done++;
+                          case 'IN_PROGRESS':
+                            inProg++;
+                          case 'IN_REVIEW':
+                            review++;
+                          case 'BLOCKED':
+                            blocked++;
+                          case 'CANCELLED':
+                            cancelled++;
+                          case 'TODO':
+                          case 'BACKLOG':
+                            todo++;
+                        }
                       }
                     }
                     final segs = <DistributionSegment>[
@@ -548,7 +901,7 @@ class _TasksScreenState extends State<TasksScreen> {
             ],
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 8),
         if (data.projectStatus.isNotEmpty && data.projectStatus != 'ACTIVE')
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
@@ -621,35 +974,45 @@ class _TasksScreenState extends State<TasksScreen> {
                 }),
               ),
             ),
-            if (data.sprints.isNotEmpty) ...[
-              const SizedBox(width: 8),
-              Badge(
-                isLabelVisible: _sprintId != null,
-                backgroundColor: AppColors.primary,
-                smallSize: 8,
-                child: IconButton.outlined(
-                  tooltip: 'Lọc theo đợt làm việc',
-                  constraints: const BoxConstraints(
-                    minWidth: 48,
-                    minHeight: 48,
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    backgroundColor: _sprintId != null
-                        ? AppColors.primarySoft
-                        : AppColors.surface,
-                    side: BorderSide(
-                      color: _sprintId != null
-                          ? AppColors.primary
-                          : AppColors.borderStrong,
-                    ),
-                  ),
-                  icon: Icon(
-                    Icons.tune_outlined,
-                    color: _sprintId != null
+            const SizedBox(width: 8),
+            Badge(
+              isLabelVisible: _advancedFilterCount > 0,
+              label: Text('$_advancedFilterCount'),
+              backgroundColor: AppColors.primary,
+              child: IconButton.outlined(
+                key: const Key('tasks-advanced-filter-btn'),
+                tooltip: 'Lọc & sắp xếp nâng cao',
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: _advancedFilterCount > 0
+                      ? AppColors.primarySoft
+                      : AppColors.surface,
+                  side: BorderSide(
+                    color: _advancedFilterCount > 0
                         ? AppColors.primary
-                        : AppColors.textSoft,
+                        : AppColors.borderStrong,
                   ),
-                  onPressed: () => _openSprintSheet(data.sprints),
+                ),
+                icon: Icon(
+                  Icons.tune_outlined,
+                  color: _advancedFilterCount > 0
+                      ? AppColors.primary
+                      : AppColors.textSoft,
+                ),
+                onPressed: () => _openAdvancedFilterSheet(data),
+              ),
+            ),
+            if (data.offlineSavedAt == null) ...[
+              const SizedBox(width: 6),
+              IconButton.outlined(
+                key: const Key('tasks-sprint-manage-btn'),
+                tooltip: 'Quản lý Đợt (Sprint) & Burndown',
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                icon: const Icon(Icons.directions_run_outlined),
+                onPressed: () => _openSprintManagementSheet(
+                  projectId,
+                  data.sprints,
+                  refresh,
                 ),
               ),
             ],
@@ -674,7 +1037,7 @@ class _TasksScreenState extends State<TasksScreen> {
               ),
             ),
           ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
         Row(
           children: [
             Expanded(
@@ -744,11 +1107,12 @@ class _TasksScreenState extends State<TasksScreen> {
           ],
         ),
         const SizedBox(height: 10),
-        if (!_kanbanMode)
+        if (!_kanbanMode) ...[
           HorizontalChoices(
             children: [
               for (final entry in const {
                 'all': 'Tất cả',
+                'todo': 'Cần làm',
                 'progress': 'Đang làm',
                 'review': 'Chờ duyệt',
                 'overdue': 'Quá hạn',
@@ -756,6 +1120,7 @@ class _TasksScreenState extends State<TasksScreen> {
                 'handoff_it': 'Chờ IT',
                 'handoff_mkt': 'Chờ MKT',
                 'done': 'Hoàn tất',
+                'cancelled': 'Đã hủy',
               }.entries)
                 ChoiceChip(
                   label: Text(entry.value),
@@ -767,7 +1132,8 @@ class _TasksScreenState extends State<TasksScreen> {
                 ),
             ],
           ),
-        const SizedBox(height: 12),
+          const SizedBox(height: 12),
+        ],
         if (_kanbanMode)
           TasksKanbanView(
             auth: widget.auth,
@@ -775,6 +1141,8 @@ class _TasksScreenState extends State<TasksScreen> {
             tasks: page.items,
             asOfUtc: data.asOfUtc,
             offline: data.offlineSavedAt != null,
+            hasMore: page.totalCount > page.items.length,
+            onLoadMore: () => setState(() => _kanbanLimit += 60),
             onOpenTask: (taskId) async {
               await Navigator.push(
                 context,
@@ -908,6 +1276,12 @@ typedef _TaskDetailData = ({
   List<Json> history,
   Map<int, Json> depTasks,
   List<Json> evidence,
+  int evidenceTotalPages,
+  List<Json> disciplines,
+  List<Json> dependencyImpacts,
+  List<Json> projectMajors,
+  Json? weeklyFocusItem,
+  ProjectRoleContext? roleContext,
   String? milestoneTitle,
   String? sprintName,
   Json? parentTask,
@@ -918,6 +1292,7 @@ typedef _TaskDetailData = ({
 class _TaskDetailScreenState extends State<TaskDetailScreen> {
   final _pageKey = GlobalKey<RemotePageState<_TaskDetailData>>();
   int _revision = 0;
+  int _evidencePage = 1;
   int _activeTab = 0; // 0: Tổng quan, 1: Minh chứng, 2: Thảo luận, 3: Lịch sử
   bool _saving = false;
   bool _editing = false;
@@ -926,7 +1301,11 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   String? _message;
   bool _failed = false;
 
-  Future<void> _showActions(TaskAccess access, {String? projectTrack}) async {
+  Future<void> _showActions(
+    TaskAccess access, {
+    String? projectTrack,
+    bool canManageBoard = false,
+  }) async {
     if (_saving || _editing) return;
     setState(() => _editing = true);
     final action = await showModalBottomSheet<String>(
@@ -959,7 +1338,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => Navigator.pop(sheet, 'taxonomy'),
               ),
-            if (access.allows('update_task'))
+            if (canManageBoard)
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.view_kanban_outlined),
@@ -1078,7 +1457,10 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     if (action != null) await _edit(access, assignment: action == 'assignment');
   }
 
-  Future<void> _pinWeeklyFocus(TaskAccess access) async {
+  Future<void> _toggleWeeklyFocus(
+    TaskAccess access,
+    Json? existingFocus,
+  ) async {
     final projectId =
         (access.capability['projectId'] as num?)?.toInt() ??
         (access.task['projectId'] as num?)?.toInt();
@@ -1089,11 +1471,18 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       _message = null;
     });
     try {
-      await widget.auth.request(
-        '/api/v1/projects/$projectId/weekly-focus',
-        method: 'POST',
-        body: {'taskId': widget.id},
-      );
+      if (existingFocus != null && idOf(existingFocus) > 0) {
+        await widget.auth.request(
+          '/api/v1/projects/$projectId/weekly-focus/${idOf(existingFocus)}',
+          method: 'DELETE',
+        );
+      } else {
+        await widget.auth.request(
+          '/api/v1/projects/$projectId/weekly-focus',
+          method: 'POST',
+          body: {'taskId': widget.id},
+        );
+      }
       widget.onChanged();
       WorkspaceSyncBus.instance.emit(const {
         SyncTopic.tasks,
@@ -1103,8 +1492,11 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       if (mounted) {
         setState(() {
           _failed = false;
-          _message = 'Đã ghim công việc vào Trọng tâm tuần.';
+          _message = existingFocus != null
+              ? 'Đã bỏ ghim khỏi Trọng tâm tuần.'
+              : 'Đã ghim công việc vào Trọng tâm tuần.';
           _saving = false;
+          _revision++;
         });
       }
     } catch (error) {
@@ -1115,6 +1507,233 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
           _saving = false;
         });
       }
+    }
+  }
+
+  Future<void> _quickReviewDecision(
+    TaskAccess access, {
+    required bool approve,
+  }) async {
+    if (_saving) return;
+    String? note;
+    if (!approve) {
+      final ctrl = TextEditingController();
+      note = await showDialog<String>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('Yêu cầu chỉnh sửa công việc'),
+          content: TextField(
+            controller: ctrl,
+            minLines: 2,
+            maxLines: 4,
+            maxLength: 1000,
+            decoration: const InputDecoration(
+              labelText: 'Ghi chú phần cần sửa (khuyến nghị)',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: const Text('Hủy'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, ctrl.text.trim()),
+              child: const Text('Trả về Đang làm'),
+            ),
+          ],
+        ),
+      );
+      ctrl.dispose();
+      if (!mounted || note == null) return;
+    }
+    setState(() {
+      _saving = true;
+      _message = null;
+    });
+    try {
+      final latest = await widget.auth.getJson(
+        '/api/v1/tasks/${widget.id}/execution-actions',
+      );
+      final fresh = TaskAccess(access.task, latest);
+      await widget.auth.request(
+        '/api/v1/tasks/${widget.id}/status',
+        method: 'PUT',
+        body: {
+          'newStatus': approve ? 'DONE' : 'IN_PROGRESS',
+          'reason': (note != null && note.isNotEmpty) ? note : null,
+          'concurrencyToken': fresh.token,
+        },
+      );
+      widget.onChanged();
+      if (mounted) {
+        setState(() {
+          _failed = false;
+          _message = approve
+              ? 'Đã duyệt hoàn thành công việc.'
+              : 'Đã trả công việc về Đang làm để chỉnh sửa.';
+          _revision++;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _message = errorText(error);
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _editDisciplines(
+    List<Json> current,
+    List<Json> projectMajors,
+  ) async {
+    if (_saving || projectMajors.isEmpty) return;
+    int? primaryId;
+    final supporting = <int>{};
+    for (final d in current) {
+      final mid = (d['majorId'] as num?)?.toInt();
+      if (mid == null) continue;
+      if (textOf(d, 'role', '').toUpperCase() == 'PRIMARY') {
+        primaryId = mid;
+      } else {
+        supporting.add(mid);
+      }
+    }
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (context, setSheet) => KeyboardSafeSheet(
+          title: 'Ngành chuyên môn của công việc',
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              DropdownButtonFormField<int?>(
+                key: const Key('task-disciplines-primary-dropdown'),
+                initialValue: primaryId,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Ngành chính'),
+                items: [
+                  const DropdownMenuItem<int?>(
+                    value: null,
+                    child: Text('Chưa chọn'),
+                  ),
+                  for (final m in projectMajors)
+                    DropdownMenuItem<int?>(
+                      value: (m['majorId'] as num?)?.toInt() ?? idOf(m),
+                      child: Text(
+                        textOf(m, 'majorName', textOf(m, 'name', '')),
+                      ),
+                    ),
+                ],
+                onChanged: (v) => setSheet(() {
+                  primaryId = v;
+                  supporting.remove(v);
+                }),
+              ),
+              const SizedBox(height: 10),
+              for (final m in projectMajors)
+                if (((m['majorId'] as num?)?.toInt() ?? idOf(m)) != primaryId)
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      'Hỗ trợ: ${textOf(m, 'majorName', textOf(m, 'name', ''))}',
+                    ),
+                    value: supporting.contains(
+                      (m['majorId'] as num?)?.toInt() ?? idOf(m),
+                    ),
+                    onChanged: (v) => setSheet(() {
+                      final mid = (m['majorId'] as num?)?.toInt() ?? idOf(m);
+                      if (v == true) {
+                        supporting.add(mid);
+                      } else {
+                        supporting.remove(mid);
+                      }
+                    }),
+                  ),
+              const SizedBox(height: 12),
+              FilledButton(
+                key: const Key('task-disciplines-save-btn'),
+                onPressed: () => Navigator.pop(sheetCtx, true),
+                child: const Text('Lưu ngành chuyên môn'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || saved != true) return;
+    setState(() {
+      _saving = true;
+      _message = null;
+    });
+    try {
+      await widget.auth.request(
+        '/api/v1/tasks/${widget.id}/disciplines',
+        method: 'PUT',
+        body: {
+          'disciplines': [
+            if (primaryId != null) {'majorId': primaryId, 'role': 'PRIMARY'},
+            for (final id in supporting) {'majorId': id, 'role': 'SUPPORTING'},
+          ],
+        },
+      );
+      widget.onChanged();
+      if (mounted) {
+        setState(() {
+          _failed = false;
+          _message = 'Đã cập nhật ngành chuyên môn cho công việc.';
+          _revision++;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _message = errorText(e);
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _resolveImpact(int impactId, String resolution) async {
+    if (_saving || impactId <= 0) return;
+    setState(() {
+      _saving = true;
+      _message = null;
+    });
+    try {
+      await widget.auth.request(
+        '/api/v1/tasks/${widget.id}/dependency-impacts/$impactId/resolve',
+        method: 'POST',
+        body: {'resolution': resolution},
+      );
+      widget.onChanged();
+      if (mounted) {
+        setState(() {
+          _failed = false;
+          _message = resolution == 'CONFIRMED_VALID'
+              ? 'Đã xác nhận công việc vẫn hợp lệ.'
+              : 'Đã đánh dấu cần rà soát / làm lại do tác động phụ thuộc.';
+          _revision++;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _message = errorText(e);
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -1219,7 +1838,15 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
           .request('/api/v1/tasks/${widget.id}/history')
           .catchError((_) => <dynamic>[]),
       widget.auth
-          .request('/api/v1/tasks/${widget.id}/evidence?page=1&pageSize=30')
+          .request(
+            '/api/v1/tasks/${widget.id}/evidence?page=$_evidencePage&pageSize=30',
+          )
+          .catchError((_) => null),
+      widget.auth
+          .request('/api/v1/tasks/${widget.id}/disciplines')
+          .catchError((_) => null),
+      widget.auth
+          .request('/api/v1/tasks/${widget.id}/dependency-impacts')
           .catchError((_) => null),
     ]);
     final task = objectOf(data[0]);
@@ -1240,8 +1867,25 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         : rawEvidence is List
         ? recordsOf(rawEvidence)
         : const <Json>[];
+    final evidenceTotalPages = rawEvidence is Json
+        ? (rawEvidence['totalPages'] as num?)?.toInt() ?? 1
+        : 1;
+    final rawDisc = data[4];
+    final disciplines = rawDisc is List
+        ? recordsOf(rawDisc)
+        : rawDisc is Map && rawDisc['items'] is List
+        ? recordsOf(rawDisc['items'])
+        : task['disciplines'] is List
+        ? recordsOf(task['disciplines'])
+        : const <Json>[];
+    final rawImpacts = data[5];
+    final dependencyImpacts = rawImpacts is List
+        ? recordsOf(rawImpacts)
+        : rawImpacts is Map && rawImpacts['items'] is List
+        ? recordsOf(rawImpacts['items'])
+        : const <Json>[];
 
-    // Resolve actual titles of linked dependency tasks cleanly (up to 5).
+    // Resolve actual titles of linked dependency tasks cleanly (up to 20, not capped at 5).
     final depTasks = <int, Json>{};
     if (task['dependencies'] is List) {
       final depIds = recordsOf(task['dependencies'])
@@ -1249,7 +1893,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
           .whereType<int>()
           .where((id) => id > 0)
           .toSet()
-          .take(5)
+          .take(20)
           .toList();
       if (depIds.isNotEmpty) {
         final fetched = await Future.wait<Object?>(
@@ -1266,7 +1910,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       }
     }
 
-    // Best-effort resolve Milestone name, Sprint name, and Parent Task title.
+    // Best-effort resolve Milestone name, Sprint name, Parent Task, Weekly Focus & RoleContext.
     String? milestoneTitle = textOf(task, 'milestoneTitle', '').isNotEmpty
         ? textOf(task, 'milestoneTitle')
         : null;
@@ -1305,6 +1949,12 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       if (projectId > 0)
         widget.auth
             .request('/api/v1/projects/$projectId')
+            .catchError((_) => null)
+      else
+        Future<Object?>.value(null),
+      if (projectId > 0)
+        widget.auth
+            .request('/api/v1/projects/$projectId/weekly-focus')
             .catchError((_) => null)
       else
         Future<Object?>.value(null),
@@ -1349,12 +1999,44 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     final projectStatus = projMeta != null
         ? textOf(projMeta, 'status', '').toUpperCase()
         : null;
+    final projectMajors = projMeta != null && projMeta['majors'] is List
+        ? recordsOf(projMeta['majors'])
+        : const <Json>[];
+
+    Json? weeklyFocusItem;
+    final rawWf = metaFutures[4];
+    final wfItems = rawWf is Map && rawWf['items'] is List
+        ? recordsOf(rawWf['items'])
+        : rawWf is List
+        ? recordsOf(rawWf)
+        : const <Json>[];
+    for (final wf in wfItems) {
+      if ((wf['taskId'] as num?)?.toInt() == widget.id) {
+        weeklyFocusItem = wf;
+        break;
+      }
+    }
+
+    ProjectRoleContext? roleContext;
+    if (projectId > 0) {
+      roleContext = await ProjectRoleContext.resolve(
+        widget.auth,
+        projectId,
+        project: projMeta,
+      ).catchError((_) => ProjectRoleContext(projectId: projectId));
+    }
 
     return (
       access: access,
       history: history,
       depTasks: depTasks,
       evidence: evidence,
+      evidenceTotalPages: evidenceTotalPages,
+      disciplines: disciplines,
+      dependencyImpacts: dependencyImpacts,
+      projectMajors: projectMajors,
+      weeklyFocusItem: weeklyFocusItem,
+      roleContext: roleContext,
       milestoneTitle: milestoneTitle,
       sprintName: sprintName,
       parentTask: parentTask,
@@ -1871,12 +2553,44 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
               (access.capability['projectId'] as num?)?.toInt() ??
               (task['projectId'] as num?)?.toInt() ??
               0;
+          final rawCapActions = access.capability['actions'] is List
+              ? recordsOf(access.capability['actions'])
+              : const <Json>[];
+          bool hasExplicitAction(String code) => rawCapActions.any(
+            (a) => textOf(a, 'code', textOf(a, 'action', '')) == code,
+          );
+          final canManageEvidenceAction = hasExplicitAction('add_task_evidence')
+              ? access.allows('add_task_evidence')
+              : (access.canChange ||
+                    access.allows('update_task') ||
+                    (widget.auth.user?.isStudent ?? false));
           final canUploadEvidence =
+              !offline && isProjectActive && canManageEvidenceAction;
+          final canManageDeps =
               !offline &&
-              isProjectActive &&
-              (access.canChange ||
-                  access.allows('update_task') ||
-                  (widget.auth.user?.isStudent ?? false));
+              (hasExplicitAction('manage_task_dependencies')
+                  ? access.allows('manage_task_dependencies')
+                  : access.allows('update_task'));
+          final roleCtx = data.roleContext;
+          final hasResolvedMemberStatus =
+              roleCtx != null &&
+              roleCtx.resolved &&
+              (roleCtx.isTeamMember ||
+                  roleCtx.isPrimarySupervisor ||
+                  roleCtx.isDisciplineMentor ||
+                  roleCtx.isDepartmentStaff);
+          // Fix B.7: PUT /tasks/{id}/board requires Manager (Leader / Primary), not regular Member.
+          final canManageBoard =
+              access.allows('update_task') &&
+              (!hasResolvedMemberStatus ||
+                  roleCtx.isTeamLeader ||
+                  roleCtx.isPrimarySupervisor ||
+                  access.allows('approve_task'));
+          final canApproveDone =
+              !hasExplicitAction('approve_task') ||
+              access.allows('approve_task');
+          final isInReview =
+              textOf(task, 'status', '').toUpperCase() == 'IN_REVIEW';
           final statusTone = StatusBadge.toneForStatus(
             task['status'] as String?,
           );
@@ -1983,6 +2697,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                 : () => _showActions(
                                     access,
                                     projectTrack: data.projectTrack,
+                                    canManageBoard: canManageBoard,
                                   ),
                             icon: const Icon(Icons.more_horiz),
                           ),
@@ -2008,6 +2723,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                             : () => _showActions(
                                 access,
                                 projectTrack: data.projectTrack,
+                                canManageBoard: canManageBoard,
                               ),
                         icon: const Icon(Icons.more_horiz),
                         label: const Text('Tùy chọn công việc'),
@@ -2040,22 +2756,87 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                       label: const Text('Tự nhận việc'),
                     ),
                   ],
+                  if (isInReview &&
+                      access.canChange &&
+                      canApproveDone &&
+                      !offline) ...[
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        FilledButton.icon(
+                          key: const Key('task-quick-approve-btn'),
+                          style: ActionIntent.confirm.style,
+                          onPressed: _saving
+                              ? null
+                              : () =>
+                                    _quickReviewDecision(access, approve: true),
+                          icon: const Icon(
+                            Icons.check_circle_outline,
+                            size: 18,
+                          ),
+                          label: const Text('Duyệt hoàn thành'),
+                        ),
+                        OutlinedButton.icon(
+                          key: const Key('task-quick-request-changes-btn'),
+                          onPressed: _saving
+                              ? null
+                              : () => _quickReviewDecision(
+                                  access,
+                                  approve: false,
+                                ),
+                          icon: const Icon(Icons.replay_outlined, size: 18),
+                          label: const Text('Yêu cầu sửa'),
+                        ),
+                      ],
+                    ),
+                  ],
                   if ((widget.auth.user?.isStudent == true ||
                           widget.auth.user?.isLecturer == true) &&
                       isProjectActive &&
                       !['DONE', 'CANCELLED'].contains(task['status']) &&
                       resolvedProjectId > 0) ...[
                     const SizedBox(height: 10),
-                    OutlinedButton.icon(
-                      key: const Key('task-pin-weekly-focus-btn'),
-                      onPressed:
-                          _saving ||
-                              _editing ||
-                              OfflineReadOnlyScope.isOfflineOf(context)
-                          ? null
-                          : () => _pinWeeklyFocus(access),
-                      icon: const Icon(Icons.star_outline, size: 18),
-                      label: const Text('Ghim Trọng tâm tuần'),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        OutlinedButton.icon(
+                          key: const Key('task-pin-weekly-focus-btn'),
+                          onPressed:
+                              _saving ||
+                                  _editing ||
+                                  OfflineReadOnlyScope.isOfflineOf(context)
+                              ? null
+                              : () => _toggleWeeklyFocus(
+                                  access,
+                                  data.weeklyFocusItem,
+                                ),
+                          icon: Icon(
+                            data.weeklyFocusItem != null
+                                ? Icons.star_rounded
+                                : Icons.star_outline,
+                            size: 18,
+                          ),
+                          label: Text(
+                            data.weeklyFocusItem != null
+                                ? 'Bỏ ghim Trọng tâm tuần'
+                                : 'Ghim Trọng tâm tuần',
+                          ),
+                        ),
+                        if (data.weeklyFocusItem != null &&
+                            textOf(
+                              data.weeklyFocusItem!,
+                              'pinnedByRole',
+                              '',
+                            ).toUpperCase().contains('SUPERVISOR'))
+                          const StatusBadge(
+                            'GVHD đã ghim',
+                            tone: StatusTone.warning,
+                          ),
+                      ],
                     ),
                   ],
                 ],
@@ -2223,6 +3004,13 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                       icon: Icons.person_outline,
                       tone: StatusTone.neutral,
                     ),
+                  if (task['gateRequirementId'] != null)
+                    InfoMetaItem(
+                      label: 'Yêu cầu Chặng gắn kết',
+                      value: 'Yêu cầu #${task['gateRequirementId']}',
+                      icon: Icons.flag_circle_outlined,
+                      tone: StatusTone.primary,
+                    ),
                   if (task['updatedAt'] != null)
                     InfoMetaItem(
                       label: 'Cập nhật gần nhất',
@@ -2324,8 +3112,138 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                     ),
                 ],
               ),
-              if (dependencies.isNotEmpty ||
-                  (!offline && access.allows('update_task'))) ...[
+              if (data.disciplines.isNotEmpty ||
+                  (!offline &&
+                      access.allows('update_task') &&
+                      data.projectMajors.isNotEmpty)) ...[
+                const SizedBox(height: 14),
+                FormSectionCard(
+                  title: 'Ngành chuyên môn của việc',
+                  icon: Icons.school_outlined,
+                  trailing:
+                      !offline &&
+                          access.allows('update_task') &&
+                          data.projectMajors.isNotEmpty
+                      ? TextButton.icon(
+                          key: const Key('task-edit-disciplines-btn'),
+                          onPressed: _saving
+                              ? null
+                              : () => _editDisciplines(
+                                  data.disciplines,
+                                  data.projectMajors,
+                                ),
+                          icon: const Icon(Icons.edit_outlined, size: 16),
+                          label: const Text('Sửa ngành'),
+                        )
+                      : null,
+                  children: [
+                    if (data.disciplines.isEmpty)
+                      const Text(
+                        'Chưa gắn ngành chuyên môn.',
+                        style: TextStyle(color: AppColors.textMuted),
+                      )
+                    else
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          for (final d in data.disciplines)
+                            StatusBadge(
+                              '${textOf(d, 'majorCode', textOf(d, 'majorName', 'Ngành #${d['majorId']}'))} · ${textOf(d, 'role', '').toUpperCase() == 'PRIMARY' ? 'Chính' : 'Hỗ trợ'}',
+                              tone:
+                                  textOf(d, 'role', '').toUpperCase() ==
+                                      'PRIMARY'
+                                  ? StatusTone.primary
+                                  : StatusTone.info,
+                            ),
+                        ],
+                      ),
+                  ],
+                ),
+              ],
+              if (data.dependencyImpacts.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                SectionHeader(
+                  'Cảnh báo tác động phụ thuộc',
+                  icon: Icons.warning_amber_rounded,
+                  trailing: StatusBadge(
+                    '${data.dependencyImpacts.length}',
+                    tone: StatusTone.warning,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                for (final imp in data.dependencyImpacts)
+                  Builder(
+                    builder: (_) {
+                      final resolved =
+                          imp['resolvedAt'] != null ||
+                          textOf(imp, 'status', '').toUpperCase() == 'RESOLVED';
+                      final impId = idOf(imp);
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Surface(
+                          accentColor: resolved
+                              ? AppColors.confirm
+                              : AppColors.warning,
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                textOf(
+                                  imp,
+                                  'reason',
+                                  'Công việc tiền nhiệm vừa thay đổi — cần rà soát tác động.',
+                                ),
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              if (!resolved && !offline && impId > 0) ...[
+                                const SizedBox(height: 8),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 6,
+                                  children: [
+                                    OutlinedButton(
+                                      key: ValueKey(
+                                        'resolve-impact-valid-$impId',
+                                      ),
+                                      onPressed: _saving
+                                          ? null
+                                          : () => _resolveImpact(
+                                              impId,
+                                              'CONFIRMED_VALID',
+                                            ),
+                                      child: const Text('Xác nhận hợp lệ'),
+                                    ),
+                                    OutlinedButton(
+                                      key: ValueKey(
+                                        'resolve-impact-rework-$impId',
+                                      ),
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: AppColors.danger,
+                                      ),
+                                      onPressed: _saving
+                                          ? null
+                                          : () => _resolveImpact(
+                                              impId,
+                                              'REWORK_REQUIRED',
+                                            ),
+                                      child: const Text('Cần làm lại'),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+              ],
+              if (dependencies.isNotEmpty || canManageDeps) ...[
                 const SizedBox(height: 18),
                 SectionHeader(
                   'Công việc phụ thuộc',
@@ -2335,7 +3253,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       StatusBadge('${dependencies.length}'),
-                      if (!offline && access.allows('update_task'))
+                      if (canManageDeps)
                         TextButton.icon(
                           key: const Key('task-add-dependency-btn'),
                           onPressed: _saving
@@ -2382,6 +3300,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                           if (resolvedStatus.isNotEmpty)
                             'Trạng thái: ${statusText(resolvedStatus)}',
                         ];
+                        final isSatisfied =
+                            dependency['isSatisfied'] == true ||
+                            resolvedStatus.toUpperCase() == 'DONE';
                         return Row(
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
@@ -2393,6 +3314,12 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                   textOf(dependency, 'dependencyType'),
                                 ),
                                 badgeTone: StatusTone.warning,
+                                secondaryBadge: isSatisfied
+                                    ? 'Đã đáp ứng'
+                                    : 'Chưa đáp ứng',
+                                secondaryBadgeTone: isSatisfied
+                                    ? StatusTone.success
+                                    : StatusTone.neutral,
                                 subtitle: subtitleParts.isNotEmpty
                                     ? subtitleParts.join(' · ')
                                     : 'Chạm để mở chi tiết công việc tiền nhiệm.',
@@ -2413,9 +3340,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                     : null,
                               ),
                             ),
-                            if (!offline &&
-                                access.allows('update_task') &&
-                                depId > 0)
+                            if (canManageDeps && depId > 0)
                               IconButton(
                                 tooltip: 'Gỡ phụ thuộc',
                                 onPressed: _saving
@@ -2585,6 +3510,36 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                       );
                     },
                   ),
+              if (data.evidenceTotalPages > 1) ...[
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    OutlinedButton(
+                      onPressed: _evidencePage > 1
+                          ? () => setState(() {
+                              _evidencePage--;
+                              _revision++;
+                            })
+                          : null,
+                      child: const Text('Trang trước'),
+                    ),
+                    Text(
+                      'Trang $_evidencePage/${data.evidenceTotalPages}',
+                      style: const TextStyle(color: AppColors.textMuted),
+                    ),
+                    OutlinedButton(
+                      onPressed: _evidencePage < data.evidenceTotalPages
+                          ? () => setState(() {
+                              _evidencePage++;
+                              _revision++;
+                            })
+                          : null,
+                      child: const Text('Trang sau'),
+                    ),
+                  ],
+                ),
+              ],
             ] else if (_activeTab == 2) ...[
               ExcludeFocus(
                 excluding: _saving,
@@ -2723,6 +3678,363 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
           ];
         },
       ),
+    ),
+  );
+}
+
+class _SprintManagementSheet extends StatefulWidget {
+  const _SprintManagementSheet({
+    required this.auth,
+    required this.projectId,
+    required this.initialSprints,
+    required this.onMutated,
+  });
+
+  final AuthController auth;
+  final int projectId;
+  final List<Json> initialSprints;
+  final Future<void> Function() onMutated;
+
+  @override
+  State<_SprintManagementSheet> createState() => _SprintManagementSheetState();
+}
+
+class _SprintManagementSheetState extends State<_SprintManagementSheet> {
+  late List<Json> _sprints = List<Json>.of(widget.initialSprints);
+  bool _saving = false;
+  String? _error;
+  String? _notice;
+
+  Future<void> _reloadSprints() async {
+    try {
+      final raw = await widget.auth.request(
+        '/api/v1/projects/${widget.projectId}/sprints?page=1&pageSize=30',
+      );
+      if (!mounted) return;
+      final list = raw is Map && raw['items'] is List
+          ? recordsOf(raw['items'])
+          : raw is List
+          ? recordsOf(raw)
+          : const <Json>[];
+      setState(() => _sprints = list);
+    } catch (_) {}
+  }
+
+  Future<void> _createSprint() async {
+    final nameCtrl = TextEditingController();
+    final goalCtrl = TextEditingController();
+    DateTime start = DateTime.now();
+    DateTime end = DateTime.now().add(const Duration(days: 14));
+    final payload = await showDialog<Json>(
+      context: context,
+      builder: (dialog) => StatefulBuilder(
+        builder: (context, setDlg) => AlertDialog(
+          scrollable: true,
+          title: const Text('Tạo đợt làm việc (Sprint) mới'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                key: const Key('sprint-create-name'),
+                controller: nameCtrl,
+                maxLength: 100,
+                decoration: const InputDecoration(labelText: 'Tên đợt *'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: goalCtrl,
+                maxLength: 500,
+                decoration: const InputDecoration(
+                  labelText: 'Mục tiêu đợt (không bắt buộc)',
+                ),
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Bắt đầu'),
+                subtitle: Text('${start.day}/${start.month}/${start.year}'),
+                onTap: () async {
+                  final d = await showDatePicker(
+                    context: context,
+                    initialDate: start,
+                    firstDate: DateTime(2020),
+                    lastDate: DateTime(2100),
+                  );
+                  if (d != null) setDlg(() => start = d);
+                },
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Kết thúc'),
+                subtitle: Text('${end.day}/${end.month}/${end.year}'),
+                onTap: () async {
+                  final d = await showDatePicker(
+                    context: context,
+                    initialDate: end.isAfter(start) ? end : start,
+                    firstDate: start,
+                    lastDate: DateTime(2100),
+                  );
+                  if (d != null) setDlg(() => end = d);
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: const Text('Hủy'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (nameCtrl.text.trim().isEmpty) return;
+                Navigator.pop<Json>(dialog, {
+                  'name': nameCtrl.text.trim(),
+                  'goal': goalCtrl.text.trim().isEmpty
+                      ? null
+                      : goalCtrl.text.trim(),
+                  'startDate': start.toUtc().toIso8601String(),
+                  'endDate': end.toUtc().toIso8601String(),
+                });
+              },
+              child: const Text('Tạo đợt'),
+            ),
+          ],
+        ),
+      ),
+    );
+    nameCtrl.dispose();
+    goalCtrl.dispose();
+    if (!mounted || payload == null) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+      _notice = null;
+    });
+    try {
+      await widget.auth.request(
+        '/api/v1/projects/${widget.projectId}/sprints',
+        method: 'POST',
+        body: payload,
+      );
+      await _reloadSprints();
+      await widget.onMutated();
+      if (mounted) setState(() => _notice = 'Đã tạo đợt làm việc mới.');
+    } catch (e) {
+      if (mounted) setState(() => _error = errorText(e));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _transitionSprint(int sprintId, String action) async {
+    if (_saving) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+      _notice = null;
+    });
+    try {
+      await widget.auth.request(
+        '/api/v1/projects/${widget.projectId}/sprints/$sprintId/$action',
+        method: 'POST',
+      );
+      await _reloadSprints();
+      await widget.onMutated();
+      if (mounted) {
+        setState(
+          () => _notice = action == 'start'
+              ? 'Đã bắt đầu đợt làm việc.'
+              : 'Đã hoàn tất đợt làm việc.',
+        );
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = errorText(e));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _openBurndown(Json sprint) async {
+    final sid = idOf(sprint);
+    Json? data;
+    String? err;
+    try {
+      final raw = await widget.auth.request(
+        '/api/v1/projects/${widget.projectId}/sprints/$sid/burndown',
+      );
+      if (raw is Map) data = objectOf(raw);
+    } catch (e) {
+      err = errorText(e);
+    }
+    if (!mounted) return;
+    final points = data != null && data['points'] is List
+        ? recordsOf(data['points'])
+        : const <Json>[];
+    final totalSp = (data?['totalStoryPoints'] as num?)?.toInt();
+    final remainingSp = (data?['remainingStoryPoints'] as num?)?.toInt();
+    await showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetCtx) => KeyboardSafeSheet(
+        title: 'Burndown · ${textOf(sprint, 'name')}',
+        child: err != null
+            ? Notice(err)
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (totalSp != null && totalSp > 0) ...[
+                    ProgressBarRow(
+                      label:
+                          'Đã hoàn thành ${(totalSp - (remainingSp ?? totalSp)).clamp(0, totalSp)}/$totalSp SP',
+                      valueLabel:
+                          '${(((totalSp - (remainingSp ?? totalSp)) / totalSp) * 100).round().clamp(0, 100)}%',
+                      progress: ((totalSp - (remainingSp ?? totalSp)) / totalSp)
+                          .clamp(0.0, 1.0),
+                      color: AppColors.primary,
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  if (points.isEmpty)
+                    const Text(
+                      'Chưa có chuỗi ngày Burndown cho đợt này.',
+                      style: TextStyle(color: AppColors.textMuted),
+                    )
+                  else
+                    for (final pt in points.take(14))
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                displayDate(pt['date']),
+                                style: const TextStyle(fontSize: 12.5),
+                              ),
+                            ),
+                            StatusBadge(
+                              'Còn ${pt['remainingPoints'] ?? pt['remainingTasks'] ?? 0}',
+                              tone: StatusTone.info,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              'Mục tiêu: ${pt['idealPoints'] ?? pt['idealRemaining'] ?? '—'}',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                ],
+              ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => KeyboardSafeSheet(
+    title: 'Quản lý Đợt (Sprint) & Burndown',
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_notice != null) ...[
+          FeedbackBanner(_notice!),
+          const SizedBox(height: 10),
+        ],
+        if (_error != null) ...[
+          FeedbackBanner(_error!, failed: true),
+          const SizedBox(height: 10),
+        ],
+        FilledButton.icon(
+          key: const Key('sprint-create-btn'),
+          onPressed: _saving ? null : _createSprint,
+          icon: const Icon(Icons.add, size: 18),
+          label: const Text('Tạo đợt làm việc mới'),
+        ),
+        const SizedBox(height: 12),
+        if (_sprints.isEmpty)
+          const Text(
+            'Chưa có đợt làm việc nào trong đồ án.',
+            style: TextStyle(color: AppColors.textMuted),
+          )
+        else
+          for (final s in _sprints)
+            Builder(
+              builder: (_) {
+                final st = textOf(s, 'status', 'PLANNED').toUpperCase();
+                final sid = idOf(s);
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Surface(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              textOf(s, 'name'),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 14.5,
+                              ),
+                            ),
+                            StatusBadge(
+                              statusText(st),
+                              tone: StatusBadge.toneForStatus(st),
+                            ),
+                          ],
+                        ),
+                        if (textOf(s, 'goal', '').isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            textOf(s, 'goal'),
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: AppColors.textSoft,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: () => _openBurndown(s),
+                              icon: const Icon(Icons.show_chart, size: 16),
+                              label: const Text('Burndown'),
+                            ),
+                            if (st == 'PLANNED' || st == 'DRAFT')
+                              FilledButton(
+                                onPressed: _saving
+                                    ? null
+                                    : () => _transitionSprint(sid, 'start'),
+                                child: const Text('Bắt đầu'),
+                              ),
+                            if (st == 'ACTIVE')
+                              OutlinedButton(
+                                onPressed: _saving
+                                    ? null
+                                    : () => _transitionSprint(sid, 'complete'),
+                                child: const Text('Hoàn tất'),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+      ],
     ),
   );
 }

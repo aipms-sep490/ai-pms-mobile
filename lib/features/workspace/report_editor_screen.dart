@@ -1,7 +1,9 @@
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/auth/project_role_context.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../core/upload_policy_helper.dart';
 import '../../ui/app_theme.dart';
@@ -20,11 +22,13 @@ class ReportEditorScreen extends StatefulWidget {
     required this.auth,
     required this.projectId,
     this.existingReport,
+    this.initialPeriodId,
   });
 
   final AuthController auth;
   final int projectId;
   final Json? existingReport;
+  final int? initialPeriodId;
 
   @override
   State<ReportEditorScreen> createState() => _ReportEditorScreenState();
@@ -39,6 +43,7 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
   final _blockers = TextEditingController();
   final _risks = TextEditingController();
   final _nextActions = TextEditingController();
+  final _bundleFileNameCtrl = TextEditingController();
 
   String _reportType = 'WEEKLY';
   String _periodStart = _isoDate(
@@ -62,13 +67,58 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
   List<Json> _evidenceCandidates = [];
   List<Json> _meetingMinutes = [];
   List<Json> _attachedFiles = [];
+  List<Json> _cycles = [];
   Json? _weeklyFocusComparison;
+  bool _canSubmitByRole = true;
   final Set<int> _selectedCandidateFileIds = <int>{};
   final Set<int> _selectedMeetingIds = <int>{};
+  bool _includeReportSummary = true;
+  bool _replacePreviousBundles = true;
+  List<String> _bundleWarnings = const <String>[];
   String? _error;
   String? _notice;
 
   bool get _editing => _reportId != null;
+
+  Json? get _selectedCycle {
+    if (_periodId == null) return null;
+    for (final c in _cycles) {
+      if (idOf(c) == _periodId) return c;
+    }
+    return null;
+  }
+
+  bool get _isCycleLateBlocked {
+    final c = _selectedCycle;
+    if (c == null) return false;
+    final policy = textOf(c, 'latePolicy', '').toUpperCase();
+    final isOverdue =
+        c['isOverdue'] == true ||
+        textOf(c, 'status', '').toUpperCase() == 'OVERDUE';
+    if (!isOverdue) {
+      final dueRaw = c['dueAt'] ?? c['periodEnd'];
+      final dueUtc = dueRaw is String ? parseApiUtcTimestamp(dueRaw) : null;
+      if (dueUtc != null && dueUtc.isBefore(widget.auth.api.serverNowUtc())) {
+        return policy == 'BLOCK';
+      }
+      return false;
+    }
+    return policy == 'BLOCK';
+  }
+
+  bool get _isCycleLateFlagged {
+    final c = _selectedCycle;
+    if (c == null) return false;
+    final policy = textOf(c, 'latePolicy', '').toUpperCase();
+    if (policy == 'BLOCK') return false;
+    if (c['isOverdue'] == true ||
+        textOf(c, 'status', '').toUpperCase() == 'OVERDUE') {
+      return true;
+    }
+    final dueRaw = c['dueAt'];
+    final dueUtc = dueRaw is String ? parseApiUtcTimestamp(dueRaw) : null;
+    return dueUtc != null && dueUtc.isBefore(widget.auth.api.serverNowUtc());
+  }
 
   @override
   void initState() {
@@ -85,18 +135,79 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
     _blockers.dispose();
     _risks.dispose();
     _nextActions.dispose();
+    _bundleFileNameCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _init() async {
     final existing = widget.existingReport;
+    final roleFuture = ProjectRoleContext.resolve(
+      widget.auth,
+      widget.projectId,
+    ).catchError((_) => ProjectRoleContext(projectId: widget.projectId));
+    final cyclesFuture = widget.auth
+        .request('/api/v1/projects/${widget.projectId}/reporting-cycles')
+        .catchError((_) => null);
+
     if (existing != null) {
       _hydrateExisting(existing);
+      final results = await Future.wait<Object?>([roleFuture, cyclesFuture]);
+      if (!mounted) return;
+      _applyRoleAndCycles(results[0] as ProjectRoleContext, results[1]);
       setState(() => _loading = false);
       await _loadReportEvidence();
       return;
     }
+
+    final results = await Future.wait<Object?>([roleFuture, cyclesFuture]);
+    if (!mounted) return;
+    _applyRoleAndCycles(results[0] as ProjectRoleContext, results[1]);
     await _loadPrefill();
+  }
+
+  void _applyRoleAndCycles(ProjectRoleContext roleCtx, Object? rawCycles) {
+    final isStudent = widget.auth.user?.isStudent ?? false;
+    final canSubmit =
+        !isStudent || roleCtx.teamMembers.isEmpty || roleCtx.isTeamLeader;
+    final parsed = rawCycles is Json && rawCycles['items'] is List
+        ? recordsOf(rawCycles['items'])
+        : rawCycles is List
+        ? recordsOf(rawCycles)
+        : const <Json>[];
+    _canSubmitByRole = canSubmit;
+    _cycles = parsed;
+    if (!_editing && _cycles.isNotEmpty) {
+      Json? chosen;
+      if (widget.initialPeriodId != null) {
+        for (final c in _cycles) {
+          if (idOf(c) == widget.initialPeriodId) {
+            chosen = c;
+            break;
+          }
+        }
+      }
+      chosen ??= _cycles.cast<Json?>().firstWhere(
+        (c) =>
+            c != null &&
+            c['existingReportId'] == null &&
+            textOf(c, 'status', '').toUpperCase() != 'CLOSED',
+        orElse: () => null,
+      );
+      chosen ??= _cycles.first;
+      _applyCycleSelection(chosen, markDirty: false);
+    }
+  }
+
+  void _applyCycleSelection(Json cycle, {required bool markDirty}) {
+    final cid = idOf(cycle);
+    _periodId = cid > 0 ? cid : null;
+    final rawType = textOf(cycle, 'reportType', '').toUpperCase();
+    if (rawType.isNotEmpty) _reportType = rawType;
+    final start = textOf(cycle, 'periodStart', '');
+    final end = textOf(cycle, 'periodEnd', '');
+    if (start.isNotEmpty) _periodStart = start;
+    if (end.isNotEmpty) _periodEnd = end;
+    if (markDirty) _dirty = true;
   }
 
   Future<void> _loadReportEvidence() async {
@@ -156,23 +267,34 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
     setState(() {
       _bundlingEvidence = true;
       _error = null;
+      _bundleWarnings = const <String>[];
     });
     try {
-      await widget.auth.request(
+      final bundleName = _bundleFileNameCtrl.text.trim();
+      final res = await widget.auth.request(
         '/api/v1/progress-reports/$id/evidence/bundle',
         method: 'POST',
         body: {
           'fileIds': _selectedCandidateFileIds.toList(),
           if (_selectedMeetingIds.isNotEmpty)
             'meetingIds': _selectedMeetingIds.toList(),
-          'includeReportSummary': true,
-          'replacePreviousBundles': true,
+          if (bundleName.isNotEmpty) 'bundleFileName': bundleName,
+          'includeReportSummary': _includeReportSummary,
+          'replacePreviousBundles': _replacePreviousBundles,
         },
       );
       if (!mounted) return;
+      final resObj = res is Map ? objectOf(res) : const <String, dynamic>{};
+      final warnings = resObj['warnings'] is List
+          ? (resObj['warnings'] as List)
+                .map((e) => '$e'.trim())
+                .where((s) => s.isNotEmpty)
+                .toList()
+          : const <String>[];
       final totalPicked =
           _selectedCandidateFileIds.length + _selectedMeetingIds.length;
       setState(() {
+        _bundleWarnings = warnings;
         _notice =
             'Đã gom $totalPicked minh chứng / biên bản họp vào gói đính kèm báo cáo.';
       });
@@ -182,6 +304,121 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
     } finally {
       if (mounted) setState(() => _bundlingEvidence = false);
     }
+  }
+
+  Future<void> _deleteAttachedFile(Json file) async {
+    final fid = idOf(file);
+    if (fid <= 0 || _uploadingEvidence || _bundlingEvidence || _saving) return;
+    final fname = textOf(file, 'fileName', 'Tệp #$fid');
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        scrollable: true,
+        title: const Text('Gỡ tệp đính kèm khỏi báo cáo nháp?'),
+        content: Text('Tệp "$fname" sẽ bị xóa khỏi báo cáo nháp này.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            style: ActionIntent.danger.style,
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Xóa tệp'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    setState(() {
+      _uploadingEvidence = true;
+      _error = null;
+    });
+    try {
+      await widget.auth.request('/api/v1/files/$fid', method: 'DELETE');
+      if (!mounted) return;
+      setState(() {
+        _notice = 'Đã gỡ tệp "$fname" khỏi bản nháp báo cáo.';
+      });
+      await _loadReportEvidence();
+    } catch (error) {
+      if (mounted) setState(() => _error = errorText(error));
+    } finally {
+      if (mounted) setState(() => _uploadingEvidence = false);
+    }
+  }
+
+  static String _formatSize(int bytes) {
+    if (bytes <= 0) return '0 KB';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(0)} KB';
+    }
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  int get _selectedTotalBytes {
+    var total = 0;
+    for (final c in _evidenceCandidates) {
+      final fid = (c['fileId'] as num?)?.toInt() ?? 0;
+      if (_selectedCandidateFileIds.contains(fid)) {
+        total += (c['sizeBytes'] as num?)?.toInt() ?? 0;
+      }
+    }
+    for (final m in _meetingMinutes) {
+      final mid = (m['meetingId'] as num?)?.toInt() ?? idOf(m);
+      if (_selectedMeetingIds.contains(mid)) {
+        total += (m['estimatedSizeBytes'] as num?)?.toInt() ?? 0;
+      }
+    }
+    return total;
+  }
+
+  Widget _buildCandidateTile(Json cand) {
+    final fid = (cand['fileId'] as num?)?.toInt() ?? 0;
+    final fname = textOf(cand, 'fileName', 'Minh chứng #$fid');
+    final source = textOf(cand, 'sourceTitle', '');
+    final sizeBytes = (cand['sizeBytes'] as num?)?.toInt() ?? 0;
+    final uploader = textOf(cand, 'uploadedByName', '');
+    return CheckboxListTile(
+      contentPadding: EdgeInsets.zero,
+      dense: true,
+      controlAffinity: ListTileControlAffinity.leading,
+      value: _selectedCandidateFileIds.contains(fid),
+      onChanged: fid <= 0
+          ? null
+          : (checked) => setState(() {
+              if (checked == true) {
+                _selectedCandidateFileIds.add(fid);
+              } else {
+                _selectedCandidateFileIds.remove(fid);
+              }
+            }),
+      title: Text(fname, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(
+        [
+          if (source.isNotEmpty) 'Nguồn: $source',
+          if (sizeBytes > 0) _formatSize(sizeBytes),
+          if (uploader.isNotEmpty) uploader,
+        ].join(' · '),
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      ),
+      secondary: IconButton(
+        tooltip: 'Xem trước minh chứng',
+        onPressed: fid > 0
+            ? () => showSafeDocumentPreviewSheet(
+                context,
+                auth: widget.auth,
+                fileName: fname,
+                contentType: cand['contentType'] as String?,
+                safePreviewPath: '/api/v1/files/$fid/safe-preview',
+                binaryDownloadPath: '/api/v1/files/$fid/download',
+                streamPdfFileId: fid,
+              )
+            : null,
+        icon: const Icon(Icons.visibility_outlined, size: 20),
+      ),
+    );
   }
 
   Future<void> _uploadReportAttachment() async {
@@ -288,8 +525,11 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
       _error = null;
     });
     try {
+      final query = _periodId != null
+          ? '?progressReportPeriodId=$_periodId'
+          : '';
       final data = await widget.auth.getJson(
-        '/api/v1/projects/${widget.projectId}/progress-reports/prefill',
+        '/api/v1/projects/${widget.projectId}/progress-reports/prefill$query',
       );
       if (!mounted) return;
       final suggested = data['suggested'] is Json
@@ -391,10 +631,24 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
           _inProgress.text = draft['inProgressWork'] as String;
         }
         if (textOf(draft, 'plannedWork', '').isNotEmpty) {
-          _planned.text = draft['plannedWork'] as String;
+          final planned = draft['plannedWork'] as String;
+          _planned.text = planned;
+          if (textOf(draft, 'nextActions', '').isEmpty) {
+            _nextActions.text = planned;
+          }
+        }
+        if (textOf(draft, 'nextActions', '').isNotEmpty) {
+          _nextActions.text = draft['nextActions'] as String;
         }
         if (textOf(draft, 'issuesAndRisks', '').isNotEmpty) {
-          _risks.text = draft['issuesAndRisks'] as String;
+          final issues = draft['issuesAndRisks'] as String;
+          _risks.text = issues;
+          if (textOf(draft, 'blockers', '').isEmpty) {
+            _blockers.text = issues;
+          }
+        }
+        if (textOf(draft, 'blockers', '').isNotEmpty) {
+          _blockers.text = draft['blockers'] as String;
         }
         if (draft['evidence'] is List &&
             (draft['evidence'] as List).isNotEmpty) {
@@ -429,6 +683,37 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
     FocusScope.of(context).unfocus();
     if (!_form.currentState!.validate()) return;
     if (submit) {
+      if (!_canSubmitByRole) {
+        setState(() {
+          _error = 'Chỉ Trưởng nhóm có quyền nộp báo cáo chính thức. Bạn có thể lưu bản nháp để Trưởng nhóm rà soát.';
+        });
+        return;
+      }
+      if (_cycles.isNotEmpty && _periodId == null) {
+        setState(() {
+          _error = 'Vui lòng chọn kỳ báo cáo trước khi nộp.';
+        });
+        return;
+      }
+      if (_isCycleLateBlocked) {
+        setState(() {
+          _error = 'Kỳ báo cáo này đã quá hạn và đang khóa nộp muộn theo chính sách học vụ.';
+        });
+        return;
+      }
+      final missingRequired = <String>[
+        if (_summary.text.trim().isEmpty) 'Tóm tắt kỳ báo cáo',
+        if (_completed.text.trim().isEmpty) 'Công việc đã hoàn thành',
+        if (_inProgress.text.trim().isEmpty) 'Đang thực hiện',
+        if (_nextActions.text.trim().isEmpty) 'Bước tiếp theo',
+      ];
+      if (missingRequired.isNotEmpty) {
+        setState(() {
+          _error =
+              'Trước khi nộp chính thức, vui lòng điền đủ: ${missingRequired.join(', ')}.';
+        });
+        return;
+      }
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (dialog) => AlertDialog(
@@ -650,6 +935,16 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                         if (_weeklyFocusComparison != null) ...[
                           WeeklyFocusComparisonSection(
                             comparison: _weeklyFocusComparison!,
+                            onFillUnfinishedToBlockers: (text) {
+                              final existing = _blockers.text.trim();
+                              setState(() {
+                                _blockers.text = existing.isEmpty
+                                    ? text
+                                    : '$existing\n\n$text';
+                                _dirty = true;
+                                _notice = 'Đã chèn danh sách việc Trọng tâm tuần chưa xong vào mục Vướng mắc hiện tại.';
+                              });
+                            },
                           ),
                           const SizedBox(height: 14),
                         ],
@@ -659,7 +954,73 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                               '${displayDate(_periodStart)} – ${displayDate(_periodEnd)}',
                           icon: Icons.summarize_outlined,
                           children: [
-                            if (!_editing) ...[
+                            if (!_editing && _cycles.isNotEmpty) ...[
+                              const Text(
+                                'Chọn kỳ báo cáo',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.text,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              HorizontalChoices(
+                                key: const Key('report-cycle-selector'),
+                                children: [
+                                  for (final cycle in _cycles)
+                                    Builder(
+                                      builder: (_) {
+                                        final cid = idOf(cycle);
+                                        final used =
+                                            cycle['existingReportId'] != null;
+                                        final selected = cid == _periodId;
+                                        final label = textOf(
+                                          cycle,
+                                          'title',
+                                          textOf(
+                                            cycle,
+                                            'label',
+                                            '${statusText(cycle['reportType'])} (${displayDate(cycle['periodStart'])})',
+                                          ),
+                                        );
+                                        return ChoiceChip(
+                                          key: ValueKey('report-cycle-$cid'),
+                                          label: Text(
+                                            used ? '$label (Đã tạo)' : label,
+                                          ),
+                                          selected: selected,
+                                          onSelected:
+                                              _saving || _draftingAi || used
+                                              ? null
+                                              : (_) {
+                                                  setState(() {
+                                                    _applyCycleSelection(
+                                                      cycle,
+                                                      markDirty: true,
+                                                    );
+                                                  });
+                                                  _loadPrefill();
+                                                },
+                                        );
+                                      },
+                                    ),
+                                ],
+                              ),
+                              if (_isCycleLateBlocked) ...[
+                                const SizedBox(height: 10),
+                                const AcademicNotice(
+                                  tone: NoticeTone.problem,
+                                  message: 'Kỳ báo cáo này đã quá hạn và khóa nộp muộn (chính sách BLOCK). Bạn chỉ có thể lưu nháp.',
+                                ),
+                              ] else if (_isCycleLateFlagged) ...[
+                                const SizedBox(height: 10),
+                                const AcademicNotice(
+                                  tone: NoticeTone.waiting,
+                                  message: 'Kỳ báo cáo đã qua hạn chót; báo cáo nộp bây giờ sẽ được gắn cờ nộp muộn.',
+                                ),
+                              ],
+                              const SizedBox(height: 12),
+                            ] else if (!_editing) ...[
                               HorizontalChoices(
                                 children: [
                                   for (final entry in const {
@@ -674,6 +1035,14 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                                           : (_) => _selectReportType(entry.key),
                                     ),
                                 ],
+                              ),
+                              const SizedBox(height: 12),
+                            ],
+                            if (!_canSubmitByRole) ...[
+                              const AcademicNotice(
+                                key: Key('report-member-draft-only-notice'),
+                                tone: NoticeTone.info,
+                                message: 'Bạn đang ở vai trò Thành viên: có thể soạn và lưu bản nháp; Trưởng nhóm sẽ kiểm tra và nộp chính thức.',
                               ),
                               const SizedBox(height: 12),
                             ],
@@ -731,8 +1100,9 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                               enabled: !_saving,
                               minLines: 2,
                               maxLines: 5,
+                              maxLength: 4000,
                               decoration: const InputDecoration(
-                                labelText: 'Công việc đã hoàn thành',
+                                labelText: 'Công việc đã hoàn thành *',
                               ),
                             ),
                             const SizedBox(height: 14),
@@ -741,8 +1111,9 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                               enabled: !_saving,
                               minLines: 2,
                               maxLines: 4,
+                              maxLength: 4000,
                               decoration: const InputDecoration(
-                                labelText: 'Đang thực hiện',
+                                labelText: 'Đang thực hiện *',
                               ),
                             ),
                             const SizedBox(height: 14),
@@ -751,6 +1122,7 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                               enabled: !_saving,
                               minLines: 2,
                               maxLines: 4,
+                              maxLength: 4000,
                               decoration: const InputDecoration(
                                 labelText: 'Kế hoạch dự kiến',
                               ),
@@ -767,6 +1139,7 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                               enabled: !_saving,
                               minLines: 2,
                               maxLines: 4,
+                              maxLength: 4000,
                               decoration: const InputDecoration(
                                 labelText: 'Vướng mắc hiện tại',
                               ),
@@ -777,6 +1150,7 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                               enabled: !_saving,
                               minLines: 2,
                               maxLines: 4,
+                              maxLength: 4000,
                               decoration: const InputDecoration(
                                 labelText: 'Rủi ro & vấn đề cần lưu ý',
                               ),
@@ -787,8 +1161,9 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                               enabled: !_saving,
                               minLines: 2,
                               maxLines: 4,
+                              maxLength: 4000,
                               decoration: const InputDecoration(
-                                labelText: 'Bước tiếp theo',
+                                labelText: 'Bước tiếp theo *',
                               ),
                             ),
                           ],
@@ -865,117 +1240,154 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                                       final ct = file['contentType'] as String?;
                                       final scan =
                                           file['scanStatus'] as String?;
-                                      return AcademicFileRow(
-                                        fileName: fname,
-                                        contentType: ct,
-                                        sizeBytes: file['sizeBytes'] as num?,
-                                        scanStatus: scan,
-                                        onTap: fid > 0
-                                            ? () => showSafeDocumentPreviewSheet(
-                                                context,
-                                                auth: widget.auth,
-                                                fileName: fname,
-                                                contentType: ct,
-                                                scanStatus: scan,
-                                                safePreviewPath:
-                                                    '/api/v1/files/$fid/safe-preview',
-                                                binaryDownloadPath:
-                                                    '/api/v1/files/$fid/download',
-                                                streamPdfFileId: fid,
-                                              )
-                                            : null,
+                                      final canDelete =
+                                          file['canDelete'] != false;
+                                      return Row(
+                                        children: [
+                                          Expanded(
+                                            child: AcademicFileRow(
+                                              fileName: fname,
+                                              contentType: ct,
+                                              sizeBytes:
+                                                  file['sizeBytes'] as num?,
+                                              scanStatus: scan,
+                                              onTap: fid > 0
+                                                  ? () => showSafeDocumentPreviewSheet(
+                                                      context,
+                                                      auth: widget.auth,
+                                                      fileName: fname,
+                                                      contentType: ct,
+                                                      scanStatus: scan,
+                                                      safePreviewPath:
+                                                          '/api/v1/files/$fid/safe-preview',
+                                                      binaryDownloadPath:
+                                                          '/api/v1/files/$fid/download',
+                                                      streamPdfFileId: fid,
+                                                    )
+                                                  : null,
+                                            ),
+                                          ),
+                                          if (canDelete && fid > 0)
+                                            IconButton(
+                                              key: ValueKey(
+                                                'report-delete-file-$fid',
+                                              ),
+                                              tooltip: 'Xóa tệp đính kèm',
+                                              onPressed:
+                                                  _uploadingEvidence || _saving
+                                                  ? null
+                                                  : () => _deleteAttachedFile(
+                                                      file,
+                                                    ),
+                                              icon: const Icon(
+                                                Icons.delete_outline,
+                                                size: 20,
+                                                color: AppColors.danger,
+                                              ),
+                                            ),
+                                        ],
                                       );
                                     },
                                   ),
                                 const SizedBox(height: 10),
                               ],
-                              if (_evidenceCandidates.isNotEmpty) ...[
-                                Text(
-                                  'Chọn minh chứng từ công việc (${_selectedCandidateFileIds.length}/${_evidenceCandidates.length})',
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    color: AppColors.text,
-                                  ),
+                              if (_bundleWarnings.isNotEmpty) ...[
+                                AcademicNotice(
+                                  tone: NoticeTone.waiting,
+                                  title: 'Lưu ý khi đóng gói minh chứng',
+                                  message: _bundleWarnings
+                                      .map((w) => '• $w')
+                                      .join('\n'),
                                 ),
-                                const SizedBox(height: 6),
-                                for (final cand in _evidenceCandidates)
-                                  Builder(
-                                    builder: (context) {
-                                      final fid =
-                                          (cand['fileId'] as num?)?.toInt() ??
-                                          0;
-                                      final fname = textOf(
-                                        cand,
-                                        'fileName',
-                                        'Minh chứng #$fid',
-                                      );
-                                      final source = textOf(
-                                        cand,
-                                        'sourceTitle',
-                                        '',
-                                      );
-                                      return CheckboxListTile(
-                                        contentPadding: EdgeInsets.zero,
-                                        dense: true,
-                                        controlAffinity:
-                                            ListTileControlAffinity.leading,
-                                        value: _selectedCandidateFileIds
-                                            .contains(fid),
-                                        onChanged: fid <= 0
-                                            ? null
-                                            : (checked) => setState(() {
-                                                if (checked == true) {
-                                                  _selectedCandidateFileIds.add(
-                                                    fid,
-                                                  );
-                                                } else {
-                                                  _selectedCandidateFileIds
-                                                      .remove(fid);
-                                                }
-                                              }),
-                                        title: Text(
-                                          fname,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
+                                const SizedBox(height: 10),
+                              ],
+                              if (_evidenceCandidates.isNotEmpty) ...[
+                                Builder(
+                                  builder: (_) {
+                                    final inWindow = _evidenceCandidates
+                                        .where(
+                                          (c) => c['inReportWindow'] != false,
+                                        )
+                                        .toList();
+                                    final outsideWindow = _evidenceCandidates
+                                        .where(
+                                          (c) => c['inReportWindow'] == false,
+                                        )
+                                        .toList();
+                                    return Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: Text(
+                                                'Minh chứng từ công việc (${_selectedCandidateFileIds.length}/${_evidenceCandidates.length})',
+                                                style: const TextStyle(
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: AppColors.text,
+                                                ),
+                                              ),
+                                            ),
+                                            if (inWindow.isNotEmpty)
+                                              TextButton(
+                                                key: const Key(
+                                                  'report-select-in-window-btn',
+                                                ),
+                                                onPressed: () => setState(() {
+                                                  for (final c in inWindow) {
+                                                    final fid =
+                                                        (c['fileId'] as num?)
+                                                            ?.toInt() ??
+                                                        0;
+                                                    if (fid > 0) {
+                                                      _selectedCandidateFileIds
+                                                          .add(fid);
+                                                    }
+                                                  }
+                                                }),
+                                                child: Text(
+                                                  'Chọn trong kỳ (${inWindow.length})',
+                                                ),
+                                              ),
+                                          ],
                                         ),
-                                        subtitle: source.isNotEmpty
-                                            ? Text(
-                                                'Nguồn: $source',
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                              )
-                                            : null,
-                                        secondary: IconButton(
-                                          tooltip: 'Xem trước minh chứng',
-                                          onPressed: fid > 0
-                                              ? () => showSafeDocumentPreviewSheet(
-                                                  context,
-                                                  auth: widget.auth,
-                                                  fileName: fname,
-                                                  contentType:
-                                                      cand['contentType']
-                                                          as String?,
-                                                  safePreviewPath:
-                                                      '/api/v1/files/$fid/safe-preview',
-                                                  binaryDownloadPath:
-                                                      '/api/v1/files/$fid/download',
-                                                  streamPdfFileId: fid,
-                                                )
-                                              : null,
-                                          icon: const Icon(
-                                            Icons.visibility_outlined,
-                                            size: 20,
+                                        if (inWindow.isNotEmpty) ...[
+                                          const SizedBox(height: 4),
+                                          const Text(
+                                            'Trong kỳ báo cáo',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                              color: AppColors.primary,
+                                            ),
                                           ),
-                                        ),
-                                      );
-                                    },
-                                  ),
+                                          for (final cand in inWindow)
+                                            _buildCandidateTile(cand),
+                                        ],
+                                        if (outsideWindow.isNotEmpty) ...[
+                                          const SizedBox(height: 6),
+                                          const Text(
+                                            'Ngoài kỳ báo cáo',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                              color: AppColors.textMuted,
+                                            ),
+                                          ),
+                                          for (final cand in outsideWindow)
+                                            _buildCandidateTile(cand),
+                                        ],
+                                      ],
+                                    );
+                                  },
+                                ),
                                 const SizedBox(height: 8),
                               ],
                               if (_meetingMinutes.isNotEmpty) ...[
                                 Text(
-                                  'Biên bản họp đã khóa (${_selectedMeetingIds.length}/${_meetingMinutes.length})',
+                                  'Biên bản họp trong kỳ (${_selectedMeetingIds.length}/${_meetingMinutes.length})',
                                   style: const TextStyle(
                                     fontSize: 13,
                                     fontWeight: FontWeight.w700,
@@ -998,36 +1410,174 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                                           'Cuộc họp #$mid',
                                         ),
                                       );
-                                      return CheckboxListTile(
-                                        contentPadding: EdgeInsets.zero,
-                                        dense: true,
-                                        controlAffinity:
-                                            ListTileControlAffinity.leading,
-                                        value: _selectedMeetingIds.contains(
-                                          mid,
-                                        ),
-                                        onChanged: mid <= 0
-                                            ? null
-                                            : (checked) => setState(() {
-                                                if (checked == true) {
-                                                  _selectedMeetingIds.add(mid);
-                                                } else {
-                                                  _selectedMeetingIds.remove(
-                                                    mid,
-                                                  );
-                                                }
-                                              }),
-                                        title: Text(
-                                          title,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                        subtitle: mtg['startAt'] != null
-                                            ? Text(displayDate(mtg['startAt']))
-                                            : null,
+                                      final fullText = textOf(
+                                        mtg,
+                                        'fullMinutesText',
+                                        '',
+                                      );
+                                      final preview = textOf(
+                                        mtg,
+                                        'summaryPreview',
+                                        '',
+                                      );
+                                      final isLocked = mtg['isLocked'] == true;
+                                      return Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          CheckboxListTile(
+                                            contentPadding: EdgeInsets.zero,
+                                            dense: true,
+                                            controlAffinity:
+                                                ListTileControlAffinity.leading,
+                                            value: _selectedMeetingIds.contains(
+                                              mid,
+                                            ),
+                                            onChanged: mid <= 0
+                                                ? null
+                                                : (checked) => setState(() {
+                                                    if (checked == true) {
+                                                      _selectedMeetingIds.add(
+                                                        mid,
+                                                      );
+                                                    } else {
+                                                      _selectedMeetingIds
+                                                          .remove(mid);
+                                                    }
+                                                  }),
+                                            title: Text(
+                                              title,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                            subtitle: Text(
+                                              [
+                                                if (mtg['startAt'] != null)
+                                                  displayDate(mtg['startAt']),
+                                                if (isLocked) 'Đã khóa',
+                                                if (textOf(
+                                                  mtg,
+                                                  'sourceLabel',
+                                                  '',
+                                                ).isNotEmpty)
+                                                  textOf(mtg, 'sourceLabel'),
+                                              ].join(' · '),
+                                            ),
+                                            secondary: fullText.isNotEmpty
+                                                ? IconButton(
+                                                    tooltip:
+                                                        'Sao chép biên bản họp',
+                                                    onPressed: () {
+                                                      Clipboard.setData(
+                                                        ClipboardData(
+                                                          text: fullText,
+                                                        ),
+                                                      );
+                                                      ScaffoldMessenger.of(
+                                                        context,
+                                                      ).showSnackBar(
+                                                        const SnackBar(
+                                                          content: Text(
+                                                            'Đã sao chép biên bản họp.',
+                                                          ),
+                                                        ),
+                                                      );
+                                                    },
+                                                    icon: const Icon(
+                                                      Icons.copy_outlined,
+                                                      size: 18,
+                                                    ),
+                                                  )
+                                                : null,
+                                          ),
+                                          if (fullText.isNotEmpty ||
+                                              preview.isNotEmpty)
+                                            Padding(
+                                              padding: const EdgeInsets.only(
+                                                left: 36,
+                                                bottom: 6,
+                                              ),
+                                              child: ExpansionTile(
+                                                tilePadding: EdgeInsets.zero,
+                                                childrenPadding:
+                                                    const EdgeInsets.only(
+                                                      bottom: 8,
+                                                    ),
+                                                title: Text(
+                                                  preview.isNotEmpty
+                                                      ? preview
+                                                      : 'Xem nội dung biên bản',
+                                                  maxLines: 2,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontSize: 12.5,
+                                                    color: AppColors.textSoft,
+                                                  ),
+                                                ),
+                                                children: [
+                                                  SelectableBody(
+                                                    fullText.isNotEmpty
+                                                        ? fullText
+                                                        : preview,
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                        ],
                                       );
                                     },
                                   ),
+                                const SizedBox(height: 8),
+                              ],
+                              if (_evidenceCandidates.isNotEmpty ||
+                                  _meetingMinutes.isNotEmpty) ...[
+                                if (_selectedTotalBytes > 0)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 8),
+                                    child: Text(
+                                      'Dung lượng dự kiến đã chọn: ${_formatSize(_selectedTotalBytes)}',
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: AppColors.primary,
+                                      ),
+                                    ),
+                                  ),
+                                SwitchListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  dense: true,
+                                  title: const Text(
+                                    'Gồm bản tóm tắt báo cáo trong gói ZIP',
+                                    style: TextStyle(fontSize: 13),
+                                  ),
+                                  value: _includeReportSummary,
+                                  onChanged: (v) =>
+                                      setState(() => _includeReportSummary = v),
+                                ),
+                                SwitchListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  dense: true,
+                                  title: const Text(
+                                    'Thay thế gói minh chứng đã gom trước đó',
+                                    style: TextStyle(fontSize: 13),
+                                  ),
+                                  value: _replacePreviousBundles,
+                                  onChanged: (v) => setState(
+                                    () => _replacePreviousBundles = v,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                TextField(
+                                  key: const Key('report-bundle-name-field'),
+                                  controller: _bundleFileNameCtrl,
+                                  maxLength: 120,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Tên gói minh chứng (tùy chọn)',
+                                    hintText: 'Ví dụ: MinhChung_Tuan5.zip',
+                                    isDense: true,
+                                  ),
+                                ),
                                 const SizedBox(height: 8),
                               ],
                               Wrap(
@@ -1107,7 +1657,12 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
               );
               final submitBtn = FilledButton.icon(
                 key: const Key('report-submit-btn'),
-                onPressed: _saving || _loading || _needsReload
+                onPressed:
+                    _saving ||
+                        _loading ||
+                        _needsReload ||
+                        !_canSubmitByRole ||
+                        _isCycleLateBlocked
                     ? null
                     : () => _save(submit: true),
                 icon: _saving

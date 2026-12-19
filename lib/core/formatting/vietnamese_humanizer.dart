@@ -224,6 +224,12 @@ String humanizeDisplayText(String raw) {
     'MONTHLY': 'tháng',
     'AD_HOC': 'đột xuất',
     'MILESTONE': 'mốc tiến độ',
+    'HIGH_DISCREPANCY': 'Chênh lệch lớn',
+    'LOW_PARTICIPATION': 'Ít tham gia',
+    'UNANIMOUS_OUTLIER': 'Điểm lệch bất thường',
+    'SELF_BIAS': 'Tự đánh giá cao bất thường',
+    'FLAT_DISTRIBUTION': 'Chia đều đồng loạt',
+    'CONCENTRATED_ALLOCATION': 'Phân bổ dồn điểm',
   };
   for (final entry in statusMap.entries) {
     text = text.replaceAll(RegExp('\\b${entry.key}\\b'), entry.value);
@@ -245,6 +251,30 @@ String humanizeDisplayText(String raw) {
       .replaceAllMapped(RegExp(r'\s+([.,;:])'), (m) => m.group(1)!)
       .trim();
   return text;
+}
+
+/// Translates Box Voting anomaly flag codes (e.g. `HIGH_DISCREPANCY`) into
+/// clear, natural FPTU Vietnamese for lecturer/department comparison tables.
+String humanizeBoxVotingAnomaly(String raw) {
+  final code = raw.trim().toUpperCase();
+  return switch (code) {
+    'HIGH_DISCREPANCY' || 'DISCREPANCY_HIGH' => 'Chênh lệch lớn',
+    'HIGH_SYSTEM_LOW_PEER' => 'Tiến độ cao · Đánh giá chéo thấp',
+    'LOW_SYSTEM_HIGH_PEER' => 'Tiến độ thấp · Đánh giá chéo cao',
+    'MODERATE_DISCREPANCY' => 'Chênh lệch vừa',
+    'LOW_PARTICIPATION' => 'Ít tham gia',
+    'UNANIMOUS_OUTLIER' || 'OUTLIER' => 'Điểm lệch bất thường',
+    'SELF_BIAS' || 'SELF_INFLATION' => 'Tự đánh giá cao bất thường',
+    'FLAT_DISTRIBUTION' || 'EQUAL_SPLIT' => 'Chia đều đồng loạt',
+    'CONCENTRATED_ALLOCATION' => 'Phân bổ dồn điểm',
+    'LOW_SCORE_NO_JUSTIFICATION' => 'Điểm thấp thiếu giải trình',
+    'MISSING_PEER_VOTES' => 'Thiếu phiếu đánh giá',
+    '' => 'Cần xem thêm',
+    _ =>
+      _rawUpperSnakeRe.hasMatch(code)
+          ? 'Cần đối chiếu thêm'
+          : humanizeDisplayText(raw),
+  };
 }
 
 /// Normalizes legacy stage titles from V4 backends into V5.2 FPTU `Chặng` terminology.

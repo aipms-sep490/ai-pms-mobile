@@ -1,3 +1,4 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -7,10 +8,12 @@ import '../../core/sync/sync_bus_mixin.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/impact_diff_sheet.dart';
+import '../../ui/keyboard_safe_sheet.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../../ui/safe_document_preview_sheet.dart';
 import '../auth/auth_controller.dart';
+import '../meetings/video_meeting_screen.dart';
 import '../workspace/workspace_models.dart';
 import 'anchored_comments_sheet.dart';
 import 'document_annotations_sheet.dart';
@@ -33,6 +36,8 @@ typedef _StageDetailData = ({
   Json? gate,
   Json? checklist,
   Json? session,
+  Json? capabilities,
+  List<Json> supervisorFeedbacks,
   List<Json> comments,
   String? flmUrl,
   Map<int, Json> gateAnnotationSummaries,
@@ -124,13 +129,18 @@ class _GateDetailScreenState extends State<GateDetailScreen>
       }
     }
 
-    Future<Json?> loadGateFromList() async {
+    Future<({Json? gate, Json? capabilities, List<Json> supervisorFeedbacks})>
+    loadGateFromList() async {
       // Only reuse initialGate on the initial load (_revision == 0); pull-to-refresh
       // and SyncBus reloads must always fetch live requirements/artifacts from BE.
       if (_revision == 0 &&
           widget.initialGate != null &&
           widget.initialGate!['requirements'] is List) {
-        return widget.initialGate;
+        return (
+          gate: widget.initialGate,
+          capabilities: null,
+          supervisorFeedbacks: const <Json>[],
+        );
       }
       try {
         final raw = await widget.auth.request(
@@ -143,16 +153,36 @@ class _GateDetailScreenState extends State<GateDetailScreen>
             : raw is List
             ? recordsOf(raw)
             : const <Json>[];
+        final caps = raw is Json && raw['capabilities'] is Json
+            ? raw['capabilities'] as Json
+            : null;
+        final supFbs = raw is Json && raw['supervisorFeedbacks'] is List
+            ? recordsOf(raw['supervisorFeedbacks']).where((f) {
+                final c = textOf(f, 'gateCode', '').toUpperCase();
+                return c.isEmpty || c == widget.gateCode.toUpperCase();
+              }).toList()
+            : const <Json>[];
         for (final g in list) {
           final code = textOf(
             g,
             'gateCode',
             textOf(g, 'code', ''),
           ).toUpperCase();
-          if (code == widget.gateCode.toUpperCase()) return g;
+          if (code == widget.gateCode.toUpperCase()) {
+            return (gate: g, capabilities: caps, supervisorFeedbacks: supFbs);
+          }
         }
+        return (
+          gate: widget.initialGate,
+          capabilities: caps,
+          supervisorFeedbacks: supFbs,
+        );
       } catch (_) {}
-      return widget.initialGate;
+      return (
+        gate: widget.initialGate,
+        capabilities: null,
+        supervisorFeedbacks: const <Json>[],
+      );
     }
 
     Future<Json?> loadSession(Json? gate) async {
@@ -165,7 +195,9 @@ class _GateDetailScreenState extends State<GateDetailScreen>
             : raw is Json && raw['items'] is List
             ? recordsOf(raw['items'])
             : const <Json>[];
-        final gateId = _parsePositiveInt(gate?['id']);
+        final gateId = _parsePositiveInt(
+          gate?['gateInstanceId'] ?? gate?['id'],
+        );
         final targetCode = widget.gateCode.trim().toUpperCase();
         final seqMatch = RegExp(r'^[GR](\d+)$').firstMatch(targetCode);
         final targetSeq =
@@ -201,9 +233,14 @@ class _GateDetailScreenState extends State<GateDetailScreen>
           .catchError((_) => const <dynamic>[]),
       _loadFlmUrl(),
     ]);
-    final loadedGate = results[0] is Json
-        ? results[0] as Json
-        : widget.initialGate;
+    final gateBundle =
+        results[0]!
+            as ({
+              Json? gate,
+              Json? capabilities,
+              List<Json> supervisorFeedbacks,
+            });
+    final loadedGate = gateBundle.gate ?? widget.initialGate;
     final checklistJson = results[1] is Json ? results[1] as Json : null;
     final reqs = loadedGate != null && loadedGate['requirements'] is List
         ? recordsOf(loadedGate['requirements'])
@@ -264,11 +301,371 @@ class _GateDetailScreenState extends State<GateDetailScreen>
       gate: loadedGate,
       checklist: checklistJson,
       session: session,
+      capabilities: gateBundle.capabilities,
+      supervisorFeedbacks: gateBundle.supervisorFeedbacks,
       comments: comments,
       flmUrl: results[3] as String?,
       gateAnnotationSummaries: gateAnn,
       fileAnnotationSummaries: fileAnn,
     );
+  }
+
+  Future<void> _submitEvidenceSheet(Json req, Json gate) async {
+    final reqIdStr = textOf(req, 'id', textOf(req, 'requirementId', ''));
+    if (reqIdStr.isEmpty) return;
+    final art = req['latestArtifact'] is Map
+        ? objectOf(req['latestArtifact'])
+        : null;
+    final currentVer = _parsePositiveInt(art?['version']);
+    final gateToken = textOf(gate, 'concurrencyToken', '');
+    var mode = 'FILE'; // FILE | LINK
+    PlatformFile? pickedFile;
+    var submitting = false;
+    String? formError;
+
+    final done = await showModalBottomSheet<bool>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetCtx) => TextControllerScope(
+        initialValues: [textOf(req, 'title', ''), '', ''],
+        builder: (sheetCtx, ctrls) {
+          final nameCtrl = ctrls[0];
+          final linkCtrl = ctrls[1];
+          final notesCtrl = ctrls[2];
+          return StatefulBuilder(
+            builder: (sheetCtx, setSheet) => KeyboardSafeSheet(
+              title: 'Nộp minh chứng · ${textOf(req, 'code', 'Chặng')}',
+              footer: Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: submitting
+                          ? null
+                          : () => Navigator.pop(sheetCtx, false),
+                      child: const Text('Hủy'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton(
+                      key: const Key('gate-submit-evidence-confirm-btn'),
+                      onPressed: submitting
+                          ? null
+                          : () async {
+                              if (mode == 'FILE') {
+                                if (pickedFile == null) {
+                                  setSheet(
+                                    () => formError =
+                                        'Hãy chọn tệp minh chứng để tải lên.',
+                                  );
+                                  return;
+                                }
+                              } else {
+                                final link = linkCtrl.text.trim();
+                                final name = nameCtrl.text.trim();
+                                if (name.isEmpty ||
+                                    link.isEmpty ||
+                                    externalUri(link) == null) {
+                                  setSheet(
+                                    () => formError = 'Nhập tên minh chứng và liên kết hợp lệ (https://...).',
+                                  );
+                                  return;
+                                }
+                              }
+                              setSheet(() {
+                                submitting = true;
+                                formError = null;
+                              });
+                              try {
+                                if (mode == 'FILE') {
+                                  final bytes = await pickedFile!.readAsBytes();
+                                  final upload = ApiUpload(
+                                    pickedFile!.name,
+                                    bytes,
+                                    field: 'File',
+                                  );
+                                  await widget.auth.request(
+                                    '/api/v1/projects/${widget.projectId}/review-gates/${Uri.encodeComponent(widget.gateCode)}/evidence/file',
+                                    method: 'POST',
+                                    body: <String, String>{
+                                      'RequirementId': reqIdStr,
+                                      'ExpectedVersion': '$currentVer',
+                                      if (notesCtrl.text.trim().isNotEmpty)
+                                        'Notes': notesCtrl.text.trim(),
+                                      if (gateToken.isNotEmpty)
+                                        'ConcurrencyToken': gateToken,
+                                    },
+                                    upload: upload,
+                                  );
+                                } else {
+                                  await widget.auth.request(
+                                    '/api/v1/projects/${widget.projectId}/review-gates/${Uri.encodeComponent(widget.gateCode)}/evidence',
+                                    method: 'POST',
+                                    body: <String, dynamic>{
+                                      'requirementId': reqIdStr,
+                                      'artifactName': nameCtrl.text.trim(),
+                                      'linkUrl': linkCtrl.text.trim(),
+                                      if (notesCtrl.text.trim().isNotEmpty)
+                                        'notes': notesCtrl.text.trim(),
+                                      'expectedVersion': currentVer,
+                                      if (gateToken.isNotEmpty)
+                                        'concurrencyToken': gateToken,
+                                    },
+                                  );
+                                }
+                                if (sheetCtx.mounted) {
+                                  Navigator.pop(sheetCtx, true);
+                                }
+                              } catch (e) {
+                                setSheet(() {
+                                  submitting = false;
+                                  formError = errorText(e);
+                                });
+                              }
+                            },
+                      child: Text(submitting ? 'Đang nộp…' : 'Nộp minh chứng'),
+                    ),
+                  ),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    textOf(req, 'title', 'Minh chứng yêu cầu'),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.navy,
+                    ),
+                  ),
+                  if (formError != null) ...[
+                    const SizedBox(height: 10),
+                    AcademicNotice(
+                      message: formError!,
+                      tone: NoticeTone.problem,
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('Tải tệp lên'),
+                        selected: mode == 'FILE',
+                        onSelected: submitting
+                            ? null
+                            : (_) => setSheet(() => mode = 'FILE'),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Gửi liên kết'),
+                        selected: mode == 'LINK',
+                        onSelected: submitting
+                            ? null
+                            : (_) => setSheet(() => mode = 'LINK'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  if (mode == 'FILE') ...[
+                    OutlinedButton.icon(
+                      onPressed: submitting
+                          ? null
+                          : () async {
+                              final f = await FilePicker.pickFile();
+                              if (f != null) setSheet(() => pickedFile = f);
+                            },
+                      icon: const Icon(Icons.upload_file_outlined, size: 18),
+                      label: Text(
+                        pickedFile == null
+                            ? 'Chọn tệp minh chứng'
+                            : pickedFile!.name,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ] else ...[
+                    TextField(
+                      controller: nameCtrl,
+                      maxLength: 200,
+                      decoration: const InputDecoration(
+                        labelText: 'Tên tài liệu / Minh chứng *',
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: linkCtrl,
+                      maxLength: 1000,
+                      keyboardType: TextInputType.url,
+                      decoration: const InputDecoration(
+                        labelText: 'Liên kết minh chứng (https://...) *',
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: notesCtrl,
+                    maxLength: 1000,
+                    minLines: 2,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                      labelText: 'Ghi chú phiên bản (tùy chọn)',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    if (done == true && mounted) {
+      widget.onChanged?.call();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.gates,
+        SyncTopic.project,
+        SyncTopic.dashboard,
+      }, projectId: widget.projectId);
+      showAppFeedbackSnackBar(
+        context,
+        'Đã nộp minh chứng thành công.',
+        tone: NoticeTone.info,
+      );
+      setState(() => _revision++);
+    }
+  }
+
+  Future<void> _submitGateForReview(Json gate) async {
+    final gateToken = textOf(gate, 'concurrencyToken', '');
+    final decision = await showImpactDiffSheet(
+      context,
+      title: 'Nộp hồ sơ $_stageDisplayCode để phản biện?',
+      summary: 'Các minh chứng đã tải lên sẽ được đóng gói chuyển cho Phản biện Chặng kiểm tra.',
+      beforeLabel: statusText(textOf(gate, 'status', 'OPEN')),
+      afterLabel: 'Chờ phản biện',
+      consequences: const [
+        'Đảm bảo mọi minh chứng bắt buộc đã được tải lên đúng phiên bản.',
+        'Hồ sơ Chặng sẽ chuyển sang trạng thái chờ Phản biện xác nhận.',
+      ],
+      confirmLabel: 'Nộp duyệt Chặng',
+      confirmIntent: ActionIntent.primary,
+      reasonLabel: 'Ghi chú gửi Phản biện (tùy chọn)',
+      reasonHint: 'Nêu ngắn gọn các thay đổi chính trong vòng nộp này…',
+    );
+    if (!mounted || decision == null || !decision.confirmed) return;
+    try {
+      await widget.auth.request(
+        '/api/v1/projects/${widget.projectId}/review-gates/${Uri.encodeComponent(widget.gateCode)}/submit-for-review',
+        method: 'POST',
+        body: <String, dynamic>{
+          if (decision.reason != null && decision.reason!.isNotEmpty)
+            'notes': decision.reason,
+          if (gateToken.isNotEmpty) 'concurrencyToken': gateToken,
+        },
+      );
+      if (!mounted) return;
+      widget.onChanged?.call();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.gates,
+        SyncTopic.project,
+        SyncTopic.dashboard,
+      }, projectId: widget.projectId);
+      showAppFeedbackSnackBar(
+        context,
+        'Đã nộp hồ sơ $_stageDisplayCode để phản biện.',
+        tone: NoticeTone.info,
+      );
+      setState(() => _revision++);
+    } catch (e) {
+      if (mounted) {
+        showAppFeedbackSnackBar(
+          context,
+          errorText(e),
+          tone: NoticeTone.problem,
+        );
+      }
+    }
+  }
+
+  Future<void> _addSupervisorFeedback() async {
+    String? formError;
+    final fb = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetCtx) => TextControllerScope(
+        initialValues: const [''],
+        builder: (sheetCtx, ctrls) => StatefulBuilder(
+          builder: (sheetCtx, setSheet) => KeyboardSafeSheet(
+            title: 'Nhận xét của GVHD · $_stageDisplayCode',
+            footer: Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.pop(sheetCtx),
+                    child: const Text('Hủy'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton(
+                    key: const Key('gate-supervisor-feedback-submit-btn'),
+                    onPressed: () {
+                      final txt = ctrls[0].text.trim();
+                      if (txt.length < 3) {
+                        setSheet(
+                          () => formError = 'Nhập nhận xét tối thiểu 3 ký tự.',
+                        );
+                        return;
+                      }
+                      Navigator.pop(sheetCtx, txt);
+                    },
+                    child: const Text('Gửi nhận xét'),
+                  ),
+                ),
+              ],
+            ),
+            child: TextField(
+              controller: ctrls[0],
+              maxLength: 2000,
+              minLines: 3,
+              maxLines: 5,
+              decoration: InputDecoration(
+                labelText: 'Nhận xét của GVHD *',
+                hintText: 'Góp ý cho nhóm về hồ sơ và tiến độ Chặng này…',
+                errorText: formError,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (!mounted || fb == null) return;
+    try {
+      await widget.auth.request(
+        '/api/v1/projects/${widget.projectId}/review-gates/${Uri.encodeComponent(widget.gateCode)}/feedback',
+        method: 'POST',
+        body: {'feedback': fb},
+      );
+      if (!mounted) return;
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.gates,
+        SyncTopic.project,
+      }, projectId: widget.projectId);
+      showAppFeedbackSnackBar(
+        context,
+        'Đã gửi nhận xét GVHD cho $_stageDisplayCode.',
+        tone: NoticeTone.info,
+      );
+      setState(() => _revision++);
+    } catch (e) {
+      if (mounted) {
+        showAppFeedbackSnackBar(
+          context,
+          errorText(e),
+          tone: NoticeTone.problem,
+        );
+      }
+    }
   }
 
   Future<void> _openUrl(String rawUrl) async {
@@ -348,13 +745,36 @@ class _GateDetailScreenState extends State<GateDetailScreen>
             gate['windowEnd'] ??
             checklist['submissionCloseAt'] ??
             gate['submissionCloseAt'];
+        final reviewWindowEndAt = gate['reviewWindowEndAt'];
         final revisionDueAt = gate['revisionDueAt'];
+        final objective = textOf(gate, 'objective', '');
         final roundNo = gate['latestRoundNumber'] ?? gate['roundNumber'];
+        final reviewerFeedbacks = gate['reviewerFeedbacks'] is List
+            ? recordsOf(gate['reviewerFeedbacks'])
+            : const <Json>[];
+        final isStudent = widget.auth.user?.isStudent ?? false;
+        final isLecturer = widget.auth.user?.isLecturer ?? false;
+        final offline = OfflineReadOnlyScope.isOfflineOf(context);
+        final upperGateStatus = gateStatus.toUpperCase();
+        final gateClosed =
+            upperGateStatus == 'PASSED' || upperGateStatus == 'FAILED';
+        final canSubmitPackage =
+            isStudent &&
+            !offline &&
+            !gateClosed &&
+            (data.capabilities?['canSubmitPackage'] != false ||
+                data.capabilities?['canSubmitRevision'] == true);
         final session =
             data.session ??
-            (gate['reviewSession'] is Json
+            (gate['scheduledSession'] is Json
+                ? gate['scheduledSession'] as Json
+                : gate['reviewSession'] is Json
                 ? gate['reviewSession'] as Json
                 : null);
+        final sessionMeetingId = _parsePositiveInt(session?['meetingId']);
+        final sessionReviewers = session?['reviewers'] is List
+            ? recordsOf(session!['reviewers'])
+            : const <Json>[];
         final meetingUrl = textOf(
           session ?? gate,
           'meetingUrl',
@@ -423,10 +843,29 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                     color: AppColors.text,
                   ),
                 ),
-                if (dueAt != null) ...[
+                if (objective.isNotEmpty) ...[
                   const SizedBox(height: 6),
                   Text(
-                    'Hạn nộp: ${displayDate(dueAt)}${revisionDueAt != null ? ' · Hạn sửa: ${displayDate(revisionDueAt)}' : ''}',
+                    objective,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      height: 1.45,
+                      color: AppColors.textSoft,
+                    ),
+                  ),
+                ],
+                if (dueAt != null ||
+                    reviewWindowEndAt != null ||
+                    revisionDueAt != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    [
+                      if (dueAt != null) 'Hạn nộp: ${displayDate(dueAt)}',
+                      if (reviewWindowEndAt != null)
+                        'Hạn phản biện: ${displayDate(reviewWindowEndAt)}',
+                      if (revisionDueAt != null)
+                        'Hạn sửa: ${displayDate(revisionDueAt)}',
+                    ].join(' · '),
                     style: const TextStyle(
                       fontSize: 13,
                       color: AppColors.textMuted,
@@ -509,6 +948,39 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                       ),
                     ),
                   ],
+                  if (sessionReviewers.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final rv in sessionReviewers)
+                          StatusBadge(
+                            '${textOf(rv, 'fullName', 'Phản biện')}${textOf(rv, 'sessionRole', '').isNotEmpty ? ' (${textOf(rv, 'sessionRole')})' : ''}',
+                            tone: StatusTone.neutral,
+                          ),
+                      ],
+                    ),
+                  ],
+                  if (sessionMeetingId > 0) ...[
+                    const SizedBox(height: 10),
+                    FilledButton.icon(
+                      key: const Key('stage-detail-inapp-video-btn'),
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => VideoMeetingScreen(
+                            auth: widget.auth,
+                            meetingId: sessionMeetingId,
+                            projectId: widget.projectId,
+                            meetingTitle: 'Phản biện $_stageDisplayCode',
+                          ),
+                        ),
+                      ),
+                      icon: const Icon(Icons.video_call_outlined, size: 18),
+                      label: const Text('Vào phòng họp video trên App'),
+                    ),
+                  ],
                   if (externalUri(meetingUrl) != null) ...[
                     const SizedBox(height: 10),
                     OutlinedButton.icon(
@@ -558,6 +1030,71 @@ class _GateDetailScreenState extends State<GateDetailScreen>
             icon: const Icon(Icons.comment_outlined),
             label: Text('Nhận xét gắn minh chứng (${data.comments.length})'),
           ),
+          if (canSubmitPackage && requirements.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              key: const Key('gate-submit-for-review-btn'),
+              onPressed: () => _submitGateForReview(gate),
+              icon: const Icon(Icons.send_outlined, size: 18),
+              label: const Text('Nộp duyệt Chặng'),
+            ),
+          ],
+          if (isLecturer && !offline) ...[
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              key: const Key('gate-add-supervisor-feedback-btn'),
+              onPressed: _addSupervisorFeedback,
+              icon: const Icon(Icons.rate_review_outlined, size: 18),
+              label: const Text('Gửi nhận xét GVHD cho Chặng'),
+            ),
+          ],
+          if (reviewerFeedbacks.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            SectionHeader(
+              'Nhận xét từ Phản biện Chặng',
+              icon: Icons.gavel_outlined,
+              trailing: StatusBadge('${reviewerFeedbacks.length}'),
+            ),
+            const SizedBox(height: 8),
+            for (final fb in reviewerFeedbacks)
+              RecordTile(
+                title: textOf(fb, 'reviewerName', 'Giảng viên phản biện'),
+                icon: Icons.person_outline,
+                badge: textOf(fb, 'decision', '').isNotEmpty
+                    ? statusText(fb['decision'])
+                    : null,
+                badgeTone: StatusBadge.toneForStatus(fb['decision'] as String?),
+                secondaryBadge: fb['roundNumber'] != null
+                    ? 'Vòng ${fb['roundNumber']}'
+                    : null,
+                subtitle: [
+                  if (textOf(fb, 'scope', '').isNotEmpty)
+                    'Phạm vi: ${textOf(fb, 'scope')}',
+                  if (textOf(fb, 'notes', '').isNotEmpty) textOf(fb, 'notes'),
+                  if (fb['decidedAt'] != null)
+                    'Thời gian: ${displayDate(fb['decidedAt'])}',
+                ].join('\n'),
+              ),
+          ],
+          if (data.supervisorFeedbacks.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            SectionHeader(
+              'Nhận xét của GVHD',
+              icon: Icons.school_outlined,
+              trailing: StatusBadge('${data.supervisorFeedbacks.length}'),
+            ),
+            const SizedBox(height: 8),
+            for (final sfb in data.supervisorFeedbacks)
+              RecordTile(
+                title: textOf(sfb, 'supervisorName', 'GVHD'),
+                icon: Icons.comment_outlined,
+                subtitle: [
+                  textOf(sfb, 'feedback', ''),
+                  if (sfb['submittedAt'] != null)
+                    displayDate(sfb['submittedAt']),
+                ].where((s) => s.isNotEmpty).join('\n'),
+              ),
+          ],
           const SizedBox(height: 20),
           SectionHeader(
             requirements.isNotEmpty
@@ -688,9 +1225,41 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                   final annBadge = buildAnnotationSummaryBadge(annSummary);
                   final scanStatus =
                       (artifact?['scanStatus'] ?? req['scanStatus']) as String?;
+                  final scanDetails = artifact?['scanDetails'] as String?;
                   final contentType =
                       (artifact?['contentType'] ?? req['contentType'])
                           as String?;
+                  final reqScope = textOf(req, 'scope', '');
+                  final reqType = textOf(req, 'type', '');
+                  final verifications = req['verifications'] is List
+                      ? recordsOf(req['verifications'])
+                      : const <Json>[];
+                  final reqReviewerCount =
+                      (req['requiredReviewerCount'] as num?)?.toInt() ?? 1;
+                  final templateDocId = _parsePositiveInt(
+                    req['templateDocumentId'],
+                  );
+                  final templateDocTitle = textOf(
+                    req,
+                    'templateDocumentTitle',
+                    textOf(
+                      req,
+                      'templateDocumentFileName',
+                      'Biểu mẫu tham khảo',
+                    ),
+                  );
+                  final submittedByName = textOf(
+                    artifact ?? const {},
+                    'submittedByName',
+                    textOf(artifact ?? const {}, 'submittedBy', ''),
+                  );
+                  final sizeBytes = artifact?['sizeBytes'] as num?;
+                  final sha = textOf(artifact ?? const {}, 'sha256', '');
+                  final shortSha = sha.length > 12
+                      ? '${sha.substring(0, 12)}…'
+                      : sha;
+                  final canStudentUploadReq =
+                      isStudent && !offline && !gateImmutable && reqId > 0;
                   return RecordTile(
                     title: title,
                     icon: completed
@@ -699,14 +1268,31 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                     badge:
                         '${isMandatory ? 'Bắt buộc · ' : ''}${statusText(effectiveStatus)}',
                     badgeTone: StatusBadge.toneForStatus(effectiveStatus),
+                    secondaryBadge:
+                        reqReviewerCount > 1 || verifications.isNotEmpty
+                        ? '${verifications.length}/$reqReviewerCount PB'
+                        : (reqScope.isNotEmpty ? reqScope : null),
                     subtitle: [
-                      if (textOf(req, 'code', '').isNotEmpty)
-                        textOf(req, 'code'),
-                      if (fileName.isNotEmpty) 'Tệp mới nhất: $fileName',
+                      [
+                        if (textOf(req, 'code', '').isNotEmpty)
+                          textOf(req, 'code'),
+                        if (reqType.isNotEmpty) reqType,
+                        if (reqScope.isNotEmpty) 'Phạm vi: $reqScope',
+                      ].join(' · '),
+                      if (fileName.isNotEmpty)
+                        'Tệp v$version: $fileName${sizeBytes != null && sizeBytes > 0 ? ' (${formatFileSize(sizeBytes)})' : ''}',
+                      if (submittedByName.isNotEmpty || shortSha.isNotEmpty)
+                        [
+                          if (submittedByName.isNotEmpty)
+                            'Nộp bởi: $submittedByName',
+                          if (shortSha.isNotEmpty) 'SHA: $shortSha',
+                        ].join(' · '),
                       if (isLinkOnlyArtifact) 'Liên kết minh chứng: $linkUrl',
+                      if (textOf(req, 'reviewerFeedback', '').isNotEmpty)
+                        'Góp ý PB: ${textOf(req, 'reviewerFeedback')}',
                       if (textOf(req, 'description', '').isNotEmpty)
                         textOf(req, 'description'),
-                    ].join('\n'),
+                    ].where((s) => s.trim().isNotEmpty).join('\n'),
                     onTap: !canPreview
                         ? null
                         : isLinkOnlyArtifact
@@ -725,6 +1311,7 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                             fileName: fileName.isNotEmpty ? fileName : title,
                             contentType: contentType,
                             scanStatus: scanStatus,
+                            scanDetails: scanDetails,
                             safePreviewPath: hasGateArtifact
                                 ? '$gateEvBase/safe-preview'
                                 : '/api/v1/files/$fileId/safe-preview',
@@ -772,6 +1359,7 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                                 auth: widget.auth,
                                 projectId: widget.projectId,
                                 gateCode: widget.gateCode,
+                                evidenceId: evId > 0 ? evId : null,
                               );
                               if (changed && mounted) {
                                 widget.onChanged?.call();
@@ -785,15 +1373,53 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                           ),
                     footer:
                         (scanStatus != null && scanStatus.isNotEmpty) ||
-                            annBadge != null
+                            annBadge != null ||
+                            templateDocId > 0 ||
+                            canStudentUploadReq
                         ? Wrap(
                             spacing: 6,
                             runSpacing: 4,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               if (scanStatus != null && scanStatus.isNotEmpty)
-                                ScanStatusBadge(scanStatus),
+                                ScanStatusBadge(
+                                  scanStatus,
+                                  scanDetails: scanDetails,
+                                ),
                               ?annBadge,
+                              if (templateDocId > 0)
+                                TextButton.icon(
+                                  onPressed: () => showSafeDocumentPreviewSheet(
+                                    context,
+                                    auth: widget.auth,
+                                    fileName: templateDocTitle,
+                                    safePreviewPath:
+                                        '/api/v1/files/$templateDocId/safe-preview',
+                                    binaryDownloadPath:
+                                        '/api/v1/files/$templateDocId/download',
+                                    streamPdfFileId: templateDocId,
+                                  ),
+                                  icon: const Icon(
+                                    Icons.description_outlined,
+                                    size: 15,
+                                  ),
+                                  label: const Text('Biểu mẫu'),
+                                ),
+                              if (canStudentUploadReq)
+                                TextButton.icon(
+                                  key: Key('gate-upload-req-$reqId'),
+                                  onPressed: () =>
+                                      _submitEvidenceSheet(req, gate),
+                                  icon: const Icon(
+                                    Icons.upload_outlined,
+                                    size: 15,
+                                  ),
+                                  label: Text(
+                                    artifact == null
+                                        ? 'Nộp minh chứng'
+                                        : 'Cập nhật v${version + 1}',
+                                  ),
+                                ),
                             ],
                           )
                         : null,
@@ -808,24 +1434,71 @@ class _GateDetailScreenState extends State<GateDetailScreen>
             ),
             const SizedBox(height: 10),
             for (final item in tailoredItems)
-              RecordTile(
-                title: textOf(
-                  item,
-                  'title',
-                  textOf(
+              Builder(
+                builder: (_) {
+                  final itemCode = textOf(item, 'itemCode', '');
+                  final coreQuestion = textOf(
                     item,
-                    'criterionTitle',
-                    textOf(item, 'code', 'Tiêu chí'),
-                  ),
-                ),
-                icon: Icons.fact_check_outlined,
-                badge: statusText(
-                  item['reviewStatus'] ?? item['status'] ?? 'PENDING',
-                ),
-                badgeTone: StatusBadge.toneForStatus(
-                  (item['reviewStatus'] ?? item['status']) as String?,
-                ),
-                subtitle: textOf(item, 'description', ''),
+                    'coreQuestion',
+                    textOf(
+                      item,
+                      'title',
+                      textOf(item, 'criterionTitle', 'Tiêu chí'),
+                    ),
+                  );
+                  final title = itemCode.isNotEmpty && coreQuestion != itemCode
+                      ? '$itemCode · $coreQuestion'
+                      : coreQuestion;
+                  final isApplicable = item['isApplicable'] != false;
+                  final advisoryStatus = textOf(
+                    item,
+                    'advisoryStatus',
+                    textOf(item, 'reviewStatus', textOf(item, 'status', '')),
+                  ).toUpperCase();
+                  final badgeLabel = !isApplicable
+                      ? 'Không áp dụng'
+                      : switch (advisoryStatus) {
+                          'READY' => 'Đầy đủ mục',
+                          'NEEDS_WORK' => 'Cần bổ sung',
+                          'BLOCKED' => 'Đang chặn',
+                          '' => 'Tham khảo',
+                          _ => statusText(advisoryStatus),
+                        };
+                  final badgeTone = !isApplicable
+                      ? StatusTone.neutral
+                      : switch (advisoryStatus) {
+                          'READY' => StatusTone.success,
+                          'NEEDS_WORK' => StatusTone.warning,
+                          'BLOCKED' => StatusTone.danger,
+                          _ => StatusBadge.toneForStatus(advisoryStatus),
+                        };
+                  final notes = textOf(
+                    item,
+                    'advisoryNotes',
+                    textOf(item, 'naReason', textOf(item, 'description', '')),
+                  );
+                  final checkpoints = item['tailoredCheckpoints'] is List
+                      ? (item['tailoredCheckpoints'] as List)
+                            .whereType<String>()
+                            .map((s) => s.trim())
+                            .where((s) => s.isNotEmpty)
+                            .toList()
+                      : const <String>[];
+                  final subtitleLines = <String>[
+                    if (textOf(item, 'section', '').isNotEmpty)
+                      'Mục: ${textOf(item, 'section')}',
+                    if (notes.isNotEmpty) notes,
+                    if (checkpoints.isNotEmpty)
+                      'Điểm rà soát: ${checkpoints.take(2).join(' · ')}',
+                  ];
+                  return RecordTile(
+                    title: title,
+                    icon: Icons.fact_check_outlined,
+                    badge: badgeLabel,
+                    badgeTone: badgeTone,
+                    subtitle: subtitleLines.join('\n'),
+                  );
+                },
               ),
           ],
           const SizedBox(height: 14),

@@ -498,6 +498,8 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
         ),
       );
       final published = (res['publishedCount'] as num?)?.toInt() ?? 0;
+      final createdActions =
+          (res['createdActionItemsCount'] as num?)?.toInt() ?? 0;
       _changed = true;
       WorkspaceSyncBus.instance.emit(const {
         SyncTopic.gates,
@@ -506,8 +508,9 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
       }, projectId: widget.projectId);
       if (mounted) {
         setState(
-          () => _notice =
-              'Đã công bố $published nhận xét trực tiếp tới nhóm sinh viên.',
+          () => _notice = createdActions > 0
+              ? 'Đã công bố $published nhận xét và tạo tự động $createdActions việc cần làm cho nhóm.'
+              : 'Đã công bố $published nhận xét trực tiếp tới nhóm sinh viên.',
         );
       }
       await _load();
@@ -928,6 +931,9 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
     List<Json> milestones = const [];
     List<Json> majors = const [];
     List<Json> members = const [];
+    List<String> projectLabels = const [];
+    bool lockMajorToOwn = false;
+    int? ownMajorId;
     try {
       final results = await Future.wait<Object?>([
         widget.auth
@@ -937,8 +943,22 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
             .getJson('/api/v1/projects/${widget.projectId}')
             .then<Object?>((v) => v)
             .catchError((_) => null),
+        widget.auth
+            .request('/api/v1/projects/${widget.projectId}/labels')
+            .catchError((_) => const <Json>[]),
       ]);
       milestones = results[0] is List ? recordsOf(results[0]) : const <Json>[];
+      final rawLabels = results[2];
+      final labelList = rawLabels is List
+          ? recordsOf(rawLabels)
+          : rawLabels is Json && rawLabels['items'] is List
+          ? recordsOf(rawLabels['items'])
+          : const <Json>[];
+      projectLabels = labelList
+          .map((l) => textOf(l, 'name', textOf(l, 'label', '')).trim())
+          .where((s) => s.isNotEmpty)
+          .toSet()
+          .toList();
       if (results[1] is Json) {
         final proj = results[1] as Json;
         if (proj['majors'] is List) majors = recordsOf(proj['majors']);
@@ -953,6 +973,23 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                 .catchError((_) => null);
             if (rawTeam is Json && rawTeam['members'] is List) {
               members = recordsOf(rawTeam['members']);
+            }
+          }
+        }
+        if (_isStudent && members.isNotEmpty && _currentUserId > 0) {
+          for (final mem in members) {
+            final uid = ((mem['userId'] ?? mem['id']) as num?)?.toInt() ?? 0;
+            if (uid == _currentUserId) {
+              final role = textOf(mem, 'role', '').toUpperCase();
+              final isLeader = mem['isLeader'] == true || role == 'LEADER';
+              ownMajorId = (mem['majorId'] as num?)?.toInt();
+              if (!isLeader &&
+                  role == 'MEMBER' &&
+                  ownMajorId != null &&
+                  ownMajorId > 0) {
+                lockMajorToOwn = true;
+              }
+              break;
             }
           }
         }
@@ -982,12 +1019,17 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
     String priority = textOf(item, 'severity', '').toUpperCase() == 'MUST_FIX'
         ? 'HIGH'
         : 'MEDIUM';
+    String? taskCategory;
+    DateTime? startAt;
     DateTime? dueAt;
     bool pinWeeklyFocus = true;
     final selectedAssignees = <int>{};
     final targetMajorId = (item['targetMajorId'] as num?)?.toInt();
     final selectedMajorIds = <int>{
-      if (targetMajorId != null && targetMajorId > 0) targetMajorId,
+      if (lockMajorToOwn && ownMajorId != null)
+        ownMajorId
+      else if (targetMajorId != null && targetMajorId > 0)
+        targetMajorId,
     };
 
     final payload = await showModalBottomSheet<Json>(
@@ -1039,6 +1081,10 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                           if (titleCtrl.text.trim().isNotEmpty)
                             'title': titleCtrl.text.trim(),
                           'priority': priority,
+                          if (taskCategory != null && taskCategory!.isNotEmpty)
+                            'taskCategory': taskCategory,
+                          if (startAt != null)
+                            'startAt': startAt!.toUtc().toIso8601String(),
                           if (dueAt != null)
                             'dueAt': dueAt!.toUtc().toIso8601String(),
                           if (selectedAssignees.isNotEmpty)
@@ -1154,6 +1200,106 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                     },
                   ),
                   const SizedBox(height: 10),
+                  DropdownButtonFormField<String?>(
+                    initialValue: taskCategory,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Phân loại công việc (tùy chọn)',
+                    ),
+                    items: const [
+                      DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text('Mặc định'),
+                      ),
+                      DropdownMenuItem<String?>(
+                        value: 'DELIVERABLE',
+                        child: Text('Sản phẩm bàn giao'),
+                      ),
+                      DropdownMenuItem<String?>(
+                        value: 'TECHNICAL',
+                        child: Text('Kỹ thuật / Phát triển'),
+                      ),
+                      DropdownMenuItem<String?>(
+                        value: 'DOCUMENTATION',
+                        child: Text('Tài liệu / Báo cáo'),
+                      ),
+                      DropdownMenuItem<String?>(
+                        value: 'RESEARCH',
+                        child: Text('Nghiên cứu / Khảo sát'),
+                      ),
+                      DropdownMenuItem<String?>(
+                        value: 'MEETING_PREP',
+                        child: Text('Chuẩn bị họp / Phản biện'),
+                      ),
+                    ],
+                    onChanged: (v) => setSheet(() => taskCategory = v),
+                  ),
+                  Builder(
+                    builder: (_) {
+                      final matched = milestones
+                          .where((m) => idOf(m) == selectedMilestoneId)
+                          .toList();
+                      if (matched.isEmpty) return const SizedBox.shrink();
+                      final m = matched.first;
+                      final msStart = m['startAt'];
+                      final msEnd = m['endAt'] ?? m['dueAt'];
+                      if (msStart == null && msEnd == null) {
+                        return const SizedBox.shrink();
+                      }
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(
+                          'Khung thời gian Mốc: ${msStart != null ? displayDate(msStart) : '—'} → ${msEnd != null ? displayDate(msEnd) : '—'}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            final now = DateTime.now();
+                            final picked = await showDatePicker(
+                              context: sheetCtx,
+                              initialDate: startAt ?? now,
+                              firstDate: now.subtract(const Duration(days: 30)),
+                              lastDate: now.add(const Duration(days: 365)),
+                            );
+                            if (picked != null) {
+                              setSheet(
+                                () => startAt = DateTime(
+                                  picked.year,
+                                  picked.month,
+                                  picked.day,
+                                  8,
+                                  0,
+                                ),
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.play_arrow_outlined, size: 18),
+                          label: Text(
+                            startAt == null
+                                ? 'Bắt đầu (tùy chọn)'
+                                : 'BĐ: ${startAt!.day.toString().padLeft(2, '0')}/${startAt!.month.toString().padLeft(2, '0')}/${startAt!.year}',
+                          ),
+                        ),
+                      ),
+                      if (startAt != null)
+                        IconButton(
+                          tooltip: 'Bỏ ngày bắt đầu',
+                          onPressed: () => setSheet(() => startAt = null),
+                          icon: const Icon(Icons.close, size: 18),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
                   Row(
                     children: [
                       Expanded(
@@ -1228,13 +1374,15 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                                   ),
                                 ),
                                 selected: selected,
-                                onSelected: (v) => setSheet(() {
-                                  if (v) {
-                                    selectedMajorIds.add(majorId);
-                                  } else {
-                                    selectedMajorIds.remove(majorId);
-                                  }
-                                }),
+                                onSelected: lockMajorToOwn
+                                    ? null
+                                    : (v) => setSheet(() {
+                                        if (v) {
+                                          selectedMajorIds.add(majorId);
+                                        } else {
+                                          selectedMajorIds.remove(majorId);
+                                        }
+                                      }),
                               );
                             },
                           ),
@@ -1296,6 +1444,32 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                       hintText: 'Ví dụ: srs-v3, must-fix, security',
                     ),
                   ),
+                  if (projectLabels.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final lbl in projectLabels.take(10))
+                          ActionChip(
+                            label: Text(lbl),
+                            onPressed: () {
+                              final cur = labelsCtrl.text
+                                  .split(',')
+                                  .map((s) => s.trim())
+                                  .where((s) => s.isNotEmpty)
+                                  .toSet();
+                              if (cur.contains(lbl)) {
+                                cur.remove(lbl);
+                              } else {
+                                cur.add(lbl);
+                              }
+                              labelsCtrl.text = cur.join(', ');
+                            },
+                          ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 6),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
@@ -1512,7 +1686,7 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                           ),
                           if (prevItems.isNotEmpty) ...[
                             const SizedBox(height: 8),
-                            for (final prev in prevItems.take(5))
+                            for (final prev in prevItems)
                               Padding(
                                 padding: const EdgeInsets.only(top: 4),
                                 child: Row(
@@ -1549,7 +1723,7 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                                     const SizedBox(width: 6),
                                     Expanded(
                                       child: Text(
-                                        'Tr.${prev['pageNumber'] ?? 1}: ${textOf(prev, 'commentText', textOf(prev, 'body', 'Nhận xét'))}',
+                                        'Tr.${prev['pageNumber'] ?? 1}: ${textOf(prev, 'commentBody', textOf(prev, 'commentText', textOf(prev, 'body', 'Nhận xét')))}',
                                         maxLines: 2,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
@@ -1791,6 +1965,29 @@ class _AnnotationCard extends StatelessWidget {
                 tone: status == 'VERIFIED'
                     ? NoticeTone.info
                     : NoticeTone.waiting,
+              ),
+            ],
+            if (textOf(item, 'resolvedByName', '').isNotEmpty ||
+                item['resolvedAt'] != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                'SV báo sửa: ${textOf(item, 'resolvedByName', 'Sinh viên')}${item['resolvedAt'] != null ? ' · ${displayDate(item['resolvedAt'])}' : ''}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppColors.textMuted,
+                ),
+              ),
+            ],
+            if (textOf(item, 'verifiedByName', '').isNotEmpty ||
+                item['verifiedAt'] != null) ...[
+              const SizedBox(height: 2),
+              Text(
+                'GV xác nhận: ${textOf(item, 'verifiedByName', 'Giảng viên')}${item['verifiedAt'] != null ? ' · ${displayDate(item['verifiedAt'])}' : ''}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.confirm,
+                ),
               ),
             ],
             if (replies.isNotEmpty) ...[

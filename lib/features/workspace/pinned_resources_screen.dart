@@ -128,10 +128,11 @@ class _PinnedResourcesScreenState extends State<PinnedResourcesScreen> {
 
   Future<void> _openUrl(String rawUrl) async {
     final uri = externalUri(rawUrl);
-    if (uri == null) {
+    if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) {
       setState(() {
         _failed = true;
-        _notice = 'Liên kết không hợp lệ hoặc không dùng giao thức https.';
+        _notice =
+            'Liên kết không hợp lệ (cần dùng giao thức http:// hoặc https://).';
       });
       return;
     }
@@ -213,9 +214,19 @@ class _PinnedResourcesScreenState extends State<PinnedResourcesScreen> {
                     'OTHER',
                   ).toUpperCase();
                   final url = textOf(item, 'url', '');
+                  final createdBy = textOf(
+                    item,
+                    'createdByName',
+                    textOf(item, 'createdByFullName', ''),
+                  );
+                  final createdAt = item['createdAt'];
+                  final metaLine = [
+                    if (createdBy.isNotEmpty) 'Ghim bởi $createdBy',
+                    if (createdAt != null) displayDate(createdAt),
+                  ].join(' · ');
                   return RecordTile(
                     title: textOf(item, 'title'),
-                    subtitle: url,
+                    subtitle: metaLine.isEmpty ? url : '$url\n$metaLine',
                     icon: _resourceIcon(type),
                     badge: _resourceTypeLabel(type),
                     badgeTone: _resourceTone(type),
@@ -325,13 +336,14 @@ class _AddPinnedResourceDialogState extends State<_AddPinnedResourceDialog> {
             maxLength: 1000,
             keyboardType: TextInputType.url,
             decoration: const InputDecoration(
-              labelText: 'Liên kết (https://…)',
+              labelText: 'Liên kết (http:// hoặc https://)',
               hintText: 'https://flm.fpt.edu.vn/…',
             ),
             validator: (v) {
               final uri = externalUri(v);
-              if (uri == null || uri.scheme != 'https') {
-                return 'Nhập liên kết https:// hợp lệ.';
+              if (uri == null ||
+                  (uri.scheme != 'https' && uri.scheme != 'http')) {
+                return 'Nhập liên kết http:// hoặc https:// hợp lệ.';
               }
               return null;
             },

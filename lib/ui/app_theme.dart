@@ -11,16 +11,33 @@ abstract final class AcademicTokens {
   static const double space20 = 20;
   static const double space24 = 24;
 
-  static const double radiusControl = 12;
-  static const double radiusCard = 16;
-  static const double radiusSheet = 24;
+  static const double radiusControl = 14;
+  static const double radiusCard = 22;
+  static const double radiusSheet = 28;
+  static const double radiusNav = 31;
+  static const double v1Gutter = 18;
+  static const double v1NavContentHeight = 68;
+
+  static const int v1StateMs = 160;
+  static const int v1SheetMs = 220;
+  static const int v1ScreenMs = 250;
+  static const int v1TrendMs = 600;
+  static const int v1PlaneMs = 580;
 
   static const double strokeWidth = 1;
   static const double minTouch = 48;
 
-  /// Horizontal screen gutter: 16dp standard, 12dp on narrow (< 360dp) screens.
+  /// Horizontal screen gutter: 18dp V1 standard, 12dp on narrow (< 360dp) screens.
   static double edgePadding(BuildContext context) =>
-      MediaQuery.sizeOf(context).width < 360 ? space12 : space16;
+      MediaQuery.sizeOf(context).width < 360 ? space12 : v1Gutter;
+
+  /// Reduced-motion helper honoring both `disableAnimations` & `accessibleNavigation`.
+  static Duration v1Motion(BuildContext context, int milliseconds) {
+    final media = MediaQuery.of(context);
+    return media.disableAnimations || media.accessibleNavigation
+        ? Duration.zero
+        : Duration(milliseconds: milliseconds);
+  }
 }
 
 /// Unified FPT Academic 02 color tokens synchronized 1:1 with `docs/mobile/academic/tokens.json`.
@@ -148,6 +165,15 @@ abstract final class AppColors {
   static const cardShadow = Color(0x0E182639);
   static const heroShadow = Color(0x1E111622);
   static const primaryShadow = Color(0x280066B3);
+
+  // V1 illustration, trend & semantic accent tokens (mapped alongside locked FPT tokens)
+  static const campusSkyStart = Color(0xFFEEF7FF);
+  static const campusSkyEnd = Color(0xFFAEDBFF);
+  static const trendStart = Color(0xFF008EEC);
+  static const trendEnd = Color(0xFF075BC1);
+  static const v1AttentionText = Color(0xFFB94F08);
+  static const v1ErrorText = Color(0xFF913B06);
+  static const v1ErrorSurface = Color(0xFFFFF4E8);
 }
 
 /// Three semantic button intents in FPT Academic 02 (decoupled from status tones).
@@ -176,7 +202,11 @@ enum ActionIntent {
         foregroundColor: AppColors.surface,
         disabledForegroundColor: AppColors.disabledInk,
         disabledBackgroundColor: AppColors.disabledFill,
-        textStyle: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+        textStyle: const TextStyle(
+          fontFamily: 'Inter',
+          fontSize: 14.5,
+          fontWeight: FontWeight.w700,
+        ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
         ),
@@ -526,6 +556,7 @@ ThemeData buildAppTheme() {
     borderSide: const BorderSide(color: AppColors.borderStrong),
   );
   return ThemeData(
+    fontFamily: 'Inter',
     colorScheme: scheme,
     extensions: const [AipmsColors.light],
     scaffoldBackgroundColor: AppColors.background,
@@ -533,20 +564,20 @@ ThemeData buildAppTheme() {
     focusColor: AppColors.primarySoft,
     visualDensity: VisualDensity.standard,
     appBarTheme: const AppBarThemeData(
-      backgroundColor: AppColors.surface,
+      backgroundColor: AppColors.background,
       foregroundColor: AppColors.text,
       elevation: 0,
-      scrolledUnderElevation: 1,
+      scrolledUnderElevation: 0.5,
       shadowColor: AppColors.cardShadow,
       surfaceTintColor: Colors.transparent,
       centerTitle: false,
-      titleSpacing: 16,
-      shape: Border(bottom: BorderSide(color: AppColors.border)),
+      titleSpacing: 18,
       titleTextStyle: TextStyle(
-        fontSize: 18,
-        height: 1.33,
+        fontFamily: 'Inter',
+        fontSize: 20,
+        height: 1.3,
         fontWeight: FontWeight.w700,
-        letterSpacing: -0.25,
+        letterSpacing: -0.3,
         color: AppColors.text,
       ),
     ),
@@ -564,6 +595,7 @@ ThemeData buildAppTheme() {
         borderRadius: BorderRadius.circular(AcademicTokens.radiusCard),
       ),
       titleTextStyle: const TextStyle(
+        fontFamily: 'Inter',
         fontSize: 18,
         height: 1.33,
         fontWeight: FontWeight.w700,
@@ -596,7 +628,11 @@ ThemeData buildAppTheme() {
         ),
         foregroundColor: AppColors.primary,
         disabledForegroundColor: AppColors.disabledInk,
-        textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+        textStyle: const TextStyle(
+          fontFamily: 'Inter',
+          fontSize: 14,
+          fontWeight: FontWeight.w700,
+        ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
         ),
@@ -624,11 +660,13 @@ ThemeData buildAppTheme() {
         borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
       ),
       labelStyle: const TextStyle(
+        fontFamily: 'Inter',
         fontSize: 13,
         fontWeight: FontWeight.w600,
         color: AppColors.textSoft,
       ),
       secondaryLabelStyle: const TextStyle(
+        fontFamily: 'Inter',
         fontSize: 13,
         fontWeight: FontWeight.w700,
         color: AppColors.primary,
@@ -711,7 +749,11 @@ ThemeData buildAppTheme() {
         disabledForegroundColor: AppColors.disabledInk,
         disabledBackgroundColor: AppColors.surfaceMuted,
         side: const BorderSide(color: AppColors.borderStrong),
-        textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+        textStyle: const TextStyle(
+          fontFamily: 'Inter',
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
+        ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
         ),

@@ -715,68 +715,68 @@ class _WorkspaceState extends State<_Workspace> {
 
     final destinations = switch (mode) {
       _ShellMode.student => [
-        const NavigationDestination(
-          icon: Icon(Icons.grid_view_outlined),
-          selectedIcon: Icon(Icons.grid_view_rounded),
+        const PmsV1NavDestination(
+          icon: Icon(Icons.home_outlined),
+          selectedIcon: Icon(Icons.home_rounded),
           label: 'Tổng quan',
         ),
-        const NavigationDestination(
+        const PmsV1NavDestination(
           icon: Icon(Icons.folder_outlined),
-          selectedIcon: Icon(Icons.folder),
+          selectedIcon: Icon(Icons.folder_rounded),
           label: 'Đồ án',
         ),
-        const NavigationDestination(
+        const PmsV1NavDestination(
           icon: Icon(Icons.check_box_outlined),
-          selectedIcon: Icon(Icons.check_box),
+          selectedIcon: Icon(Icons.check_box_rounded),
           label: 'Công việc',
         ),
-        NavigationDestination(
+        PmsV1NavDestination(
           icon: _inboxIcon(),
           selectedIcon: _inboxIcon(selected: true),
           label: 'Hộp thư',
         ),
-        const NavigationDestination(
-          icon: Icon(Icons.person_outline),
-          selectedIcon: Icon(Icons.person),
+        const PmsV1NavDestination(
+          icon: Icon(Icons.person_outline_rounded),
+          selectedIcon: Icon(Icons.person_rounded),
           label: 'Tài khoản',
         ),
       ],
       _ShellMode.lecturer => [
-        const NavigationDestination(
-          icon: Icon(Icons.grid_view_outlined),
-          selectedIcon: Icon(Icons.grid_view_rounded),
+        const PmsV1NavDestination(
+          icon: Icon(Icons.home_outlined),
+          selectedIcon: Icon(Icons.home_rounded),
           label: 'Tổng quan',
         ),
-        const NavigationDestination(
+        const PmsV1NavDestination(
           icon: Icon(Icons.folder_outlined),
-          selectedIcon: Icon(Icons.folder),
+          selectedIcon: Icon(Icons.folder_rounded),
           label: 'Đồ án',
         ),
-        NavigationDestination(
+        PmsV1NavDestination(
           icon: _inboxIcon(),
           selectedIcon: _inboxIcon(selected: true),
           label: 'Hộp thư',
         ),
-        const NavigationDestination(
-          icon: Icon(Icons.person_outline),
-          selectedIcon: Icon(Icons.person),
+        const PmsV1NavDestination(
+          icon: Icon(Icons.person_outline_rounded),
+          selectedIcon: Icon(Icons.person_rounded),
           label: 'Tài khoản',
         ),
       ],
       _ShellMode.basic => [
-        const NavigationDestination(
-          icon: Icon(Icons.grid_view_outlined),
-          selectedIcon: Icon(Icons.grid_view_rounded),
+        const PmsV1NavDestination(
+          icon: Icon(Icons.home_outlined),
+          selectedIcon: Icon(Icons.home_rounded),
           label: 'Tổng quan',
         ),
-        NavigationDestination(
+        PmsV1NavDestination(
           icon: _inboxIcon(),
           selectedIcon: _inboxIcon(selected: true),
           label: 'Hộp thư',
         ),
-        const NavigationDestination(
-          icon: Icon(Icons.person_outline),
-          selectedIcon: Icon(Icons.person),
+        const PmsV1NavDestination(
+          icon: Icon(Icons.person_outline_rounded),
+          selectedIcon: Icon(Icons.person_rounded),
           label: 'Tài khoản',
         ),
       ],
@@ -852,15 +852,10 @@ class _WorkspaceState extends State<_Workspace> {
                           await Navigator.push(
                             context,
                             AppPageRoute<void>(
-                              builder: (_) => Scaffold(
-                                appBar: AppBar(
-                                  title: const Text('Lịch tổng hợp'),
-                                ),
-                                body: CalendarScreen(
-                                  auth: widget.auth,
-                                  onChanged: _changed,
-                                  realtime: widget.realtime,
-                                ),
+                              builder: (_) => CalendarScreen(
+                                auth: widget.auth,
+                                onChanged: _changed,
+                                realtime: widget.realtime,
                               ),
                             ),
                           );
@@ -918,19 +913,10 @@ class _WorkspaceState extends State<_Workspace> {
           ),
         ),
       ),
-      bottomNavigationBar: DecoratedBox(
-        decoration: const BoxDecoration(
-          border: Border(top: BorderSide(color: AppColors.border)),
-        ),
-        child: NavigationBar(
-          selectedIndex: _selected.clamp(0, destinations.length - 1),
-          onDestinationSelected: _select,
-          height: (68 + MediaQuery.textScalerOf(context).scale(12)).clamp(
-            76.0,
-            108.0,
-          ),
-          destinations: destinations,
-        ),
+      bottomNavigationBar: PmsV1FloatingNavBar(
+        selectedIndex: _selected.clamp(0, destinations.length - 1),
+        onDestinationSelected: _select,
+        destinations: destinations,
       ),
     );
   }

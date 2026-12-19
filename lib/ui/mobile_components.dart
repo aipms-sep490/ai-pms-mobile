@@ -8,6 +8,7 @@ import 'motion_widgets.dart';
 
 export 'data_visuals.dart';
 export 'mascot_widgets.dart';
+export 'pms_v1_widgets.dart';
 
 /// Shared Vietnamese role label mapping across all screens.
 String roleDisplayName(String role) => switch (role.trim().toUpperCase()) {

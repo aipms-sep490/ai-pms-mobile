@@ -36,11 +36,15 @@ class VideoCredential {
     final capabilities = objectOf(data['capabilities']);
     publishAudio = capabilities['publishAudio'] == true;
     publishVideo = capabilities['publishVideo'] == true;
+    screenShare = capabilities['screenShare'] == true;
+    moderator = capabilities['moderator'] == true;
   }
   late final String serverUrl;
   late final String token;
   late final bool publishAudio;
   late final bool publishVideo;
+  late final bool screenShare;
+  late final bool moderator;
 }
 
 class VideoMeetingScreen extends StatefulWidget {
@@ -75,6 +79,8 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
   bool _confirmingLeave = false;
   bool _publishAudio = false;
   bool _publishVideo = false;
+  bool _canScreenShare = false;
+  bool _isModerator = false;
   bool _joinWithMic = false;
   bool _joinWithCamera = false;
   bool _frontCamera = true;
@@ -233,6 +239,8 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
       _room = room;
       _publishAudio = credential.publishAudio;
       _publishVideo = credential.publishVideo;
+      _canScreenShare = credential.screenShare;
+      _isModerator = credential.moderator;
       _events = room.createListener()
         ..on<lk.RoomDisconnectedEvent>((event) {
           if (!mounted || _room != room) return;
@@ -662,6 +670,16 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
           ].contains(reason),
         )
         .toList();
+    final windowWarnings = (_session?['windowWarnings'] as List? ?? [])
+        .whereType<String>()
+        .map((w) => w.trim())
+        .where((w) => w.isNotEmpty)
+        .toList();
+    final sessionObj = _session?['session'] is Json
+        ? _session!['session'] as Json
+        : null;
+    final activeParticipantCount =
+        (sessionObj?['activeParticipantCount'] as num?)?.toInt();
     final microphoneOn = local?.isMicrophoneEnabled() == true;
     final cameraOn = local?.isCameraEnabled() == true;
     final inCallStage = room != null;
@@ -701,7 +719,7 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
               ),
               if (inCallStage && connected)
                 Text(
-                  'Đang họp · $_elapsedLabel',
+                  'Đang họp · $_elapsedLabel${_isModerator ? ' · Chủ trì' : ''}${_canScreenShare ? ' · Xem/Chia sẻ' : ''}',
                   style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -852,6 +870,13 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
                                           ? StatusTone.primary
                                           : StatusTone.neutral,
                                     ),
+                                    if (activeParticipantCount != null &&
+                                        activeParticipantCount > 0)
+                                      StatusBadge(
+                                        '$activeParticipantCount người trong phòng',
+                                        icon: Icons.groups_outlined,
+                                        tone: StatusTone.info,
+                                      ),
                                   ],
                                 ),
                                 const SizedBox(height: 10),
@@ -935,6 +960,17 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
                                   tone: StatusTone.info,
                                 ),
                               ],
+                            ),
+                          ],
+                          if (windowWarnings.isNotEmpty) ...[
+                            const SizedBox(height: 14),
+                            AcademicNotice(
+                              key: const Key('video-window-warnings-notice'),
+                              tone: NoticeTone.waiting,
+                              title: 'Lưu ý khung giờ phòng họp',
+                              message: windowWarnings
+                                  .map((w) => '• ${videoDenial(w)}')
+                                  .join('\n'),
                             ),
                           ],
                           if (reasons.isNotEmpty) ...[
@@ -1561,6 +1597,10 @@ String videoDenial(String reason) => switch (reason) {
   'VIDEO_JOIN_TOO_EARLY' => 'Chưa đến thời gian được tham gia.',
   'VIDEO_JOIN_WINDOW_CLOSED' => 'Đã qua thời gian được tham gia.',
   'VIDEO_SESSION_NOT_STARTED' => 'Người chủ trì chưa mở phòng họp.',
+  'VIDEO_SESSION_NOT_LIVE' =>
+    'Phòng họp hiện chưa ở trạng thái trực tiếp (LIVE).',
+  'VIDEO_HOST_ONLY_START' =>
+    'Chỉ người chủ trì cuộc họp mới có thể mở phòng video.',
   'VIDEO_SESSION_ENDED' => 'Phòng họp đã kết thúc.',
   'VIDEO_SESSION_FAILED' => 'Phòng gặp lỗi. Người chủ trì cần mở lại phòng.',
   'MEETING_PARTICIPANT_REQUIRED' =>

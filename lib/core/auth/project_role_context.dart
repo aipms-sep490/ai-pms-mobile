@@ -278,13 +278,16 @@ class ProjectRoleContext {
     var isLeadStaff = false;
     var isPartStaff = false;
     if (user.isDepartmentStaff) {
+      if (user.departmentId == null) {
+        await auth.hydrateProfileIfNeeded();
+      }
       final scopeObj = proj?['academicScope'] is Map
           ? objectOf(proj!['academicScope'])
           : null;
       final leadDeptId =
           _asInt(scopeObj?['leadDepartmentId']) ??
           _asInt(proj?['leadDepartmentId']);
-      final userDeptId = user.departmentId;
+      final userDeptId = auth.user?.departmentId ?? user.departmentId;
       if (leadDeptId != null && userDeptId != null) {
         if (leadDeptId == userDeptId) {
           isLeadStaff = true;
@@ -333,6 +336,7 @@ class LecturerProjectRoster {
     required this.primaryCount,
     required this.mentorCount,
     required this.reviewerCount,
+    this.projectStates = const [],
   });
 
   /// Normalized project maps guaranteed to contain `id`, `code`, `title`,
@@ -343,6 +347,7 @@ class LecturerProjectRoster {
   final int primaryCount;
   final int mentorCount;
   final int reviewerCount;
+  final List<Json> projectStates;
 
   List<Json> get supervisionProjects => projects
       .where(
@@ -353,11 +358,24 @@ class LecturerProjectRoster {
   /// Loads and merges all 3 lecturer hats cleanly from real BE APIs.
   static Future<LecturerProjectRoster> load(
     AuthController auth, {
+    int page = 1,
     int pageSize = 50,
+    int? semesterId,
+    String? status,
+    String? search,
   }) async {
+    final dashQuery = Uri(
+      queryParameters: {
+        'page': '$page',
+        'pageSize': '$pageSize',
+        if (semesterId != null && semesterId > 0) 'semesterId': '$semesterId',
+        if (status != null && status.trim().isNotEmpty) 'status': status.trim(),
+        if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+      },
+    ).query;
     final results = await Future.wait<Object?>([
       auth
-          .request('/api/v1/dashboards/supervisor?page=1&pageSize=$pageSize')
+          .request('/api/v1/dashboards/supervisor?$dashQuery')
           .catchError((_) => const <String, dynamic>{}),
       auth
           .request(
@@ -453,38 +471,49 @@ class LecturerProjectRoster {
       }
     }
 
-    // Hydrate metadata for Mentor MKT projects not present in `/dashboards/supervisor` (bounded to 12).
+    // Hydrate metadata for ALL Mentor MKT projects not present in `/dashboards/supervisor`
+    // in polite parallel batches of 10 (no artificial 12-item truncation).
     if (missingMentorProjectIds.isNotEmpty) {
-      final toFetch = missingMentorProjectIds.take(12).toList();
-      final hydrated = await Future.wait<Object?>(
-        toFetch.map(
-          (pid) =>
-              auth.request('/api/v1/projects/$pid').catchError((_) => null),
-        ),
-      );
-      for (var i = 0; i < toFetch.length; i++) {
-        final raw = hydrated[i];
-        if (raw is Map) {
-          final detail = objectOf(raw);
-          final pid = toFetch[i];
-          final existing = byProjectId[pid] ?? const <String, dynamic>{};
-          byProjectId[pid] = {
-            ...detail,
-            ...existing,
-            'id': pid,
-            'code': textOf(
-              detail,
-              'code',
-              textOf(existing, 'code', 'PRJ-$pid'),
-            ),
-            'title': textOf(
-              detail,
-              'title',
-              textOf(existing, 'title', 'Đồ án #$pid'),
-            ),
-            'status': textOf(detail, 'status', 'ACTIVE'),
-            if (detail['teamName'] != null) 'teamName': detail['teamName'],
-          };
+      const batchSize = 10;
+      for (
+        var offset = 0;
+        offset < missingMentorProjectIds.length;
+        offset += batchSize
+      ) {
+        final batch = missingMentorProjectIds.sublist(
+          offset,
+          (offset + batchSize).clamp(0, missingMentorProjectIds.length),
+        );
+        final hydrated = await Future.wait<Object?>(
+          batch.map(
+            (pid) =>
+                auth.request('/api/v1/projects/$pid').catchError((_) => null),
+          ),
+        );
+        for (var i = 0; i < batch.length; i++) {
+          final raw = hydrated[i];
+          if (raw is Map) {
+            final detail = objectOf(raw);
+            final pid = batch[i];
+            final existing = byProjectId[pid] ?? const <String, dynamic>{};
+            byProjectId[pid] = {
+              ...detail,
+              ...existing,
+              'id': pid,
+              'code': textOf(
+                detail,
+                'code',
+                textOf(existing, 'code', 'PRJ-$pid'),
+              ),
+              'title': textOf(
+                detail,
+                'title',
+                textOf(existing, 'title', 'Đồ án #$pid'),
+              ),
+              'status': textOf(detail, 'status', 'ACTIVE'),
+              if (detail['teamName'] != null) 'teamName': detail['teamName'],
+            };
+          }
         }
       }
     }
@@ -523,6 +552,10 @@ class LecturerProjectRoster {
               .length
         : merged.where((p) => p['myHat'] == 'STAGE_REVIEWER').length;
 
+    final projectStates = dashboard['projectStates'] is List
+        ? recordsOf(dashboard['projectStates'])
+        : const <Json>[];
+
     return LecturerProjectRoster(
       projects: List<Json>.unmodifiable(merged),
       reviewerAssignments: List<Json>.unmodifiable(revAssigns),
@@ -530,6 +563,7 @@ class LecturerProjectRoster {
       primaryCount: primaryCount,
       mentorCount: mentorCount,
       reviewerCount: reviewerCount,
+      projectStates: List<Json>.unmodifiable(projectStates),
     );
   }
 }

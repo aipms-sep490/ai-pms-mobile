@@ -296,10 +296,21 @@ class _PeerEvaluationScreenState extends State<PeerEvaluationScreen> {
                   secondaryBadge: canSubmit ? 'Quỹ 100đ · 1 Champion' : null,
                   secondaryBadgeTone: StatusTone.primary,
                   subtitle: [
+                    if (round['memberCount'] is num)
+                      'Thành viên tham gia: ${(round['memberCount'] as num).toInt()}',
                     if (round['opensAt'] != null)
                       'Mở: ${displayDate(round['opensAt'])}',
                     if (round['closesAt'] != null)
                       'Đóng: ${displayDate(round['closesAt'])}',
+                    if (round['closedAt'] != null)
+                      'Đã chốt lúc: ${displayDate(round['closedAt'])}',
+                    if (textOf(round, 'overrideCloseReason', '').isNotEmpty)
+                      'Lý do đóng ngoại lệ: ${textOf(round, 'overrideCloseReason')}',
+                    if (round['reasons'] is List &&
+                        (round['reasons'] as List).isNotEmpty &&
+                        !canSubmit &&
+                        !isClosed)
+                      'Lý do chưa mở phiếu: ${(round['reasons'] as List).whereType<String>().map(humanizeDisplayText).join(' · ')}',
                     if (isClosed)
                       _isStudent
                           ? 'Phiếu kín đã đóng · Chạm để xem xác nhận & sang Bàn giao cuối'
@@ -1839,54 +1850,63 @@ class _BoxVotingSummaryScreenState extends State<_BoxVotingSummaryScreen> {
             ),
             const SizedBox(height: 12),
           ],
-          NavyHeroCard(
+          PmsV1Section(
+            title: 'Đối chiếu Champion Box Voting',
+            action: StatusBadge(
+              statusText(status),
+              tone: StatusBadge.toneForStatus(status),
+            ),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    const Text(
-                      'ĐỐI CHIẾU CHAMPION BOX VOTING',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.6,
-                        color: AppColors.amber,
-                      ),
-                    ),
-                    StatusBadge(
-                      statusText(status),
-                      tone: StatusBadge.toneForStatus(status),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  'Đã bỏ phiếu: $submittedCount/$activeCount thành viên',
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.onNavy,
-                  ),
+                PmsV1CountProgress(
+                  done: submittedCount,
+                  total: activeCount,
+                  caption: 'thành viên đã gửi phiếu',
+                  unavailable: 'Chưa ghi nhận lượt gửi phiếu.',
                 ),
                 if (pendingNames.isNotEmpty) ...[
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 10),
                   Text(
                     'Chưa gửi phiếu: ${pendingNames.join(', ')}',
                     style: const TextStyle(
                       fontSize: 13,
-                      color: AppColors.onNavyMuted,
+                      color: AppColors.textMuted,
                     ),
+                  ),
+                ],
+                if (summary['closedAt'] != null ||
+                    _round['closedAt'] != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    'Đã chốt lúc: ${displayDate(summary['closedAt'] ?? _round['closedAt'])}',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+                ],
+                if (textOf(
+                  summary,
+                  'overrideCloseReason',
+                  textOf(_round, 'overrideCloseReason', ''),
+                ).isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  AcademicNotice(
+                    tone: NoticeTone.waiting,
+                    message:
+                        'Lý do đóng đợt ngoại lệ: ${textOf(summary, 'overrideCloseReason', textOf(_round, 'overrideCloseReason', ''))}',
                   ),
                 ],
                 if (canOverrideClose) ...[
                   const SizedBox(height: 14),
                   OutlinedButton.icon(
                     key: const Key('box-summary-override-close-btn'),
-                    style: navyHeroOutlinedButtonStyle(fullWidth: true),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.danger,
+                      side: const BorderSide(color: AppColors.dangerBorder),
+                      backgroundColor: AppColors.dangerSoft,
+                    ),
                     onPressed: _closing ? null : _overrideClose,
                     icon: const Icon(Icons.gavel_outlined, size: 17),
                     label: const Text('Đóng đợt ngoại lệ'),
@@ -1928,6 +1948,7 @@ class _LecturerComparisonCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final fullName = textOf(member, 'fullName');
     final majorCode = textOf(member, 'majorCode', '');
+    final isWaived = member['isWaived'] == true;
     final sys = member['systemMetrics'] is Json
         ? member['systemMetrics'] as Json
         : const <String, dynamic>{};
@@ -1961,6 +1982,8 @@ class _LecturerComparisonCard extends StatelessWidget {
               children: [
                 Text(fullName, style: Theme.of(context).textTheme.titleMedium),
                 if (majorCode.isNotEmpty) MajorTag(majorCode, code: majorCode),
+                if (isWaived)
+                  const StatusBadge('Đã rút', tone: StatusTone.neutral),
                 if (isChampion)
                   const StatusBadge('🏆 Champion', tone: StatusTone.warning),
                 if (flags.isNotEmpty)
@@ -1978,7 +2001,7 @@ class _LecturerComparisonCard extends StatelessWidget {
                 children: [
                   for (final flag in flags)
                     StatusBadge(
-                      humanizeDisplayText(flag),
+                      humanizeBoxVotingAnomaly(flag),
                       tone: StatusTone.warning,
                     ),
                 ],
@@ -2009,7 +2032,7 @@ class _LecturerComparisonCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        'Task: ${sys['tasksDone'] ?? 0}/${sys['tasksTotal'] ?? 0}\nMinh chứng: ${sys['evidenceCount'] ?? 0}\nChuyên cần họp: ${sys['meetingAttendancePercent'] ?? 0}%',
+                        'Task: ${sys['tasksDone'] ?? 0}/${sys['tasksTotal'] ?? 0}\nBáo cáo tuần: ${sys['weeklyReportsSubmitted'] ?? 0}\nMinh chứng: ${sys['evidenceCount'] ?? 0}\nChuyên cần họp: ${sys['meetingAttendancePercent'] ?? 0}%',
                         style: const TextStyle(
                           fontSize: 12.5,
                           height: 1.45,

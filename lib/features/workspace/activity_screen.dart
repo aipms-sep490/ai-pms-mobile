@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -44,8 +45,240 @@ class ActivityScreen extends StatefulWidget {
 
 class _ActivityScreenState extends State<ActivityScreen> {
   String _status = '';
+  String _search = '';
+  String _reportType = '';
+  String _deliveryMode = '';
+  bool _lateOnly = false;
+  DateTime? _fromDate;
+  DateTime? _toDate;
   int _revision = 0;
   ProjectRoleContext? _roleCtx;
+
+  int get _extraFilterCount =>
+      (_search.isNotEmpty ? 1 : 0) +
+      (_reportType.isNotEmpty ? 1 : 0) +
+      (_deliveryMode.isNotEmpty ? 1 : 0) +
+      (_lateOnly ? 1 : 0) +
+      (_fromDate != null ? 1 : 0) +
+      (_toDate != null ? 1 : 0);
+
+  Future<void> _openFilterSheet() async {
+    var draftSearch = _search;
+    var draftType = _reportType;
+    var draftMode = _deliveryMode;
+    var draftLateOnly = _lateOnly;
+    var draftFrom = _fromDate;
+    var draftTo = _toDate;
+    final searchCtrl = TextEditingController(text: _search);
+    await showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sheetCtx, setSheet) => KeyboardSafeSheet(
+          title: widget.meetings ? 'Lọc lịch họp' : 'Lọc báo cáo tiến độ',
+          footer: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () {
+                    setState(() {
+                      _search = '';
+                      _reportType = '';
+                      _deliveryMode = '';
+                      _lateOnly = false;
+                      _fromDate = null;
+                      _toDate = null;
+                    });
+                    Navigator.pop(sheetCtx);
+                  },
+                  child: const Text('Đặt lại'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton(
+                  onPressed: () {
+                    setState(() {
+                      _search = draftSearch.trim();
+                      _reportType = draftType;
+                      _deliveryMode = draftMode;
+                      _lateOnly = draftLateOnly;
+                      _fromDate = draftFrom;
+                      _toDate = draftTo;
+                    });
+                    Navigator.pop(sheetCtx);
+                  },
+                  child: const Text('Áp dụng'),
+                ),
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: searchCtrl,
+                decoration: InputDecoration(
+                  labelText: widget.meetings
+                      ? 'Tìm tiêu đề / địa điểm cuộc họp'
+                      : 'Tìm theo người nộp hoặc nội dung kỳ',
+                  prefixIcon: const Icon(Icons.search),
+                ),
+                onChanged: (v) => draftSearch = v,
+              ),
+              const SizedBox(height: 12),
+              if (widget.meetings) ...[
+                const Text(
+                  'Hình thức tổ chức',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    for (final entry in const {
+                      '': 'Tất cả',
+                      'REMOTE': 'Trực tuyến',
+                      'ONSITE': 'Trực tiếp',
+                      'HYBRID': 'Kết hợp',
+                    }.entries)
+                      ChoiceChip(
+                        label: Text(entry.value),
+                        selected: draftMode == entry.key,
+                        onSelected: (_) =>
+                            setSheet(() => draftMode = entry.key),
+                      ),
+                  ],
+                ),
+              ] else ...[
+                const Text(
+                  'Loại báo cáo',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    for (final entry in const {
+                      '': 'Tất cả',
+                      'WEEKLY': 'Báo cáo tuần',
+                      'MONTHLY': 'Báo cáo tháng',
+                    }.entries)
+                      ChoiceChip(
+                        label: Text(entry.value),
+                        selected: draftType == entry.key,
+                        onSelected: (_) =>
+                            setSheet(() => draftType = entry.key),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Chỉ hiện báo cáo nộp muộn'),
+                  value: draftLateOnly,
+                  onChanged: (v) => setSheet(() => draftLateOnly = v),
+                ),
+              ],
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final picked = await showDatePicker(
+                        context: sheetCtx,
+                        initialDate: draftFrom ?? DateTime.now(),
+                        firstDate: DateTime(2024),
+                        lastDate: DateTime(2100),
+                      );
+                      if (picked != null && sheetCtx.mounted) {
+                        setSheet(() => draftFrom = picked);
+                      }
+                    },
+                    icon: const Icon(Icons.date_range_outlined, size: 17),
+                    label: Text(
+                      draftFrom == null
+                          ? 'Từ ngày'
+                          : 'Từ ${draftFrom!.day}/${draftFrom!.month}/${draftFrom!.year}',
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final picked = await showDatePicker(
+                        context: sheetCtx,
+                        initialDate: draftTo ?? DateTime.now(),
+                        firstDate: DateTime(2024),
+                        lastDate: DateTime(2100),
+                      );
+                      if (picked != null && sheetCtx.mounted) {
+                        setSheet(() => draftTo = picked);
+                      }
+                    },
+                    icon: const Icon(Icons.event_outlined, size: 17),
+                    label: Text(
+                      draftTo == null
+                          ? 'Đến ngày'
+                          : 'Đến ${draftTo!.day}/${draftTo!.month}/${draftTo!.year}',
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    searchCtrl.dispose();
+  }
+
+  bool _matchesRow(Json row) {
+    if (_search.isNotEmpty) {
+      final q = _search.toLowerCase();
+      final hay = widget.meetings
+          ? '${textOf(row, 'title', '')} ${textOf(row, 'location', '')} ${textOf(row, 'agenda', '')}'
+                .toLowerCase()
+          : '${textOf(row, 'submittedByName', '')} ${textOf(row, 'summary', '')} ${textOf(row, 'reportType', '')}'
+                .toLowerCase();
+      if (!hay.contains(q)) return false;
+    }
+    if (widget.meetings) {
+      if (_deliveryMode.isNotEmpty &&
+          textOf(row, 'meetingDeliveryMode', '').toUpperCase() !=
+              _deliveryMode) {
+        return false;
+      }
+    } else {
+      if (_reportType.isNotEmpty &&
+          textOf(row, 'reportType', '').toUpperCase() != _reportType) {
+        return false;
+      }
+      if (_lateOnly && row['isLate'] != true) return false;
+    }
+    if (_fromDate != null || _toDate != null) {
+      final raw = widget.meetings ? row['startAt'] : row['periodStart'];
+      final dt = parseApiUtcTimestamp(raw)?.toLocal();
+      if (dt != null) {
+        if (_fromDate != null &&
+            dt.isBefore(
+              DateTime(_fromDate!.year, _fromDate!.month, _fromDate!.day),
+            )) {
+          return false;
+        }
+        if (_toDate != null &&
+            dt.isAfter(
+              DateTime(_toDate!.year, _toDate!.month, _toDate!.day, 23, 59, 59),
+            )) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
 
   @override
   void initState() {
@@ -117,29 +350,56 @@ class _ActivityScreenState extends State<ActivityScreen> {
       showHeading: false,
       emptyText: widget.meetings ? 'Không có lịch họp phù hợp.' : 'Chưa có báo cáo phù hợp. Bạn có thể tạo báo cáo tiến độ gọn ngay trên ứng dụng.',
       leading: [
-        if (canCreateMeeting) ...[
-          Align(
-            alignment: Alignment.centerLeft,
-            child: FilledButton.icon(
-              key: const Key('create-meeting-btn'),
-              onPressed: _createMeeting,
-              icon: const Icon(Icons.add_circle_outline),
-              label: const Text('Tạo lịch họp'),
-            ),
+        if (canCreateMeeting || canCreateReport) ...[
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (canCreateMeeting)
+                FilledButton.icon(
+                  key: const Key('create-meeting-btn'),
+                  onPressed: _createMeeting,
+                  icon: const Icon(Icons.add_circle_outline),
+                  label: const Text('Tạo lịch họp'),
+                ),
+              if (canCreateReport)
+                FilledButton.icon(
+                  key: const Key('create-progress-report-btn'),
+                  onPressed: _createReport,
+                  icon: const Icon(Icons.edit_note_outlined),
+                  label: const Text('Soạn báo cáo gọn'),
+                ),
+              OutlinedButton.icon(
+                key: Key(
+                  widget.meetings
+                      ? 'meetings-filter-btn'
+                      : 'reports-filter-btn',
+                ),
+                onPressed: _openFilterSheet,
+                icon: const Icon(Icons.tune_outlined, size: 18),
+                label: Text(
+                  _extraFilterCount > 0 ? 'Lọc ($_extraFilterCount)' : 'Lọc',
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 12),
-        ],
-        if (canCreateReport) ...[
+        ] else ...[
           Align(
-            alignment: Alignment.centerLeft,
-            child: FilledButton.icon(
-              key: const Key('create-progress-report-btn'),
-              onPressed: _createReport,
-              icon: const Icon(Icons.edit_note_outlined),
-              label: const Text('Soạn báo cáo gọn'),
+            alignment: Alignment.centerRight,
+            child: OutlinedButton.icon(
+              key: Key(
+                widget.meetings ? 'meetings-filter-btn' : 'reports-filter-btn',
+              ),
+              onPressed: _openFilterSheet,
+              icon: const Icon(Icons.tune_outlined, size: 18),
+              label: Text(
+                _extraFilterCount > 0 ? 'Lọc ($_extraFilterCount)' : 'Lọc',
+              ),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
         ],
         HorizontalChoices(
           children: [
@@ -168,10 +428,31 @@ class _ActivityScreenState extends State<ActivityScreen> {
         ),
         const SizedBox(height: 16),
       ],
+      filter: _extraFilterCount > 0 ? _matchesRow : null,
       item: (context, row, refresh) {
         final meetingTime = widget.meetings
             ? parseApiUtcTimestamp(row['startAt'])?.toLocal()
             : null;
+        final isLate = !widget.meetings && row['isLate'] == true;
+        final attCount = (row['attachmentCount'] as num?)?.toInt() ?? 0;
+        final reportMetaParts = <String>[
+          textOf(row, 'submittedByName'),
+          'Đến ${displayDate(row['periodEnd'])}',
+          if (row['submittedAt'] != null)
+            'Nộp ${displayDate(row['submittedAt'])}',
+          if (row['dueAt'] != null && row['submittedAt'] == null)
+            'Hạn ${displayDate(row['dueAt'])}',
+          if (attCount > 0) '$attCount tệp',
+        ];
+        final deliveryModeRaw = widget.meetings
+            ? textOf(row, 'meetingDeliveryMode', '').toUpperCase()
+            : '';
+        final modeLabel = switch (deliveryModeRaw) {
+          'ONSITE' => 'Trực tiếp',
+          'HYBRID' => 'Kết hợp',
+          'REMOTE' => 'Trực tuyến',
+          _ => '',
+        };
         return RecordTile(
           title: widget.meetings
               ? humanizeDisplayText(textOf(row, 'title'))
@@ -185,9 +466,17 @@ class _ActivityScreenState extends State<ActivityScreen> {
                 ),
           badge: statusText(row['status']),
           badgeTone: StatusBadge.toneForStatus(row['status'] as String?),
+          secondaryBadge: isLate
+              ? 'Nộp muộn'
+              : (modeLabel.isNotEmpty ? modeLabel : null),
+          secondaryBadgeTone: isLate ? StatusTone.danger : StatusTone.info,
           subtitle: widget.meetings
-              ? displayDate(row['startAt'])
-              : '${textOf(row, 'submittedByName')} · Đến ${displayDate(row['periodEnd'])}',
+              ? [
+                  displayDate(row['startAt']),
+                  if (textOf(row, 'location', '').isNotEmpty)
+                    textOf(row, 'location'),
+                ].join(' · ')
+              : reportMetaParts.join(' · '),
           icon: widget.meetings
               ? Icons.event_outlined
               : Icons.fact_check_outlined,
@@ -380,6 +669,281 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
     }
   }
 
+  Future<void> _unlockMeetingNotes(Json meeting, Json collaboration) async {
+    if (_saving) return;
+    final token = textOf(
+      meeting,
+      'concurrencyToken',
+      textOf(collaboration, 'concurrencyToken', ''),
+    );
+    String? formError;
+    final reason = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetCtx) => TextControllerScope(
+        initialValues: const [''],
+        builder: (sheetCtx, ctrls) {
+          final ctrl = ctrls[0];
+          return StatefulBuilder(
+            builder: (sheetCtx, setSheet) => KeyboardSafeSheet(
+              title: 'Mở khóa biên bản họp',
+              subtitle: 'Nêu rõ lý do mở khóa (tối thiểu 10 ký tự) để lưu lịch sử đối chiếu.',
+              footer: Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(sheetCtx),
+                      child: const Text('Hủy'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton(
+                      key: const Key('unlock-meeting-notes-confirm-btn'),
+                      style: ActionIntent.danger.style,
+                      onPressed: () {
+                        final text = ctrl.text.trim();
+                        if (text.length < 10) {
+                          setSheet(
+                            () => formError =
+                                'Vui lòng nhập lý do tối thiểu 10 ký tự.',
+                          );
+                          return;
+                        }
+                        Navigator.pop(sheetCtx, text);
+                      },
+                      child: const Text('Mở khóa biên bản'),
+                    ),
+                  ),
+                ],
+              ),
+              child: TextField(
+                key: const Key('unlock-meeting-notes-reason-field'),
+                controller: ctrl,
+                minLines: 2,
+                maxLines: 4,
+                maxLength: 500,
+                decoration: InputDecoration(
+                  labelText: 'Lý do mở khóa *',
+                  hintText:
+                      'Ví dụ: Cần bổ sung quyết định điều chỉnh phạm vi...',
+                  errorText: formError,
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    if (!mounted || reason == null) return;
+    setState(() {
+      _saving = true;
+      _message = null;
+    });
+    try {
+      await widget.auth.request(
+        '/api/v1/meetings/${widget.id}/notes/unlock',
+        method: 'POST',
+        body: {'concurrencyToken': token, 'reason': reason},
+      );
+      widget.onChanged();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.meetings,
+        SyncTopic.dashboard,
+        SyncTopic.project,
+      }, projectId: idOf(meeting, 'projectId'));
+      if (mounted) {
+        setState(() {
+          _failed = false;
+          _message = 'Đã mở khóa biên bản cuộc họp.';
+          _revision++;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _message = errorText(error);
+          _revision++;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _addParticipantSheet(
+    Json meeting,
+    List<Json> existingParticipants,
+    ProjectRoleContext roleContext,
+  ) async {
+    if (_saving) return;
+    final existingIds = existingParticipants
+        .map((p) => (p['userId'] as num?)?.toInt() ?? 0)
+        .toSet();
+    final candidates = <Json>[];
+    final seen = <int>{};
+    for (final m in roleContext.teamMembers) {
+      final uid = (m['userId'] as num?)?.toInt() ?? idOf(m);
+      if (uid > 0 && !existingIds.contains(uid) && seen.add(uid)) {
+        candidates.add({
+          'userId': uid,
+          'fullName': textOf(
+            m,
+            'fullName',
+            textOf(m, 'studentName', 'Thành viên #$uid'),
+          ),
+          'role': m['isLeader'] == true ? 'Trưởng nhóm' : 'Thành viên',
+        });
+      }
+    }
+    final rawSup = await widget.auth
+        .request(
+          '/api/v1/projects/${idOf(meeting, 'projectId')}/supervisor-assignments',
+        )
+        .catchError((_) => null);
+    final sups = rawSup is List
+        ? recordsOf(rawSup)
+        : rawSup is Json && rawSup['items'] is List
+        ? recordsOf(rawSup['items'])
+        : const <Json>[];
+    for (final sup in sups) {
+      if (textOf(sup, 'status', 'ACTIVE').toUpperCase() == 'RELEASED') {
+        continue;
+      }
+      final uid =
+          (sup['supervisorId'] as num?)?.toInt() ??
+          (sup['userId'] as num?)?.toInt() ??
+          0;
+      if (uid > 0 && !existingIds.contains(uid) && seen.add(uid)) {
+        candidates.add({
+          'userId': uid,
+          'fullName': textOf(
+            sup,
+            'supervisorName',
+            textOf(sup, 'fullName', 'Giảng viên #$uid'),
+          ),
+          'role': 'Giảng viên hướng dẫn',
+        });
+      }
+    }
+    if (!mounted) return;
+    if (candidates.isEmpty) {
+      if (mounted) {
+        showAppFeedbackSnackBar(
+          context,
+          'Tất cả thành viên và giảng viên của đồ án đều đã có trong danh sách tham gia.',
+          tone: NoticeTone.info,
+        );
+      }
+      return;
+    }
+    final pickedUid = await showModalBottomSheet<int>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetCtx) => KeyboardSafeSheet(
+        title: 'Thêm người tham gia họp',
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final c in candidates)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: InitialsAvatar(name: textOf(c, 'fullName'), size: 36),
+                title: Text(textOf(c, 'fullName')),
+                subtitle: Text(textOf(c, 'role')),
+                trailing: const Icon(Icons.person_add_alt_1_outlined),
+                onTap: () =>
+                    Navigator.pop(sheetCtx, (c['userId'] as num).toInt()),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || pickedUid == null) return;
+    setState(() {
+      _saving = true;
+      _message = null;
+    });
+    try {
+      await widget.auth.request(
+        '/api/v1/meetings/${widget.id}/participants',
+        method: 'POST',
+        body: {'userId': pickedUid, 'attendanceStatus': 'INVITED'},
+      );
+      widget.onChanged();
+      if (mounted) {
+        setState(() {
+          _failed = false;
+          _message = 'Đã thêm người tham gia vào lịch họp.';
+          _revision++;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _message = errorText(error);
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _removeParticipant(int userId, String fullName) async {
+    if (_saving || userId <= 0) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        scrollable: true,
+        title: const Text('Gỡ người tham gia?'),
+        content: Text('Gỡ "$fullName" khỏi danh sách cuộc họp này?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            style: ActionIntent.danger.style,
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Gỡ'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    setState(() {
+      _saving = true;
+      _message = null;
+    });
+    try {
+      await widget.auth.request(
+        '/api/v1/meetings/${widget.id}/participants/$userId',
+        method: 'DELETE',
+      );
+      widget.onChanged();
+      if (mounted) {
+        setState(() {
+          _failed = false;
+          _message = 'Đã gỡ "$fullName" khỏi lịch họp.';
+          _revision++;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _message = errorText(error);
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   Future<void> _recordDecision(Json meeting, Json collaboration) async {
     if (_saving) return;
     String? validationError;
@@ -540,8 +1104,16 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                     subtitle: [
                       if (displayAuthor.isNotEmpty) 'Người sửa: $displayAuthor',
                       if (whenRaw != null) displayDate(whenRaw),
-                      if (textOf(ver, 'minutes', '').isNotEmpty)
-                        textOf(ver, 'minutes'),
+                      if (textOf(ver, 'meetingNotes', '').isNotEmpty)
+                        'Ghi chú: ${textOf(ver, 'meetingNotes')}',
+                      if (textOf(ver, 'minutes', '').isNotEmpty &&
+                          textOf(ver, 'minutes', '').trim() !=
+                              textOf(ver, 'meetingNotes', '').trim())
+                        'Biên bản: ${textOf(ver, 'minutes')}',
+                      if (textOf(ver, 'decisions', '').isNotEmpty)
+                        'Quyết định: ${textOf(ver, 'decisions')}',
+                      if (textOf(ver, 'blockers', '').isNotEmpty)
+                        'Vướng mắc: ${textOf(ver, 'blockers')}',
                     ].join('\n'),
                   );
                 },
@@ -654,10 +1226,9 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
     if (_saving) return;
     Json? payload;
     if (minutesOverride != null) {
+      final existingNotes = textOf(meeting, 'meetingNotes', '').trim();
       payload = {
-        'meetingNotes': textOf(meeting, 'meetingNotes', '').isEmpty
-            ? null
-            : meeting['meetingNotes'],
+        'meetingNotes': existingNotes.isEmpty ? minutesOverride : existingNotes,
         'minutes': minutesOverride,
         'decisions': textOf(meeting, 'decisions', '').isEmpty
             ? null
@@ -675,6 +1246,14 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
         initialBlockers: textOf(meeting, 'blockers', ''),
       );
       if (!mounted || payload == null) return;
+      // Keep meetingNotes & minutes synchronized for Web <-> Mobile consistency.
+      final n = (payload['meetingNotes'] as String?)?.trim() ?? '';
+      final m = (payload['minutes'] as String?)?.trim() ?? '';
+      if (n.isNotEmpty && m.isEmpty) {
+        payload = {...payload, 'minutes': n};
+      } else if (m.isNotEmpty && n.isEmpty) {
+        payload = {...payload, 'meetingNotes': m};
+      }
     }
     setState(() {
       _saving = true;
@@ -905,11 +1484,23 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                                         setSheet(() => draft[uid] = 'ABSENT'),
                                   ),
                                   ChoiceChip(
+                                    key: Key('att-accepted-$uid'),
+                                    label: const Text('Đã nhận lời'),
+                                    selected: selected == 'ACCEPTED',
+                                    onSelected: (_) =>
+                                        setSheet(() => draft[uid] = 'ACCEPTED'),
+                                  ),
+                                  ChoiceChip(
+                                    key: Key('att-declined-$uid'),
+                                    label: const Text('Từ chối'),
+                                    selected: selected == 'DECLINED',
+                                    onSelected: (_) =>
+                                        setSheet(() => draft[uid] = 'DECLINED'),
+                                  ),
+                                  ChoiceChip(
                                     key: Key('att-pending-$uid'),
                                     label: const Text('Chưa điểm danh'),
-                                    selected:
-                                        selected != 'ATTENDED' &&
-                                        selected != 'ABSENT',
+                                    selected: selected == 'INVITED',
                                     onSelected: (_) =>
                                         setSheet(() => draft[uid] = 'INVITED'),
                                   ),
@@ -1613,6 +2204,33 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                 runSpacing: 8,
                 children: [
                   OutlinedButton.icon(
+                    key: const Key('meeting-edit-btn'),
+                    onPressed: _saving
+                        ? null
+                        : () async {
+                            final updated = await Navigator.push<Json>(
+                              context,
+                              AppPageRoute(
+                                builder: (_) => MeetingEditorScreen(
+                                  auth: widget.auth,
+                                  projectId: projectId,
+                                  existingMeeting: meeting,
+                                ),
+                              ),
+                            );
+                            if (updated != null && mounted) {
+                              widget.onChanged();
+                              setState(() {
+                                _failed = false;
+                                _message = 'Đã cập nhật thông tin lịch họp.';
+                                _revision++;
+                              });
+                            }
+                          },
+                    icon: const Icon(Icons.edit_outlined, size: 18),
+                    label: const Text('Sửa lịch họp'),
+                  ),
+                  OutlinedButton.icon(
                     key: const Key('meeting-complete-btn'),
                     onPressed: _saving
                         ? null
@@ -1641,6 +2259,25 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                 message:
                     'Biên bản đã được xác nhận & khóa lúc ${displayDate(notesLockedAt)}.',
               ),
+              if (collaboration['canUnlockNotes'] == true ||
+                  meeting['canUnlockNotes'] == true) ...[
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    key: const Key('unlock-meeting-notes-btn'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.danger,
+                      side: const BorderSide(color: AppColors.dangerBorder),
+                    ),
+                    onPressed: _saving
+                        ? null
+                        : () => _unlockMeetingNotes(meeting, collaboration),
+                    icon: const Icon(Icons.lock_open_outlined, size: 18),
+                    label: const Text('Mở khóa biên bản'),
+                  ),
+                ),
+              ],
             ] else if (canLockNotes) ...[
               const SizedBox(height: 14),
               AcademicAction(
@@ -1733,6 +2370,24 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                         ? StatusTone.success
                         : StatusTone.neutral,
                   ),
+                  if (meeting['status'] == 'SCHEDULED' &&
+                      projectActive &&
+                      canManageLifecycle)
+                    TextButton.icon(
+                      key: const Key('meeting-add-participant-btn'),
+                      onPressed: _saving
+                          ? null
+                          : () => _addParticipantSheet(
+                              meeting,
+                              participants,
+                              roleContext,
+                            ),
+                      icon: const Icon(
+                        Icons.person_add_alt_1_outlined,
+                        size: 18,
+                      ),
+                      label: const Text('Thêm'),
+                    ),
                   if (canMarkAttendance)
                     TextButton.icon(
                       key: const Key('meeting-attendance-btn'),
@@ -1790,6 +2445,13 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                   final hasMarkedAtt =
                       attRaw == 'ATTENDED' || attRaw == 'ABSENT';
                   final rsvpRaw = textOf(person, 'rsvpStatus', '');
+                  final uid = (person['userId'] as num?)?.toInt() ?? 0;
+                  final canRemoveThis =
+                      meeting['status'] == 'SCHEDULED' &&
+                      projectActive &&
+                      canManageLifecycle &&
+                      uid > 0 &&
+                      uid != widget.auth.user?.id;
                   return RecordTile(
                     title: textOf(person, 'fullName'),
                     subtitle: textOf(person, 'role', '').isNotEmpty
@@ -1811,8 +2473,58 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                     secondaryBadgeTone: hasMarkedAtt && rsvpRaw.isNotEmpty
                         ? StatusBadge.toneForStatus(rsvpRaw)
                         : StatusTone.neutral,
+                    onTap: canRemoveThis && !_saving
+                        ? () => _removeParticipant(
+                            uid,
+                            textOf(person, 'fullName', 'Thành viên #$uid'),
+                          )
+                        : null,
                   );
                 }(),
+            if (collaboration['emailDeliveries'] is List &&
+                (collaboration['emailDeliveries'] as List).isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Surface(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 6,
+                ),
+                child: ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: Text(
+                    'Nhật ký gửi email mời họp (${(collaboration['emailDeliveries'] as List).length})',
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.navy,
+                    ),
+                  ),
+                  children: [
+                    for (final del in recordsOf(
+                      collaboration['emailDeliveries'],
+                    ))
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          '${statusText(del['notificationType'])} · Người dùng #${del['userId']}',
+                          style: const TextStyle(fontSize: 13),
+                        ),
+                        subtitle: Text(
+                          'Thử ${del['attemptCount'] ?? 1} lần${del['sentAt'] != null ? ' · ${displayDate(del['sentAt'])}' : ''}',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        trailing: StatusBadge(
+                          statusText(del['status']),
+                          tone: StatusBadge.toneForStatus(
+                            del['status'] as String?,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 18),
             ...feedbackSections(recordsOf(meeting['feedbacks'])),
             if (isLecturer &&
@@ -1940,7 +2652,7 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
         title: const Text('Báo cáo tiến độ'),
         automaticallyImplyLeading: !_saving,
       ),
-      body: RemotePage<(Json, List<Json>, Map<int, Json>, ProjectRoleContext?)>(
+      body: RemotePage<(Json, List<Json>, List<Json>, Map<int, Json>, ProjectRoleContext?)>(
         title: 'Báo cáo & phản hồi',
         showHeading: false,
         revision: _revision,
@@ -1955,9 +2667,13 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
           recordsOf(report['feedbacks']);
           final rawEv = results[1];
           final evFiles = <Json>[];
+          final meetingMinutes = <Json>[];
           if (rawEv is List) {
             evFiles.addAll(recordsOf(rawEv));
           } else if (rawEv is Json) {
+            if (rawEv['meetingMinutes'] is List) {
+              meetingMinutes.addAll(recordsOf(rawEv['meetingMinutes']));
+            }
             if (rawEv['attachedFiles'] is List) {
               evFiles.addAll(recordsOf(rawEv['attachedFiles']));
             } else if (rawEv['files'] is List) {
@@ -1993,13 +2709,22 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
           ]);
           final annSummaries = meta[0] as Map<int, Json>;
           final reportRoleCtx = meta[1] as ProjectRoleContext?;
-          return (report, evFiles, annSummaries, reportRoleCtx);
+          return (report, evFiles, meetingMinutes, annSummaries, reportRoleCtx);
         },
         content: (context, bundle, refresh) {
-          final (report, evidenceFiles, annSummaries, reportRoleCtx) = bundle;
+          final (
+            report,
+            evidenceFiles,
+            meetingMinutes,
+            annSummaries,
+            reportRoleCtx,
+          ) = bundle;
           final isDraft = report['status'] == 'DRAFT';
           final isStudent = widget.auth.user?.isStudent ?? false;
           final isLecturer = widget.auth.user?.isLecturer ?? false;
+          final isPureMentor =
+              (reportRoleCtx?.isDisciplineMentor ?? false) &&
+              !(reportRoleCtx?.isPrimarySupervisor ?? false);
           final projectId = (report['projectId'] as num?)?.toInt() ?? 0;
           final issuesText = textOf(report, 'issuesAndRisks', '');
           final risksText = textOf(report, 'risks', '');
@@ -2082,6 +2807,30 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
                         icon: Icons.person_outline,
                         tone: StatusTone.neutral,
                       ),
+                      if (report['isLate'] == true)
+                        const StatusBadge(
+                          'Nộp muộn',
+                          icon: Icons.schedule,
+                          tone: StatusTone.danger,
+                        ),
+                      if (report['submittedAt'] != null)
+                        StatusBadge(
+                          'Nộp: ${displayDate(report['submittedAt'])}',
+                          icon: Icons.send_outlined,
+                          tone: StatusTone.info,
+                        ),
+                      if (report['dueAt'] != null)
+                        StatusBadge(
+                          'Hạn: ${displayDate(report['dueAt'])}',
+                          icon: Icons.event_outlined,
+                          tone: StatusTone.neutral,
+                        ),
+                      if ((report['attachmentCount'] as num? ?? 0) > 0)
+                        StatusBadge(
+                          '${report['attachmentCount']} tệp đính kèm',
+                          icon: Icons.attach_file,
+                          tone: StatusTone.primary,
+                        ),
                     ],
                   ),
                   const SizedBox(height: 14),
@@ -2112,26 +2861,31 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
                         ),
                         const SizedBox(height: 10),
                       ],
-                      OutlinedButton.icon(
-                        label: const Text(
-                          'Tóm tắt báo cáo bằng AI',
-                          softWrap: true,
-                        ),
-                        icon: const Icon(Icons.auto_awesome_outlined, size: 18),
-                        onPressed: () => Navigator.push(
-                          context,
-                          MaterialPageRoute<void>(
-                            builder: (_) => AiDocumentScreen(
-                              auth: widget.auth,
-                              title: 'Tóm tắt báo cáo',
-                              load: () => widget.auth.request(
-                                '/api/v1/projects/$projectId/reports/${widget.id}/summary',
-                                requestTimeout: const Duration(seconds: 90),
+                      if (!isPureMentor)
+                        OutlinedButton.icon(
+                          key: const Key('report-ai-summary-btn'),
+                          label: const Text(
+                            'Tóm tắt báo cáo bằng AI',
+                            softWrap: true,
+                          ),
+                          icon: const Icon(
+                            Icons.auto_awesome_outlined,
+                            size: 18,
+                          ),
+                          onPressed: () => Navigator.push(
+                            context,
+                            MaterialPageRoute<void>(
+                              builder: (_) => AiDocumentScreen(
+                                auth: widget.auth,
+                                title: 'Tóm tắt báo cáo',
+                                load: () => widget.auth.request(
+                                  '/api/v1/projects/$projectId/reports/${widget.id}/summary',
+                                  requestTimeout: const Duration(seconds: 90),
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
                       if (projectId > 0) ...[
                         const SizedBox(height: 8),
                         OutlinedButton.icon(
@@ -2162,6 +2916,7 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
               const SizedBox(height: 14),
               WeeklyFocusComparisonSection(
                 comparison: report['weeklyFocusComparison'] as Json,
+                frozen: !isDraft,
               ),
             ],
             if (evidenceFiles.isNotEmpty) ...[
@@ -2187,49 +2942,188 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
                           final size =
                               (file['sizeBytes'] ?? file['fileSizeBytes'])
                                   as num?;
-                          return AcademicFileRow(
-                            key: ValueKey('report-evidence-file-$fid'),
-                            fileName: fName,
-                            contentType: ct,
-                            sizeBytes: size,
-                            scanStatus: scan,
-                            annotationBadge: buildAnnotationSummaryBadge(
-                              annSummaries[fid],
+                          return Row(
+                            children: [
+                              Expanded(
+                                child: AcademicFileRow(
+                                  key: ValueKey('report-evidence-file-$fid'),
+                                  fileName: fName,
+                                  contentType: ct,
+                                  sizeBytes: size,
+                                  scanStatus: scan,
+                                  annotationBadge: buildAnnotationSummaryBadge(
+                                    annSummaries[fid],
+                                  ),
+                                  onTap: fid > 0
+                                      ? () => showSafeDocumentPreviewSheet(
+                                          context,
+                                          auth: widget.auth,
+                                          fileName: fName,
+                                          contentType: ct,
+                                          scanStatus: scan,
+                                          safePreviewPath:
+                                              '/api/v1/files/$fid/safe-preview',
+                                          binaryDownloadPath:
+                                              '/api/v1/files/$fid/download',
+                                          streamPdfFileId: fid,
+                                          onOpenDocumentAnnotations:
+                                              (report['projectId'] as num?) !=
+                                                  null
+                                              ? () async {
+                                                  final changed =
+                                                      await showDocumentAnnotationsSheet(
+                                                        context,
+                                                        auth: widget.auth,
+                                                        projectId:
+                                                            (report['projectId']
+                                                                    as num)
+                                                                .toInt(),
+                                                        targetType:
+                                                            'PROJECT_FILE',
+                                                        targetId: fid,
+                                                        documentTitle: fName,
+                                                      );
+                                                  if (changed && mounted) {
+                                                    await refresh();
+                                                  }
+                                                }
+                                              : null,
+                                        )
+                                      : null,
+                                ),
+                              ),
+                              if (fid > 0 && projectId > 0)
+                                IconButton(
+                                  key: ValueKey('report-file-annotate-$fid'),
+                                  tooltip: 'Nhận xét tài liệu',
+                                  onPressed: () async {
+                                    final changed =
+                                        await showDocumentAnnotationsSheet(
+                                          context,
+                                          auth: widget.auth,
+                                          projectId: projectId,
+                                          targetType: 'PROJECT_FILE',
+                                          targetId: fid,
+                                          documentTitle: fName,
+                                        );
+                                    if (changed && mounted) await refresh();
+                                  },
+                                  icon: const Icon(
+                                    Icons.rate_review_outlined,
+                                    size: 20,
+                                    color: AppColors.primary,
+                                  ),
+                                ),
+                            ],
+                          );
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            ],
+            if (meetingMinutes.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Surface(
+                key: const Key('report-detail-meeting-minutes-section'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SectionHeader(
+                      'Biên bản họp liên quan trong kỳ',
+                      icon: Icons.event_note_outlined,
+                      trailing: StatusBadge('${meetingMinutes.length} buổi'),
+                    ),
+                    const SizedBox(height: 8),
+                    for (final mtg in meetingMinutes)
+                      Builder(
+                        builder: (context) {
+                          final mid =
+                              (mtg['meetingId'] as num?)?.toInt() ?? idOf(mtg);
+                          final mTitle = textOf(
+                            mtg,
+                            'title',
+                            textOf(mtg, 'meetingTitle', 'Cuộc họp #$mid'),
+                          );
+                          final fullText = textOf(mtg, 'fullMinutesText', '');
+                          final preview = textOf(mtg, 'summaryPreview', '');
+                          return ExpansionTile(
+                            tilePadding: EdgeInsets.zero,
+                            childrenPadding: const EdgeInsets.only(bottom: 10),
+                            title: Text(
+                              mTitle,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.navy,
+                              ),
                             ),
-                            onTap: fid > 0
-                                ? () => showSafeDocumentPreviewSheet(
-                                    context,
-                                    auth: widget.auth,
-                                    fileName: fName,
-                                    contentType: ct,
-                                    scanStatus: scan,
-                                    safePreviewPath:
-                                        '/api/v1/files/$fid/safe-preview',
-                                    binaryDownloadPath:
-                                        '/api/v1/files/$fid/download',
-                                    streamPdfFileId: fid,
-                                    onOpenDocumentAnnotations:
-                                        (report['projectId'] as num?) != null
-                                        ? () async {
-                                            final changed =
-                                                await showDocumentAnnotationsSheet(
-                                                  context,
-                                                  auth: widget.auth,
-                                                  projectId:
-                                                      (report['projectId']
-                                                              as num)
-                                                          .toInt(),
-                                                  targetType: 'PROJECT_FILE',
-                                                  targetId: fid,
-                                                  documentTitle: fName,
-                                                );
-                                            if (changed && mounted) {
-                                              await refresh();
-                                            }
-                                          }
-                                        : null,
-                                  )
-                                : null,
+                            subtitle: Text(
+                              [
+                                if (mtg['startAt'] != null)
+                                  displayDate(mtg['startAt']),
+                                if (mtg['isLocked'] == true) 'Đã khóa',
+                                if (textOf(mtg, 'sourceLabel', '').isNotEmpty)
+                                  textOf(mtg, 'sourceLabel'),
+                              ].join(' · '),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textMuted,
+                              ),
+                            ),
+                            children: [
+                              if (fullText.isNotEmpty || preview.isNotEmpty)
+                                SelectableBody(
+                                  fullText.isNotEmpty ? fullText : preview,
+                                ),
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                children: [
+                                  if (fullText.isNotEmpty)
+                                    OutlinedButton.icon(
+                                      onPressed: () {
+                                        Clipboard.setData(
+                                          ClipboardData(text: fullText),
+                                        );
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                              const SnackBar(
+                                                content: Text(
+                                                  'Đã sao chép biên bản họp.',
+                                                ),
+                                              ),
+                                            );
+                                      },
+                                      icon: const Icon(
+                                        Icons.copy_outlined,
+                                        size: 16,
+                                      ),
+                                      label: const Text('Sao chép'),
+                                    ),
+                                  if (mid > 0)
+                                    TextButton.icon(
+                                      onPressed: () => Navigator.push(
+                                        context,
+                                        MaterialPageRoute<void>(
+                                          builder: (_) => MeetingDetailScreen(
+                                            auth: widget.auth,
+                                            id: mid,
+                                            onChanged: () =>
+                                                widget.onChanged?.call(),
+                                          ),
+                                        ),
+                                      ),
+                                      icon: const Icon(
+                                        Icons.open_in_new,
+                                        size: 16,
+                                      ),
+                                      label: const Text('Mở cuộc họp'),
+                                    ),
+                                ],
+                              ),
+                            ],
                           );
                         },
                       ),
@@ -2265,6 +3159,33 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
                 title: 'Viết nhận xét giảng viên',
                 icon: Icons.rate_review_outlined,
                 children: [
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final quick in const [
+                        'Tiến độ tốt, tiếp tục giữ nhịp.',
+                        'Cần bổ sung minh chứng rõ hơn.',
+                        'Ưu tiên xử lý sớm vướng mắc tồn đọng.',
+                        'Cập nhật chi tiết kế hoạch tuần tới.',
+                      ])
+                        ActionChip(
+                          label: Text(
+                            quick,
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          onPressed: _saving
+                              ? null
+                              : () {
+                                  final cur = _feedbackCtrl.text.trim();
+                                  _feedbackCtrl.text = cur.isEmpty
+                                      ? quick
+                                      : '$cur\n$quick';
+                                },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
                   TextField(
                     key: const Key('report-feedback-input'),
                     controller: _feedbackCtrl,

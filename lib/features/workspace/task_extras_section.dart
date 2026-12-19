@@ -42,6 +42,9 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
 
   Json? _criteria;
   List<Json> _comments = [];
+  int _commentPage = 1;
+  int _commentTotalPages = 1;
+  bool _loadingMoreComments = false;
   List<Json> _projectLabels = [];
   bool _loading = true;
   bool _postingComment = false;
@@ -109,7 +112,10 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
       setState(() {
         _criteria = results[0] is Json ? results[0] as Json : _criteria;
         if (results[1] is Json && (results[1] as Json)['items'] is List) {
-          _comments = recordsOf((results[1] as Json)['items']);
+          final cMap = results[1] as Json;
+          _comments = recordsOf(cMap['items']);
+          _commentPage = 1;
+          _commentTotalPages = (cMap['totalPages'] as num?)?.toInt() ?? 1;
         }
         if (results[2] is List) {
           _projectLabels = recordsOf(results[2]);
@@ -212,14 +218,129 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
     }
   }
 
+  Future<void> _loadMoreComments() async {
+    if (_loadingMoreComments || _commentPage >= _commentTotalPages) return;
+    setState(() => _loadingMoreComments = true);
+    try {
+      final next = _commentPage + 1;
+      final raw = await widget.auth.request(
+        '/api/v1/tasks/$_taskId/comments?page=$next&pageSize=30',
+      );
+      if (!mounted) return;
+      if (raw is Json && raw['items'] is List) {
+        setState(() {
+          _comments = [..._comments, ...recordsOf(raw['items'])];
+          _commentPage = next;
+          _commentTotalPages =
+              (raw['totalPages'] as num?)?.toInt() ?? _commentTotalPages;
+        });
+      }
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _loadingMoreComments = false);
+    }
+  }
+
+  Future<void> _replaceCriteriaItems(
+    List<Json> nextItems,
+    String successNotice,
+  ) async {
+    if (_togglingCriterion) return;
+    setState(() {
+      _togglingCriterion = true;
+      _notice = null;
+    });
+    try {
+      final updated = objectOf(
+        await widget.auth.request(
+          '/api/v1/tasks/$_taskId/criteria',
+          method: 'PUT',
+          body: {'items': nextItems},
+        ),
+      );
+      widget.onChanged();
+      if (mounted) {
+        setState(() {
+          _criteria = updated;
+          _failed = false;
+          _notice = successNotice;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _notice = errorText(error);
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _togglingCriterion = false);
+    }
+  }
+
+  Future<void> _editCriterion(List<Json> allItems, int index) async {
+    final ctrl = TextEditingController(
+      text: textOf(allItems[index], 'title', ''),
+    );
+    final updatedTitle = await showDialog<String>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Sửa tiêu chí hoàn thành'),
+        content: TextField(
+          controller: ctrl,
+          maxLength: 500,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Nội dung tiêu chí'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final text = ctrl.text.trim();
+              if (text.isNotEmpty) Navigator.pop(dialog, text);
+            },
+            child: const Text('Lưu'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (!mounted || updatedTitle == null) return;
+    final next = <Json>[
+      for (var i = 0; i < allItems.length; i++)
+        {
+          'title': i == index ? updatedTitle : textOf(allItems[i], 'title'),
+          'isCompleted': allItems[i]['isCompleted'] == true,
+        },
+    ];
+    await _replaceCriteriaItems(next, 'Đã cập nhật tiêu chí hoàn thành.');
+  }
+
+  Future<void> _deleteCriterion(List<Json> allItems, int index) async {
+    final next = <Json>[
+      for (var i = 0; i < allItems.length; i++)
+        if (i != index)
+          {
+            'title': textOf(allItems[i], 'title'),
+            'isCompleted': allItems[i]['isCompleted'] == true,
+          },
+    ];
+    await _replaceCriteriaItems(next, 'Đã xóa tiêu chí hoàn thành.');
+  }
+
   Future<void> _editLabels() async {
-    if (_savingLabels || _openingLabels || _projectLabels.isEmpty) return;
+    if (_savingLabels || _openingLabels) return;
     _openingLabels = true;
     final currentLabels = ((widget.task['labels'] as List?) ?? const [])
         .map((e) => '$e')
         .toSet();
     final selected = Set<String>.of(currentLabels);
     const maxLabels = 10;
+    final newLabelCtrl = TextEditingController();
+    bool creatingLabel = false;
     final bool? saved;
     try {
       saved = await showModalBottomSheet<bool>(
@@ -242,32 +363,97 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
                     ),
                     const SizedBox(height: 10),
                   ],
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final label in _projectLabels)
-                        Builder(
-                          builder: (context) {
-                            final slug = textOf(label, 'slug');
-                            final isSelected = selected.contains(slug);
-                            return FilterChip(
-                              label: Text(textOf(label, 'name')),
-                              selected: isSelected,
-                              onSelected: !isSelected && atLimit
-                                  ? null
-                                  : (checked) => update(() {
-                                      if (checked) {
-                                        if (selected.length < maxLabels) {
-                                          selected.add(slug);
+                  if (_projectLabels.isEmpty)
+                    const Text(
+                      'Dự án chưa có danh mục nhãn. Tạo nhanh nhãn mới bên dưới.',
+                      style: TextStyle(color: AppColors.textMuted),
+                    )
+                  else
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final label in _projectLabels)
+                          Builder(
+                            builder: (context) {
+                              final slug = textOf(label, 'slug');
+                              final isSelected = selected.contains(slug);
+                              return FilterChip(
+                                label: Text(textOf(label, 'name')),
+                                selected: isSelected,
+                                onSelected: !isSelected && atLimit
+                                    ? null
+                                    : (checked) => update(() {
+                                        if (checked) {
+                                          if (selected.length < maxLabels) {
+                                            selected.add(slug);
+                                          }
+                                        } else {
+                                          selected.remove(slug);
                                         }
-                                      } else {
-                                        selected.remove(slug);
-                                      }
-                                    }),
-                            );
-                          },
+                                      }),
+                              );
+                            },
+                          ),
+                      ],
+                    ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          key: const Key('project-label-create-input'),
+                          controller: newLabelCtrl,
+                          enabled: !creatingLabel,
+                          maxLength: 32,
+                          decoration: const InputDecoration(
+                            labelText: 'Tạo nhãn mới cho dự án',
+                            hintText: 'VD: ui-ux, sprint-2',
+                            counterText: '',
+                          ),
                         ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton(
+                        key: const Key('project-label-create-btn'),
+                        onPressed: creatingLabel
+                            ? null
+                            : () async {
+                                final name = newLabelCtrl.text.trim();
+                                if (name.isEmpty) return;
+                                final slug = name
+                                    .toLowerCase()
+                                    .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+                                    .replaceAll(RegExp(r'^-|-$'), '');
+                                if (slug.isEmpty) return;
+                                update(() => creatingLabel = true);
+                                try {
+                                  final created = objectOf(
+                                    await widget.auth.request(
+                                      '/api/v1/projects/${widget.projectId}/labels',
+                                      method: 'POST',
+                                      body: {'name': name, 'slug': slug},
+                                    ),
+                                  );
+                                  newLabelCtrl.clear();
+                                  _projectLabels = [..._projectLabels, created];
+                                  if (selected.length < maxLabels) {
+                                    selected.add(textOf(created, 'slug', slug));
+                                  }
+                                } catch (e) {
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text(errorText(e))),
+                                    );
+                                  }
+                                } finally {
+                                  if (context.mounted) {
+                                    update(() => creatingLabel = false);
+                                  }
+                                }
+                              },
+                        child: const Text('Thêm'),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 20),
@@ -282,6 +468,7 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
         ),
       );
     } finally {
+      newLabelCtrl.dispose();
       _openingLabels = false;
     }
     if (!mounted || saved != true) return;
@@ -409,12 +596,11 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
           const SizedBox(height: 12),
         ],
         if (widget.showCriteriaAndLabels) ...[
-          if (labels.isNotEmpty ||
-              (widget.canEdit && _projectLabels.isNotEmpty)) ...[
+          if (labels.isNotEmpty || widget.canEdit) ...[
             SectionHeader(
               'Nhãn & phân loại',
               icon: Icons.label_outline,
-              trailing: widget.canEdit && _projectLabels.isNotEmpty
+              trailing: widget.canEdit
                   ? TextButton.icon(
                       onPressed: _savingLabels ? null : _editLabels,
                       icon: const Icon(Icons.label_outline, size: 18),
@@ -496,6 +682,49 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
                               : null,
                         ),
                       ),
+                      subtitle:
+                          textOf(
+                            criteriaItems[i],
+                            'completedByName',
+                            '',
+                          ).isNotEmpty
+                          ? Text(
+                              'Hoàn tất bởi ${textOf(criteriaItems[i], 'completedByName')}${criteriaItems[i]['completedAt'] != null ? ' · ${displayDate(criteriaItems[i]['completedAt'])}' : ''}',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textMuted,
+                              ),
+                            )
+                          : null,
+                      secondary: canManage
+                          ? Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  tooltip: 'Sửa tiêu chí',
+                                  onPressed: _togglingCriterion
+                                      ? null
+                                      : () => _editCriterion(criteriaItems, i),
+                                  icon: const Icon(
+                                    Icons.edit_outlined,
+                                    size: 18,
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Xóa tiêu chí',
+                                  onPressed: _togglingCriterion
+                                      ? null
+                                      : () =>
+                                            _deleteCriterion(criteriaItems, i),
+                                  icon: const Icon(
+                                    Icons.delete_outline,
+                                    size: 18,
+                                    color: AppColors.danger,
+                                  ),
+                                ),
+                              ],
+                            )
+                          : null,
                       controlAffinity: ListTileControlAffinity.leading,
                     ),
                   ],
@@ -598,6 +827,17 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
                   );
                 },
               ),
+          if (_commentPage < _commentTotalPages) ...[
+            const SizedBox(height: 6),
+            OutlinedButton(
+              onPressed: _loadingMoreComments ? null : _loadMoreComments,
+              child: Text(
+                _loadingMoreComments
+                    ? 'Đang tải thêm bình luận…'
+                    : 'Xem thêm bình luận (Trang $_commentPage/$_commentTotalPages)',
+              ),
+            ),
+          ],
           const SizedBox(height: 8),
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
@@ -609,7 +849,7 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
                   enabled: !_postingComment && !offline,
                   minLines: 1,
                   maxLines: 4,
-                  maxLength: 1000,
+                  maxLength: 4000,
                   decoration: InputDecoration(
                     hintText: offline
                         ? 'Đang xem ngoại tuyến — chưa thể bình luận'

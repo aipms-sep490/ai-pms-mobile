@@ -17,6 +17,13 @@ class AuthUser {
     required this.roles,
     this.mustChangePassword = false,
     this.departmentId,
+    this.majorId,
+    this.title,
+    this.phone,
+    this.studentCode,
+    this.employeeCode,
+    this.lastLoginAt,
+    this.passwordChangedAt,
   });
 
   final int id;
@@ -25,6 +32,13 @@ class AuthUser {
   final List<String> roles;
   final bool mustChangePassword;
   final int? departmentId;
+  final int? majorId;
+  final String? title;
+  final String? phone;
+  final String? studentCode;
+  final String? employeeCode;
+  final String? lastLoginAt;
+  final String? passwordChangedAt;
 
   bool get isStudent => roles.contains('STUDENT');
   bool get isLecturer =>
@@ -35,6 +49,36 @@ class AuthUser {
       roles.contains('HEAD_OF_DEPARTMENT');
   bool get isDualLecturerDepartment => isLecturer && isDepartmentStaff;
   bool get isDualAdminDepartment => isAdmin && isDepartmentStaff;
+
+  AuthUser mergeProfile(Map<String, dynamic> profile) {
+    String? optStr(String key, String? fallback) {
+      final raw = profile[key];
+      if (raw is String && raw.trim().isNotEmpty) return raw.trim();
+      return fallback;
+    }
+
+    int? optInt(String key, int? fallback) {
+      final raw = profile[key];
+      if (raw is num && raw.toInt() > 0) return raw.toInt();
+      return fallback;
+    }
+
+    return AuthUser(
+      id: id,
+      email: optStr('email', email) ?? email,
+      fullName: optStr('fullName', fullName) ?? fullName,
+      roles: roles,
+      mustChangePassword: mustChangePassword,
+      departmentId: optInt('departmentId', departmentId),
+      majorId: optInt('majorId', majorId),
+      title: optStr('title', title),
+      phone: optStr('phone', phone),
+      studentCode: optStr('studentCode', studentCode),
+      employeeCode: optStr('employeeCode', employeeCode),
+      lastLoginAt: optStr('lastLoginAt', lastLoginAt),
+      passwordChangedAt: optStr('passwordChangedAt', passwordChangedAt),
+    );
+  }
 
   factory AuthUser.fromJson(Object? value) {
     if (value is! Map<String, dynamic> ||
@@ -49,6 +93,11 @@ class AuthUser {
         statusCode: 401,
       );
     }
+    String? optStr(String key) {
+      final raw = value[key];
+      return raw is String && raw.trim().isNotEmpty ? raw.trim() : null;
+    }
+
     return AuthUser(
       id: value['id'] as int,
       email: value['email'] as String,
@@ -60,6 +109,13 @@ class AuthUser {
       ),
       mustChangePassword: value['mustChangePassword'] == true,
       departmentId: (value['departmentId'] as num?)?.toInt(),
+      majorId: (value['majorId'] as num?)?.toInt(),
+      title: optStr('title'),
+      phone: optStr('phone'),
+      studentCode: optStr('studentCode'),
+      employeeCode: optStr('employeeCode'),
+      lastLoginAt: optStr('lastLoginAt'),
+      passwordChangedAt: optStr('passwordChangedAt'),
     );
   }
 }
@@ -161,6 +217,8 @@ class AuthController extends ChangeNotifier {
   int? _refreshGeneration;
   Future<String>? _refreshFlight;
   Future<void>? _restoreFlight;
+  Future<void>? _profileHydrateFlight;
+  int? _profileHydratedForUserId;
   Future<void> _persistence = Future<void>.value();
   bool _disposed = false;
   bool _hasOfflineRestorePending = false;
@@ -230,6 +288,8 @@ class AuthController extends ChangeNotifier {
     _session = null;
     _savedRefreshToken = null;
     _restoreFlight = null;
+    _profileHydrateFlight = null;
+    _profileHydratedForUserId = null;
     OfflineCacheStore.instance.wipeUser(previousUserId);
     OfflineCacheStore.instance.wipeAll();
     try {
@@ -297,6 +357,50 @@ class AuthController extends ChangeNotifier {
     });
     _refreshFlight = operation;
     return operation;
+  }
+
+  /// Fetches `/api/v1/users/me/profile` once per authenticated user (best-effort)
+  /// to hydrate fields not present on `/api/v1/auth/me` (such as `departmentId`,
+  /// `majorId`, `phone`, `title`, `studentCode`, `employeeCode`).
+  Future<void> hydrateProfileIfNeeded({bool force = false}) {
+    final current = _session;
+    if (current == null || _disposed) return Future<void>.value();
+    final uid = current.user.id;
+    if (!force && _profileHydratedForUserId == uid) {
+      return Future<void>.value();
+    }
+    if (!force && _profileHydrateFlight != null) {
+      return _profileHydrateFlight!;
+    }
+    final version = _generation;
+    final op = () async {
+      try {
+        final profile = await request('/api/v1/users/me/profile');
+        if (version != _generation || _disposed || _session == null) return;
+        if (profile is Map<String, dynamic>) {
+          _session = _session!.withUser(_session!.user.mergeProfile(profile));
+          _profileHydratedForUserId = uid;
+          notifyListeners();
+        }
+      } catch (_) {
+        // Best-effort hydration: keep `/auth/me` user cleanly when endpoint
+        // is unavailable (older BE or unit tests).
+        if (version == _generation) _profileHydratedForUserId = uid;
+      } finally {
+        if (version == _generation) _profileHydrateFlight = null;
+      }
+    }();
+    _profileHydrateFlight = op;
+    return op;
+  }
+
+  /// Applies an already-fetched `/api/v1/users/me/profile` payload to the active user.
+  void mergeUserProfile(Map<String, dynamic> profile) {
+    final current = _session;
+    if (current == null || _disposed) return;
+    _session = current.withUser(current.user.mergeProfile(profile));
+    _profileHydratedForUserId = current.user.id;
+    notifyListeners();
   }
 
   Future<String> _rotate(String token, int version) async {
@@ -387,14 +491,22 @@ class AuthController extends ChangeNotifier {
     }
   }
 
-  /// Refreshes `/api/v1/auth/me` for the active session without rotating tokens.
+  /// Refreshes `/api/v1/auth/me` and `/api/v1/users/me/profile` for the active
+  /// session without rotating tokens.
   Future<void> refreshCurrentUser() async {
     final version = _generation;
     final current = _session;
     if (current == null || _disposed) return;
     final raw = await request('/api/v1/auth/me');
     if (version != _generation || _disposed || _session == null) return;
-    final updated = AuthUser.fromJson(raw);
+    var updated = AuthUser.fromJson(raw);
+    try {
+      final profile = await request('/api/v1/users/me/profile');
+      if (profile is Map<String, dynamic>) {
+        updated = updated.mergeProfile(profile);
+      }
+    } catch (_) {}
+    if (version != _generation || _disposed || _session == null) return;
     _session = _session!.withUser(updated);
     notifyListeners();
   }
@@ -664,6 +776,7 @@ class AuthController extends ChangeNotifier {
     Object? body,
     Duration? requestTimeout,
     ApiUpload? upload,
+    List<ApiUpload> uploads = const [],
     bool binary = false,
     bool retryOnAuthFailure = true,
   }) async {
@@ -690,6 +803,7 @@ class AuthController extends ChangeNotifier {
         body: body,
         requestTimeout: requestTimeout,
         upload: upload,
+        uploads: uploads,
         binary: binary,
         headers: {'Authorization': 'Bearer $bearer'},
       );

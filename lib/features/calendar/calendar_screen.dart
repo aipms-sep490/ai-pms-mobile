@@ -12,6 +12,7 @@ import '../../core/realtime_hub_manager.dart';
 import '../../core/routing/deep_link_router.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
+import '../../ui/keyboard_safe_sheet.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
@@ -39,7 +40,119 @@ class CalendarScreen extends StatefulWidget {
 class _CalendarScreenState extends State<CalendarScreen> {
   String _sourceType = '';
   int _windowDays = 14;
+  int _windowOffsetDays = 0;
+  String _searchQuery = '';
+  String _statusFilter = 'ALL'; // ALL | OVERDUE | ACTIVE | DONE
+  bool _hideCompleted = false;
   int _revision = 0;
+
+  bool get _hasExtraFilters =>
+      _searchQuery.trim().isNotEmpty ||
+      _statusFilter != 'ALL' ||
+      _hideCompleted ||
+      _windowOffsetDays != 0;
+
+  Future<void> _openFilterSheet() async {
+    var status = _statusFilter;
+    var hideDone = _hideCompleted;
+    final res =
+        await showModalBottomSheet<
+          ({String search, String status, bool hideDone})
+        >(
+          context: context,
+          useSafeArea: true,
+          isScrollControlled: true,
+          builder: (sheetCtx) => TextControllerScope(
+            initialValues: [_searchQuery],
+            builder: (sheetCtx, ctrls) {
+              final searchCtrl = ctrls[0];
+              return StatefulBuilder(
+                builder: (sheetCtx, setSheet) => KeyboardSafeSheet(
+                  title: 'Lọc sự kiện lịch',
+                  footer: Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => Navigator.pop(sheetCtx, (
+                            search: '',
+                            status: 'ALL',
+                            hideDone: false,
+                          )),
+                          child: const Text('Đặt lại'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: FilledButton(
+                          onPressed: () => Navigator.pop(sheetCtx, (
+                            search: searchCtrl.text.trim(),
+                            status: status,
+                            hideDone: hideDone,
+                          )),
+                          child: const Text('Áp dụng'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TextField(
+                        controller: searchCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Tìm tiêu đề, mã hoặc tên đồ án',
+                          prefixIcon: Icon(Icons.search, size: 18),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Trạng thái',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          for (final e in const {
+                            'ALL': 'Tất cả',
+                            'OVERDUE': 'Quá hạn / Bị chặn',
+                            'ACTIVE': 'Đang diễn ra',
+                            'DONE': 'Đã hoàn tất',
+                          }.entries)
+                            ChoiceChip(
+                              label: Text(e.value),
+                              selected: status == e.key,
+                              onSelected: (_) => setSheet(() => status = e.key),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        title: const Text('Ẩn mục đã hoàn tất / đã hủy'),
+                        value: hideDone,
+                        onChanged: (v) => setSheet(() => hideDone = v),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+    if (!mounted || res == null) return;
+    setState(() {
+      _searchQuery = res.search;
+      _statusFilter = res.status;
+      _hideCompleted = res.hideDone;
+    });
+  }
+
   int _loadVersion = 0;
   String? _cursor;
   String? _nextCursor;
@@ -82,13 +195,16 @@ class _CalendarScreenState extends State<CalendarScreen> {
     final cursor = _cursor;
     _cursor = null;
     final windowDays = _windowDays;
+    final offsetDays = _windowOffsetDays;
     final sourceType = _sourceType;
-    final cacheKey = '$windowDays/$sourceType';
+    final cacheKey = '$windowDays/$offsetDays/$sourceType';
     // Freeze (from, to) per paging session so BE SHA-256 cursor validation matches.
     if (cursor == null || _sessionFrom == null || _sessionTo == null) {
-      final now = widget.auth.api.serverNowUtc();
-      _sessionFrom = now.subtract(const Duration(days: 1)).toIso8601String();
-      _sessionTo = now.add(Duration(days: windowDays)).toIso8601String();
+      final anchor = widget.auth.api.serverNowUtc().add(
+        Duration(days: offsetDays),
+      );
+      _sessionFrom = anchor.subtract(const Duration(days: 1)).toIso8601String();
+      _sessionTo = anchor.add(Duration(days: windowDays)).toIso8601String();
     }
     final from = _sessionFrom!;
     final to = _sessionTo!;
@@ -151,6 +267,15 @@ class _CalendarScreenState extends State<CalendarScreen> {
         ? item['projectId'] as int
         : null;
     if (id is int && id > 0 && EntityTarget.supportedTypes.contains(type)) {
+      if (type == 'PROGRESS_REPORT' && projectId != null && projectId > 0) {
+        // BE CalendarService emits SourceId = ProgressReportPeriod.Id (not ProgressReport.Id).
+        return EntityTarget(
+          'PROGRESS_REPORT_PERIOD',
+          id,
+          projectId: projectId,
+          label: textOf(item, 'title', ''),
+        );
+      }
       return EntityTarget(
         type,
         id,
@@ -237,7 +362,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
   }
 
   String _daySectionLabel(DateTime dt) {
-    final now = DateTime.now();
+    final now = widget.auth.api.serverNowUtc().toLocal();
     final today = DateTime(now.year, now.month, now.day);
     final d = DateTime(dt.year, dt.month, dt.day);
     final diff = d.difference(today).inDays;
@@ -251,12 +376,13 @@ class _CalendarScreenState extends State<CalendarScreen> {
   }
 
   Widget _buildWeekStrip(List<Json> items) {
-    final now = widget.auth.api.serverNowUtc().toLocal();
+    final realNow = widget.auth.api.serverNowUtc().toLocal();
+    final anchor = realNow.add(Duration(days: _windowOffsetDays));
     final monday = DateTime(
-      now.year,
-      now.month,
-      now.day,
-    ).subtract(Duration(days: now.weekday - 1));
+      anchor.year,
+      anchor.month,
+      anchor.day,
+    ).subtract(Duration(days: anchor.weekday - 1));
     const labels = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
     final eventDays = <String>{};
     for (final item in items) {
@@ -267,95 +393,146 @@ class _CalendarScreenState extends State<CalendarScreen> {
     }
     return Surface(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (var i = 0; i < 7; i++)
-            Expanded(
-              child: Builder(
-                builder: (_) {
-                  final day = monday.add(Duration(days: i));
-                  final isToday =
-                      day.year == now.year &&
-                      day.month == now.month &&
-                      day.day == now.day;
-                  final isSelected =
-                      _selectedDay != null &&
-                      _selectedDay!.year == day.year &&
-                      _selectedDay!.month == day.month &&
-                      _selectedDay!.day == day.day;
-                  final hasEvents = eventDays.contains(
-                    '${day.year}-${day.month}-${day.day}',
-                  );
-                  return InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () => setState(() {
-                      _selectedDay = isSelected ? null : day;
-                    }),
-                    child: Container(
-                      constraints: const BoxConstraints(
-                        minHeight: AcademicTokens.minTouch,
-                      ),
-                      padding: const EdgeInsets.symmetric(vertical: 6),
-                      decoration: BoxDecoration(
-                        color: isSelected
-                            ? AppColors.primary
-                            : isToday
-                            ? AppColors.primarySoft
-                            : Colors.transparent,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              labels[i],
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: isSelected
-                                    ? AppColors.surface
-                                    : isToday
-                                    ? AppColors.primary
-                                    : AppColors.textMuted,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              '${day.day}',
-                              style: TextStyle(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w800,
-                                color: isSelected
-                                    ? AppColors.surface
-                                    : AppColors.text,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          Container(
-                            width: 5,
-                            height: 5,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: hasEvents
-                                  ? (isSelected
-                                        ? AppColors.surface
-                                        : AppColors.primary)
-                                  : Colors.transparent,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
+          Row(
+            children: [
+              IconButton(
+                key: const Key('calendar-prev-window-btn'),
+                tooltip: 'Kỳ trước',
+                visualDensity: VisualDensity.compact,
+                onPressed: () {
+                  _windowOffsetDays -= _windowDays;
+                  _selectedDay = null;
+                  _reload();
                 },
+                icon: const Icon(Icons.chevron_left, size: 20),
               ),
-            ),
+              Expanded(
+                child: Text(
+                  'Tháng ${anchor.month}/${anchor.year}${_windowOffsetDays == 0 ? '' : (_windowOffsetDays > 0 ? ' (+$_windowOffsetDays ngày)' : ' ($_windowOffsetDays ngày)')}',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.navy,
+                  ),
+                ),
+              ),
+              if (_windowOffsetDays != 0)
+                TextButton(
+                  onPressed: () {
+                    _windowOffsetDays = 0;
+                    _selectedDay = null;
+                    _reload();
+                  },
+                  child: const Text('Hôm nay'),
+                ),
+              IconButton(
+                key: const Key('calendar-next-window-btn'),
+                tooltip: 'Kỳ tiếp',
+                visualDensity: VisualDensity.compact,
+                onPressed: () {
+                  _windowOffsetDays += _windowDays;
+                  _selectedDay = null;
+                  _reload();
+                },
+                icon: const Icon(Icons.chevron_right, size: 20),
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              for (var i = 0; i < 7; i++)
+                Expanded(
+                  child: Builder(
+                    builder: (_) {
+                      final day = monday.add(Duration(days: i));
+                      final isToday =
+                          day.year == realNow.year &&
+                          day.month == realNow.month &&
+                          day.day == realNow.day;
+                      final isSelected =
+                          _selectedDay != null &&
+                          _selectedDay!.year == day.year &&
+                          _selectedDay!.month == day.month &&
+                          _selectedDay!.day == day.day;
+                      final hasEvents = eventDays.contains(
+                        '${day.year}-${day.month}-${day.day}',
+                      );
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () => setState(() {
+                          _selectedDay = isSelected ? null : day;
+                        }),
+                        child: Container(
+                          constraints: const BoxConstraints(
+                            minHeight: AcademicTokens.minTouch,
+                          ),
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? AppColors.primary
+                                : isToday
+                                ? AppColors.primarySoft
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  labels[i],
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: isSelected
+                                        ? AppColors.surface
+                                        : isToday
+                                        ? AppColors.primary
+                                        : AppColors.textMuted,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  '${day.day}',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: isSelected
+                                        ? AppColors.surface
+                                        : AppColors.text,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Container(
+                                width: 5,
+                                height: 5,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: hasEvents
+                                      ? (isSelected
+                                            ? AppColors.surface
+                                            : AppColors.primary)
+                                      : Colors.transparent,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
         ],
       ),
     );
@@ -366,7 +543,16 @@ class _CalendarScreenState extends State<CalendarScreen> {
     appBar: AppBar(
       title: const Text('Lịch tổng hợp'),
       actions: [
-        if (_isLecturer)
+        IconButton(
+          key: const Key('calendar-filter-btn'),
+          tooltip: 'Tìm kiếm & Lọc lịch',
+          onPressed: _openFilterSheet,
+          icon: Icon(
+            _hasExtraFilters ? Icons.filter_alt : Icons.filter_alt_outlined,
+            color: _hasExtraFilters ? AppColors.primary : null,
+          ),
+        ),
+        if (_isLecturer || (widget.auth.user?.isDepartmentStaff ?? false))
           IconButton(
             key: const Key('lecturer-availability-btn'),
             tooltip: 'Lịch bận GV',
@@ -393,7 +579,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
     body: RemotePage<List<Json>>(
       title: 'Lịch tổng hợp',
       showHeading: widget.showHeading,
-      scopeKey: '$_windowDays/$_sourceType',
+      scopeKey: '$_windowDays/$_windowOffsetDays/$_sourceType',
       revision: _revision,
       load: _load,
       leading: [
@@ -423,6 +609,8 @@ class _CalendarScreenState extends State<CalendarScreen> {
               'TASK': 'Công việc',
               'MILESTONE': 'Mốc tiến độ',
               'PROGRESS_REPORT': 'Báo cáo',
+              'DELIVERABLE': 'Sản phẩm',
+              'CHECKPOINT': 'Điểm kiểm tra',
               'REVIEW_GATE': 'Chặng',
               'FINAL_SUBMISSION': 'Nộp cuối kỳ',
               'STAGE_REVIEW_SESSION': 'Review Chặng',
@@ -440,15 +628,42 @@ class _CalendarScreenState extends State<CalendarScreen> {
         const SizedBox(height: 16),
       ],
       content: (context, items, refresh) {
-        final visibleItems = _selectedDay == null
-            ? items
-            : items.where((item) {
-                final dt = _itemLocalDate(item);
-                return dt != null &&
-                    dt.year == _selectedDay!.year &&
-                    dt.month == _selectedDay!.month &&
-                    dt.day == _selectedDay!.day;
-              }).toList();
+        final visibleItems = items.where((item) {
+          if (_selectedDay != null) {
+            final dt = _itemLocalDate(item);
+            if (dt == null ||
+                dt.year != _selectedDay!.year ||
+                dt.month != _selectedDay!.month ||
+                dt.day != _selectedDay!.day) {
+              return false;
+            }
+          }
+          final st = textOf(item, 'status', '').toUpperCase();
+          final isDone = const {
+            'DONE',
+            'COMPLETED',
+            'PASSED',
+            'APPROVED',
+            'SUBMITTED',
+            'CANCELLED',
+          }.contains(st);
+          if (_hideCompleted && isDone) return false;
+          if (_statusFilter == 'OVERDUE' &&
+              st != 'OVERDUE' &&
+              st != 'BLOCKED') {
+            return false;
+          }
+          if (_statusFilter == 'DONE' && !isDone) return false;
+          if (_statusFilter == 'ACTIVE' && isDone) return false;
+          final q = _searchQuery.trim().toLowerCase();
+          if (q.isNotEmpty) {
+            final hay =
+                '${textOf(item, 'title', '')} ${textOf(item, 'projectCode', '')} ${textOf(item, 'projectTitle', '')}'
+                    .toLowerCase();
+            if (!hay.contains(q)) return false;
+          }
+          return true;
+        }).toList();
         String? lastDayHeader;
         return [
           if (_offlineSavedAt != null) ...[
@@ -534,8 +749,17 @@ class _CalendarScreenState extends State<CalendarScreen> {
                   secondaryBadgeTone: StatusBadge.toneForStatus(
                     item['status'] as String?,
                   ),
-                  subtitle:
-                      '${textOf(item, 'projectCode')} · ${displayDate(rawWhen)}',
+                  subtitle: [
+                    [
+                      if (textOf(item, 'projectCode', '').isNotEmpty)
+                        textOf(item, 'projectCode'),
+                      if (textOf(item, 'projectTitle', '').isNotEmpty)
+                        textOf(item, 'projectTitle'),
+                    ].join(' · '),
+                    item['startAt'] != null && item['endAt'] != null
+                        ? '${displayDate(item['startAt'])} → ${displayDate(item['endAt'])}'
+                        : displayDate(rawWhen),
+                  ].where((s) => s.trim().isNotEmpty).join('\n'),
                   onTap: target == null
                       ? null
                       : () async {

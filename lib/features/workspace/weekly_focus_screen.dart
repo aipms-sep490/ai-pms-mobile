@@ -42,6 +42,9 @@ class _WeeklyFocusScreenState extends State<WeeklyFocusScreen>
   String? _notice;
   bool _projectActive = true;
   bool _isStageReviewer = false;
+  String? _selectedWeekStart;
+  int? _selectedPeriodId;
+  List<Json> _cycles = const <Json>[];
 
   bool get _isStudent => widget.auth.user?.isStudent ?? false;
   bool get _isLecturer => widget.auth.user?.isLecturer ?? false;
@@ -53,6 +56,29 @@ class _WeeklyFocusScreenState extends State<WeeklyFocusScreen>
     if (dt == null) return raw;
     String two(int n) => n.toString().padLeft(2, '0');
     return '${two(dt.day)}/${two(dt.month)}/${dt.year}';
+  }
+
+  static String _isoDateOnly(DateTime dt) {
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${dt.year}-${two(dt.month)}-${two(dt.day)}';
+  }
+
+  static String _pinnedByRoleLabel(String raw) => switch (raw.toUpperCase()) {
+    'PRIMARY' || 'SUPERVISOR' => 'GVHD Chính',
+    'DISCIPLINE_MENTOR' || 'MENTOR' => 'Cố vấn',
+    'STUDENT' || 'TEAM' => 'Nhóm',
+    final other => other.isEmpty ? 'Nhóm' : statusText(other),
+  };
+
+  void _shiftWeek(String currentWeekStart, int deltaDays) {
+    final parsed = DateTime.tryParse(currentWeekStart.trim());
+    final base = parsed ?? DateTime.now();
+    final shifted = base.add(Duration(days: deltaDays));
+    setState(() {
+      _selectedPeriodId = null;
+      _selectedWeekStart = _isoDateOnly(shifted);
+      _revision++;
+    });
   }
 
   @override
@@ -67,8 +93,17 @@ class _WeeklyFocusScreenState extends State<WeeklyFocusScreen>
   }
 
   Future<Json> _load() async {
+    final qp = <String, String>{
+      if (_selectedPeriodId != null)
+        'progressReportPeriodId': '$_selectedPeriodId'
+      else if (_selectedWeekStart != null && _selectedWeekStart!.isNotEmpty)
+        'weekStartDate': _selectedWeekStart!,
+    };
+    final q = qp.isEmpty ? '' : '?${Uri(queryParameters: qp).query}';
     final results = await Future.wait<Object?>([
-      widget.auth.getJson('/api/v1/projects/${widget.projectId}/weekly-focus'),
+      widget.auth.getJson(
+        '/api/v1/projects/${widget.projectId}/weekly-focus$q',
+      ),
       widget.auth
           .request('/api/v1/projects/${widget.projectId}')
           .catchError((_) => null),
@@ -76,14 +111,24 @@ class _WeeklyFocusScreenState extends State<WeeklyFocusScreen>
         ProjectRoleContext.resolve(widget.auth, widget.projectId)
       else
         Future<ProjectRoleContext?>.value(null),
+      widget.auth
+          .request('/api/v1/projects/${widget.projectId}/reporting-cycles')
+          .catchError((_) => null),
     ]);
     final proj = results[1] is Map ? objectOf(results[1]) : null;
     final roleCtx = results[2] as ProjectRoleContext?;
+    final rawCycles = results[3];
+    final cycles = rawCycles is Json && rawCycles['items'] is List
+        ? recordsOf(rawCycles['items'])
+        : rawCycles is List
+        ? recordsOf(rawCycles)
+        : const <Json>[];
     final st = proj != null ? textOf(proj, 'status', '').toUpperCase() : '';
     if (mounted) {
       setState(() {
         _projectActive = st.isEmpty || st == 'ACTIVE';
         _isStageReviewer = roleCtx?.isStageReviewer ?? false;
+        if (cycles.isNotEmpty) _cycles = cycles;
       });
     }
     return results[0] as Json;
@@ -390,6 +435,71 @@ class _WeeklyFocusScreenState extends State<WeeklyFocusScreen>
                   ],
                 ),
                 const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    OutlinedButton.icon(
+                      key: const Key('weekly-focus-prev-week-btn'),
+                      onPressed: _mutating
+                          ? null
+                          : () => _shiftWeek(weekStart, -7),
+                      icon: const Icon(Icons.chevron_left, size: 18),
+                      label: const Text('Tuần trước'),
+                    ),
+                    if (_selectedWeekStart != null || _selectedPeriodId != null)
+                      TextButton(
+                        key: const Key('weekly-focus-current-week-btn'),
+                        onPressed: _mutating
+                            ? null
+                            : () => setState(() {
+                                _selectedWeekStart = null;
+                                _selectedPeriodId = null;
+                                _revision++;
+                              }),
+                        child: const Text('Tuần hiện tại'),
+                      ),
+                    OutlinedButton.icon(
+                      key: const Key('weekly-focus-next-week-btn'),
+                      onPressed: _mutating
+                          ? null
+                          : () => _shiftWeek(weekStart, 7),
+                      icon: const Icon(Icons.chevron_right, size: 18),
+                      label: const Text('Tuần sau'),
+                    ),
+                  ],
+                ),
+                if (_cycles.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  HorizontalChoices(
+                    children: [
+                      for (final cycle in _cycles.take(8))
+                        ChoiceChip(
+                          label: Text(
+                            textOf(
+                              cycle,
+                              'title',
+                              textOf(
+                                cycle,
+                                'label',
+                                'Kỳ ${_formatIsoDate(textOf(cycle, 'periodStart', ''))}',
+                              ),
+                            ),
+                          ),
+                          selected:
+                              _selectedPeriodId != null &&
+                              _selectedPeriodId == idOf(cycle),
+                          onSelected: (_) => setState(() {
+                            _selectedPeriodId = idOf(cycle);
+                            _selectedWeekStart = null;
+                            _revision++;
+                          }),
+                        ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 10),
                 if (totalCount > 0) ...[
                   ProgressBarRow(
                     label: 'Tiến độ cam kết tuần',
@@ -519,12 +629,24 @@ class _WeeklyFocusScreenState extends State<WeeklyFocusScreen>
                                 runSpacing: 6,
                                 crossAxisAlignment: WrapCrossAlignment.center,
                                 children: [
+                                  if (textOf(item, 'taskCode', '').isNotEmpty)
+                                    StatusBadge(
+                                      textOf(item, 'taskCode'),
+                                      tone: StatusTone.neutral,
+                                    ),
                                   StatusBadge(
                                     statusText(taskStatus),
                                     tone: StatusBadge.toneForStatus(taskStatus),
                                   ),
+                                  if (textOf(item, 'priority', '').isNotEmpty)
+                                    StatusBadge(
+                                      statusText(item['priority']),
+                                      tone: StatusBadge.toneForStatus(
+                                        item['priority'] as String?,
+                                      ),
+                                    ),
                                   StatusBadge(
-                                    isSupPin ? 'GVHD ghim' : 'Nhóm ghim',
+                                    '${_pinnedByRoleLabel(pinnedByRole)} ghim',
                                     tone: isSupPin
                                         ? StatusTone.warning
                                         : StatusTone.info,
@@ -609,9 +731,23 @@ class _WeeklyFocusScreenState extends State<WeeklyFocusScreen>
 /// Read-only comparison block (`WeeklyFocusComparisonDto`) embedded inside
 /// Progress Report detail & editor screens whenever BE supplies real data.
 class WeeklyFocusComparisonSection extends StatelessWidget {
-  const WeeklyFocusComparisonSection({super.key, required this.comparison});
+  const WeeklyFocusComparisonSection({
+    super.key,
+    required this.comparison,
+    this.frozen = false,
+    this.onFillUnfinishedToBlockers,
+  });
 
   final Json comparison;
+  final bool frozen;
+  final ValueChanged<String>? onFillUnfinishedToBlockers;
+
+  static String _roleLabel(String raw) => switch (raw.toUpperCase()) {
+    'PRIMARY' || 'SUPERVISOR' => 'GVHD Chính',
+    'DISCIPLINE_MENTOR' || 'MENTOR' => 'Cố vấn',
+    'STUDENT' || 'TEAM' => 'Nhóm',
+    final other => other.isEmpty ? '' : statusText(other),
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -622,6 +758,8 @@ class WeeklyFocusComparisonSection extends StatelessWidget {
         (comparison['totalCommitted'] as num?)?.toInt() ?? items.length;
     final completed = (comparison['completedCount'] as num?)?.toInt() ?? 0;
     final carryOver = (comparison['carryOverCount'] as num?)?.toInt() ?? 0;
+    final isFrozen = frozen || comparison['frozen'] == true;
+    final unfinished = items.where((e) => e['isCompleted'] != true).toList();
     if (total == 0 && items.isEmpty) return const SizedBox.shrink();
 
     return Surface(
@@ -630,9 +768,16 @@ class WeeklyFocusComparisonSection extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const SectionHeader(
+          SectionHeader(
             'Đối chiếu cam kết Trọng tâm tuần',
             icon: Icons.star_outline,
+            trailing: isFrozen
+                ? const StatusBadge(
+                    'Đã đóng băng lúc nộp',
+                    tone: StatusTone.neutral,
+                    icon: Icons.lock_outline,
+                  )
+                : null,
           ),
           const SizedBox(height: 8),
           Wrap(
@@ -683,21 +828,50 @@ class WeeklyFocusComparisonSection extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            textOf(item, 'title'),
-                            style: const TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.text,
-                            ),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              if (textOf(item, 'taskCode', '').isNotEmpty)
+                                StatusBadge(
+                                  textOf(item, 'taskCode'),
+                                  tone: StatusTone.neutral,
+                                ),
+                              Text(
+                                textOf(item, 'title'),
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.text,
+                                ),
+                              ),
+                            ],
                           ),
+                          const SizedBox(height: 2),
                           Text(
-                            '${statusText(item['statusAtSnapshot'])} · ${(item['evidenceCount'] as num?)?.toInt() ?? 0} minh chứng',
+                            [
+                              statusText(item['statusAtSnapshot']),
+                              '${(item['evidenceCount'] as num?)?.toInt() ?? 0} minh chứng',
+                              if (_roleLabel(textOf(item, 'pinnedByRole', ''))
+                                  .isNotEmpty)
+                                '${_roleLabel(textOf(item, 'pinnedByRole', ''))}${textOf(item, 'pinnedByName', '').isNotEmpty ? ': ${textOf(item, 'pinnedByName')}' : ''}',
+                            ].join(' · '),
                             style: const TextStyle(
                               fontSize: 12,
                               color: AppColors.textMuted,
                             ),
                           ),
+                          if (textOf(item, 'pinNote', '').isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              'Ghi chú ghim: ${textOf(item, 'pinNote')}',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textSoft,
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -705,6 +879,32 @@ class WeeklyFocusComparisonSection extends StatelessWidget {
                 ),
               ),
             ],
+          ],
+          if (onFillUnfinishedToBlockers != null && unfinished.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                key: const Key('weekly-focus-fill-blockers-btn'),
+                onPressed: () {
+                  final lines = unfinished
+                      .map((item) {
+                        final code = textOf(item, 'taskCode', '');
+                        final title = textOf(item, 'title');
+                        final st = statusText(item['statusAtSnapshot']);
+                        return '- ${code.isNotEmpty ? '[$code] ' : ''}$title ($st)';
+                      })
+                      .join('\n');
+                  onFillUnfinishedToBlockers!(
+                    'Công việc Trọng tâm tuần chưa hoàn thành:\n$lines',
+                  );
+                },
+                icon: const Icon(Icons.playlist_add_outlined, size: 18),
+                label: Text(
+                  'Điền ${unfinished.length} việc chưa xong vào Vướng mắc',
+                ),
+              ),
+            ),
           ],
         ],
       ),

@@ -19,10 +19,10 @@ import '../../ui/remote_page.dart';
 import '../../ui/safe_document_preview_sheet.dart';
 import '../auth/auth_controller.dart';
 import '../dashboard/dashboard_model.dart';
+import '../meetings/meeting_editor_screen.dart';
 import '../workspace/project_decisions_screen.dart';
 import '../workspace/tasks_screen.dart';
 import '../workspace/workspace_models.dart';
-import '../ai/ai_screen.dart';
 import 'chat_controller.dart';
 import 'composer_exit_guard.dart';
 import 'chat_members_screen.dart';
@@ -517,7 +517,18 @@ class _ConversationRow extends StatelessWidget {
         : 0;
     final last = conversation['lastMessage'];
     final title = textOf(conversation, 'title');
-    final type = textOf(conversation, 'type', '').toUpperCase();
+    final type = textOf(
+      conversation,
+      'kind',
+      textOf(conversation, 'type', ''),
+    ).toUpperCase();
+    final convStatus = textOf(conversation, 'status', '').toUpperCase();
+    final mutedUntilRaw = conversation['mutedUntil'];
+    final mutedUntil = mutedUntilRaw is String
+        ? parseApiUtcTimestamp(mutedUntilRaw)
+        : null;
+    final isMuted =
+        mutedUntil != null && mutedUntil.isAfter(DateTime.now().toUtc());
     final isGroup =
         type == 'GROUP' ||
         type == 'PROJECT' ||
@@ -556,17 +567,39 @@ class _ConversationRow extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleMedium
-                            ?.copyWith(
-                              fontWeight: unread > 0
-                                  ? FontWeight.w700
-                                  : FontWeight.w600,
-                              color: AppColors.navy,
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleMedium
+                                  ?.copyWith(
+                                    fontWeight: unread > 0
+                                        ? FontWeight.w700
+                                        : FontWeight.w600,
+                                    color: AppColors.navy,
+                                  ),
                             ),
+                          ),
+                          if (isMuted) ...[
+                            const SizedBox(width: 6),
+                            const Icon(
+                              Icons.notifications_off_outlined,
+                              size: 16,
+                              color: AppColors.textMuted,
+                            ),
+                          ],
+                          if (convStatus == 'READ_ONLY' ||
+                              convStatus == 'ARCHIVED') ...[
+                            const SizedBox(width: 6),
+                            StatusBadge(
+                              convStatus == 'ARCHIVED' ? 'Lưu trữ' : 'Chỉ đọc',
+                              tone: StatusTone.neutral,
+                            ),
+                          ],
+                        ],
                       ),
                       const SizedBox(height: 4),
                       Text(
@@ -786,6 +819,10 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
   DateTime? _lastTypingSent;
   bool _sentTypingTrue = false;
   bool _wasChatConnected = false;
+  int _lastSeenMessageCount = 0;
+  int _unseenBelowCount = 0;
+  String? _highlightedMessageId;
+  int _composerCharLen = 0;
 
   bool get _isAtBottom => !_scroll.hasClients || _scroll.position.pixels < 80;
 
@@ -795,9 +832,52 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
     WidgetsBinding.instance.addObserver(this);
     _chat.addListener(_syncReply);
     _text.addListener(_handleTypingInput);
+    _scroll.addListener(_handleScrollPosition);
     _chat.refresh();
     _attachRealtime();
     _startPolling();
+  }
+
+  void _handleScrollPosition() {
+    if (_isAtBottom && _unseenBelowCount > 0 && mounted) {
+      setState(() => _unseenBelowCount = 0);
+    }
+  }
+
+  void _jumpToMessageId(String targetMessageId) {
+    final idx = _chat.messages.indexWhere((m) => chatId(m) == targetMessageId);
+    if (idx < 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Tin nhắn gốc nằm ở trang cũ hơn — bấm "Tin nhắn cũ hơn" để tải.',
+          ),
+        ),
+      );
+      return;
+    }
+    setState(() => _highlightedMessageId = targetMessageId);
+    final reverseIdx = _chat.messages.length - 1 - idx;
+    if (_scroll.hasClients) {
+      final approxOffset = (reverseIdx * 96.0).clamp(
+        0.0,
+        _scroll.position.maxScrollExtent,
+      );
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _scroll.jumpTo(approxOffset);
+      } else {
+        _scroll.animateTo(
+          approxOffset,
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOut,
+        );
+      }
+    }
+    Future<void>.delayed(const Duration(seconds: 3), () {
+      if (mounted && _highlightedMessageId == targetMessageId) {
+        setState(() => _highlightedMessageId = null);
+      }
+    });
   }
 
   void _onHubStatusChanged() {
@@ -870,6 +950,12 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
   }
 
   void _handleTypingInput() {
+    final len = _text.text.length;
+    if (len != _composerCharLen && (len >= 3200 || _composerCharLen >= 3200)) {
+      if (mounted) setState(() => _composerCharLen = len);
+    } else {
+      _composerCharLen = len;
+    }
     final hub = widget.realtime;
     if (hub == null || !hub.chatConnected) return;
     if (_chat.conversation?['canSend'] != true) return;
@@ -892,7 +978,15 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
   }
 
   void _syncReply() {
-    if (_reply == null || !mounted) return;
+    if (!mounted) return;
+    final newLen = _chat.messages.length;
+    if (_lastSeenMessageCount > 0 && newLen > _lastSeenMessageCount) {
+      if (!_isAtBottom) {
+        setState(() => _unseenBelowCount += (newLen - _lastSeenMessageCount));
+      }
+    }
+    _lastSeenMessageCount = newLen;
+    if (_reply == null) return;
     Json? current;
     if (_chat.conversation != null) {
       for (final message in _chat.messages) {
@@ -943,6 +1037,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
     WidgetsBinding.instance.removeObserver(this);
     _chat.removeListener(_syncReply);
     _text.removeListener(_handleTypingInput);
+    _scroll.removeListener(_handleScrollPosition);
     _chat.dispose();
     _text.dispose();
     _scroll.dispose();
@@ -1155,11 +1250,38 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
 
   Future<void> _promoteToTask(Json message, int projectId) async {
     List<Json> milestones;
+    List<Json> sprints = const [];
+    List<Json> members = const [];
+    List<Json> projectMajors = const [];
     try {
-      final raw = await widget.auth.request(
-        '/api/v1/milestones/project/$projectId',
-      );
-      milestones = recordsOf(raw);
+      final results = await Future.wait<Object?>([
+        widget.auth.request('/api/v1/milestones/project/$projectId'),
+        widget.auth
+            .request('/api/v1/projects/$projectId/sprints')
+            .catchError((_) => null),
+        ProjectRoleContext.resolve(
+          widget.auth,
+          projectId,
+        ).catchError((_) => ProjectRoleContext(projectId: projectId)),
+        widget.auth
+            .request('/api/v1/projects/$projectId')
+            .catchError((_) => null),
+      ]);
+      final allMilestones = recordsOf(results[0]);
+      final openMilestones = allMilestones.where((m) {
+        final st = textOf(m, 'status', '').toUpperCase();
+        return st != 'COMPLETED' && st != 'CANCELLED';
+      }).toList();
+      milestones = openMilestones.isNotEmpty ? openMilestones : allMilestones;
+      if (results[1] != null) {
+        sprints = results[1] is Json && (results[1] as Json)['items'] is List
+            ? recordsOf((results[1] as Json)['items'])
+            : recordsOf(results[1]);
+      }
+      members = (results[2] as ProjectRoleContext).teamMembers;
+      if (results[3] is Json && (results[3] as Json)['majors'] is List) {
+        projectMajors = recordsOf((results[3] as Json)['majors']);
+      }
     } catch (error) {
       if (mounted) setState(() => _error = errorText(error));
       return;
@@ -1178,8 +1300,13 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
         ? String.fromCharCodes(bodyText.runes.take(120))
         : bodyText;
     int selectedMilestoneId = idOf(milestones.first);
+    int? selectedSprintId;
+    int? selectedMajorId;
+    final selectedAssigneeIds = <int>{};
+    DateTime? selectedDueAt;
     String priority = 'MEDIUM';
     bool pinWeeklyFocus = true;
+    bool showMore = false;
     String? formError;
 
     final payload = await showModalBottomSheet<Json>(
@@ -1187,10 +1314,11 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
       useSafeArea: true,
       isScrollControlled: true,
       builder: (sheetCtx) => TextControllerScope(
-        initialValues: [initialTitle, ''],
+        initialValues: [initialTitle, '', bodyText],
         builder: (sheetCtx, ctrls) {
           final titleCtrl = ctrls[0];
           final labelsCtrl = ctrls[1];
+          final descCtrl = ctrls[2];
           return StatefulBuilder(
             builder: (sheetCtx, setSheet) => KeyboardSafeSheet(
               title: 'Tạo công việc từ tin nhắn',
@@ -1221,11 +1349,24 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                             .where((s) => s.isNotEmpty)
                             .toSet()
                             .toList();
+                        final desc = descCtrl.text.trim();
                         Navigator.pop(sheetCtx, <String, dynamic>{
                           'title': title,
                           'milestoneId': selectedMilestoneId,
-                          if (bodyText.isNotEmpty) 'description': bodyText,
+                          if (desc.isNotEmpty) 'description': desc,
                           'priority': priority,
+                          'sprintId': ?selectedSprintId,
+                          if (selectedAssigneeIds.isNotEmpty)
+                            'assigneeUserIds': selectedAssigneeIds.toList(),
+                          if (selectedDueAt != null)
+                            'dueAt': selectedDueAt!.toUtc().toIso8601String(),
+                          if (selectedMajorId != null)
+                            'disciplines': [
+                              {
+                                'majorId': selectedMajorId,
+                                'disciplineRole': 'PRIMARY',
+                              },
+                            ],
                           if (labels.isNotEmpty) 'labels': labels,
                           'pinWeeklyFocus': pinWeeklyFocus,
                         });
@@ -1318,6 +1459,172 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                     value: pinWeeklyFocus,
                     onChanged: (v) => setSheet(() => pinWeeklyFocus = v),
                   ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () => setSheet(() => showMore = !showMore),
+                      icon: Icon(
+                        showMore ? Icons.expand_less : Icons.tune_outlined,
+                        size: 18,
+                      ),
+                      label: Text(
+                        showMore
+                            ? 'Thu gọn tùy chọn nâng cao'
+                            : 'Mô tả, giao việc, hạn, đợt & chuyên ngành',
+                      ),
+                    ),
+                  ),
+                  if (showMore) ...[
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: descCtrl,
+                      minLines: 2,
+                      maxLines: 4,
+                      maxLength: 4000,
+                      decoration: const InputDecoration(
+                        labelText: 'Mô tả chi tiết',
+                      ),
+                    ),
+                    if (sprints.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<int?>(
+                        initialValue: selectedSprintId,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Đợt (Sprint)',
+                        ),
+                        items: [
+                          const DropdownMenuItem<int?>(
+                            value: null,
+                            child: Text('Chưa gắn Sprint (Backlog)'),
+                          ),
+                          for (final sp in sprints)
+                            DropdownMenuItem<int?>(
+                              value: idOf(sp),
+                              child: Text(
+                                textOf(sp, 'name', 'Sprint #${idOf(sp)}'),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                        onChanged: (v) => setSheet(() => selectedSprintId = v),
+                      ),
+                    ],
+                    if (projectMajors.length > 1) ...[
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<int?>(
+                        initialValue: selectedMajorId,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Chuyên ngành chính (tùy chọn)',
+                        ),
+                        items: [
+                          const DropdownMenuItem<int?>(
+                            value: null,
+                            child: Text('Mặc định theo người tạo'),
+                          ),
+                          for (final mj in projectMajors)
+                            DropdownMenuItem<int?>(
+                              value:
+                                  (mj['majorId'] as num?)?.toInt() ?? idOf(mj),
+                              child: Text(
+                                textOf(
+                                  mj,
+                                  'majorName',
+                                  textOf(mj, 'majorCode', 'Ngành'),
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                        onChanged: (v) => setSheet(() => selectedMajorId = v),
+                      ),
+                    ],
+                    if (members.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      const Text(
+                        'Phân công thành viên',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final m in members)
+                            Builder(
+                              builder: (_) {
+                                final uid =
+                                    (m['userId'] as num?)?.toInt() ?? idOf(m);
+                                if (uid <= 0) return const SizedBox.shrink();
+                                return FilterChip(
+                                  label: Text(
+                                    textOf(
+                                      m,
+                                      'fullName',
+                                      textOf(m, 'studentName', '#$uid'),
+                                    ),
+                                  ),
+                                  selected: selectedAssigneeIds.contains(uid),
+                                  onSelected: (v) => setSheet(() {
+                                    if (v) {
+                                      selectedAssigneeIds.add(uid);
+                                    } else {
+                                      selectedAssigneeIds.remove(uid);
+                                    }
+                                  }),
+                                );
+                              },
+                            ),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.event_outlined),
+                      title: const Text('Hạn hoàn thành'),
+                      subtitle: Text(
+                        selectedDueAt == null
+                            ? 'Chưa đặt hạn'
+                            : displayDate(
+                                selectedDueAt!.toUtc().toIso8601String(),
+                              ),
+                      ),
+                      trailing: selectedDueAt != null
+                          ? IconButton(
+                              tooltip: 'Xóa hạn',
+                              icon: const Icon(Icons.clear),
+                              onPressed: () =>
+                                  setSheet(() => selectedDueAt = null),
+                            )
+                          : const Icon(Icons.chevron_right),
+                      onTap: () async {
+                        final now = DateTime.now();
+                        final d = await showDatePicker(
+                          context: sheetCtx,
+                          initialDate:
+                              selectedDueAt ?? now.add(const Duration(days: 3)),
+                          firstDate: now,
+                          lastDate: DateTime(2100),
+                        );
+                        if (d != null && sheetCtx.mounted) {
+                          setSheet(
+                            () => selectedDueAt = DateTime(
+                              d.year,
+                              d.month,
+                              d.day,
+                              23,
+                              59,
+                            ),
+                          );
+                        }
+                      },
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -1480,7 +1787,9 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
       final raw = await widget.auth.request(
         '/api/v1/tasks/project/$projectId?page=1&pageSize=50',
       );
-      tasks = PageData.fromJson(raw).items;
+      tasks = PageData.fromJson(raw).items
+          .where((t) => textOf(t, 'status', '').toUpperCase() != 'CANCELLED')
+          .toList();
     } catch (error) {
       if (mounted) setState(() => _error = errorText(error));
       return;
@@ -1874,9 +2183,14 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
     final targetCode = textOf(link, 'targetCode', '');
     final targetLabel = textOf(link, 'targetLabel', '');
     final liveStatus = textOf(link, 'liveStatus', '');
+    final isEvidence = type == 'TASK_EVIDENCE' || type == 'EVIDENCE';
     final navTaskId = type == 'TASK'
         ? targetId
-        : (type == 'EVIDENCE' ? secondaryTaskId : null);
+        : (isEvidence
+              ? (secondaryTaskId != null && secondaryTaskId > 0
+                    ? secondaryTaskId
+                    : (targetId > 0 ? targetId : null))
+              : null);
     final canOpenTask =
         projectId != null &&
         projectId > 0 &&
@@ -1886,13 +2200,13 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
     final icon = switch (type) {
       'TASK' => Icons.task_alt_outlined,
       'DECISION' => Icons.gavel_outlined,
-      'EVIDENCE' => Icons.attach_file,
+      'TASK_EVIDENCE' || 'EVIDENCE' => Icons.attach_file,
       _ => Icons.link_outlined,
     };
     final prefix = switch (type) {
       'TASK' => targetCode.isNotEmpty ? targetCode : 'Task #$targetId',
       'DECISION' => 'Quyết định',
-      'EVIDENCE' => 'Minh chứng',
+      'TASK_EVIDENCE' || 'EVIDENCE' => 'Minh chứng',
       _ => type,
     };
     final labelParts = <String>[
@@ -1984,8 +2298,101 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
     );
   }
 
+  Future<void> _toggleReaction(Json message, String emoji) async {
+    final reacted = recordsOf(message['reactions'] ?? [])
+        .any((r) => r['emoji'] == emoji && r['reactedByMe'] == true);
+    await _action(() async {
+      await widget.auth.request(
+        '/api/v1/chat/conversations/${widget.id}/messages/${chatId(message)}/reactions${reacted ? '?emoji=${Uri.encodeComponent(emoji)}' : ''}',
+        method: reacted ? 'DELETE' : 'PUT',
+        body: reacted ? null : {'emoji': emoji},
+      );
+    });
+  }
+
+  Future<void> _openMuteOptionsSheet() async {
+    final nowUtc = widget.auth.api.serverNowUtc();
+    final until = parseUtcTimestamp(
+      textOf(_chat.conversation ?? {}, 'mutedUntil', ''),
+    );
+    final isMuted = until != null && until.isAfter(nowUtc);
+    final chosen = await showModalBottomSheet<Duration?>(
+      context: context,
+      useSafeArea: true,
+      builder: (sheetCtx) => KeyboardSafeSheet(
+        title: 'Tắt thông báo cuộc trò chuyện',
+        subtitle: isMuted
+            ? 'Đang tắt thông báo đến ${displayDate(until.toIso8601String())}'
+            : 'Chọn thời gian tạm tắt thông báo cho cuộc trò chuyện này.',
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (isMuted)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(
+                  Icons.notifications_active_outlined,
+                  color: AppColors.confirm,
+                ),
+                title: const Text('Bật lại thông báo ngay'),
+                onTap: () => Navigator.pop(sheetCtx, Duration.zero),
+              ),
+            for (final entry in const <String, Duration>{
+              'Tắt trong 1 giờ': Duration(hours: 1),
+              'Tắt trong 8 giờ': Duration(hours: 8),
+              'Tắt trong 24 giờ': Duration(hours: 24),
+              'Tắt trong 1 tuần': Duration(days: 7),
+            }.entries)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.notifications_off_outlined),
+                title: Text(entry.key),
+                onTap: () => Navigator.pop(sheetCtx, entry.value),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || chosen == null) return;
+    await _action(() async {
+      await widget.auth.request(
+        '/api/v1/chat/conversations/${widget.id}/mute',
+        method: 'PUT',
+        body: {
+          'mutedUntil': chosen == Duration.zero
+              ? null
+              : nowUtc.add(chosen).toIso8601String(),
+        },
+      );
+    });
+  }
+
+  Future<void> _openChatAiAssistSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (_) => _ChatAiAssistSheet(
+        auth: widget.auth,
+        conversationId: widget.id,
+        projectId: _conversationProjectId(),
+        initialDraft: _text.text.trim(),
+        onUseText: (val) {
+          _text.text = val;
+          _text.selection = TextSelection.collapsed(offset: val.length);
+        },
+        onJumpToMessage: (mid) {
+          Navigator.pop(context);
+          _jumpToMessageId(mid);
+        },
+      ),
+    );
+  }
+
   Widget _messageBubble(Json message) {
     final own = message['senderId'] == '${widget.auth.user?.id}';
+    final msgId = chatId(message);
+    final isHighlighted = _highlightedMessageId == msgId;
     final recalled = message['recalledAt'] != null;
     final reactions = recordsOf(message['reactions'] ?? []);
     final links = recordsOf(message['links'] ?? []);
@@ -2017,7 +2424,11 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                         ),
                       ),
                     Material(
-                      color: own ? AppColors.primarySoft : AppColors.surface,
+                      color: isHighlighted
+                          ? AppColors.warningBg
+                          : own
+                          ? AppColors.primarySoft
+                          : AppColors.surface,
                       elevation: own ? 0 : 1,
                       shadowColor: AppColors.cardShadow,
                       surfaceTintColor: Colors.transparent,
@@ -2029,7 +2440,12 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                           bottomRight: Radius.circular(own ? 6 : 18),
                         ),
                         side: BorderSide(
-                          color: own ? AppColors.infoBorder : AppColors.border,
+                          color: isHighlighted
+                              ? AppColors.warning
+                              : own
+                              ? AppColors.infoBorder
+                              : AppColors.border,
+                          width: isHighlighted ? 1.6 : 1,
                         ),
                       ),
                       clipBehavior: Clip.antiAlias,
@@ -2051,32 +2467,41 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               if (message['reply'] is Json) ...[
-                                Container(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    10,
-                                    6,
-                                    10,
-                                    6,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: own
-                                        ? AppColors.surface.withAlpha(155)
-                                        : AppColors.surfaceMuted,
-                                    borderRadius: BorderRadius.circular(10),
-                                    border: const Border(
-                                      left: BorderSide(
-                                        color: AppColors.primary,
-                                        width: 3,
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(10),
+                                  onTap: () {
+                                    final rid = chatId(
+                                      message['reply'] as Json,
+                                    );
+                                    if (rid.isNotEmpty) _jumpToMessageId(rid);
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      10,
+                                      6,
+                                      10,
+                                      6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: own
+                                          ? AppColors.surface.withAlpha(155)
+                                          : AppColors.surfaceMuted,
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: const Border(
+                                        left: BorderSide(
+                                          color: AppColors.primary,
+                                          width: 3,
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                  child: Text(
-                                    '↳ ${textOf(message['reply'] as Json, 'body', 'Tin nhắn không còn khả dụng')}',
-                                    maxLines: 3,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodyMedium,
+                                    child: Text(
+                                      '↳ ${textOf(message['reply'] as Json, 'body', 'Tin nhắn không còn khả dụng')}',
+                                      maxLines: 3,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodyMedium,
+                                    ),
                                   ),
                                 ),
                                 const SizedBox(height: 8),
@@ -2143,35 +2568,66 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                               ],
                               if (!recalled && reactions.isNotEmpty) ...[
                                 const SizedBox(height: 6),
-                                InkWell(
-                                  borderRadius: BorderRadius.circular(999),
-                                  onTap: _busy || _sending
-                                      ? null
-                                      : () => _messageMenu(message),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 4,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: own
-                                          ? AppColors.surface.withAlpha(200)
-                                          : AppColors.surfaceMuted,
-                                      borderRadius: BorderRadius.circular(999),
-                                      border: Border.all(
-                                        color: AppColors.border,
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  children: [
+                                    for (final r in reactions)
+                                      Builder(
+                                        builder: (_) {
+                                          final emoji = textOf(r, 'emoji', '');
+                                          final mine = r['reactedByMe'] == true;
+                                          return InkWell(
+                                            borderRadius: BorderRadius.circular(
+                                              999,
+                                            ),
+                                            onTap:
+                                                _busy ||
+                                                    _sending ||
+                                                    emoji.isEmpty ||
+                                                    _chat.conversation?['canSend'] !=
+                                                        true
+                                                ? null
+                                                : () => _toggleReaction(
+                                                    message,
+                                                    emoji,
+                                                  ),
+                                            child: Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 9,
+                                                    vertical: 3,
+                                                  ),
+                                              decoration: BoxDecoration(
+                                                color: mine
+                                                    ? AppColors.infoBg
+                                                    : (own
+                                                          ? AppColors.surface
+                                                                .withAlpha(200)
+                                                          : AppColors
+                                                                .surfaceMuted),
+                                                borderRadius:
+                                                    BorderRadius.circular(999),
+                                                border: Border.all(
+                                                  color: mine
+                                                      ? AppColors.primary
+                                                      : AppColors.border,
+                                                ),
+                                              ),
+                                              child: Text(
+                                                '$emoji ${r['count']}',
+                                                style: TextStyle(
+                                                  fontSize: 12.5,
+                                                  fontWeight: mine
+                                                      ? FontWeight.w700
+                                                      : FontWeight.w500,
+                                                ),
+                                              ),
+                                            ),
+                                          );
+                                        },
                                       ),
-                                    ),
-                                    child: Text(
-                                      reactions
-                                          .map(
-                                            (r) =>
-                                                '${r['emoji']} ${r['count']}',
-                                          )
-                                          .join('  '),
-                                      style: const TextStyle(fontSize: 12.5),
-                                    ),
-                                  ),
+                                  ],
                                 ),
                               ],
                             ],
@@ -2308,24 +2764,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                   ),
                 );
               } else {
-                final nowUtc = widget.auth.api.serverNowUtc();
-                final until = parseUtcTimestamp(
-                  textOf(_chat.conversation ?? {}, 'mutedUntil', ''),
-                );
-                final muted = until != null && until.isAfter(nowUtc);
-                await _action(() async {
-                  await widget.auth.request(
-                    '/api/v1/chat/conversations/${widget.id}/mute',
-                    method: 'PUT',
-                    body: {
-                      'mutedUntil': muted
-                          ? null
-                          : nowUtc
-                                .add(const Duration(hours: 8))
-                                .toIso8601String(),
-                    },
-                  );
-                });
+                await _openMuteOptionsSheet();
               }
             },
             itemBuilder: (_) => const [
@@ -2333,31 +2772,14 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                 value: 'members',
                 child: Text('Thành viên & trạng thái đọc'),
               ),
-              PopupMenuItem(
-                value: 'mute',
-                child: Text('Tắt 8 giờ / bật lại thông báo'),
-              ),
+              PopupMenuItem(value: 'mute', child: Text('Tắt / bật thông báo…')),
             ],
           ),
           IconButton(
+            key: const Key('chat-ai-assist-btn'),
             tooltip: 'Tóm tắt bằng Octo-AI',
             icon: const OctoAiMascot(variant: OctoMascotVariant.badge),
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(
-                builder: (_) => AiDocumentScreen(
-                  auth: widget.auth,
-                  title: 'Tóm tắt trò chuyện',
-                  isMutation: true,
-                  load: () => widget.auth.request(
-                    '/api/v1/chat/conversations/${widget.id}/ai/summary',
-                    method: 'POST',
-                    body: {},
-                    requestTimeout: const Duration(seconds: 90),
-                  ),
-                ),
-              ),
-            ),
+            onPressed: _openChatAiAssistSheet,
           ),
         ],
       ),
@@ -2415,109 +2837,145 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                     ),
                   ),
                 Expanded(
-                  child: RefreshIndicator(
-                    onRefresh: () => _chat.refresh(),
-                    child: ListView.builder(
-                      controller: _scroll,
-                      reverse: true,
-                      keyboardDismissBehavior:
-                          ScrollViewKeyboardDismissBehavior.onDrag,
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      padding: const EdgeInsets.all(16),
-                      itemCount: _chat.messages.length + 1,
-                      itemBuilder: (context, index) {
-                        if (index == _chat.messages.length) {
-                          return Center(
-                            child: _chat.hasMore
-                                ? TextButton(
-                                    onPressed: _chat.loading
-                                        ? null
-                                        : () => _chat.refresh(older: true),
-                                    child: const Text('Tin nhắn cũ hơn'),
-                                  )
-                                : Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 20,
-                                    ),
-                                    child:
-                                        _chat.loading && _chat.messages.isEmpty
-                                        ? const AipmsFoxLoader(
-                                            variant: FoxLoaderVariant.inline,
-                                            title: 'Đang tải cuộc trò chuyện…',
-                                            subtitle: 'Đồng bộ tin nhắn mới nhất của nhóm…',
-                                          )
-                                        : _chat.messages.isEmpty
-                                        ? const Column(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              FroggyChatMascot(
+                  child: Stack(
+                    children: [
+                      RefreshIndicator(
+                        onRefresh: () => _chat.refresh(),
+                        child: ListView.builder(
+                          controller: _scroll,
+                          reverse: true,
+                          keyboardDismissBehavior:
+                              ScrollViewKeyboardDismissBehavior.onDrag,
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.all(16),
+                          itemCount: _chat.messages.length + 1,
+                          itemBuilder: (context, index) {
+                            if (index == _chat.messages.length) {
+                              return Center(
+                                child: _chat.hasMore
+                                    ? TextButton(
+                                        onPressed: _chat.loading
+                                            ? null
+                                            : () => _chat.refresh(older: true),
+                                        child: const Text('Tin nhắn cũ hơn'),
+                                      )
+                                    : Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 20,
+                                        ),
+                                        child:
+                                            _chat.loading &&
+                                                _chat.messages.isEmpty
+                                            ? const AipmsFoxLoader(
                                                 variant:
-                                                    FroggyMascotVariant.welcome,
-                                                interactive: true,
-                                                online: true,
-                                              ),
-                                              SizedBox(height: 10),
-                                              Text(
-                                                'Chưa có tin nhắn. Gửi lời chào đầu tiên cùng F-Froggy!',
-                                                textAlign: TextAlign.center,
+                                                    FoxLoaderVariant.inline,
+                                                title:
+                                                    'Đang tải cuộc trò chuyện…',
+                                                subtitle: 'Đồng bộ tin nhắn mới nhất của nhóm…',
+                                              )
+                                            : _chat.messages.isEmpty
+                                            ? const Column(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  FroggyChatMascot(
+                                                    variant: FroggyMascotVariant
+                                                        .welcome,
+                                                    interactive: true,
+                                                    online: true,
+                                                  ),
+                                                  SizedBox(height: 10),
+                                                  Text(
+                                                    'Chưa có tin nhắn. Gửi lời chào đầu tiên cùng F-Froggy!',
+                                                    textAlign: TextAlign.center,
+                                                    style: TextStyle(
+                                                      color: AppColors.textSoft,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                    ),
+                                                  ),
+                                                ],
+                                              )
+                                            : const Text(
+                                                'Bắt đầu cuộc trò chuyện',
                                                 style: TextStyle(
-                                                  color: AppColors.textSoft,
-                                                  fontWeight: FontWeight.w600,
+                                                  color: AppColors.textMuted,
+                                                  fontSize: 12.5,
                                                 ),
                                               ),
-                                            ],
-                                          )
-                                        : const Text(
-                                            'Bắt đầu cuộc trò chuyện',
-                                            style: TextStyle(
-                                              color: AppColors.textMuted,
-                                              fontSize: 12.5,
-                                            ),
-                                          ),
-                                  ),
-                          );
-                        }
-                        final msgIdx = _chat.messages.length - 1 - index;
-                        final message = _chat.messages[msgIdx];
-                        final currentDay = _dayKey(message['createdAt']);
-                        final prevDay = msgIdx > 0
-                            ? _dayKey(_chat.messages[msgIdx - 1]['createdAt'])
-                            : null;
-                        final showDayHeader =
-                            currentDay != null && currentDay != prevDay;
-                        if (!showDayHeader) return _messageBubble(message);
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 10),
-                              child: Center(
-                                child: Container(
+                                      ),
+                              );
+                            }
+                            final msgIdx = _chat.messages.length - 1 - index;
+                            final message = _chat.messages[msgIdx];
+                            final currentDay = _dayKey(message['createdAt']);
+                            final prevDay = msgIdx > 0
+                                ? _dayKey(
+                                    _chat.messages[msgIdx - 1]['createdAt'],
+                                  )
+                                : null;
+                            final showDayHeader =
+                                currentDay != null && currentDay != prevDay;
+                            if (!showDayHeader) return _messageBubble(message);
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Padding(
                                   padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 4,
+                                    vertical: 10,
                                   ),
-                                  decoration: BoxDecoration(
-                                    color: AppColors.surfaceMuted,
-                                    borderRadius: BorderRadius.circular(999),
-                                    border: Border.all(color: AppColors.border),
-                                  ),
-                                  child: Text(
-                                    currentDay,
-                                    style: const TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: AppColors.textMuted,
+                                  child: Center(
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: AppColors.surfaceMuted,
+                                        borderRadius: BorderRadius.circular(
+                                          999,
+                                        ),
+                                        border: Border.all(
+                                          color: AppColors.border,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        currentDay,
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: AppColors.textMuted,
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                            ),
-                            _messageBubble(message),
-                          ],
-                        );
-                      },
-                    ),
+                                _messageBubble(message),
+                              ],
+                            );
+                          },
+                        ),
+                      ),
+                      if (_unseenBelowCount > 0)
+                        Positioned(
+                          right: 16,
+                          bottom: 12,
+                          child: FilledButton.icon(
+                            key: const Key('chat-unseen-pill-btn'),
+                            onPressed: () {
+                              setState(() => _unseenBelowCount = 0);
+                              if (_scroll.hasClients) {
+                                _scroll.animateTo(
+                                  0,
+                                  duration: const Duration(milliseconds: 220),
+                                  curve: Curves.easeOut,
+                                );
+                              }
+                            },
+                            icon: const Icon(Icons.arrow_downward, size: 16),
+                            label: Text('$_unseenBelowCount tin mới'),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
                 DecoratedBox(
@@ -2636,7 +3094,9 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                                           _chat.conversation?['canSend'] == true
                                           ? 'Tin nhắn'
                                           : 'Cuộc trò chuyện chỉ đọc',
-                                      counterText: '',
+                                      counterText: _composerCharLen >= 3200
+                                          ? '$_composerCharLen/4000'
+                                          : '',
                                     ),
                                   ),
                                 ),
@@ -2673,6 +3133,473 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
       ),
     ),
   );
+}
+
+class _ChatAiAssistSheet extends StatefulWidget {
+  const _ChatAiAssistSheet({
+    required this.auth,
+    required this.conversationId,
+    required this.projectId,
+    required this.initialDraft,
+    required this.onUseText,
+    required this.onJumpToMessage,
+  });
+
+  final AuthController auth;
+  final String conversationId;
+  final int? projectId;
+  final String initialDraft;
+  final ValueChanged<String> onUseText;
+  final ValueChanged<String> onJumpToMessage;
+
+  @override
+  State<_ChatAiAssistSheet> createState() => _ChatAiAssistSheetState();
+}
+
+class _ChatAiAssistSheetState extends State<_ChatAiAssistSheet> {
+  int _tab = 0; // 0=SUMMARY, 1=ASK_THREAD, 2=SUGGEST/POLISH
+  int _messageCount = 40;
+  String _tone = 'Chuyên nghiệp';
+  final _askCtrl = TextEditingController();
+  late final _draftCtrl = TextEditingController(text: widget.initialDraft);
+  bool _busy = false;
+  String? _error;
+  Json? _summaryData;
+  Json? _askData;
+  Json? _suggestData;
+
+  @override
+  void initState() {
+    super.initState();
+    _runSummary();
+  }
+
+  @override
+  void dispose() {
+    _askCtrl.dispose();
+    _draftCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _runSummary() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final res = objectOf(
+        await widget.auth.request(
+          '/api/v1/chat/conversations/${widget.conversationId}/ai/summary',
+          method: 'POST',
+          body: {'messageCount': _messageCount},
+          requestTimeout: const Duration(seconds: 90),
+        ),
+      );
+      if (mounted) setState(() => _summaryData = res);
+    } catch (error) {
+      if (mounted) setState(() => _error = errorText(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _runAssist({
+    required String mode,
+    String? query,
+    String? draftText,
+  }) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final res = objectOf(
+        await widget.auth.request(
+          '/api/v1/chat/conversations/${widget.conversationId}/ai/assist',
+          method: 'POST',
+          body: {
+            'mode': mode,
+            if (query != null && query.isNotEmpty) 'query': query,
+            if (draftText != null && draftText.isNotEmpty)
+              'draftText': draftText,
+            if (mode == 'POLISH_DRAFT') 'tone': _tone,
+            'messageCount': _messageCount,
+          },
+          requestTimeout: const Duration(seconds: 90),
+        ),
+      );
+      if (!mounted) return;
+      setState(() {
+        if (mode == 'ASK_THREAD') {
+          _askData = res;
+        } else {
+          _suggestData = res;
+        }
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = errorText(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final summary = _summaryData;
+    final smartReplies = summary != null && summary['smartReplies'] is List
+        ? (summary['smartReplies'] as List).whereType<String>().toList()
+        : const <String>[];
+    final decisions = summary != null && summary['decisions'] is List
+        ? (summary['decisions'] as List).whereType<String>().toList()
+        : const <String>[];
+    final blockers = summary != null && summary['blockers'] is List
+        ? (summary['blockers'] as List).whereType<String>().toList()
+        : const <String>[];
+    final openQuestions = summary != null && summary['openQuestions'] is List
+        ? (summary['openQuestions'] as List).whereType<String>().toList()
+        : const <String>[];
+    final actions = summary != null && summary['actionItems'] is List
+        ? (summary['actionItems'] as List)
+        : const [];
+    final suggestedMeeting =
+        summary != null && summary['suggestedMeeting'] is Map
+        ? objectOf(summary['suggestedMeeting'])
+        : null;
+
+    return KeyboardSafeSheet(
+      key: const Key('chat-ai-assist-sheet'),
+      title: 'Trợ lý Trò chuyện Octo-AI',
+      subtitle: 'Tóm tắt mạch trao đổi, hỏi đáp trích dẫn & gợi ý câu trả lời',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          HorizontalChoices(
+            children: [
+              ChoiceChip(
+                key: const Key('chat-ai-tab-summary'),
+                label: const Text('Tóm tắt'),
+                selected: _tab == 0,
+                onSelected: (_) => setState(() => _tab = 0),
+              ),
+              ChoiceChip(
+                key: const Key('chat-ai-tab-ask'),
+                label: const Text('Hỏi hội thoại'),
+                selected: _tab == 1,
+                onSelected: (_) => setState(() => _tab = 1),
+              ),
+              ChoiceChip(
+                key: const Key('chat-ai-tab-reply'),
+                label: const Text('Gợi ý & Chuốt câu'),
+                selected: _tab == 2,
+                onSelected: (_) => setState(() => _tab = 2),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (_busy)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 10),
+              child: LinearProgressIndicator(),
+            ),
+          if (_error != null) ...[Notice(_error!), const SizedBox(height: 10)],
+          if (_tab == 0) ...[
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                const Text(
+                  'Số tin gần nhất:',
+                  style: TextStyle(fontSize: 12.5, color: AppColors.textMuted),
+                ),
+                for (final cnt in const [20, 40, 80])
+                  ChoiceChip(
+                    label: Text('$cnt tin'),
+                    selected: _messageCount == cnt,
+                    onSelected: _busy
+                        ? null
+                        : (_) {
+                            setState(() => _messageCount = cnt);
+                            _runSummary();
+                          },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            if (summary != null) ...[
+              if (textOf(summary, 'summary', '').isNotEmpty)
+                Surface(
+                  accentColor: AppColors.primary,
+                  child: ContentSection(
+                    'Tóm tắt trao đổi',
+                    textOf(summary, 'summary'),
+                  ),
+                ),
+              if (decisions.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Surface(
+                  child: ContentSection(
+                    'Quyết định đã nêu',
+                    decisions.map((e) => '• $e').join('\n'),
+                  ),
+                ),
+              ],
+              if (blockers.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Surface(
+                  accentColor: AppColors.danger,
+                  child: ContentSection(
+                    'Vướng mắc',
+                    blockers.map((e) => '• $e').join('\n'),
+                  ),
+                ),
+              ],
+              if (openQuestions.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Surface(
+                  child: ContentSection(
+                    'Câu hỏi còn mở',
+                    openQuestions.map((e) => '• $e').join('\n'),
+                  ),
+                ),
+              ],
+              if (actions.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Surface(
+                  child: ContentSection(
+                    'Đầu việc gợi ý',
+                    actions.map((e) => '• $e').join('\n'),
+                  ),
+                ),
+              ],
+              if (suggestedMeeting != null && widget.projectId != null) ...[
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(context);
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => MeetingEditorScreen(
+                          auth: widget.auth,
+                          projectId: widget.projectId!,
+                        ),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.event_available_outlined, size: 18),
+                  label: Text(
+                    'Tạo lịch họp: ${textOf(suggestedMeeting, 'title', 'Họp nhóm')}',
+                  ),
+                ),
+              ],
+              if (smartReplies.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                const Text(
+                  'Chạm để điền phản hồi nhanh:',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final reply in smartReplies)
+                      ActionChip(
+                        label: Text(reply),
+                        onPressed: () {
+                          widget.onUseText(reply);
+                          Navigator.pop(context);
+                        },
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ] else if (_tab == 1) ...[
+            TextField(
+              key: const Key('chat-ai-ask-field'),
+              controller: _askCtrl,
+              maxLength: 500,
+              minLines: 1,
+              maxLines: 3,
+              decoration: const InputDecoration(
+                labelText: 'Đặt câu hỏi về cuộc trò chuyện',
+                hintText: 'Ví dụ: Nhóm đã chốt deadline phần nào?',
+              ),
+              onSubmitted: (_) {
+                final q = _askCtrl.text.trim();
+                if (q.isNotEmpty) _runAssist(mode: 'ASK_THREAD', query: q);
+              },
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              key: const Key('chat-ai-ask-submit'),
+              onPressed: _busy
+                  ? null
+                  : () {
+                      final q = _askCtrl.text.trim();
+                      if (q.isNotEmpty) {
+                        _runAssist(mode: 'ASK_THREAD', query: q);
+                      }
+                    },
+              icon: const Icon(Icons.auto_awesome_outlined, size: 18),
+              label: const Text('Hỏi Octo-AI'),
+            ),
+            if (_askData != null) ...[
+              const SizedBox(height: 12),
+              Surface(
+                accentColor: AppColors.info,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SelectableBody(textOf(_askData!, 'answer')),
+                    if (_askData!['references'] is List &&
+                        (_askData!['references'] as List).isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      const Text(
+                        'Trích dẫn tin nhắn (chạm để nhảy tới):',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      for (final ref in recordsOf(_askData!['references']))
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () {
+                              final mid = textOf(ref, 'messageId', '');
+                              if (mid.isNotEmpty) widget.onJumpToMessage(mid);
+                            },
+                            child: Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: AppColors.surfaceMuted,
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: AppColors.border),
+                              ),
+                              child: Text(
+                                '${textOf(ref, 'senderName')}: “${textOf(ref, 'excerpt')}” →',
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  color: AppColors.primary,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ] else ...[
+            FilledButton.icon(
+              key: const Key('chat-ai-suggest-replies-btn'),
+              onPressed: _busy
+                  ? null
+                  : () => _runAssist(mode: 'SUGGEST_REPLIES'),
+              icon: const Icon(Icons.quickreply_outlined, size: 18),
+              label: const Text('Gợi ý 3 câu trả lời phù hợp'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('chat-ai-polish-draft-field'),
+              controller: _draftCtrl,
+              maxLength: 2000,
+              minLines: 2,
+              maxLines: 4,
+              decoration: const InputDecoration(
+                labelText: 'Bản nháp muốn AI chuốt lại',
+                hintText: 'Nhập nội dung cần chỉnh văn phong...',
+              ),
+            ),
+            const SizedBox(height: 8),
+            HorizontalChoices(
+              children: [
+                for (final t in const [
+                  'Chuyên nghiệp',
+                  'Thân thiện',
+                  'Ngắn gọn',
+                ])
+                  ChoiceChip(
+                    label: Text(t),
+                    selected: _tone == t,
+                    onSelected: (_) => setState(() => _tone = t),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              key: const Key('chat-ai-polish-submit-btn'),
+              onPressed: _busy
+                  ? null
+                  : () {
+                      final d = _draftCtrl.text.trim();
+                      if (d.isNotEmpty) {
+                        _runAssist(mode: 'POLISH_DRAFT', draftText: d);
+                      }
+                    },
+              icon: const Icon(Icons.auto_fix_high_outlined, size: 18),
+              label: const Text('Chuốt văn phong bản nháp'),
+            ),
+            if (_suggestData != null) ...[
+              const SizedBox(height: 12),
+              if (textOf(_suggestData!, 'answer', '').isNotEmpty)
+                Surface(
+                  accentColor: AppColors.primary,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SelectableBody(textOf(_suggestData!, 'answer')),
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          onPressed: () {
+                            widget.onUseText(textOf(_suggestData!, 'answer'));
+                            Navigator.pop(context);
+                          },
+                          icon: const Icon(Icons.check, size: 16),
+                          label: const Text('Chèn vào ô nhập'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              if (_suggestData!['suggestions'] is List &&
+                  (_suggestData!['suggestions'] as List).isNotEmpty) ...[
+                const SizedBox(height: 10),
+                for (final s
+                    in (_suggestData!['suggestions'] as List)
+                        .whereType<String>())
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: OutlinedButton(
+                      onPressed: () {
+                        widget.onUseText(s);
+                        Navigator.pop(context);
+                      },
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(s),
+                      ),
+                    ),
+                  ),
+              ],
+            ],
+          ],
+        ],
+      ),
+    );
+  }
 }
 
 class ChatEditDialog extends StatefulWidget {

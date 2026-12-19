@@ -54,6 +54,9 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen> {
   StudentDashboard? _data;
   List<Json> _nextActions = const [];
+  Json? _gateTimeline;
+  int? _selectedSemesterId;
+  String _deadlineTab = 'all'; // 'urgent' | 'upcoming' | 'all'
   String? _nextActionsError;
   String? _error;
   DateTime? _offlineSavedAt;
@@ -101,8 +104,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
     String? nextActionsError;
     try {
+      final dashPath = _selectedSemesterId != null
+          ? '/api/v1/dashboards/student?semesterId=$_selectedSemesterId'
+          : '/api/v1/dashboards/student';
       final results = await Future.wait<Object?>([
-        widget.auth.getJson('/api/v1/dashboards/student'),
+        widget.auth.getJson(dashPath),
         widget.auth.request('/api/v1/students/me/next-actions').catchError((
           Object e,
         ) {
@@ -117,9 +123,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ? recordsOf(actionsJson['items'])
           : const <Json>[];
 
-      // Enrich dashboard project with live Final Lock & Box Voting workflow status
-      // when ACTIVE/FINAL_SUBMISSION so Journey Strip & Priority Cards stay in sync.
+      // Enrich dashboard project with live Final Lock, Box Voting & Gate Timeline
+      // when ACTIVE/FINAL_SUBMISSION so Journey Strip, KPIs & Priority Cards stay in sync.
       var enrichedDashboardJson = dashboardJson;
+      Json? gateTimeline;
       final rawProj = dashboardJson['project'];
       if (rawProj is Json) {
         final pid = idOf(rawProj);
@@ -129,70 +136,94 @@ class _DashboardScreenState extends State<DashboardScreen> {
             (pStatus == 'ACTIVE' || pStatus == 'FINAL_SUBMISSION') &&
             rawProj['lockWorkflowStatus'] == null &&
             rawProj['boxVotingStatus'] == null;
-        if (needsEnrich) {
+        final needsTimeline =
+            pid > 0 &&
+            (pStatus == 'ACTIVE' ||
+                pStatus == 'FINAL_SUBMISSION' ||
+                pStatus == 'COMPLETED');
+        if (needsEnrich || needsTimeline) {
           final live = await Future.wait<Object?>([
-            widget.auth
-                .request('/api/v1/projects/$pid/final-submission/lock-status')
-                .catchError((_) => null),
-            widget.auth
-                .request(
-                  '/api/v1/projects/$pid/peer-evaluations/rounds?page=1&pageSize=1',
-                )
-                .catchError((_) => null),
+            if (needsEnrich)
+              widget.auth
+                  .request('/api/v1/projects/$pid/final-submission/lock-status')
+                  .catchError((_) => null)
+            else
+              Future<Object?>.value(null),
+            if (needsEnrich)
+              widget.auth
+                  .request(
+                    '/api/v1/projects/$pid/peer-evaluations/rounds?page=1&pageSize=1',
+                  )
+                  .catchError((_) => null)
+            else
+              Future<Object?>.value(null),
+            if (needsTimeline)
+              widget.auth
+                  .request('/api/v1/projects/$pid/review-gates/timeline')
+                  .catchError((_) => null)
+            else
+              Future<Object?>.value(null),
           ]);
           final lockObj = live[0] is Map ? objectOf(live[0]) : null;
           final roundsObj = live[1] is Map ? objectOf(live[1]) : null;
-          final roundItems = roundsObj != null && roundsObj['items'] is List
-              ? recordsOf(roundsObj['items'])
-              : const <Json>[];
-          final latestRound = roundItems.isNotEmpty ? roundItems.first : null;
-          final roundStatus = latestRound == null
-              ? ''
-              : textOf(latestRound, 'status', '').toUpperCase();
-          final lockBoxStatus = lockObj != null
-              ? textOf(lockObj, 'boxVotingStatus', '').toUpperCase()
-              : '';
-          final myBallotDone =
-              latestRound != null &&
-              (latestRound['hasSubmitted'] == true ||
-                  latestRound['hasVoted'] == true ||
-                  textOf(latestRound, 'myStatus', '').toUpperCase() ==
-                      'SUBMITTED');
-          final hasActionVoting = actions.any(
-            (a) => textOf(a, 'kind', '').toUpperCase().contains('PEER'),
-          );
-          final boxVotingNeedsAction =
-              !myBallotDone &&
-              (roundStatus == 'OPEN' ||
-                  lockBoxStatus == 'OPEN' ||
-                  hasActionVoting);
-          final lockStatus = lockObj != null
-              ? textOf(
-                  lockObj,
-                  'lockWorkflowStatus',
-                  textOf(lockObj, 'status', ''),
-                )
-              : '';
-          final receiptObj = lockObj?['edunextReceipt'] is Map
-              ? objectOf(lockObj!['edunextReceipt'])
-              : null;
-          final hasEdunext =
-              lockObj != null &&
-              (lockObj['edunextSubmittedAt'] != null ||
-                  textOf(lockObj, 'edunextSubmissionUrl', '').isNotEmpty ||
-                  (receiptObj != null &&
-                      (receiptObj['submittedAt'] != null ||
-                          textOf(receiptObj, 'submissionUrl', '').isNotEmpty ||
-                          textOf(receiptObj, 'receiptCode', '').isNotEmpty)));
-          enrichedDashboardJson = {
-            ...dashboardJson,
-            'project': {
-              ...rawProj,
-              if (boxVotingNeedsAction) 'boxVotingStatus': 'OPEN',
-              if (lockStatus.isNotEmpty) 'lockWorkflowStatus': lockStatus,
-              if (hasEdunext) 'edunextSubmittedAt': 'SYNCED',
-            },
-          };
+          gateTimeline = live[2] is Map ? objectOf(live[2]) : null;
+          if (needsEnrich) {
+            final roundItems = roundsObj != null && roundsObj['items'] is List
+                ? recordsOf(roundsObj['items'])
+                : const <Json>[];
+            final latestRound = roundItems.isNotEmpty ? roundItems.first : null;
+            final roundStatus = latestRound == null
+                ? ''
+                : textOf(latestRound, 'status', '').toUpperCase();
+            final lockBoxStatus = lockObj != null
+                ? textOf(lockObj, 'boxVotingStatus', '').toUpperCase()
+                : '';
+            final myBallotDone =
+                latestRound != null &&
+                (latestRound['hasSubmitted'] == true ||
+                    latestRound['hasVoted'] == true ||
+                    textOf(latestRound, 'myStatus', '').toUpperCase() ==
+                        'SUBMITTED');
+            final hasActionVoting = actions.any(
+              (a) => textOf(a, 'kind', '').toUpperCase().contains('PEER'),
+            );
+            final boxVotingNeedsAction =
+                !myBallotDone &&
+                (roundStatus == 'OPEN' ||
+                    lockBoxStatus == 'OPEN' ||
+                    hasActionVoting);
+            final lockStatus = lockObj != null
+                ? textOf(
+                    lockObj,
+                    'lockWorkflowStatus',
+                    textOf(lockObj, 'status', ''),
+                  )
+                : '';
+            final receiptObj = lockObj?['edunextReceipt'] is Map
+                ? objectOf(lockObj!['edunextReceipt'])
+                : null;
+            final hasEdunext =
+                lockObj != null &&
+                (lockObj['edunextSubmittedAt'] != null ||
+                    textOf(lockObj, 'edunextSubmissionUrl', '').isNotEmpty ||
+                    (receiptObj != null &&
+                        (receiptObj['submittedAt'] != null ||
+                            textOf(
+                              receiptObj,
+                              'submissionUrl',
+                              '',
+                            ).isNotEmpty ||
+                            textOf(receiptObj, 'receiptCode', '').isNotEmpty)));
+            enrichedDashboardJson = {
+              ...dashboardJson,
+              'project': {
+                ...rawProj,
+                if (boxVotingNeedsAction) 'boxVotingStatus': 'OPEN',
+                if (lockStatus.isNotEmpty) 'lockWorkflowStatus': lockStatus,
+                if (hasEdunext) 'edunextSubmittedAt': 'SYNCED',
+              },
+            };
+          }
         }
       }
       final dashboard = StudentDashboard.fromJson(enrichedDashboardJson);
@@ -204,10 +235,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
       OfflineCacheStore.instance.save(accountId, 'student_dashboard', 'home', {
         'dashboard': enrichedDashboardJson,
         'nextActions': actions,
+        'gateTimeline': ?gateTimeline,
       });
       setState(() {
         _data = dashboard;
         _nextActions = actions;
+        _gateTimeline = gateTimeline;
         _nextActionsError = nextActionsError;
         _error = null;
         _offlineSavedAt = null;
@@ -429,70 +462,71 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  String _studentRoleSubtitle(StudentDashboard? dashboard) {
+    final roleTitle = switch (dashboard?.isTeamLeader) {
+      true => 'Trưởng nhóm',
+      false => 'Thành viên',
+      null => 'Sinh viên',
+    };
+    final scope =
+        dashboard?.project?.code ??
+        dashboard?.teamCode ??
+        dashboard?.teamName ??
+        '';
+    return scope.trim().isNotEmpty ? '$roleTitle · $scope' : roleTitle;
+  }
+
   Widget _overview() {
     final dashboard = _data;
     final userName = widget.auth.user?.fullName ?? '';
+    final isMemberMode = dashboard?.isTeamLeader == false;
+    final edgePad = AcademicTokens.edgePadding(context);
     return RefreshIndicator(
       onRefresh: () => _load(refresh: true),
       color: AppColors.primary,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+        padding: EdgeInsets.fromLTRB(edgePad, 14, edgePad, 28),
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              InitialsAvatar(name: userName, size: 42),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (widget.showHeading)
-                      Semantics(
-                        header: true,
-                        child: Text(
-                          'Tổng quan',
-                          style: Theme.of(context).textTheme.headlineMedium,
-                        ),
-                      ),
-                    Text(
-                      'Xin chào, $userName',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.navy,
-                      ),
-                    ),
-                    if (dashboard?.semesterName != null) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        'Học kỳ · ${dashboard!.semesterName!}',
-                        style: _caption,
-                      ),
-                    ],
-                  ],
-                ),
+          if (widget.showHeading) ...[
+            Semantics(
+              header: true,
+              child: Text(
+                'Tổng quan',
+                style: Theme.of(context).textTheme.headlineMedium,
               ),
-              const SizedBox(width: 4),
-              IconButton(
-                key: const Key('refresh-dashboard-button'),
-                tooltip: 'Làm mới tổng quan',
-                onPressed: _loading ? null : () => _load(refresh: true),
-                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                icon: _loading
-                    ? const SizedBox.square(
-                        dimension: 20,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          semanticsLabel: 'Đang cập nhật tổng quan',
-                        ),
-                      )
-                    : const Icon(Icons.refresh),
-              ),
-            ],
+            ),
+            const SizedBox(height: 10),
+          ],
+          PmsV1RoleHeader(
+            avatar: InitialsAvatar(
+              name: userName,
+              size: 44,
+              highlighted: dashboard?.isTeamLeader == true,
+            ),
+            title: 'Xin chào, $userName',
+            roleLabel: _studentRoleSubtitle(dashboard),
+            subtitle: dashboard?.semesterName != null
+                ? 'Học kỳ · ${dashboard!.semesterName!}'
+                : null,
+            onPickRole: (dashboard?.currentSemesters.length ?? 0) > 1
+                ? () => _pickSemester(dashboard!)
+                : null,
+            trailing: IconButton(
+              key: const Key('refresh-dashboard-button'),
+              tooltip: 'Làm mới tổng quan',
+              onPressed: _loading ? null : () => _load(refresh: true),
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              icon: _loading
+                  ? const SizedBox.square(
+                      dimension: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        semanticsLabel: 'Đang cập nhật tổng quan',
+                      ),
+                    )
+                  : const Icon(Icons.refresh_rounded),
+            ),
           ),
           const SizedBox(height: 16),
           if (_loading && dashboard == null)
@@ -507,18 +541,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ],
           if (_error != null) ...[_errorNotice(), const SizedBox(height: 18)],
           if (dashboard != null) ...[
-            StaggeredFadeSlide(
-              index: 0,
-              child: _WeeklyRhythmStrip(
-                asOfUtc: dashboard.asOfUtc,
-                deadlines: dashboard.deadlines,
-                onTap: _openCalendar,
-              ),
-            ),
-            const SizedBox(height: 12),
             if (dashboard.project != null) ...[
               StaggeredFadeSlide(
-                index: 1,
+                index: 0,
                 child: _StudentJourneyStrip(
                   project: dashboard.project!,
                   onStepTap: (stepIdx, activeIdx) => _handleJourneyStepTap(
@@ -531,8 +556,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
               const SizedBox(height: 12),
             ],
             ..._priorityNextActionWidgets(dashboard),
-            StaggeredFadeSlide(index: 2, child: _project(dashboard)),
-            const SizedBox(height: 14),
+            if (isMemberMode && dashboard.project != null) ...[
+              StaggeredFadeSlide(index: 1, child: _memberFocusCard(dashboard)),
+              const SizedBox(height: 14),
+            ] else ...[
+              StaggeredFadeSlide(index: 1, child: _project(dashboard)),
+              const SizedBox(height: 14),
+            ],
+            StaggeredFadeSlide(
+              index: 2,
+              child: _WeeklyRhythmStrip(
+                asOfUtc: dashboard.asOfUtc,
+                deadlines: dashboard.deadlines,
+                onTap: _openCalendar,
+              ),
+            ),
+            const SizedBox(height: 12),
             StaggeredFadeSlide(index: 3, child: _metrics(dashboard)),
             const SizedBox(height: 14),
             StaggeredFadeSlide(
@@ -719,46 +758,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
       children: [
-        AcademicHeroCard(
+        PmsV1Section(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  InitialsAvatar(name: user?.fullName ?? 'AI-PMS', size: 46),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          showAdminConsole
-                              ? 'KHÔNG GIAN QUẢN TRỊ HỆ THỐNG'
-                              : isDeptStaff
-                              ? 'KHÔNG GIAN BỘ MÔN'
-                              : 'AI-PMS MOBILE',
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.5,
-                            color: AppColors.primary,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          'Xin chào, ${user?.fullName ?? ''}',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 19,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.text,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+              PmsV1RoleHeader(
+                avatar: InitialsAvatar(
+                  name: user?.fullName ?? 'AI-PMS',
+                  size: 46,
+                ),
+                title: 'Xin chào, ${user?.fullName ?? ''}',
+                roleLabel: showAdminConsole
+                    ? 'Quản trị hệ thống'
+                    : isDeptStaff
+                    ? 'Cán bộ bộ môn'
+                    : 'AI-PMS Mobile',
+                subtitle: showAdminConsole
+                    ? 'KHÔNG GIAN QUẢN TRỊ'
+                    : isDeptStaff
+                    ? 'KHÔNG GIAN BỘ MÔN'
+                    : null,
               ),
               if (roles.isNotEmpty) ...[
                 const SizedBox(height: 12),
@@ -1174,6 +1193,137 @@ class _DashboardScreenState extends State<DashboardScreen> {
     },
   );
 
+  /// V1 Member Dashboard Focus Card (`38_member`): personal task arc gauge +
+  /// real open/overdue sub-KPIs + project summary link. Never fabricates counts.
+  Widget _memberFocusCard(StudentDashboard dashboard) {
+    final project = dashboard.project!;
+    final hasPersonalCounts =
+        dashboard.assignedDoneTasks != null &&
+        dashboard.assignedTotalTasks != null &&
+        dashboard.assignedTotalTasks! > 0;
+    final hasProjectPct = project.progressPercentage != null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        PmsV1Section(
+          key: const Key('member-focus-arc-card'),
+          title: 'Việc của tôi',
+          action: widget.onOpenProject == null
+              ? null
+              : TextButton(
+                  onPressed: widget.onOpenProject,
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(AcademicTokens.minTouch, 40),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Text(
+                    project.code,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              PmsV1ArcGauge(
+                done: hasPersonalCounts ? dashboard.assignedDoneTasks : null,
+                total: hasPersonalCounts ? dashboard.assignedTotalTasks : null,
+                explicitRatio: !hasPersonalCounts && hasProjectPct
+                    ? (project.progressPercentage! / 100).clamp(0.0, 1.0)
+                    : null,
+                centerCaption: hasPersonalCounts
+                    ? 'việc cá nhân xong'
+                    : 'tiến độ nhóm',
+                unavailableText: 'Chưa đủ dữ liệu tiến độ công việc.',
+                leftValue: '${dashboard.assignedOpenTasks}',
+                leftLabel: 'Đang làm',
+                leftColor: AppColors.primary,
+                rightValue: '${dashboard.assignedOverdueTasks}',
+                rightLabel: 'Quá hạn',
+                rightColor: dashboard.assignedOverdueTasks > 0
+                    ? AppColors.danger
+                    : AppColors.confirm,
+              ),
+              if (dashboard.ownContribution != null) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    if (dashboard.ownContribution!.onTimeRate != null)
+                      StatusBadge(
+                        'Đúng hạn ${dashboard.ownContribution!.onTimeRate!.round()}%',
+                        tone: dashboard.ownContribution!.onTimeRate! >= 80
+                            ? StatusTone.success
+                            : StatusTone.warning,
+                      ),
+                    StatusBadge(
+                      '${dashboard.ownContribution!.submittedReports} báo cáo',
+                      tone: StatusTone.info,
+                    ),
+                    StatusBadge(
+                      '${dashboard.ownContribution!.attendedMeetings} buổi họp',
+                      tone: StatusTone.neutral,
+                    ),
+                    StatusBadge(
+                      '${dashboard.ownContribution!.evidenceCount} minh chứng',
+                      tone: StatusTone.neutral,
+                    ),
+                  ],
+                ),
+              ],
+              if (_gateTimeline != null) ...[
+                const SizedBox(height: 10),
+                _buildGateAcademicKpis(_gateTimeline!),
+              ],
+              const SizedBox(height: 12),
+              const Divider(height: 1, color: AppColors.border),
+              const SizedBox(height: 10),
+              Text(
+                project.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.text,
+                ),
+              ),
+              if (project.supervisorName != null &&
+                  project.supervisorName!.trim().isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  'GVHD: ${project.supervisorName}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: AppColors.textMuted,
+                  ),
+                ),
+              ],
+              if (widget.onOpenProject != null) ...[
+                const SizedBox(height: 10),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    onPressed: widget.onOpenProject,
+                    icon: const Icon(Icons.arrow_forward_rounded, size: 17),
+                    label: const Text('Xem chi tiết đồ án'),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _project(StudentDashboard dashboard) {
     final project = dashboard.project;
     if (project == null) {
@@ -1210,6 +1360,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 key: Key('student-unverified-academic-banner'),
                 tone: NoticeTone.waiting,
                 message: 'Hồ sơ học vụ của bạn đang chờ Khoa / Bộ môn xác minh trước khi tạo hoặc tham gia nhóm đồ án. Bạn vẫn có thể kiểm tra và cập nhật thông tin hồ sơ ngay bên dưới.',
+              ),
+              const SizedBox(height: 12),
+            ],
+            if (dashboard.registrationWindow != null) ...[
+              AcademicNotice(
+                key: const Key('student-registration-window-banner'),
+                tone:
+                    dashboard.registrationWindow!.status?.toUpperCase() ==
+                        'CLOSED'
+                    ? NoticeTone.waiting
+                    : NoticeTone.info,
+                title:
+                    dashboard.registrationWindow!.name ??
+                    'Cửa sổ đăng ký đồ án',
+                message: [
+                  if (dashboard.registrationWindow!.status != null)
+                    'Trạng thái: ${statusText(dashboard.registrationWindow!.status)}',
+                  if (dashboard.registrationWindow!.startAt != null)
+                    'Mở: ${displayDate(dashboard.registrationWindow!.startAt)}',
+                  if (dashboard.registrationWindow!.endAt != null)
+                    'Đóng: ${displayDate(dashboard.registrationWindow!.endAt)}',
+                ].join(' · '),
               ),
               const SizedBox(height: 12),
             ],
@@ -1256,133 +1428,193 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
       );
     }
-    return AcademicHeroCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              StatusBadge(project.code, tone: StatusTone.primary),
-              StatusBadge(
-                dashboardStatusLabel(project.status),
-                tone: StatusBadge.toneForStatus(project.status),
-              ),
-              for (final major in project.majors)
-                MajorTag(major.$1, code: major.$2, colorHex: major.$3),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Semantics(
-            header: true,
-            child: Text(
-              project.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 18,
-                height: 1.33,
-                fontWeight: FontWeight.w700,
-                color: AppColors.text,
-              ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        PmsV1CampusHeroCard(
+          key: const Key('student-campus-hero-card'),
+          title: project.title,
+          subtitle:
+              project.supervisorName != null &&
+                  project.supervisorName!.trim().isNotEmpty
+              ? 'GVHD: ${project.supervisorName}'
+              : dashboard.teamName,
+          badges: [
+            StatusBadge(project.code, tone: StatusTone.primary),
+            StatusBadge(
+              dashboardStatusLabel(project.status),
+              tone: StatusBadge.toneForStatus(project.status),
             ),
-          ),
-          if (project.supervisorName != null &&
-              project.supervisorName!.trim().isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Row(
-              children: [
-                const Icon(
-                  Icons.school_outlined,
-                  size: 16,
-                  color: AppColors.textMuted,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    'GVHD: ${project.supervisorName}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textSoft,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+            for (final major in project.majors)
+              MajorTag(major.$1, code: major.$2, colorHex: major.$3),
           ],
-          const SizedBox(height: 12),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              if (project.progressPercentage != null) ...[
-                AcademicProgressRing(
+          ctaLabel: widget.onOpenProject != null ? 'Xem chi tiết đồ án' : null,
+          onCtaPressed: widget.onOpenProject,
+        ),
+        const SizedBox(height: 14),
+        PmsV1Section(
+          title: 'Tiến độ nhóm',
+          action: project.progressPercentage != null
+              ? AcademicProgressRing(
                   key: const Key('student-project-progress-ring'),
                   progress: (project.progressPercentage! / 100).clamp(0.0, 1.0),
-                  size: 62,
+                  size: 52,
+                  strokeWidth: 5.5,
                   color: project.progressPercentage! >= 100
                       ? AppColors.confirm
                       : AppColors.primary,
-                  caption: 'Hoàn tất',
+                )
+              : null,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (project.doneTasks != null && project.totalTasks != null)
+                PmsV1CountProgress(
+                  done: project.doneTasks,
+                  total: project.totalTasks,
+                  caption: 'việc đã xong',
+                  unavailable: 'Chưa đủ dữ liệu để hiển thị tiến độ.',
+                )
+              else if (project.progressPercentage == null)
+                const Text(
+                  'Chưa đủ dữ liệu để hiển thị tiến độ.',
+                  style: TextStyle(fontSize: 14, color: AppColors.textMuted),
+                )
+              else ...[
+                const Text(
+                  'Tiến độ hoàn thành công việc',
+                  style: TextStyle(fontSize: 13.5, color: AppColors.textMuted),
                 ),
-                const SizedBox(width: 14),
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: (project.progressPercentage! / 100).clamp(0.0, 1.0),
+                    minHeight: 8,
+                    color: project.progressPercentage! >= 100
+                        ? AppColors.confirm
+                        : AppColors.primary,
+                    backgroundColor: AppColors.surfaceMuted,
+                    semanticsLabel: 'Tiến độ công việc của đồ án',
+                    semanticsValue: '${project.progressPercentage!.round()}%',
+                  ),
+                ),
               ],
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+              if ((project.blockedTasks ?? 0) > 0 ||
+                  (project.overdueTasks ?? 0) > 0 ||
+                  (project.unassignedTasks ?? 0) > 0 ||
+                  (project.totalMilestones ?? 0) > 0) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
                   children: [
-                    Text(
-                      project.progressPercentage == null
-                          ? 'Chưa đủ dữ liệu để hiển thị tiến độ.'
-                          : 'Tiến độ hoàn thành công việc',
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textSoft,
+                    if ((project.totalMilestones ?? 0) > 0)
+                      StatusBadge(
+                        'Mốc ${project.completedMilestones ?? 0}/${project.totalMilestones}',
+                        tone: StatusTone.info,
                       ),
-                    ),
-                    if (project.progressPercentage != null) ...[
-                      const SizedBox(height: 6),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(999),
-                        child: LinearProgressIndicator(
-                          value: (project.progressPercentage! / 100).clamp(
-                            0.0,
-                            1.0,
-                          ),
-                          minHeight: 7,
-                          color: project.progressPercentage! >= 100
-                              ? AppColors.confirm
-                              : AppColors.primary,
-                          backgroundColor: AppColors.surfaceMuted,
-                          semanticsLabel: 'Tiến độ công việc của đồ án',
-                          semanticsValue:
-                              '${project.progressPercentage!.round()}%',
-                        ),
+                    if ((project.overdueTasks ?? 0) > 0)
+                      StatusBadge(
+                        '${project.overdueTasks} quá hạn',
+                        tone: StatusTone.danger,
                       ),
-                    ],
+                    if ((project.blockedTasks ?? 0) > 0)
+                      StatusBadge(
+                        '${project.blockedTasks} bị chặn',
+                        tone: StatusTone.warning,
+                      ),
+                    if ((project.unassignedTasks ?? 0) > 0)
+                      StatusBadge(
+                        '${project.unassignedTasks} chưa giao',
+                        tone: StatusTone.neutral,
+                      ),
                   ],
                 ),
-              ),
+              ],
+              if (_gateTimeline != null) ...[
+                const SizedBox(height: 10),
+                _buildGateAcademicKpis(_gateTimeline!),
+              ],
             ],
           ),
-          if (widget.onOpenProject != null) ...[
-            const SizedBox(height: 14),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: OutlinedButton.icon(
-                onPressed: widget.onOpenProject,
-                icon: const Icon(Icons.arrow_forward, size: 18),
-                label: const Text('Xem chi tiết đồ án'),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _pickSemester(StudentDashboard dashboard) async {
+    final chosen = await showModalBottomSheet<int>(
+      context: context,
+      useSafeArea: true,
+      builder: (sheetCtx) => KeyboardSafeSheet(
+        title: 'Chọn học kỳ',
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final sem in dashboard.currentSemesters)
+              PmsV1HairlineRow(
+                title: sem.name,
+                subtitle: sem.isCurrent ? 'Học kỳ hiện tại' : sem.code,
+                trailing:
+                    (_selectedSemesterId ?? dashboard.selectedSemesterId) ==
+                        sem.id
+                    ? const Icon(Icons.check_rounded, color: AppColors.primary)
+                    : null,
+                onTap: () => Navigator.pop(sheetCtx, sem.id),
               ),
-            ),
           ],
-        ],
+        ),
       ),
+    );
+    if (chosen != null && chosen != _selectedSemesterId && mounted) {
+      setState(() => _selectedSemesterId = chosen);
+      await _load(refresh: true);
+    }
+  }
+
+  Widget _buildGateAcademicKpis(Json timeline) {
+    final academic = timeline['academicProgress'] is Map
+        ? objectOf(timeline['academicProgress'])
+        : null;
+    final pct =
+        (academic?['overallProgressPercent'] as num?) ??
+        (timeline['overallProgressPercent'] as num?);
+    final passedReq =
+        (academic?['verifiedMandatoryRequirements'] as num?)?.toInt() ??
+        (academic?['passedMandatoryRequirements'] as num?)?.toInt();
+    final totalReq = (academic?['totalMandatoryRequirements'] as num?)?.toInt();
+    final defenseReady =
+        timeline['isDefenseReady'] == true ||
+        academic?['isDefenseReady'] == true;
+    if (pct == null && totalReq == null && timeline['isDefenseReady'] == null) {
+      return const SizedBox.shrink();
+    }
+    return Wrap(
+      key: const Key('student-gate-academic-kpis'),
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        if (pct != null)
+          StatusBadge(
+            'Chặng ${pct.round()}%',
+            tone: pct >= 80 ? StatusTone.success : StatusTone.primary,
+          ),
+        if (totalReq != null && totalReq > 0)
+          StatusBadge(
+            'Minh chứng ${passedReq ?? 0}/$totalReq',
+            tone: (passedReq ?? 0) >= totalReq
+                ? StatusTone.success
+                : StatusTone.info,
+          ),
+        if (timeline['isDefenseReady'] != null ||
+            academic?['isDefenseReady'] != null)
+          StatusBadge(
+            defenseReady ? 'Đủ ĐK bảo vệ' : 'Chưa đủ ĐK bảo vệ',
+            tone: defenseReady ? StatusTone.success : StatusTone.neutral,
+          ),
+      ],
     );
   }
 
@@ -1430,44 +1662,87 @@ class _DashboardScreenState extends State<DashboardScreen> {
             'Mọi hạn mới của đồ án và công việc sẽ tự động hiển thị tại đây.',
       );
     }
-    final visible = _showAllDeadlines ? deadlines : deadlines.take(4).toList();
+    final urgentList = deadlines
+        .where((d) => d.isOverdue || d.status.toUpperCase() == 'BLOCKED')
+        .toList();
+    final upcomingList = deadlines
+        .where((d) => !d.isOverdue && d.status.toUpperCase() != 'BLOCKED')
+        .toList();
+    final filtered = switch (_deadlineTab) {
+      'urgent' => urgentList,
+      'upcoming' => upcomingList,
+      _ => deadlines,
+    };
+    final visible = _showAllDeadlines ? filtered : filtered.take(4).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Surface(
-          padding: EdgeInsets.zero,
-          child: Column(
-            children: [
-              for (var index = 0; index < visible.length; index++) ...[
-                if (index > 0)
-                  const Divider(height: 1, color: AppColors.border),
-                InkWell(
-                  onTap: widget.onOpenDeadline == null
-                      ? null
-                      : () => widget.onOpenDeadline!(visible[index]),
-                  child: _DeadlineRow(deadline: visible[index]),
-                ),
-              ],
-            ],
-          ),
+        HorizontalChoices(
+          children: [
+            ChoiceChip(
+              key: const Key('deadline-tab-urgent'),
+              label: Text('Quá hạn / Bị chặn (${urgentList.length})'),
+              selected: _deadlineTab == 'urgent',
+              onSelected: (_) => setState(() => _deadlineTab = 'urgent'),
+            ),
+            ChoiceChip(
+              key: const Key('deadline-tab-upcoming'),
+              label: Text('Sắp tới (${upcomingList.length})'),
+              selected: _deadlineTab == 'upcoming',
+              onSelected: (_) => setState(() => _deadlineTab = 'upcoming'),
+            ),
+            ChoiceChip(
+              key: const Key('deadline-tab-all'),
+              label: Text('Tất cả (${deadlines.length})'),
+              selected: _deadlineTab == 'all',
+              onSelected: (_) => setState(() => _deadlineTab = 'all'),
+            ),
+          ],
         ),
-        if (deadlines.length > 4)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: () =>
-                  setState(() => _showAllDeadlines = !_showAllDeadlines),
-              icon: Icon(
-                _showAllDeadlines ? Icons.expand_less : Icons.expand_more,
-                size: 18,
-              ),
-              label: Text(
-                _showAllDeadlines
-                    ? 'Thu gọn'
-                    : 'Xem tất cả (${deadlines.length})',
-              ),
+        const SizedBox(height: 8),
+        if (filtered.isEmpty)
+          const Surface(
+            child: Text(
+              'Không có mục nào trong nhóm này.',
+              style: TextStyle(fontSize: 13.5, color: AppColors.textMuted),
+            ),
+          )
+        else ...[
+          Surface(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                for (var index = 0; index < visible.length; index++) ...[
+                  if (index > 0)
+                    const Divider(height: 1, color: AppColors.border),
+                  InkWell(
+                    onTap: widget.onOpenDeadline == null
+                        ? null
+                        : () => widget.onOpenDeadline!(visible[index]),
+                    child: _DeadlineRow(deadline: visible[index]),
+                  ),
+                ],
+              ],
             ),
           ),
+          if (filtered.length > 4)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () =>
+                    setState(() => _showAllDeadlines = !_showAllDeadlines),
+                icon: Icon(
+                  _showAllDeadlines ? Icons.expand_less : Icons.expand_more,
+                  size: 18,
+                ),
+                label: Text(
+                  _showAllDeadlines
+                      ? 'Thu gọn'
+                      : 'Xem tất cả (${filtered.length})',
+                ),
+              ),
+            ),
+        ],
       ],
     );
   }

@@ -15,6 +15,7 @@ import '../../features/workspace/activity_screen.dart';
 import '../../features/workspace/inbox_screen.dart';
 import '../../features/workspace/project_quick_actions_screen.dart';
 import '../../features/workspace/project_screen.dart';
+import '../../features/workspace/report_editor_screen.dart';
 import '../../features/workspace/tasks_screen.dart';
 import '../../features/workspace/weekly_focus_screen.dart';
 import '../../features/workspace/workspace_models.dart';
@@ -41,17 +42,34 @@ abstract final class DeepLinkRouter {
   /// treating the child entity ID as a project ID.
   static Future<int?> _resolveProjectId(
     AuthController auth,
-    int? explicitProjectId,
-  ) async {
+    int? explicitProjectId, {
+    EntityTarget? target,
+  }) async {
     if (explicitProjectId != null && explicitProjectId > 0) {
       return explicitProjectId;
     }
+    final paramPid = parseEntityId(target?.params?['projectId']);
+    if (paramPid != null) return paramPid;
     if (auth.user?.isStudent ?? false) {
       try {
         final dash = await auth.getJson('/api/v1/dashboards/student');
         final project = dash['project'];
         if (project is Map<String, dynamic>) {
           return parseEntityId(project['id']);
+        }
+      } catch (_) {}
+    } else if (auth.user?.isLecturer ?? false) {
+      try {
+        final dash = await auth.getJson(
+          '/api/v1/dashboards/supervisor?page=1&pageSize=2',
+        );
+        final projects = dash['projects'];
+        final items =
+            projects is Map<String, dynamic> && projects['items'] is List
+            ? projects['items'] as List
+            : const [];
+        if (items.length == 1 && items.first is Map<String, dynamic>) {
+          return parseEntityId((items.first as Map<String, dynamic>)['id']);
         }
       } catch (_) {}
     }
@@ -303,6 +321,31 @@ abstract final class DeepLinkRouter {
             );
           }
         }
+      case 'PROGRESS_REPORT_PERIOD':
+        final pid = await _resolveProjectId(
+          auth,
+          explicitProjectId,
+          target: target,
+        );
+        if (pid != null && pid > 0) {
+          if (isStudent) {
+            screen = ReportEditorScreen(
+              auth: auth,
+              projectId: pid,
+              initialPeriodId: target.id > 0 ? target.id : null,
+            );
+          } else {
+            screen = Scaffold(
+              appBar: AppBar(title: const Text('Báo cáo tiến độ')),
+              body: ActivityScreen(
+                auth: auth,
+                projectId: pid,
+                meetings: false,
+                onChanged: onChanged,
+              ),
+            );
+          }
+        }
       case 'PROGRESS_REPORT':
       case 'PROGRESS_REVIEW':
       case 'PROGRESS_REPORT_REVIEW':
@@ -316,13 +359,48 @@ abstract final class DeepLinkRouter {
       case 'PROJECT':
         final pid = target.id > 0 ? target.id : (explicitProjectId ?? 0);
         if (pid > 0) {
-          screen = _projectScreen(
-            auth: auth,
-            projectId: pid,
-            isLecturerOnly: isLecturerOnly,
-            onChanged: onChanged,
-            realtime: realtime,
-          );
+          final nType = (target.notificationType ?? '').toUpperCase();
+          if (nType.contains('WEEKLY_FOCUS')) {
+            screen = WeeklyFocusScreen(
+              auth: auth,
+              projectId: pid,
+              onChanged: onChanged,
+            );
+          } else if (nType.contains('FINAL_LOCK') ||
+              nType.contains('FINAL_SUBMISSION') ||
+              nType.contains('MENTOR_CHECK') ||
+              nType.contains('EDUNEXT')) {
+            screen = FinalLockScreen(
+              auth: auth,
+              projectId: pid,
+              onChanged: onChanged,
+            );
+          } else if (nType.contains('PROJECT_RESULT') ||
+              nType.contains('STUDENT_RESULT')) {
+            screen = StudentResultScreen(
+              auth: auth,
+              projectId: pid,
+              onChanged: onChanged,
+            );
+          } else if (nType.contains('PROJECT_RISK') ||
+              nType.contains('RISK_ALERT')) {
+            screen = AiHomeScreen(auth: auth, projectId: pid);
+          } else if (nType.contains('PEER_EVAL') ||
+              nType.contains('BOX_VOTING')) {
+            screen = PeerEvaluationScreen(
+              auth: auth,
+              projectId: pid,
+              onChanged: onChanged,
+            );
+          } else {
+            screen = _projectScreen(
+              auth: auth,
+              projectId: pid,
+              isLecturerOnly: isLecturerOnly,
+              onChanged: onChanged,
+              realtime: realtime,
+            );
+          }
         }
       case 'TEAM':
         if (target.id > 0) {
@@ -342,8 +420,25 @@ abstract final class DeepLinkRouter {
           );
         }
       case 'SUPERVISOR_REQUEST':
+      case 'SUPERVISOR_ASSIGNMENT':
+      case 'TEAM_LEADER_CHANGE_REQUEST':
         if (isLecturer) {
           screen = SupervisorRequestsScreen(auth: auth, onChanged: onChanged);
+        } else {
+          final pid = await _resolveProjectId(
+            auth,
+            explicitProjectId,
+            target: target,
+          );
+          if (pid != null && pid > 0) {
+            screen = _projectScreen(
+              auth: auth,
+              projectId: pid,
+              isLecturerOnly: isLecturerOnly,
+              onChanged: onChanged,
+              realtime: realtime,
+            );
+          }
         }
       case 'WORKING_AGREEMENT':
         final pid = await _resolveProjectId(auth, explicitProjectId);
@@ -365,14 +460,22 @@ abstract final class DeepLinkRouter {
         }
       case 'REVIEW_GATE':
       case 'PROJECT_GATE':
+      case 'GATE_REVIEW':
+      case 'GATE_SESSION_SCRIPT':
       case 'STAGE_REVIEW_SESSION':
-        final pid = await _resolveProjectId(auth, explicitProjectId);
+        final pid = await _resolveProjectId(
+          auth,
+          explicitProjectId,
+          target: target,
+        );
         if (pid != null && pid > 0) {
           screen = GateTimelineScreen(
             auth: auth,
             projectId: pid,
             onChanged: onChanged,
           );
+        } else if (isLecturer) {
+          screen = LecturerAssignmentsScreen(auth: auth, onChanged: onChanged);
         }
       case 'FINAL_MENTOR_CHECK':
       case 'FINAL_LOCK_APPROVAL':
@@ -408,8 +511,13 @@ abstract final class DeepLinkRouter {
           screen = AiHomeScreen(auth: auth, projectId: pid);
         }
       case 'PROJECT_RESULT':
+      case 'STUDENT_RESULT':
       case 'RESULT':
-        final pid = await _resolveProjectId(auth, explicitProjectId);
+        final pid = await _resolveProjectId(
+          auth,
+          explicitProjectId,
+          target: target,
+        );
         if (pid != null && pid > 0) {
           screen = StudentResultScreen(
             auth: auth,
@@ -418,10 +526,16 @@ abstract final class DeepLinkRouter {
           );
         }
       case 'GATE_REVIEW_ASSIGNMENT':
+      case 'REVIEW_GATE_ASSIGNMENT':
+      case 'EVALUATION_ASSIGNMENT':
         if (isLecturer) {
           screen = LecturerAssignmentsScreen(auth: auth, onChanged: onChanged);
         } else {
-          final pid = await _resolveProjectId(auth, explicitProjectId);
+          final pid = await _resolveProjectId(
+            auth,
+            explicitProjectId,
+            target: target,
+          );
           if (pid != null && pid > 0 && context.mounted) {
             return openEntity(
               context,
@@ -434,10 +548,24 @@ abstract final class DeepLinkRouter {
         }
       case 'DELIVERABLE':
       case 'DELIVERABLE_VERSION':
+      case 'EVIDENCE':
       case 'CHECKPOINT':
-        final pid = await _resolveProjectId(auth, explicitProjectId);
+        final pid = await _resolveProjectId(
+          auth,
+          explicitProjectId,
+          target: target,
+        );
         if (pid != null && pid > 0) {
           screen = ProjectTrackingScreen(auth: auth, projectId: pid);
+        } else if (isLecturer) {
+          screen = Scaffold(
+            appBar: AppBar(title: const Text('Đồ án phụ trách')),
+            body: SupervisorProjectsScreen(
+              auth: auth,
+              onChanged: onChanged,
+              realtime: realtime,
+            ),
+          );
         } else {
           screen = _WebWorkflowGuidanceScreen(
             title: labelForKind(type),

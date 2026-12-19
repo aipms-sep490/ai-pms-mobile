@@ -77,6 +77,7 @@ String statusText(Object? value) {
     'UNDER_REVIEW' => 'Đang thẩm định',
     'NOT_STARTED' => 'Chưa mở',
     'REJECTED' || 'DECLINED' => 'Đã từ chối',
+    'ASSIGNED' => 'Đã phân công',
     'REVOKED' => 'Đã thu hồi',
     'WITHDRAWN' => 'Đã rút',
     'RESOLVED' => 'Đã giải quyết',
@@ -212,11 +213,20 @@ String errorText(Object error) => error is ApiException
     : 'Không thể đọc dữ liệu. Vui lòng thử lại.';
 
 class EntityTarget {
-  const EntityTarget(this.type, this.id, {this.projectId, this.label});
+  const EntityTarget(
+    this.type,
+    this.id, {
+    this.projectId,
+    this.label,
+    this.notificationType,
+    this.params,
+  });
   final String type;
   final int id;
   final int? projectId;
   final String? label;
+  final String? notificationType;
+  final Json? params;
 
   static const supportedTypes = <String>{
     'TASK',
@@ -238,19 +248,27 @@ class EntityTarget {
     'DOCUMENT_ANNOTATION_REOPENED',
     'ANNOTATION_REVISION_READY',
     'PROGRESS_REPORT',
+    'PROGRESS_REPORT_PERIOD',
     'PROGRESS_REVIEW',
     'PROGRESS_REPORT_REVIEW',
     'TEAM_INVITATION',
     'TEAM',
+    'TEAM_LEADER_CHANGE_REQUEST',
     'SUPERVISOR_REQUEST',
+    'SUPERVISOR_ASSIGNMENT',
     'WORKING_AGREEMENT',
     'PEER_EVALUATION',
     'PROJECT_RESULT',
+    'STUDENT_RESULT',
     'RESULT',
     'REVIEW_GATE',
     'PROJECT_GATE',
+    'GATE_REVIEW',
+    'GATE_SESSION_SCRIPT',
     'STAGE_REVIEW_SESSION',
     'GATE_REVIEW_ASSIGNMENT',
+    'REVIEW_GATE_ASSIGNMENT',
+    'EVALUATION_ASSIGNMENT',
     'FINAL_SUBMISSION',
     'FINAL_SUBMISSION_CONFIRMED',
     'FINAL_MENTOR_CHECK',
@@ -260,6 +278,7 @@ class EntityTarget {
     'FINAL_LOCK_APPROVAL',
     'DELIVERABLE',
     'DELIVERABLE_VERSION',
+    'EVIDENCE',
     'CHECKPOINT',
     'CHAT',
     'CONVERSATION',
@@ -273,16 +292,28 @@ class EntityTarget {
     if (id is! int || id <= 0 || type is! String) return null;
     final normalized = type.trim().toUpperCase();
     if (!supportedTypes.contains(normalized)) return null;
-    final rawProjectId = json['projectId'];
+    final params = json['params'] is Map
+        ? Map<String, dynamic>.from(json['params'] as Map)
+        : null;
+    final rawProjectId = json['projectId'] ?? params?['projectId'];
     final projectId = rawProjectId is int && rawProjectId > 0
         ? rawProjectId
+        : rawProjectId is num && rawProjectId.toInt() > 0
+        ? rawProjectId.toInt()
         : rawProjectId is String
         ? int.tryParse(rawProjectId.trim())
+        : null;
+    final rawNotifType = json['notificationType'];
+    final notifType = rawNotifType is String && rawNotifType.trim().isNotEmpty
+        ? rawNotifType.trim().toUpperCase()
         : null;
     return EntityTarget(
       normalized,
       id,
       projectId: (projectId != null && projectId > 0) ? projectId : null,
+      label: json['title'] is String ? (json['title'] as String) : null,
+      notificationType: notifType,
+      params: params,
     );
   }
 }

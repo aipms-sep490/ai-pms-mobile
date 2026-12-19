@@ -1,3 +1,70 @@
+class OwnContributionSummary {
+  const OwnContributionSummary({
+    required this.assignedTasks,
+    required this.completedTasks,
+    this.submittedReports = 0,
+    this.attendedMeetings = 0,
+    this.evidenceCount = 0,
+    this.onTimeRate,
+    this.reworkRate,
+    this.teamSharePercent,
+  });
+
+  final int assignedTasks;
+  final int completedTasks;
+  final int submittedReports;
+  final int attendedMeetings;
+  final int evidenceCount;
+  final double? onTimeRate;
+  final double? reworkRate;
+  final double? teamSharePercent;
+
+  static OwnContributionSummary? fromJson(Object? raw) {
+    if (raw is! Map<String, dynamic>) return null;
+    final assigned = (raw['assignedTasks'] as num?)?.toInt();
+    final completed = (raw['completedTasks'] as num?)?.toInt();
+    if (assigned == null && completed == null) return null;
+    return OwnContributionSummary(
+      assignedTasks: assigned ?? 0,
+      completedTasks: completed ?? 0,
+      submittedReports: (raw['submittedReports'] as num?)?.toInt() ?? 0,
+      attendedMeetings: (raw['attendedMeetings'] as num?)?.toInt() ?? 0,
+      evidenceCount: (raw['evidenceCount'] as num?)?.toInt() ?? 0,
+      onTimeRate: (raw['onTimeRate'] as num?)?.toDouble(),
+      reworkRate: (raw['reworkRate'] as num?)?.toDouble(),
+      teamSharePercent: (raw['teamSharePercent'] as num?)?.toDouble(),
+    );
+  }
+}
+
+class DashboardSemesterOption {
+  const DashboardSemesterOption({
+    required this.id,
+    required this.name,
+    this.code,
+    this.isCurrent = false,
+  });
+
+  final int id;
+  final String name;
+  final String? code;
+  final bool isCurrent;
+}
+
+class DashboardRegistrationWindow {
+  const DashboardRegistrationWindow({
+    this.status,
+    this.startAt,
+    this.endAt,
+    this.name,
+  });
+
+  final String? status;
+  final String? startAt;
+  final String? endAt;
+  final String? name;
+}
+
 class StudentDashboard {
   const StudentDashboard({
     required this.asOfUtc,
@@ -8,12 +75,26 @@ class StudentDashboard {
     required this.assignedOpenTasks,
     required this.assignedOverdueTasks,
     required this.deadlines,
+    this.selectedSemesterId,
+    this.currentSemesters = const [],
+    this.registrationWindow,
+    this.workflowActions = const [],
     this.teamId,
+    this.teamCode,
+    this.isTeamLeader,
+    this.assignedDoneTasks,
+    this.assignedTotalTasks,
+    this.ownContribution,
+    this.contributionDataStatus,
     this.academicIssues = const [],
   });
 
   final DateTime asOfUtc;
   final String? semesterName;
+  final int? selectedSemesterId;
+  final List<DashboardSemesterOption> currentSemesters;
+  final DashboardRegistrationWindow? registrationWindow;
+  final List<Map<String, dynamic>> workflowActions;
   final String? teamName;
   final DashboardProject? project;
   final int unreadNotifications;
@@ -21,6 +102,12 @@ class StudentDashboard {
   final int assignedOverdueTasks;
   final List<DashboardDeadline> deadlines;
   final int? teamId;
+  final String? teamCode;
+  final bool? isTeamLeader;
+  final int? assignedDoneTasks;
+  final int? assignedTotalTasks;
+  final OwnContributionSummary? ownContribution;
+  final String? contributionDataStatus;
   final List<String> academicIssues;
 
   bool get isAcademicProfileUnverified =>
@@ -63,13 +150,106 @@ class StudentDashboard {
       return order == 0 ? left.key.compareTo(right.key) : order;
     });
 
+    final teamMap = team == null ? const <String, dynamic>{} : _object(team);
+    final rawRole =
+        teamMap['myRole'] ?? teamMap['memberRole'] ?? teamMap['role'];
+    final bool? isTeamLeader = teamMap['isLeader'] is bool
+        ? teamMap['isLeader'] as bool
+        : rawRole is String && rawRole.trim().isNotEmpty
+        ? switch (rawRole.trim().toUpperCase()) {
+            'LEADER' || 'TEAM_LEADER' => true,
+            'MEMBER' || 'TEAM_MEMBER' => false,
+            _ => null,
+          }
+        : null;
+    final ownContribution = OwnContributionSummary.fromJson(
+      json['ownContribution'],
+    );
+    final rawAssignedDone =
+        json['assignedDoneTasks'] ??
+        json['assignedCompletedTasks'] ??
+        ownContribution?.completedTasks;
+    final rawAssignedTotal =
+        json['assignedTotalTasks'] ?? ownContribution?.assignedTasks;
+    final rawContributionStatus = json['contributionDataStatus'];
+
+    final parsedSemesters = <DashboardSemesterOption>[];
+    final rawSemesters = context['currentSemesters'];
+    if (rawSemesters is List) {
+      for (final item in rawSemesters) {
+        if (item is Map<String, dynamic>) {
+          final id = (item['id'] as num?)?.toInt();
+          final name = item['name'] is String
+              ? (item['name'] as String).trim()
+              : '';
+          if (id != null && id > 0 && name.isNotEmpty) {
+            parsedSemesters.add(
+              DashboardSemesterOption(
+                id: id,
+                name: name,
+                code: item['code'] as String?,
+                isCurrent: item['isCurrent'] == true,
+              ),
+            );
+          }
+        }
+      }
+    }
+    DashboardRegistrationWindow? regWindow;
+    final rawPeriods = context['periods'];
+    if (rawPeriods is Map<String, dynamic>) {
+      final reg = rawPeriods['registration'] is Map<String, dynamic>
+          ? rawPeriods['registration'] as Map<String, dynamic>
+          : rawPeriods;
+      final st = reg['status'] as String?;
+      final start = (reg['startAt'] ?? reg['startDate']) as String?;
+      final end = (reg['endAt'] ?? reg['endDate']) as String?;
+      final name = reg['name'] as String?;
+      if (st != null || start != null || end != null) {
+        regWindow = DashboardRegistrationWindow(
+          status: st,
+          startAt: start,
+          endAt: end,
+          name: name,
+        );
+      }
+    }
+    final workflowActions = json['actions'] is List
+        ? (json['actions'] as List).whereType<Map<String, dynamic>>().toList()
+        : const <Map<String, dynamic>>[];
+
     return StudentDashboard(
       asOfUtc: timestamp,
       semesterName: semester == null
           ? null
           : _string(_object(semester)['name']),
-      teamName: team == null ? null : _string(_object(team)['name']),
-      teamId: team == null ? null : _object(team)['id'] as int?,
+      selectedSemesterId: semester == null
+          ? null
+          : (_object(semester)['id'] as num?)?.toInt(),
+      currentSemesters: List.unmodifiable(parsedSemesters),
+      registrationWindow: regWindow,
+      workflowActions: List.unmodifiable(workflowActions),
+      teamName: team == null ? null : _string(teamMap['name']),
+      teamId: team == null ? null : teamMap['id'] as int?,
+      teamCode: team == null
+          ? null
+          : (teamMap['code'] is String &&
+                    (teamMap['code'] as String).trim().isNotEmpty
+                ? (teamMap['code'] as String).trim()
+                : null),
+      isTeamLeader: isTeamLeader,
+      assignedDoneTasks: rawAssignedDone is num
+          ? rawAssignedDone.toInt()
+          : null,
+      assignedTotalTasks: rawAssignedTotal is num
+          ? rawAssignedTotal.toInt()
+          : null,
+      ownContribution: ownContribution,
+      contributionDataStatus:
+          rawContributionStatus is String &&
+              rawContributionStatus.trim().isNotEmpty
+          ? rawContributionStatus.trim().toUpperCase()
+          : null,
       project: json['project'] == null
           ? null
           : DashboardProject.fromJson(_object(json['project'])),
@@ -90,6 +270,13 @@ class DashboardProject {
     required this.status,
     required this.supervisorName,
     required this.progressPercentage,
+    this.doneTasks,
+    this.totalTasks,
+    this.blockedTasks,
+    this.overdueTasks,
+    this.unassignedTasks,
+    this.completedMilestones,
+    this.totalMilestones,
     this.riskLevel,
     this.riskSummary,
     this.edunextSubmitted = false,
@@ -104,6 +291,13 @@ class DashboardProject {
   final String status;
   final String? supervisorName;
   final double? progressPercentage;
+  final int? doneTasks;
+  final int? totalTasks;
+  final int? blockedTasks;
+  final int? overdueTasks;
+  final int? unassignedTasks;
+  final int? completedMilestones;
+  final int? totalMilestones;
   final String? riskLevel;
   final String? riskSummary;
   final bool edunextSubmitted;
@@ -120,6 +314,13 @@ class DashboardProject {
     final supervisor = json['supervisor'];
     final analysisValue = json['analysis'];
     double? progress;
+    int? doneTasks;
+    int? totalTasks;
+    int? blockedTasks;
+    int? overdueTasks;
+    int? unassignedTasks;
+    int? completedMilestones;
+    int? totalMilestones;
     String? riskLevel;
     String? riskSummary;
     if (analysisValue is Map<String, dynamic>) {
@@ -132,7 +333,10 @@ class DashboardProject {
       if (rawSummary is String && rawSummary.trim().isNotEmpty) {
         riskSummary = rawSummary.trim();
       }
-      if (analysisValue['dataStatus'] == 'SUFFICIENT' &&
+      final dataStatus = (analysisValue['dataStatus'] as String?)
+          ?.trim()
+          .toUpperCase();
+      if ((dataStatus == 'SUFFICIENT' || dataStatus == 'PARTIAL') &&
           analysisValue['progressSummary'] is Map<String, dynamic>) {
         final summary =
             analysisValue['progressSummary'] as Map<String, dynamic>;
@@ -140,7 +344,24 @@ class DashboardProject {
         if (value is num && value.isFinite) {
           progress = value.clamp(0, 100).toDouble();
         }
+        final rawDone = summary['doneTasks'] ?? summary['completedTasks'];
+        final rawTotal = summary['totalTasks'];
+        if (rawDone is num && rawTotal is num && rawTotal.toInt() > 0) {
+          doneTasks = rawDone.toInt();
+          totalTasks = rawTotal.toInt();
+        }
+        blockedTasks = (summary['blockedTasks'] as num?)?.toInt();
+        overdueTasks = (summary['overdueTasks'] as num?)?.toInt();
+        unassignedTasks = (summary['unassignedTasks'] as num?)?.toInt();
+        completedMilestones = (summary['completedMilestones'] as num?)?.toInt();
+        totalMilestones = (summary['totalMilestones'] as num?)?.toInt();
       }
+      blockedTasks ??= (analysisValue['blockedTasks'] as num?)?.toInt();
+      overdueTasks ??= (analysisValue['overdueTasks'] as num?)?.toInt();
+      unassignedTasks ??= (analysisValue['unassignedTasks'] as num?)?.toInt();
+      completedMilestones ??= (analysisValue['completedMilestones'] as num?)
+          ?.toInt();
+      totalMilestones ??= (analysisValue['totalMilestones'] as num?)?.toInt();
     }
     final edunextReceipt = json['edunextReceipt'];
     final edunextSubmitted =
@@ -190,6 +411,13 @@ class DashboardProject {
           ? null
           : _string(_object(supervisor)['name']),
       progressPercentage: progress,
+      doneTasks: doneTasks,
+      totalTasks: totalTasks,
+      blockedTasks: blockedTasks,
+      overdueTasks: overdueTasks,
+      unassignedTasks: unassignedTasks,
+      completedMilestones: completedMilestones,
+      totalMilestones: totalMilestones,
       riskLevel: riskLevel,
       riskSummary: riskSummary,
       edunextSubmitted: edunextSubmitted,

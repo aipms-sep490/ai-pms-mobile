@@ -9,6 +9,7 @@ import '../../core/web_app_config.dart';
 import '../../ui/app_motion.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/impact_diff_sheet.dart';
+import '../../ui/keyboard_safe_sheet.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/motion_widgets.dart';
 import '../../ui/remote_page.dart';
@@ -21,6 +22,7 @@ import 'document_annotations_sheet.dart';
 typedef _FinalHandoverData = ({
   Json lockStatus,
   Json? checklist,
+  String inferredTrackCode,
   Map<int, Json> deliverablesById,
   Map<int, Json> fileAnnotationSummaries,
   ProjectRoleContext roleContext,
@@ -95,8 +97,43 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
         widget.auth,
         widget.projectId,
       ).catchError((_) => ProjectRoleContext(projectId: widget.projectId)),
+      widget.auth
+          .request('/api/v1/projects/${widget.projectId}')
+          .catchError((_) => null),
     ]);
     final lockStatus = objectOf(results[0]);
+    var inferredTrack = textOf(lockStatus, 'trackCode', '').toUpperCase();
+    if (inferredTrack.isEmpty && results[4] is Json) {
+      final proj = results[4] as Json;
+      inferredTrack = textOf(
+        proj,
+        'trackCode',
+        textOf(proj, 'projectMode', ''),
+      ).toUpperCase();
+      if (inferredTrack.isEmpty && proj['majors'] is List) {
+        final codes = recordsOf(proj['majors'])
+            .map(
+              (m) =>
+                  textOf(m, 'majorCode', textOf(m, 'code', '')).toUpperCase(),
+            )
+            .toSet();
+        final hasMkt = codes.any((c) => c.contains('MKT') || c.contains('MAR'));
+        final hasIt = codes.any(
+          (c) =>
+              c.contains('SE') ||
+              c.contains('IT') ||
+              c.contains('AI') ||
+              c.contains('IS'),
+        );
+        if (hasMkt && hasIt) {
+          inferredTrack = 'IT_MKT';
+        } else if (hasMkt) {
+          inferredTrack = 'MKT_ONLY';
+        } else if (hasIt) {
+          inferredTrack = 'IT_ONLY';
+        }
+      }
+    }
     if (!_receiptPrefilled && lockStatus['edunextReceipt'] is Json) {
       final receipt = lockStatus['edunextReceipt'] as Json;
       _receiptCodeCtrl.text = textOf(receipt, 'receiptCode', '');
@@ -137,12 +174,344 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
     return (
       lockStatus: lockStatus,
       checklist: results[1] is Json ? results[1] as Json : null,
+      inferredTrackCode: inferredTrack,
       deliverablesById: deliverablesById,
       fileAnnotationSummaries: fileAnnotationSummaries,
       roleContext: results[3] is ProjectRoleContext
           ? results[3]! as ProjectRoleContext
           : ProjectRoleContext(projectId: widget.projectId),
     );
+  }
+
+  Future<void> _openFinalDraftEditorSheet(
+    Map<int, Json> deliverablesById,
+  ) async {
+    Json? existingDraft;
+    List<Json> periods = const [];
+    try {
+      final fetched = await Future.wait<Object?>([
+        widget.auth
+            .request(
+              '/api/v1/projects/${widget.projectId}/final-submission-draft',
+            )
+            .catchError((_) => null),
+        widget.auth
+            .request(
+              '/api/v1/projects/${widget.projectId}/final-submission-periods?page=1&pageSize=20',
+            )
+            .catchError((_) => null),
+      ]);
+      if (fetched[0] is Json) existingDraft = fetched[0] as Json;
+      final rawPeriods = fetched[1];
+      if (rawPeriods is Json && rawPeriods['items'] is List) {
+        periods = recordsOf(rawPeriods['items']);
+      } else if (rawPeriods is List) {
+        periods = recordsOf(rawPeriods);
+      }
+    } catch (_) {}
+    if (!mounted) return;
+
+    final existingItems = existingDraft?['items'] is List
+        ? recordsOf(existingDraft!['items'])
+        : const <Json>[];
+    final selectedVersionIds = <int>{
+      for (final item in existingItems)
+        if ((item['deliverableVersionId'] as num?) != null)
+          (item['deliverableVersionId'] as num).toInt(),
+    };
+    final candidates = <Json>[];
+    final seenVerIds = <int>{};
+    for (final item in existingItems) {
+      final vid = (item['deliverableVersionId'] as num?)?.toInt() ?? 0;
+      if (vid > 0 && seenVerIds.add(vid)) candidates.add(item);
+    }
+    for (final d in deliverablesById.values) {
+      final lv = d['latestVersion'] is Json ? d['latestVersion'] as Json : null;
+      final vid = (lv?['id'] ?? d['latestVersionId']) as num?;
+      if (vid != null && vid.toInt() > 0 && seenVerIds.add(vid.toInt())) {
+        candidates.add({
+          'deliverableVersionId': vid.toInt(),
+          'deliverableId': idOf(d),
+          'title': textOf(d, 'title', 'Sản phẩm #${idOf(d)}'),
+          'versionNumber':
+              lv?['versionNumber'] ?? d['latestVersionNumber'] ?? 1,
+          'versionStatus': lv?['status'] ?? d['status'] ?? 'SUBMITTED',
+        });
+      }
+    }
+
+    int? selectedPeriodId =
+        (existingDraft?['projectPeriodId'] as num?)?.toInt() ??
+        (periods.isNotEmpty ? idOf(periods.first) : null);
+    final token = textOf(existingDraft ?? const {}, 'concurrencyToken', '');
+    var saving = false;
+    String? sheetError;
+
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetCtx) => TextControllerScope(
+        initialValues: [textOf(existingDraft ?? const {}, 'notes', '')],
+        builder: (sheetCtx, ctrls) {
+          final notesCtrl = ctrls[0];
+          return StatefulBuilder(
+            builder: (sheetCtx, setSheet) => KeyboardSafeSheet(
+              title: existingDraft == null
+                  ? 'Tạo bản nháp gói cuối kỳ'
+                  : 'Chỉnh sửa gói bàn giao cuối',
+              maxHeightFraction: 0.9,
+              footer: Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: saving
+                          ? null
+                          : () => Navigator.pop(sheetCtx, false),
+                      child: const Text('Hủy'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton(
+                      key: const Key('final-draft-save-btn'),
+                      onPressed: saving
+                          ? null
+                          : () async {
+                              if (selectedPeriodId == null ||
+                                  selectedPeriodId! <= 0) {
+                                setSheet(
+                                  () => sheetError =
+                                      'Chọn đợt nộp cuối kỳ trước khi lưu.',
+                                );
+                                return;
+                              }
+                              if (selectedVersionIds.isEmpty) {
+                                setSheet(
+                                  () => sheetError = 'Chọn ít nhất 1 phiên bản sản phẩm bàn giao.',
+                                );
+                                return;
+                              }
+                              setSheet(() {
+                                saving = true;
+                                sheetError = null;
+                              });
+                              try {
+                                final isUpdate = existingDraft != null;
+                                await widget.auth.request(
+                                  '/api/v1/projects/${widget.projectId}/final-submission-draft',
+                                  method: isUpdate ? 'PUT' : 'POST',
+                                  body: <String, dynamic>{
+                                    'projectPeriodId': selectedPeriodId,
+                                    if (notesCtrl.text.trim().isNotEmpty)
+                                      'notes': notesCtrl.text.trim(),
+                                    'deliverableVersionIds': selectedVersionIds
+                                        .toList(),
+                                    if (isUpdate && token.isNotEmpty)
+                                      'concurrencyToken': token,
+                                  },
+                                );
+                                if (sheetCtx.mounted) {
+                                  Navigator.pop(sheetCtx, true);
+                                }
+                              } catch (e) {
+                                setSheet(() {
+                                  saving = false;
+                                  sheetError = errorText(e);
+                                });
+                              }
+                            },
+                      child: Text(saving ? 'Đang lưu…' : 'Lưu gói cuối'),
+                    ),
+                  ),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (sheetError != null) ...[
+                    AcademicNotice(
+                      message: sheetError!,
+                      tone: NoticeTone.problem,
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  if (periods.isNotEmpty) ...[
+                    DropdownButtonFormField<int>(
+                      initialValue:
+                          periods.any((p) => idOf(p) == selectedPeriodId)
+                          ? selectedPeriodId
+                          : idOf(periods.first),
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Đợt nộp cuối kỳ *',
+                      ),
+                      items: [
+                        for (final p in periods)
+                          DropdownMenuItem<int>(
+                            value: idOf(p),
+                            child: Text(
+                              textOf(p, 'name', 'Đợt #${idOf(p)}'),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: saving
+                          ? null
+                          : (v) => setSheet(() => selectedPeriodId = v),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  const Text(
+                    'Chọn phiên bản sản phẩm đưa vào gói cuối:',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.navy,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  if (candidates.isEmpty)
+                    const AcademicNotice(
+                      tone: NoticeTone.waiting,
+                      message: 'Chưa có phiên bản sản phẩm bàn giao nào được tải lên. Hãy nộp phiên bản ở mục Sản phẩm trước.',
+                    )
+                  else
+                    for (final c in candidates)
+                      Builder(
+                        builder: (_) {
+                          final vid =
+                              (c['deliverableVersionId'] as num?)?.toInt() ?? 0;
+                          final checked = selectedVersionIds.contains(vid);
+                          return CheckboxListTile(
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            value: checked,
+                            onChanged: saving
+                                ? null
+                                : (v) => setSheet(() {
+                                    if (v == true) {
+                                      selectedVersionIds.add(vid);
+                                    } else {
+                                      selectedVersionIds.remove(vid);
+                                    }
+                                  }),
+                            title: Text(textOf(c, 'title', 'Sản phẩm')),
+                            subtitle: Text(
+                              'v${c['versionNumber'] ?? 1} · ${statusText(c['versionStatus'])}',
+                            ),
+                          );
+                        },
+                      ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: notesCtrl,
+                    maxLength: 2000,
+                    minLines: 2,
+                    maxLines: 4,
+                    decoration: const InputDecoration(
+                      labelText: 'Ghi chú gói bàn giao cuối (tùy chọn)',
+                      hintText: 'Tóm tắt phiên bản nộp và hướng dẫn cài đặt…',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    if (saved == true && mounted) {
+      widget.onChanged?.call();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.gates,
+        SyncTopic.project,
+        SyncTopic.dashboard,
+      }, projectId: widget.projectId);
+      setState(() {
+        _failed = false;
+        _notice = 'Đã lưu bản nháp gói bàn giao cuối kỳ.';
+        _revision++;
+      });
+    }
+  }
+
+  Future<void> _deptStaffLockOverride(
+    Json lockStatus, {
+    required bool forceLock,
+  }) async {
+    if (_saving) return;
+    final decision = await showImpactDiffSheet(
+      context,
+      title: forceLock
+          ? 'Khóa cưỡng chế gói cuối (Bộ môn)?'
+          : 'Mở lại gói cuối kỳ (Bộ môn)?',
+      summary: forceLock
+          ? 'Cán bộ Bộ môn chốt bản cuối trong trường hợp đặc biệt và ghi nhận lý do vào nhật ký học vụ.'
+          : 'Mở khóa lại gói cuối đã chốt để nhóm và GVHD cập nhật lại bản bàn giao.',
+      beforeLabel: statusText(
+        textOf(lockStatus, 'lockWorkflowStatus', forceLock ? 'OPEN' : 'LOCKED'),
+      ),
+      afterLabel: forceLock ? 'Đã khóa cưỡng chế' : 'Đang mở (OPEN)',
+      consequences: forceLock
+          ? const [
+              'Sinh mã SHA-256 cố định cho bản bàn giao hiện tại.',
+              'Lý do khóa cưỡng chế hiển thị công khai trong hồ sơ đồ án.',
+            ]
+          : const [
+              'Gỡ khóa hiện tại và cho phép nhóm nộp duyệt lại từ đầu.',
+              'Mọi thao tác được lưu vết kiểm toán Bộ môn.',
+            ],
+      confirmLabel: forceLock ? 'Khóa cưỡng chế' : 'Mở lại gói cuối',
+      dangerous: true,
+      confirmIntent: ActionIntent.danger,
+      requireReason: true,
+      minReasonLength: 10,
+      reasonLabel: forceLock ? 'Lý do khóa cưỡng chế *' : 'Lý do mở lại gói *',
+      reasonHint: 'Ghi rõ lý do nghiệp vụ (tối thiểu 10 ký tự)',
+    );
+    if (!mounted || decision == null || !decision.confirmed) return;
+    setState(() {
+      _saving = true;
+      _notice = null;
+    });
+    try {
+      final token =
+          lockStatus['concurrencyToken'] ?? lockStatus['draftConcurrencyToken'];
+      await widget.auth.request(
+        '/api/v1/projects/${widget.projectId}/final-submission/${forceLock ? 'force-lock' : 'reopen'}',
+        method: 'POST',
+        body: {
+          'reason': decision.reason ?? '',
+          if (token is String && token.isNotEmpty) 'concurrencyToken': token,
+        },
+      );
+      widget.onChanged?.call();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.gates,
+        SyncTopic.project,
+        SyncTopic.dashboard,
+      }, projectId: widget.projectId);
+      if (mounted) {
+        setState(() {
+          _failed = false;
+          _notice = forceLock
+              ? 'Đã khóa cưỡng chế gói bàn giao cuối kỳ.'
+              : 'Đã mở lại gói bàn giao cuối kỳ.';
+          _revision++;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _failed = true;
+          _notice = errorText(e);
+          _revision++;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   Future<void> _copySha256(String sha256) async {
@@ -770,10 +1139,22 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
           'eduNextUrl',
           defaultEduNextPortalUrl,
         );
+        final flmUrl = textOf(externalPortals, 'flmUrl', '');
         final edunextReceipt = lockStatus['edunextReceipt'] is Json
             ? lockStatus['edunextReceipt'] as Json
             : null;
         final receiptSubmittedAt = edunextReceipt?['submittedAt'];
+        final submissionCycle =
+            (lockStatus['submissionCycle'] ?? lockStatus['cycleNumber'])
+                as num?;
+        final lockRequestedAt = lockStatus['lockRequestedAt'];
+        final lastReturnedAt = lockStatus['lastReturnedAt'];
+        final forceLockReason = textOf(lockStatus, 'forceLockReason', '');
+        final checklistDeadline =
+            data.checklist?['deadline'] ??
+            data.checklist?['submissionDeadline'];
+        final isDeptStaff = widget.auth.user?.isDepartmentStaff ?? false;
+        final offline = OfflineReadOnlyScope.isOfflineOf(context);
 
         final sha256 = textOf(
           lockStatus,
@@ -824,74 +1205,131 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
             [commonItems, mktItems, itItems].where((g) => g.isNotEmpty).length >
             1;
 
+        final actorRoleLabel = isMentorMktActor || isAssignedMentorReviewer
+            ? 'Mentor Marketing'
+            : isPrimarySupervisor
+            ? 'GVHD Chính'
+            : roleCtx.isStageReviewer
+            ? 'Phản biện Chặng'
+            : _isStudent
+            ? (roleCtx.isTeamLeader ? 'Trưởng nhóm' : 'Thành viên')
+            : (widget.auth.user?.roles.isNotEmpty == true
+                  ? roleDisplayName(widget.auth.user!.roles.first)
+                  : '');
+        final trackLabel = data.inferredTrackCode.isNotEmpty
+            ? data.inferredTrackCode
+            : textOf(
+                lockStatus,
+                'trackCode',
+                hasMentorStep ? 'IT_MKT' : '',
+              ).toUpperCase();
+
         return [
+          if (actorRoleLabel.isNotEmpty) ...[
+            PmsV1RoleHeader(
+              avatar: InitialsAvatar(
+                name: widget.auth.user?.fullName ?? 'AI-PMS',
+                size: 40,
+              ),
+              title: widget.auth.user?.fullName ?? 'Xác nhận bản cuối',
+              roleLabel: actorRoleLabel,
+              subtitle: trackLabel == 'IT_MKT'
+                  ? 'Đồ án liên ngành IT & Marketing'
+                  : trackLabel == 'MKT_ONLY'
+                  ? 'Đồ án chuyên ngành Marketing'
+                  : trackLabel == 'IT_ONLY'
+                  ? 'Đồ án chuyên ngành Công nghệ thông tin'
+                  : null,
+            ),
+            const SizedBox(height: 14),
+          ],
           AnimatedSwitcher(
             duration: AppMotion.duration(context, AppMotion.standard),
             switchInCurve: AppMotion.enter,
             switchOutCurve: AppMotion.exit,
-            child: AcademicHeroCard(
+            child: PmsV1Section(
               key: ValueKey('handover-stepper-$status-$hasMentorStep'),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      const Text(
-                        'QUY TRÌNH BÀN GIAO CUỐI KỲ',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.4,
-                          color: AppColors.primary,
-                        ),
-                      ),
-                      StatusBadge(
-                        statusText(status),
-                        tone: StatusBadge.toneForStatus(status),
-                      ),
-                    ],
+              title: 'Quy trình xác nhận',
+              action: StatusBadge(
+                statusText(status),
+                tone: StatusBadge.toneForStatus(status),
+              ),
+              child: VisualFlowStepper(
+                key: const Key('final-handover-visual-stepper'),
+                steps: [
+                  FlowStepNode(
+                    label: 'Box Voting & Gửi gói',
+                    state: isPendingMentor || isPendingSupervisor || isConfirmed
+                        ? FlowStepState.completed
+                        : boxVotingIncomplete
+                        ? FlowStepState.blocked
+                        : FlowStepState.active,
                   ),
-                  const SizedBox(height: 12),
-                  VisualFlowStepper(
-                    key: const Key('final-handover-visual-stepper'),
-                    steps: [
-                      FlowStepNode(
-                        label: 'Box Voting & Gửi gói',
-                        state:
-                            isPendingMentor ||
-                                isPendingSupervisor ||
-                                isConfirmed
-                            ? FlowStepState.completed
-                            : boxVotingIncomplete
-                            ? FlowStepState.blocked
-                            : FlowStepState.active,
-                      ),
-                      if (hasMentorStep)
-                        FlowStepNode(
-                          label: 'Mentor MKT kiểm tra',
-                          state: isPendingSupervisor || isConfirmed
-                              ? FlowStepState.completed
-                              : isPendingMentor
-                              ? FlowStepState.active
-                              : FlowStepState.pending,
-                        ),
-                      FlowStepNode(
-                        label: 'GVHD Xác nhận & EduNext',
-                        state: isConfirmed
-                            ? FlowStepState.completed
-                            : isPendingSupervisor
-                            ? FlowStepState.active
-                            : FlowStepState.pending,
-                      ),
-                    ],
+                  if (hasMentorStep)
+                    FlowStepNode(
+                      label: 'Mentor MKT kiểm tra',
+                      state: isPendingSupervisor || isConfirmed
+                          ? FlowStepState.completed
+                          : isPendingMentor
+                          ? FlowStepState.active
+                          : FlowStepState.pending,
+                    ),
+                  FlowStepNode(
+                    label: 'GVHD Xác nhận & EduNext',
+                    state: isConfirmed
+                        ? FlowStepState.completed
+                        : isPendingSupervisor
+                        ? FlowStepState.active
+                        : FlowStepState.pending,
                   ),
                 ],
               ),
             ),
           ),
+          if (submissionCycle != null ||
+              lockRequestedAt != null ||
+              checklistDeadline != null ||
+              flmUrl.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (submissionCycle != null)
+                  StatusBadge(
+                    'Lần nộp #$submissionCycle',
+                    tone: StatusTone.info,
+                  ),
+                if (lockRequestedAt != null)
+                  StatusBadge(
+                    'Gửi duyệt: ${displayDate(lockRequestedAt)}',
+                    tone: StatusTone.neutral,
+                  ),
+                if (checklistDeadline != null)
+                  StatusBadge(
+                    'Hạn cuối: ${displayDate(checklistDeadline)}',
+                    tone: StatusTone.warning,
+                  ),
+                if (externalUri(flmUrl) != null)
+                  OutlinedButton.icon(
+                    key: const Key('final-open-flm-btn'),
+                    onPressed: () => _openEduNext(flmUrl),
+                    icon: const Icon(Icons.description_outlined, size: 16),
+                    label: const Text('Biểu mẫu FLM ↗'),
+                  ),
+              ],
+            ),
+          ],
+          if (forceLockReason.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            AttentionBanner(
+              title: 'Gói bàn giao đã được Bộ môn khóa cưỡng chế',
+              message: forceLockReason,
+              icon: Icons.admin_panel_settings_outlined,
+              tone: NoticeTone.info,
+            ),
+          ],
           if (sha256.isNotEmpty) ...[
             const SizedBox(height: 12),
             Surface(
@@ -969,7 +1407,9 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
           ],
           if (lastReturnReason.isNotEmpty) ...[
             AttentionBanner(
-              title: 'Gói bàn giao vừa được trả về chỉnh sửa',
+              title: lastReturnedAt != null
+                  ? 'Gói bàn giao trả về sửa · ${displayDate(lastReturnedAt)}'
+                  : 'Gói bàn giao vừa được trả về chỉnh sửa',
               message: lastReturnReason,
               icon: Icons.reply_outlined,
               tone: NoticeTone.waiting,
@@ -1060,6 +1500,17 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
               ),
             const SizedBox(height: 8),
           ],
+          if (_isStudent && status == 'OPEN' && projectActive && !offline) ...[
+            OutlinedButton.icon(
+              key: const Key('student-edit-final-draft-btn'),
+              onPressed: _saving
+                  ? null
+                  : () => _openFinalDraftEditorSheet(data.deliverablesById),
+              icon: const Icon(Icons.edit_document, size: 18),
+              label: const Text('Soạn / cập nhật gói bàn giao cuối'),
+            ),
+            const SizedBox(height: 10),
+          ],
           if (canStudentRequest) ...[
             AcademicAction(
               buttonKey: const Key('student-request-lock-btn'),
@@ -1068,6 +1519,55 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
               glyph: const Icon(Icons.send_outlined, size: 18),
               loading: _saving,
               onPressed: () => _requestConfirmation(lockStatus),
+            ),
+            const SizedBox(height: 16),
+          ],
+          if (isDeptStaff && !offline) ...[
+            Surface(
+              key: const Key('dept-staff-lock-override-card'),
+              accentColor: AppColors.warning,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Quyền điều phối Bộ môn',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    isConfirmed
+                        ? 'Mở khóa lại gói bàn giao trong trường hợp đặc biệt có lý do hợp lệ.'
+                        : 'Khóa cưỡng chế gói bàn giao hiện tại khi nhóm/GVHD không thể thao tác đúng hạn.',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    key: Key(
+                      isConfirmed
+                          ? 'dept-reopen-final-btn'
+                          : 'dept-force-lock-final-btn',
+                    ),
+                    onPressed: _saving
+                        ? null
+                        : () => _deptStaffLockOverride(
+                            lockStatus,
+                            forceLock: !isConfirmed,
+                          ),
+                    icon: Icon(
+                      isConfirmed
+                          ? Icons.lock_open_outlined
+                          : Icons.gpp_maybe_outlined,
+                      size: 18,
+                    ),
+                    label: Text(
+                      isConfirmed ? 'Mở lại gói cuối' : 'Khóa cưỡng chế',
+                    ),
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 16),
           ],
@@ -1299,6 +1799,73 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 16),
+            ] else if (edunextReceipt != null) ...[
+              Surface(
+                key: const Key('edunext-receipt-readonly-card'),
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        const Text(
+                          'Biên nhận nộp bài EduNext',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.navy,
+                          ),
+                        ),
+                        StatusBadge(
+                          receiptSubmittedAt != null
+                              ? 'Đã nộp EduNext'
+                              : 'Chưa có biên nhận',
+                          tone: receiptSubmittedAt != null
+                              ? StatusTone.success
+                              : StatusTone.warning,
+                        ),
+                      ],
+                    ),
+                    if (textOf(
+                      edunextReceipt,
+                      'receiptCode',
+                      '',
+                    ).isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'Mã biên nhận: ${textOf(edunextReceipt, 'receiptCode')}',
+                        style: const TextStyle(fontSize: 13.5),
+                      ),
+                    ],
+                    if (receiptSubmittedAt != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        'Ghi nhận lúc: ${displayDate(receiptSubmittedAt)}',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                    ],
+                    if (externalUri(
+                          textOf(edunextReceipt, 'submissionUrl', ''),
+                        ) !=
+                        null) ...[
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: () => _openEduNext(
+                          textOf(edunextReceipt, 'submissionUrl', ''),
+                        ),
+                        icon: const Icon(Icons.open_in_new, size: 16),
+                        label: const Text('Mở bài nộp EduNext ↗'),
+                      ),
+                    ],
+                  ],
+                ),
               ),
               const SizedBox(height: 16),
             ],

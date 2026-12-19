@@ -16,6 +16,7 @@ import 'reference_rubric_sheet.dart';
 
 typedef _StageTimelineData = ({
   List<Json> stages,
+  Json? meta,
   List<Json> sessions,
   String? flmUrl,
 });
@@ -113,7 +114,7 @@ class _GateTimelineScreenState extends State<GateTimelineScreen>
 
   Json? _matchSessionForStage(Json stage, List<Json> sessions) {
     if (sessions.isEmpty) return null;
-    final gateId = _parsePositiveInt(stage['id']);
+    final gateId = _parsePositiveInt(stage['gateInstanceId'] ?? stage['id']);
     final gateCode = textOf(
       stage,
       'gateCode',
@@ -146,7 +147,7 @@ class _GateTimelineScreenState extends State<GateTimelineScreen>
     return best;
   }
 
-  Future<List<Json>> _loadStages() async {
+  Future<({List<Json> stages, Json? meta})> _loadStages() async {
     final isStudent = widget.auth.user?.isStudent ?? false;
     Object? raw;
     if (isStudent) {
@@ -166,15 +167,15 @@ class _GateTimelineScreenState extends State<GateTimelineScreen>
     }
 
     if (raw is Json && raw['gates'] is List) {
-      return recordsOf(raw['gates']);
+      return (stages: recordsOf(raw['gates']), meta: raw);
     }
     if (raw is Json && raw['items'] is List) {
-      return recordsOf(raw['items']);
+      return (stages: recordsOf(raw['items']), meta: raw);
     }
     if (raw is List) {
-      return recordsOf(raw);
+      return (stages: recordsOf(raw), meta: null);
     }
-    return const <Json>[];
+    return (stages: const <Json>[], meta: raw is Json ? raw : null);
   }
 
   Future<_StageTimelineData> _load() async {
@@ -183,8 +184,10 @@ class _GateTimelineScreenState extends State<GateTimelineScreen>
       _loadSessions(),
       _loadFlmUrl(),
     ]);
+    final stageRes = results[0]! as ({List<Json> stages, Json? meta});
     return (
-      stages: results[0] as List<Json>,
+      stages: stageRes.stages,
+      meta: stageRes.meta,
       sessions: results[1] as List<Json>,
       flmUrl: results[2] as String?,
     );
@@ -252,9 +255,113 @@ class _GateTimelineScreenState extends State<GateTimelineScreen>
       load: _load,
       content: (context, data, refresh) {
         final stages = data.stages;
+        final meta = data.meta;
         final sessions = data.sessions;
         final flmUrl = data.flmUrl;
+        final academicProgress = (meta?['academicProgress'] as num?)
+            ?.toDouble();
+        final isDefenseReady = meta?['isDefenseReady'] as bool?;
+        final defenseReadinessStatus = textOf(
+          meta ?? const {},
+          'defenseReadinessStatus',
+          '',
+        );
+        final disciplineProgress = meta?['disciplineProgress'] is List
+            ? recordsOf(meta!['disciplineProgress'])
+            : const <Json>[];
+        final hasReadinessSummary =
+            academicProgress != null ||
+            isDefenseReady != null ||
+            disciplineProgress.isNotEmpty;
         return [
+          if (hasReadinessSummary) ...[
+            Surface(
+              key: const Key('gate-timeline-readiness-summary'),
+              padding: const EdgeInsets.all(14),
+              accentColor: isDefenseReady == true
+                  ? AppColors.confirm
+                  : AppColors.primary,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      const Text(
+                        'Tổng quan tiến độ Chặng & Bảo vệ',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.navy,
+                        ),
+                      ),
+                      if (isDefenseReady != null)
+                        StatusBadge(
+                          isDefenseReady
+                              ? 'Đủ điều kiện bảo vệ'
+                              : (defenseReadinessStatus.isNotEmpty
+                                    ? statusText(defenseReadinessStatus)
+                                    : 'Chưa đủ điều kiện bảo vệ'),
+                          tone: isDefenseReady
+                              ? StatusTone.success
+                              : StatusTone.warning,
+                        ),
+                    ],
+                  ),
+                  if (academicProgress != null) ...[
+                    const SizedBox(height: 10),
+                    ProgressBarRow(
+                      label: 'Tiến độ học vụ tổng thể',
+                      valueLabel: '${academicProgress.round()}%',
+                      progress: (academicProgress / 100).clamp(0.0, 1.0),
+                      color: isDefenseReady == true
+                          ? AppColors.confirm
+                          : AppColors.primary,
+                    ),
+                  ],
+                  if (disciplineProgress.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    for (final branch in disciplineProgress)
+                      Builder(
+                        builder: (_) {
+                          final pct =
+                              (branch['progress'] as num?)?.toDouble() ?? 0.0;
+                          final scope = textOf(
+                            branch,
+                            'scope',
+                            '',
+                          ).toUpperCase();
+                          final label = textOf(
+                            branch,
+                            'name',
+                            scope == 'MKT'
+                                ? 'Chuyên ngành Marketing'
+                                : scope == 'IT' || scope == 'SE'
+                                ? 'Chuyên ngành CNTT'
+                                : 'Hạng mục chung',
+                          );
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: ProgressBarRow(
+                              label: label,
+                              valueLabel: '${pct.round()}%',
+                              progress: (pct / 100).clamp(0.0, 1.0),
+                              color: scope.contains('MKT')
+                                  ? AppColors.tagMkt
+                                  : AppColors.primary,
+                            ),
+                          );
+                        },
+                      ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+          ],
           if (flmUrl != null) ...[
             OutlinedButton.icon(
               key: const Key('open-flm-portal-btn'),
@@ -366,13 +473,14 @@ class _GateTimelineScreenState extends State<GateTimelineScreen>
     final unresolvedCritical =
         (stage['unresolvedCriticalCount'] as num?)?.toInt() ?? 0;
 
-    final session =
-        matchedSession ??
-        (stage['scheduledSession'] is Json
-            ? stage['scheduledSession'] as Json
-            : stage['reviewSession'] is Json
-            ? stage['reviewSession'] as Json
-            : null);
+    final embeddedSession = stage['scheduledSession'] is Json
+        ? stage['scheduledSession'] as Json
+        : stage['reviewSession'] is Json
+        ? stage['reviewSession'] as Json
+        : null;
+    final session = matchedSession != null && embeddedSession != null
+        ? <String, dynamic>{...embeddedSession, ...matchedSession}
+        : (matchedSession ?? embeddedSession);
     final meetingUrl = textOf(
       session ?? stage,
       'meetingUrl',

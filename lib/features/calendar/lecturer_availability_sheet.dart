@@ -57,6 +57,7 @@ class _LecturerAvailabilitySheetState
 
   late DateTime _startLocal;
   late DateTime _endLocal;
+  bool _userPickedTime = false;
 
   @override
   void initState() {
@@ -179,6 +180,29 @@ class _LecturerAvailabilitySheetState
           ? recordsOf(raw['items'])
           : const <Json>[];
       if (!mounted) return;
+      if (!_userPickedTime && rows.isNotEmpty) {
+        bool overlaps(DateTime s, DateTime e) {
+          final su = s.toUtc();
+          final eu = e.toUtc();
+          for (final row in rows) {
+            final rs = parseApiUtcTimestamp(textOf(row, 'startAt', ''));
+            final re = parseApiUtcTimestamp(textOf(row, 'endAt', ''));
+            if (rs != null && re != null && su.isBefore(re) && eu.isAfter(rs)) {
+              return true;
+            }
+          }
+          return false;
+        }
+
+        var candidateStart = _startLocal;
+        var candidateEnd = _endLocal;
+        for (var i = 0; i < 7 && overlaps(candidateStart, candidateEnd); i++) {
+          candidateStart = candidateStart.add(const Duration(days: 1));
+          candidateEnd = candidateEnd.add(const Duration(days: 1));
+        }
+        _startLocal = candidateStart;
+        _endLocal = candidateEnd;
+      }
       setState(() {
         _semesterId = semesterId;
         _blocks = rows;
@@ -216,6 +240,7 @@ class _LecturerAvailabilitySheetState
       pickedTime.minute,
     );
     setState(() {
+      _userPickedTime = true;
       if (isStart) {
         _startLocal = next;
         if (!_endLocal.isAfter(_startLocal)) {
@@ -449,7 +474,7 @@ class _LecturerAvailabilitySheetState
                 key: const Key('availability-reason-field'),
                 controller: _reasonCtrl,
                 enabled: !_saving,
-                maxLength: 200,
+                maxLength: 300,
                 decoration: const InputDecoration(
                   labelText: 'Lý do bận (tùy chọn)',
                   hintText: 'VD: Lịch giảng lớp SE1801, công tác…',

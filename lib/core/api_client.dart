@@ -232,6 +232,7 @@ class ApiClient {
     Object? body,
     Duration? requestTimeout,
     ApiUpload? upload,
+    List<ApiUpload> uploads = const [],
     bool binary = false,
     bool allowHub = false,
   }) async {
@@ -242,6 +243,7 @@ class ApiClient {
       body: body,
       requestTimeout: requestTimeout,
       upload: upload,
+      uploads: uploads,
       binary: binary,
       allowHub: allowHub,
     );
@@ -255,6 +257,7 @@ class ApiClient {
     Object? body,
     Duration? requestTimeout,
     ApiUpload? upload,
+    List<ApiUpload> uploads = const [],
     bool binary = false,
     bool allowHub = false,
   }) async {
@@ -266,6 +269,7 @@ class ApiClient {
         headers: headers,
         body: body,
         upload: upload,
+        uploads: uploads,
       );
       final response = await (() async {
         final stream = await _client.send(req);

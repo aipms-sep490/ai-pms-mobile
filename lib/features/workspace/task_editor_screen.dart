@@ -8,6 +8,7 @@ import '../../ui/remote_page.dart';
 import '../ai/ai_suite_screens.dart';
 import '../auth/auth_controller.dart';
 import '../dashboard/dashboard_model.dart';
+import 'task_v4_sheets.dart';
 import 'workspace_models.dart';
 
 List<Json> taskCreationMajors(Json project, Json requirements) {
@@ -79,12 +80,19 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
   List<Json> _sprints = [];
   List<Json> _members = [];
   List<Json> _majors = [];
+  List<Json> _projectLabels = [];
+  List<Json> _parentCandidates = [];
   final _assignees = <int>{};
   final _supporting = <int>{};
   int? _milestone;
   int? _sprintId;
   int? _storyPoints;
   int? _primary;
+  int? _parentTaskId;
+  bool _primaryMajorLocked = false;
+  String? _taskCategory;
+  String? _disciplineSubStatus;
+  String _handoffFlag = 'NONE';
   String? _priority = 'MEDIUM';
   String _initialStatus = 'TODO';
   DateTime? _start;
@@ -197,6 +205,18 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                   )
                   .catchError((_) => null)
             : Future<Object?>.value(null),
+        _creating
+            ? widget.auth
+                  .request('/api/v1/projects/${widget.projectId}/labels')
+                  .catchError((_) => null)
+            : Future<Object?>.value(null),
+        _creating
+            ? widget.auth
+                  .request(
+                    '/api/v1/tasks/project/${widget.projectId}?page=1&pageSize=30',
+                  )
+                  .catchError((_) => null)
+            : Future<Object?>.value(null),
       ]);
       final milestones = recordsOf(rest[0]);
       for (final row in milestones) {
@@ -214,6 +234,13 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
           : rawSprints is List
           ? recordsOf(rawSprints)
           : const <Json>[];
+      final projectLabels = rest[4] is List
+          ? recordsOf(rest[4])
+          : const <Json>[];
+      final rawParents = rest[5];
+      final parentCandidates = rawParents is Json && rawParents['items'] is List
+          ? recordsOf(rawParents['items'])
+          : const <Json>[];
       if (!mounted || loadVersion != _loadVersion) return;
       setState(() {
         _project = project;
@@ -223,6 +250,8 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
         _sprints = sprints;
         _members = members;
         _majors = majors;
+        _projectLabels = projectLabels;
+        _parentCandidates = parentCandidates;
         _needsReload = false;
         _error = null;
         if (!_initialized) {
@@ -311,6 +340,34 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
     _milestone = _milestones.any((row) => row['id'] == widget.milestoneId)
         ? widget.milestoneId
         : (_milestones.length == 1 ? idOf(_milestones.single) : null);
+
+    // Fix B.9: Lock primary major on Create for non-leader STUDENT_MEMBER in interdisciplinary projects
+    // when their own majorId is known and present in the project's majors.
+    final me = widget.auth.user;
+    if (_creating &&
+        _interdisciplinary &&
+        me != null &&
+        me.isStudent &&
+        !me.isLecturer) {
+      Json? myMemberRow;
+      for (final m in _members) {
+        if ((m['userId'] as num?)?.toInt() == me.id) {
+          myMemberRow = m;
+          break;
+        }
+      }
+      final isLeader = myMemberRow?['isLeader'] == true;
+      final myMajorId =
+          (myMemberRow?['majorId'] as num?)?.toInt() ?? me.majorId;
+      if (myMemberRow != null &&
+          !isLeader &&
+          myMajorId != null &&
+          _majors.any((row) => idOf(row) == myMajorId)) {
+        _primary = myMajorId;
+        _primaryMajorLocked = true;
+      }
+    }
+
     final draft = widget.initialDraft;
     if (draft == null) return;
     _title.text = textOf(draft, 'title', '');
@@ -324,12 +381,14 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
       input['milestoneTitle'] as String?,
     );
     if (milestone != null) _milestone = idOf(milestone);
-    final primary = _unique(
-      _majors,
-      'name',
-      input['primaryMajorName'] as String?,
-    );
-    if (primary != null) _primary = idOf(primary);
+    if (!_primaryMajorLocked) {
+      final primary = _unique(
+        _majors,
+        'name',
+        input['primaryMajorName'] as String?,
+      );
+      if (primary != null) _primary = idOf(primary);
+    }
     for (final name
         in (input['assigneeNames'] as List? ?? []).whereType<String>()) {
       final person = _unique(_members, 'fullName', name);
@@ -337,6 +396,29 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
     }
     if (['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].contains(input['priority'])) {
       _priority = input['priority'] as String;
+    }
+    if (input['storyPoints'] is num) {
+      _storyPoints = (input['storyPoints'] as num).toInt();
+    }
+    final rawCat = (input['taskCategory'] as String?)?.trim();
+    if (rawCat != null && v4TaskCategories.contains(rawCat)) {
+      _taskCategory = rawCat;
+    }
+    if (input['labels'] is List) {
+      final lbls = (input['labels'] as List)
+          .whereType<String>()
+          .map((s) => s.trim().toLowerCase())
+          .where((s) => s.isNotEmpty)
+          .toList();
+      if (lbls.isNotEmpty) _labels.text = lbls.join(', ');
+    }
+    if (input['initialCriteria'] is List) {
+      final crits = (input['initialCriteria'] as List)
+          .whereType<String>()
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+      if (crits.isNotEmpty) _initialCriteria.text = crits.join('\n');
     }
     _due = parseUtcTimestamp(textOf(input, 'dueAt', ''));
     _notice = 'Đã điền gợi ý AI. Kiểm tra tên, mốc, ngành và người phụ trách; các tên không khớp duy nhất cần chọn lại.';
@@ -411,6 +493,19 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
       _revealError();
       return;
     }
+    if (_creating) {
+      final crits = _parsedCriteria();
+      if (crits.length > 30) {
+        setState(() => _error = 'Tối đa 30 tiêu chí hoàn thành ban đầu.');
+        _revealError();
+        return;
+      }
+      if (crits.any((c) => c.length > 500)) {
+        setState(() => _error = 'Mỗi tiêu chí hoàn thành tối đa 500 ký tự.');
+        _revealError();
+        return;
+      }
+    }
     if (!widget.assignmentOnly &&
         !_milestones.any((m) => m['id'] == _milestone)) {
       setState(() => _error = 'Chọn mốc thuộc đồ án hiện tại.');
@@ -447,7 +542,9 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
           ? _assignees.toList()
           : {
               'milestoneId': _milestone,
-              'parentTaskId': _task?['parentTaskId'],
+              'parentTaskId': _creating
+                  ? _parentTaskId
+                  : _task?['parentTaskId'],
               'title': _title.text.trim(),
               'description': _description.text.trim().isEmpty
                   ? null
@@ -468,6 +565,12 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
               if (_creating && _sprintId != null) 'sprintId': _sprintId,
               if (_creating && _storyPoints != null)
                 'storyPoints': _storyPoints,
+              if (_creating && _taskCategory != null)
+                'taskCategory': _taskCategory,
+              if (_creating && _disciplineSubStatus != null)
+                'disciplineSubStatus': _disciplineSubStatus,
+              if (_creating && _handoffFlag != 'NONE')
+                'handoffFlag': _handoffFlag,
               if (_creating && _parsedCriteria().isNotEmpty)
                 'initialCriteria': _parsedCriteria(),
               if (_creating && _parsedLabels().isNotEmpty)
@@ -897,341 +1000,612 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                           ),
                                         ),
                                       ]),
-                                      _section(
-                                        'Kế hoạch',
-                                        'Ngày giờ theo múi giờ thiết bị.',
-                                        [
-                                          DropdownButtonFormField<String>(
-                                            initialValue: _priority,
-                                            isExpanded: true,
-                                            itemHeight: null,
-                                            decoration: const InputDecoration(
-                                              labelText: 'Ưu tiên',
-                                            ),
-                                            items: [
-                                              const DropdownMenuItem(
-                                                value: null,
-                                                child: Text('Chưa chọn'),
-                                              ),
-                                              for (final v in [
-                                                'LOW',
-                                                'MEDIUM',
-                                                'HIGH',
-                                                'CRITICAL',
-                                              ])
-                                                DropdownMenuItem(
-                                                  value: v,
-                                                  child: Text(statusText(v)),
-                                                ),
-                                            ],
-                                            onChanged: (v) => setState(() {
-                                              _priority = v;
-                                              _dirty = true;
-                                            }),
+                                      _section('Kế hoạch', 'Ngày giờ theo múi giờ thiết bị.', [
+                                        DropdownButtonFormField<String>(
+                                          initialValue: _priority,
+                                          isExpanded: true,
+                                          itemHeight: null,
+                                          decoration: const InputDecoration(
+                                            labelText: 'Ưu tiên',
                                           ),
-                                          if (_creating) ...[
-                                            const SizedBox(height: 12),
-                                            Surface(
-                                              padding: EdgeInsets.zero,
-                                              color: AppColors.surfaceMuted,
-                                              child: ExpansionTile(
-                                                key: const ValueKey(
-                                                  'task-editor-advanced',
-                                                ),
-                                                tilePadding:
-                                                    const EdgeInsets.symmetric(
-                                                      horizontal: 14,
-                                                    ),
-                                                childrenPadding:
-                                                    const EdgeInsets.fromLTRB(
-                                                      14,
-                                                      0,
-                                                      14,
-                                                      14,
-                                                    ),
-                                                title: const Text(
-                                                  'Tùy chọn nâng cao',
-                                                  style: TextStyle(
-                                                    fontSize: 14,
-                                                    fontWeight: FontWeight.w700,
-                                                    color: AppColors.text,
+                                          items: [
+                                            const DropdownMenuItem(
+                                              value: null,
+                                              child: Text('Chưa chọn'),
+                                            ),
+                                            for (final v in [
+                                              'LOW',
+                                              'MEDIUM',
+                                              'HIGH',
+                                              'CRITICAL',
+                                            ])
+                                              DropdownMenuItem(
+                                                value: v,
+                                                child: Text(statusText(v)),
+                                              ),
+                                          ],
+                                          onChanged: (v) => setState(() {
+                                            _priority = v;
+                                            _dirty = true;
+                                          }),
+                                        ),
+                                        if (_creating) ...[
+                                          const SizedBox(height: 12),
+                                          Surface(
+                                            padding: EdgeInsets.zero,
+                                            color: AppColors.surfaceMuted,
+                                            child: ExpansionTile(
+                                              key: const ValueKey(
+                                                'task-editor-advanced',
+                                              ),
+                                              tilePadding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 14,
                                                   ),
-                                                ),
-                                                subtitle: const Text(
-                                                  'Trạng thái, đợt làm việc, nhãn phân loại & Trọng tâm tuần',
-                                                  style: TextStyle(
-                                                    fontSize: 12,
-                                                    color: AppColors.textMuted,
+                                              childrenPadding:
+                                                  const EdgeInsets.fromLTRB(
+                                                    14,
+                                                    0,
+                                                    14,
+                                                    14,
                                                   ),
+                                              title: const Text(
+                                                'Tùy chọn nâng cao',
+                                                style: TextStyle(
+                                                  fontSize: 14,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: AppColors.text,
                                                 ),
-                                                children: [
-                                                  const SizedBox(height: 8),
-                                                  DropdownButtonFormField<
-                                                    String
-                                                  >(
+                                              ),
+                                              subtitle: const Text(
+                                                'Trạng thái, đợt làm việc, nhãn phân loại & Trọng tâm tuần',
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  color: AppColors.textMuted,
+                                                ),
+                                              ),
+                                              children: [
+                                                const SizedBox(height: 8),
+                                                DropdownButtonFormField<String>(
+                                                  initialValue: _initialStatus,
+                                                  isExpanded: true,
+                                                  itemHeight: null,
+                                                  decoration:
+                                                      const InputDecoration(
+                                                        labelText: 'Trạng thái khởi tạo',
+                                                      ),
+                                                  items: const [
+                                                    DropdownMenuItem(
+                                                      value: 'TODO',
+                                                      child: Text('Cần làm'),
+                                                    ),
+                                                    DropdownMenuItem(
+                                                      value: 'IN_PROGRESS',
+                                                      child: Text(
+                                                        'Đang làm ngay',
+                                                      ),
+                                                    ),
+                                                  ],
+                                                  onChanged: (v) =>
+                                                      setState(() {
+                                                        _initialStatus =
+                                                            v ?? 'TODO';
+                                                        _dirty = true;
+                                                      }),
+                                                ),
+                                                if (_sprints.isNotEmpty) ...[
+                                                  const SizedBox(height: 14),
+                                                  DropdownButtonFormField<int?>(
+                                                    key: ValueKey(
+                                                      'sprint/$_sprintId',
+                                                    ),
                                                     initialValue:
-                                                        _initialStatus,
+                                                        _sprints.any(
+                                                          (s) =>
+                                                              s['id'] ==
+                                                              _sprintId,
+                                                        )
+                                                        ? _sprintId
+                                                        : null,
                                                     isExpanded: true,
                                                     itemHeight: null,
                                                     decoration:
                                                         const InputDecoration(
-                                                          labelText: 'Trạng thái khởi tạo',
+                                                          labelText: 'Đợt làm việc (không bắt buộc)',
                                                         ),
-                                                    items: const [
-                                                      DropdownMenuItem(
-                                                        value: 'TODO',
-                                                        child: Text('Cần làm'),
-                                                      ),
-                                                      DropdownMenuItem(
-                                                        value: 'IN_PROGRESS',
+                                                    items: [
+                                                      const DropdownMenuItem<
+                                                        int?
+                                                      >(
+                                                        value: null,
                                                         child: Text(
-                                                          'Đang làm ngay',
+                                                          'Chưa gắn đợt làm việc',
                                                         ),
                                                       ),
-                                                    ],
-                                                    onChanged: (v) =>
-                                                        setState(() {
-                                                          _initialStatus =
-                                                              v ?? 'TODO';
-                                                          _dirty = true;
-                                                        }),
-                                                  ),
-                                                  if (_sprints.isNotEmpty) ...[
-                                                    const SizedBox(height: 14),
-                                                    DropdownButtonFormField<
-                                                      int?
-                                                    >(
-                                                      key: ValueKey(
-                                                        'sprint/$_sprintId',
-                                                      ),
-                                                      initialValue:
-                                                          _sprints.any(
-                                                            (s) =>
-                                                                s['id'] ==
-                                                                _sprintId,
-                                                          )
-                                                          ? _sprintId
-                                                          : null,
-                                                      isExpanded: true,
-                                                      itemHeight: null,
-                                                      decoration:
-                                                          const InputDecoration(
-                                                            labelText: 'Đợt làm việc (không bắt buộc)',
-                                                          ),
-                                                      items: [
-                                                        const DropdownMenuItem<
-                                                          int?
-                                                        >(
-                                                          value: null,
+                                                      for (final s in _sprints)
+                                                        DropdownMenuItem<int?>(
+                                                          value: idOf(s),
                                                           child: Text(
-                                                            'Chưa gắn đợt làm việc',
+                                                            textOf(s, 'name'),
+                                                            maxLines: 2,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
                                                           ),
-                                                        ),
-                                                        for (final s
-                                                            in _sprints)
-                                                          DropdownMenuItem<
-                                                            int?
-                                                          >(
-                                                            value: idOf(s),
-                                                            child: Text(
-                                                              textOf(s, 'name'),
-                                                              maxLines: 2,
-                                                              overflow:
-                                                                  TextOverflow
-                                                                      .ellipsis,
-                                                            ),
-                                                          ),
-                                                      ],
-                                                      onChanged: (v) =>
-                                                          setState(() {
-                                                            _sprintId = v;
-                                                            _dirty = true;
-                                                          }),
-                                                    ),
-                                                  ],
-                                                  const SizedBox(height: 14),
-                                                  const Align(
-                                                    alignment:
-                                                        Alignment.centerLeft,
-                                                    child: Text(
-                                                      'Điểm độ khó (không bắt buộc)',
-                                                      style: TextStyle(
-                                                        fontSize: 13.5,
-                                                        fontWeight:
-                                                            FontWeight.w600,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                  const SizedBox(height: 6),
-                                                  HorizontalChoices(
-                                                    key: const PageStorageKey(
-                                                      'task-editor-sp-choices',
-                                                    ),
-                                                    children: [
-                                                      ChoiceChip(
-                                                        label: const Text(
-                                                          'Chưa đặt',
-                                                        ),
-                                                        selected:
-                                                            _storyPoints ==
-                                                            null,
-                                                        onSelected: (_) =>
-                                                            setState(() {
-                                                              _storyPoints =
-                                                                  null;
-                                                              _dirty = true;
-                                                            }),
-                                                      ),
-                                                      for (final pts in const [
-                                                        1,
-                                                        2,
-                                                        3,
-                                                        5,
-                                                        8,
-                                                        13,
-                                                      ])
-                                                        ChoiceChip(
-                                                          label: Text(
-                                                            '$pts SP',
-                                                          ),
-                                                          selected:
-                                                              _storyPoints ==
-                                                              pts,
-                                                          onSelected: (_) =>
-                                                              setState(() {
-                                                                _storyPoints =
-                                                                    pts;
-                                                                _dirty = true;
-                                                              }),
                                                         ),
                                                     ],
-                                                  ),
-                                                  const SizedBox(height: 14),
-                                                  TextFormField(
-                                                    controller:
-                                                        _initialCriteria,
-                                                    minLines: 2,
-                                                    maxLines: 5,
-                                                    onChanged: (_) => setState(
-                                                      () => _dirty = true,
-                                                    ),
-                                                    decoration:
-                                                        const InputDecoration(
-                                                          labelText: 'Tiêu chí hoàn thành ban đầu (mỗi dòng 1 mục)',
-                                                          alignLabelWithHint:
-                                                              true,
-                                                        ),
-                                                  ),
-                                                  const SizedBox(height: 14),
-                                                  TextFormField(
-                                                    key: const Key(
-                                                      'task-editor-labels-field',
-                                                    ),
-                                                    controller: _labels,
-                                                    onChanged: (_) => setState(
-                                                      () => _dirty = true,
-                                                    ),
-                                                    decoration:
-                                                        const InputDecoration(
-                                                          labelText: 'Nhãn / Tags (tùy chọn, phân cách dấu phẩy)',
-                                                          hintText: 'Ví dụ: backend, dot-3, tai-lieu',
-                                                          helperText: 'Chỉ dùng chữ thường không dấu, số, dấu "-" (tối đa 10 nhãn).',
-                                                        ),
-                                                    validator: (_) {
-                                                      final tags =
-                                                          _parsedLabels();
-                                                      if (tags.length > 10) {
-                                                        return 'Tối đa 10 nhãn cho mỗi công việc.';
-                                                      }
-                                                      for (final tag in tags) {
-                                                        if (!_labelSlugPattern
-                                                            .hasMatch(tag)) {
-                                                          return 'Nhãn "$tag" không hợp lệ (chỉ a–z, 0–9 và "-", tối đa 32 ký tự).';
-                                                        }
-                                                      }
-                                                      return null;
-                                                    },
-                                                  ),
-                                                  const SizedBox(height: 6),
-                                                  SwitchListTile(
-                                                    key: const Key(
-                                                      'task-editor-pin-focus-switch',
-                                                    ),
-                                                    contentPadding:
-                                                        EdgeInsets.zero,
-                                                    title: const Text(
-                                                      'Ghim ngay vào Trọng tâm tuần',
-                                                      style: TextStyle(
-                                                        fontSize: 14,
-                                                        fontWeight:
-                                                            FontWeight.w600,
-                                                      ),
-                                                    ),
-                                                    subtitle: const Text(
-                                                      'Tự động đưa vào danh sách ưu tiên tuần hiện tại sau khi tạo.',
-                                                      style: TextStyle(
-                                                        fontSize: 12,
-                                                        color:
-                                                            AppColors.textMuted,
-                                                      ),
-                                                    ),
-                                                    value: _pinWeeklyFocus,
                                                     onChanged: (v) =>
                                                         setState(() {
-                                                          _pinWeeklyFocus = v;
+                                                          _sprintId = v;
                                                           _dirty = true;
                                                         }),
                                                   ),
                                                 ],
-                                              ),
-                                            ),
-                                          ],
-                                          const SizedBox(height: 12),
-                                          for (final start in [true, false])
-                                            ListTile(
-                                              contentPadding: EdgeInsets.zero,
-                                              leading: const Icon(
-                                                Icons.calendar_today_outlined,
-                                              ),
-                                              title: Text(
-                                                start
-                                                    ? 'Bắt đầu dự kiến'
-                                                    : 'Hạn hoàn thành',
-                                              ),
-                                              subtitle: Text(
-                                                displayDate(
-                                                  (start ? _start : _due)
-                                                      ?.toUtc()
-                                                      .toIso8601String(),
+                                                const SizedBox(height: 14),
+                                                const Align(
+                                                  alignment:
+                                                      Alignment.centerLeft,
+                                                  child: Text(
+                                                    'Điểm độ khó (không bắt buộc)',
+                                                    style: TextStyle(
+                                                      fontSize: 13.5,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                    ),
+                                                  ),
                                                 ),
-                                              ),
-                                              onTap: () => _pickDate(start),
-                                              trailing:
-                                                  (start ? _start : _due) ==
-                                                      null
-                                                  ? const Icon(
-                                                      Icons.chevron_right,
-                                                    )
-                                                  : IconButton(
-                                                      tooltip: start
-                                                          ? 'Bỏ thời gian bắt đầu'
-                                                          : 'Bỏ hạn hoàn thành',
-                                                      onPressed: () =>
+                                                const SizedBox(height: 6),
+                                                HorizontalChoices(
+                                                  key: const PageStorageKey(
+                                                    'task-editor-sp-choices',
+                                                  ),
+                                                  children: [
+                                                    ChoiceChip(
+                                                      label: const Text(
+                                                        'Chưa đặt',
+                                                      ),
+                                                      selected:
+                                                          _storyPoints == null,
+                                                      onSelected: (_) =>
                                                           setState(() {
-                                                            if (start) {
-                                                              _start = null;
-                                                            } else {
-                                                              _due = null;
-                                                            }
+                                                            _storyPoints = null;
                                                             _dirty = true;
                                                           }),
-                                                      icon: const Icon(
-                                                        Icons.clear,
+                                                    ),
+                                                    for (final pts in const [
+                                                      1,
+                                                      2,
+                                                      3,
+                                                      5,
+                                                      8,
+                                                      13,
+                                                    ])
+                                                      ChoiceChip(
+                                                        label: Text('$pts SP'),
+                                                        selected:
+                                                            _storyPoints == pts,
+                                                        onSelected: (_) =>
+                                                            setState(() {
+                                                              _storyPoints =
+                                                                  pts;
+                                                              _dirty = true;
+                                                            }),
+                                                      ),
+                                                  ],
+                                                ),
+                                                const SizedBox(height: 14),
+                                                TextFormField(
+                                                  controller: _initialCriteria,
+                                                  minLines: 2,
+                                                  maxLines: 5,
+                                                  onChanged: (_) => setState(
+                                                    () => _dirty = true,
+                                                  ),
+                                                  decoration:
+                                                      const InputDecoration(
+                                                        labelText: 'Tiêu chí hoàn thành ban đầu (mỗi dòng 1 mục)',
+                                                        helperText: 'Tối đa 30 mục · mỗi mục tối đa 500 ký tự.',
+                                                        alignLabelWithHint:
+                                                            true,
+                                                      ),
+                                                ),
+                                                const SizedBox(height: 14),
+                                                DropdownButtonFormField<
+                                                  String?
+                                                >(
+                                                  key: const Key(
+                                                    'task-editor-category-field',
+                                                  ),
+                                                  initialValue: _taskCategory,
+                                                  isExpanded: true,
+                                                  itemHeight: null,
+                                                  decoration:
+                                                      const InputDecoration(
+                                                        labelText: 'Danh mục công việc (5 trục)',
+                                                      ),
+                                                  items: [
+                                                    const DropdownMenuItem<
+                                                      String?
+                                                    >(
+                                                      value: null,
+                                                      child: Text(
+                                                        'Chưa phân loại',
                                                       ),
                                                     ),
+                                                    for (final c
+                                                        in v4TaskCategories)
+                                                      DropdownMenuItem<String?>(
+                                                        value: c,
+                                                        child: Text(
+                                                          taskCategoryLabel(c),
+                                                        ),
+                                                      ),
+                                                  ],
+                                                  onChanged: (v) =>
+                                                      setState(() {
+                                                        _taskCategory = v;
+                                                        _dirty = true;
+                                                      }),
+                                                ),
+                                                const SizedBox(height: 12),
+                                                DropdownButtonFormField<
+                                                  String?
+                                                >(
+                                                  key: const Key(
+                                                    'task-editor-substatus-field',
+                                                  ),
+                                                  initialValue:
+                                                      _disciplineSubStatus,
+                                                  isExpanded: true,
+                                                  itemHeight: null,
+                                                  decoration:
+                                                      const InputDecoration(
+                                                        labelText: 'Trạng thái chuyên môn',
+                                                      ),
+                                                  items: [
+                                                    const DropdownMenuItem<
+                                                      String?
+                                                    >(
+                                                      value: null,
+                                                      child: Text('Không đặt'),
+                                                    ),
+                                                    for (final s
+                                                        in v4AllSubStatuses)
+                                                      DropdownMenuItem<String?>(
+                                                        value: s,
+                                                        child: Text(
+                                                          disciplineSubStatusLabel(
+                                                            s,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                  ],
+                                                  onChanged: (v) => setState(
+                                                    () {
+                                                      _disciplineSubStatus = v;
+                                                      _dirty = true;
+                                                    },
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 12),
+                                                DropdownButtonFormField<String>(
+                                                  key: const Key(
+                                                    'task-editor-handoff-field',
+                                                  ),
+                                                  initialValue: _handoffFlag,
+                                                  isExpanded: true,
+                                                  decoration:
+                                                      const InputDecoration(
+                                                        labelText: 'Cờ bàn giao liên ngành',
+                                                      ),
+                                                  items: [
+                                                    for (final f
+                                                        in v4HandoffFlags)
+                                                      DropdownMenuItem(
+                                                        value: f,
+                                                        child: Text(
+                                                          f == 'NONE'
+                                                              ? 'Không chờ bàn giao'
+                                                              : statusText(f),
+                                                        ),
+                                                      ),
+                                                  ],
+                                                  onChanged: (v) =>
+                                                      setState(() {
+                                                        _handoffFlag =
+                                                            v ?? 'NONE';
+                                                        _dirty = true;
+                                                      }),
+                                                ),
+                                                if (_parentCandidates
+                                                    .isNotEmpty) ...[
+                                                  const SizedBox(height: 12),
+                                                  DropdownButtonFormField<int?>(
+                                                    key: const Key(
+                                                      'task-editor-parent-field',
+                                                    ),
+                                                    initialValue:
+                                                        _parentCandidates.any(
+                                                          (t) =>
+                                                              idOf(t) ==
+                                                              _parentTaskId,
+                                                        )
+                                                        ? _parentTaskId
+                                                        : null,
+                                                    isExpanded: true,
+                                                    decoration:
+                                                        const InputDecoration(
+                                                          labelText: 'Công việc cha (tùy chọn)',
+                                                        ),
+                                                    items: [
+                                                      const DropdownMenuItem<
+                                                        int?
+                                                      >(
+                                                        value: null,
+                                                        child: Text(
+                                                          'Không có việc cha',
+                                                        ),
+                                                      ),
+                                                      for (final p
+                                                          in _parentCandidates)
+                                                        DropdownMenuItem<int?>(
+                                                          value: idOf(p),
+                                                          child: Text(
+                                                            textOf(
+                                                              p,
+                                                              'title',
+                                                              'Việc #${idOf(p)}',
+                                                            ),
+                                                            maxLines: 1,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                          ),
+                                                        ),
+                                                    ],
+                                                    onChanged: (v) =>
+                                                        setState(() {
+                                                          _parentTaskId = v;
+                                                          _dirty = true;
+                                                        }),
+                                                  ),
+                                                ],
+                                                if (_projectLabels
+                                                    .isNotEmpty) ...[
+                                                  const SizedBox(height: 12),
+                                                  Wrap(
+                                                    spacing: 6,
+                                                    runSpacing: 6,
+                                                    children: [
+                                                      for (final pl
+                                                          in _projectLabels)
+                                                        Builder(
+                                                          builder: (_) {
+                                                            final slug = textOf(
+                                                              pl,
+                                                              'slug',
+                                                            );
+                                                            final current =
+                                                                _parsedLabels();
+                                                            final active =
+                                                                current
+                                                                    .contains(
+                                                                      slug,
+                                                                    );
+                                                            return FilterChip(
+                                                              label: Text(
+                                                                textOf(
+                                                                  pl,
+                                                                  'name',
+                                                                  slug,
+                                                                ),
+                                                              ),
+                                                              selected: active,
+                                                              onSelected: (checked) {
+                                                                final next =
+                                                                    List<
+                                                                      String
+                                                                    >.of(
+                                                                      current,
+                                                                    );
+                                                                if (checked &&
+                                                                    !next
+                                                                        .contains(
+                                                                          slug,
+                                                                        ) &&
+                                                                    next.length <
+                                                                        10) {
+                                                                  next.add(
+                                                                    slug,
+                                                                  );
+                                                                } else if (!checked) {
+                                                                  next.remove(
+                                                                    slug,
+                                                                  );
+                                                                }
+                                                                setState(() {
+                                                                  _labels.text =
+                                                                      next.join(
+                                                                        ', ',
+                                                                      );
+                                                                  _dirty = true;
+                                                                });
+                                                              },
+                                                            );
+                                                          },
+                                                        ),
+                                                    ],
+                                                  ),
+                                                ],
+                                                const SizedBox(height: 14),
+                                                TextFormField(
+                                                  key: const Key(
+                                                    'task-editor-labels-field',
+                                                  ),
+                                                  controller: _labels,
+                                                  onChanged: (_) => setState(
+                                                    () => _dirty = true,
+                                                  ),
+                                                  decoration:
+                                                      const InputDecoration(
+                                                        labelText: 'Nhãn / Tags (tùy chọn, phân cách dấu phẩy)',
+                                                        hintText: 'Ví dụ: backend, dot-3, tai-lieu',
+                                                        helperText: 'Chỉ dùng chữ thường không dấu, số, dấu "-" (tối đa 10 nhãn).',
+                                                      ),
+                                                  validator: (_) {
+                                                    final tags =
+                                                        _parsedLabels();
+                                                    if (tags.length > 10) {
+                                                      return 'Tối đa 10 nhãn cho mỗi công việc.';
+                                                    }
+                                                    for (final tag in tags) {
+                                                      if (!_labelSlugPattern
+                                                          .hasMatch(tag)) {
+                                                        return 'Nhãn "$tag" không hợp lệ (chỉ a–z, 0–9 và "-", tối đa 32 ký tự).';
+                                                      }
+                                                    }
+                                                    return null;
+                                                  },
+                                                ),
+                                                const SizedBox(height: 6),
+                                                SwitchListTile(
+                                                  key: const Key(
+                                                    'task-editor-pin-focus-switch',
+                                                  ),
+                                                  contentPadding:
+                                                      EdgeInsets.zero,
+                                                  title: const Text(
+                                                    'Ghim ngay vào Trọng tâm tuần',
+                                                    style: TextStyle(
+                                                      fontSize: 14,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                    ),
+                                                  ),
+                                                  subtitle: const Text(
+                                                    'Tự động đưa vào danh sách ưu tiên tuần hiện tại sau khi tạo.',
+                                                    style: TextStyle(
+                                                      fontSize: 12,
+                                                      color:
+                                                          AppColors.textMuted,
+                                                    ),
+                                                  ),
+                                                  value: _pinWeeklyFocus,
+                                                  onChanged: (v) =>
+                                                      setState(() {
+                                                        _pinWeeklyFocus = v;
+                                                        _dirty = true;
+                                                      }),
+                                                ),
+                                              ],
                                             ),
+                                          ),
                                         ],
-                                      ),
+                                        const SizedBox(height: 12),
+                                        if (_milestone != null)
+                                          ...() {
+                                            final m = _milestones
+                                                .cast<Json?>()
+                                                .firstWhere(
+                                                  (row) =>
+                                                      row != null &&
+                                                      row['id'] == _milestone,
+                                                  orElse: () => null,
+                                                );
+                                            if (m == null ||
+                                                (m['startDate'] == null &&
+                                                    m['dueDate'] == null)) {
+                                              return const <Widget>[];
+                                            }
+                                            return [
+                                              Text(
+                                                'Khung thời gian mốc: ${displayDate(m['startDate'])} → ${displayDate(m['dueDate'])}',
+                                                style: const TextStyle(
+                                                  fontSize: 12.5,
+                                                  color: AppColors.textMuted,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 8),
+                                            ];
+                                          }(),
+                                        Wrap(
+                                          spacing: 6,
+                                          runSpacing: 6,
+                                          children: [
+                                            for (final preset in const [
+                                              ('Hôm nay', 0),
+                                              ('+3 ngày', 3),
+                                              ('+7 ngày', 7),
+                                            ])
+                                              ActionChip(
+                                                label: Text(
+                                                  'Hạn: ${preset.$1}',
+                                                ),
+                                                onPressed: () {
+                                                  final base = DateTime.now()
+                                                      .add(
+                                                        Duration(
+                                                          days: preset.$2,
+                                                        ),
+                                                      );
+                                                  setState(() {
+                                                    _due = DateTime(
+                                                      base.year,
+                                                      base.month,
+                                                      base.day,
+                                                      23,
+                                                      59,
+                                                    );
+                                                    _dirty = true;
+                                                  });
+                                                },
+                                              ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 6),
+                                        for (final start in [true, false])
+                                          ListTile(
+                                            contentPadding: EdgeInsets.zero,
+                                            leading: const Icon(
+                                              Icons.calendar_today_outlined,
+                                            ),
+                                            title: Text(
+                                              start
+                                                  ? 'Bắt đầu dự kiến'
+                                                  : 'Hạn hoàn thành',
+                                            ),
+                                            subtitle: Text(
+                                              displayDate(
+                                                (start ? _start : _due)
+                                                    ?.toUtc()
+                                                    .toIso8601String(),
+                                              ),
+                                            ),
+                                            onTap: () => _pickDate(start),
+                                            trailing:
+                                                (start ? _start : _due) == null
+                                                ? const Icon(
+                                                    Icons.chevron_right,
+                                                  )
+                                                : IconButton(
+                                                    tooltip: start
+                                                        ? 'Bỏ thời gian bắt đầu'
+                                                        : 'Bỏ hạn hoàn thành',
+                                                    onPressed: () =>
+                                                        setState(() {
+                                                          if (start) {
+                                                            _start = null;
+                                                          } else {
+                                                            _due = null;
+                                                          }
+                                                          _dirty = true;
+                                                        }),
+                                                    icon: const Icon(
+                                                      Icons.clear,
+                                                    ),
+                                                  ),
+                                          ),
+                                      ]),
                                     ],
                                     if (_creating)
                                       _section(
@@ -1247,6 +1621,9 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                               labelText: _interdisciplinary
                                                   ? 'Ngành chính (bắt buộc)'
                                                   : 'Ngành chính',
+                                              helperText: _primaryMajorLocked
+                                                  ? 'Khóa theo ngành của bạn (chỉ Trưởng nhóm / GVHD được tạo việc cho ngành khác).'
+                                                  : null,
                                             ),
                                             items: [
                                               const DropdownMenuItem(
@@ -1264,11 +1641,13 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                                   ),
                                                 ),
                                             ],
-                                            onChanged: (v) => setState(() {
-                                              _primary = v;
-                                              _supporting.remove(v);
-                                              _dirty = true;
-                                            }),
+                                            onChanged: _primaryMajorLocked
+                                                ? null
+                                                : (v) => setState(() {
+                                                    _primary = v;
+                                                    _supporting.remove(v);
+                                                    _dirty = true;
+                                                  }),
                                             validator: (v) =>
                                                 (_interdisciplinary ||
                                                         _supporting

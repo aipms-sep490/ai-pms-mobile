@@ -553,13 +553,39 @@ class SubmissionPreflightScreen extends StatefulWidget {
 
 class _SubmissionPreflightScreenState extends State<SubmissionPreflightScreen> {
   String _target = 'FINAL_SUBMISSION';
+  int? _targetGateId;
+  List<Json> _gates = const [];
   bool _running = false;
   Json? _result;
   String? _error;
 
+  Future<void> _loadProjectGates() async {
+    if (_gates.isNotEmpty) return;
+    try {
+      final raw = await widget.auth.request(
+        '/api/v1/projects/${widget.projectId}/review-gates',
+      );
+      final list = raw is Json && raw['gates'] is List
+          ? recordsOf(raw['gates'])
+          : raw is List
+          ? recordsOf(raw)
+          : const <Json>[];
+      if (mounted && list.isNotEmpty) {
+        final firstId = int.tryParse(
+          '${list.first['gateInstanceId'] ?? list.first['id'] ?? ''}',
+        );
+        setState(() {
+          _gates = list;
+          _targetGateId ??= firstId;
+        });
+      }
+    } catch (_) {}
+  }
+
   Future<void> _runCheck() async {
     if (_running) return;
     final activeTarget = _target;
+    final activeGateId = activeTarget == 'REVIEW_GATE' ? _targetGateId : null;
     setState(() {
       _running = true;
       _error = null;
@@ -569,7 +595,11 @@ class _SubmissionPreflightScreenState extends State<SubmissionPreflightScreen> {
         await widget.auth.request(
           '/api/v1/ai-suite/projects/${widget.projectId}/submissions/preflight',
           method: 'POST',
-          body: {'target': activeTarget},
+          body: {
+            'target': activeTarget,
+            if (activeGateId != null && activeGateId > 0)
+              'targetId': activeGateId,
+          },
           requestTimeout: _suiteTimeout,
         ),
       );
@@ -628,10 +658,55 @@ class _SubmissionPreflightScreenState extends State<SubmissionPreflightScreen> {
                                   _result = null;
                                   _error = null;
                                 });
+                                if (entry.key == 'REVIEW_GATE') {
+                                  _loadProjectGates();
+                                }
                               },
                       ),
                   ],
                 ),
+                if (_target == 'REVIEW_GATE' && _gates.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<int>(
+                    key: const Key('preflight-gate-picker'),
+                    initialValue:
+                        _gates.any(
+                          (g) =>
+                              int.tryParse(
+                                '${g['gateInstanceId'] ?? g['id'] ?? ''}',
+                              ) ==
+                              _targetGateId,
+                        )
+                        ? _targetGateId
+                        : int.tryParse(
+                            '${_gates.first['gateInstanceId'] ?? _gates.first['id'] ?? ''}',
+                          ),
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Chọn Chặng cần rà soát',
+                    ),
+                    items: [
+                      for (final g in _gates)
+                        if ((int.tryParse(
+                                  '${g['gateInstanceId'] ?? g['id'] ?? ''}',
+                                ) ??
+                                0) >
+                            0)
+                          DropdownMenuItem<int>(
+                            value: int.parse(
+                              '${g['gateInstanceId'] ?? g['id']}',
+                            ),
+                            child: Text(
+                              '${textOf(g, 'code', textOf(g, 'gateCode', 'Chặng'))} · ${textOf(g, 'title', textOf(g, 'gateName', ''))}',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                    ],
+                    onChanged: _running
+                        ? null
+                        : (v) => setState(() => _targetGateId = v),
+                  ),
+                ],
                 const SizedBox(height: 14),
                 if (_error != null) ...[
                   Notice(_error!, retry: _running ? null : _runCheck),
@@ -1112,6 +1187,18 @@ class _ContributionFairnessScreenState
                               color: AppColors.onNavyMuted,
                             ),
                           ),
+                          if (_fairness!['meta'] is Json &&
+                              (_fairness!['meta'] as Json)['generatedAt'] !=
+                                  null) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              'Cập nhật: ${displayDate((_fairness!['meta'] as Json)['generatedAt'])}',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                color: AppColors.onNavyMuted,
+                              ),
+                            ),
+                          ],
                         ],
                         const SizedBox(height: 14),
                         FilledButton.icon(
@@ -1321,7 +1408,18 @@ class _ContributionFairnessScreenState
                         ),
                       ),
                       const SizedBox(height: 4),
-                      StatusBadge(_fairnessSignalLabel(signal), tone: tone),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          StatusBadge(_fairnessSignalLabel(signal), tone: tone),
+                          if (textOf(m, 'role', '').isNotEmpty)
+                            StatusBadge(
+                              roleDisplayName(textOf(m, 'role')),
+                              tone: StatusTone.neutral,
+                            ),
+                        ],
+                      ),
                     ],
                   ),
                 ),
@@ -1329,7 +1427,19 @@ class _ContributionFairnessScreenState
             ),
             const SizedBox(height: 10),
             Text(
-              'Công việc: ${m['tasksCompleted'] ?? 0}/${m['tasksAssigned'] ?? 0} xong · ${m['tasksOverdue'] ?? 0} quá hạn · Họp: ${m['meetingsAttended'] ?? 0}',
+              [
+                'Công việc: ${m['tasksCompleted'] ?? 0}/${m['tasksAssigned'] ?? 0} xong',
+                '${m['tasksOverdue'] ?? 0} quá hạn',
+                if (m['criteriaCompleted'] != null)
+                  'Tiêu chí: ${m['criteriaCompleted']}',
+                if (m['commentCount'] != null) 'Trao đổi: ${m['commentCount']}',
+                'Họp: ${m['meetingsAttended'] ?? 0}',
+                if (m['speechSharePercent'] is num &&
+                    (m['speechSharePercent'] as num) > 0)
+                  'Phát biểu: ${(m['speechSharePercent'] as num).toStringAsFixed(0)}%',
+                if (m['averagePeerRating'] is num)
+                  'Đánh giá chéo TB: ${(m['averagePeerRating'] as num).toStringAsFixed(1)}',
+              ].join(' · '),
               style: const TextStyle(
                 fontSize: 12.5,
                 color: AppColors.textMuted,
@@ -1576,6 +1686,758 @@ String _fairnessSignalLabel(String raw) => switch (raw.toUpperCase()) {
   'LOW_SYSTEM_HIGH_PEER' => 'Tiến độ thấp · Đánh giá chéo cao',
   _ => humanizeDisplayText(raw),
 };
+
+/// Sprint Retrospective AI screen backed by
+/// `POST /api/v1/ai-suite/projects/{id}/sprints/{sprintId}/retrospective`.
+class SprintRetrospectiveScreen extends StatefulWidget {
+  const SprintRetrospectiveScreen({
+    super.key,
+    required this.auth,
+    required this.projectId,
+  });
+
+  final AuthController auth;
+  final int projectId;
+
+  @override
+  State<SprintRetrospectiveScreen> createState() =>
+      _SprintRetrospectiveScreenState();
+}
+
+class _SprintRetrospectiveScreenState extends State<SprintRetrospectiveScreen> {
+  List<Json> _sprints = const [];
+  int? _selectedSprintId;
+  bool _loading = true;
+  bool _running = false;
+  Json? _retro;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSprints();
+  }
+
+  Future<void> _loadSprints() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final raw = await widget.auth.request(
+        '/api/v1/projects/${widget.projectId}/sprints',
+      );
+      final list = raw is List
+          ? recordsOf(raw)
+          : raw is Json && raw['items'] is List
+          ? recordsOf(raw['items'])
+          : const <Json>[];
+      if (!mounted) return;
+      setState(() {
+        _sprints = list;
+        _selectedSprintId = list.isNotEmpty ? idOf(list.first) : null;
+        _loading = false;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = errorText(e);
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _runRetro() async {
+    final sid = _selectedSprintId;
+    if (_running || sid == null || sid <= 0) return;
+    setState(() {
+      _running = true;
+      _error = null;
+    });
+    try {
+      final res = objectOf(
+        await widget.auth.request(
+          '/api/v1/ai-suite/projects/${widget.projectId}/sprints/$sid/retrospective',
+          method: 'POST',
+          body: const {},
+          requestTimeout: _suiteTimeout,
+        ),
+      );
+      if (mounted) setState(() => _retro = res);
+    } catch (e) {
+      if (mounted) setState(() => _error = errorText(e));
+    } finally {
+      if (mounted) setState(() => _running = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final wentWell = _retro?['wentWell'] is List
+        ? (_retro!['wentWell'] as List).whereType<String>().toList()
+        : const <String>[];
+    final needsImp = _retro?['needsImprovement'] is List
+        ? (_retro!['needsImprovement'] as List).whereType<String>().toList()
+        : const <String>[];
+    final bottlenecks = _retro?['bottlenecks'] is List
+        ? (_retro!['bottlenecks'] as List).whereType<String>().toList()
+        : const <String>[];
+    final nextActions = _retro?['nextSprintActions'] is List
+        ? (_retro!['nextSprintActions'] as List).whereType<String>().toList()
+        : const <String>[];
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Hồi cứu Sprint (AI)')),
+      body: SafeArea(
+        top: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+              children: [
+                if (_error != null) ...[
+                  Notice(_error!, retry: _running ? null : _loadSprints),
+                  const SizedBox(height: 12),
+                ],
+                if (_loading)
+                  const SkeletonList(itemCount: 3)
+                else if (_sprints.isEmpty)
+                  const EmptyStateCard(
+                    icon: Icons.autorenew_outlined,
+                    title: 'Đồ án chưa có Sprint nào.',
+                    subtitle: 'Tạo Sprint ở mục Công việc để dùng AI hồi cứu tổng kết cuối Sprint.',
+                  )
+                else ...[
+                  FormSectionCard(
+                    title: 'Chọn Sprint cần hồi cứu',
+                    icon: Icons.flag_outlined,
+                    children: [
+                      DropdownButtonFormField<int>(
+                        key: const Key('sprint-retro-picker'),
+                        initialValue:
+                            _sprints.any((s) => idOf(s) == _selectedSprintId)
+                            ? _selectedSprintId
+                            : idOf(_sprints.first),
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'Sprint'),
+                        items: [
+                          for (final s in _sprints)
+                            DropdownMenuItem<int>(
+                              value: idOf(s),
+                              child: Text(
+                                '${textOf(s, 'name', 'Sprint #${idOf(s)}')} (${statusText(s['status'])})',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                        onChanged: _running
+                            ? null
+                            : (v) => setState(() => _selectedSprintId = v),
+                      ),
+                      const SizedBox(height: 12),
+                      FilledButton.icon(
+                        key: const Key('sprint-retro-run-btn'),
+                        onPressed: _running ? null : _runRetro,
+                        icon: const Icon(Icons.auto_awesome_outlined, size: 18),
+                        label: Text(
+                          _running
+                              ? 'Đang phân tích hồi cứu…'
+                              : 'Chạy Hồi cứu Sprint AI',
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_retro != null) ...[
+                    const SizedBox(height: 16),
+                    NavyHeroCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            textOf(
+                              _retro!,
+                              'sprintName',
+                              'Hồi cứu Sprint',
+                            ).toUpperCase(),
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.8,
+                              color: AppColors.amber,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            textOf(_retro!, 'headline', 'Tổng kết Sprint'),
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.onNavy,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              HeroMetricPill(
+                                label: 'Tổng việc',
+                                value: '${_retro!['totalTasks'] ?? 0}',
+                                icon: Icons.list_alt_outlined,
+                              ),
+                              HeroMetricPill(
+                                label: 'Hoàn tất',
+                                value: '${_retro!['completedTasks'] ?? 0}',
+                                icon: Icons.check_circle_outline,
+                              ),
+                              HeroMetricPill(
+                                label: 'Chưa xong / Trễ',
+                                value:
+                                    '${_retro!['overdueOrIncompleteTasks'] ?? 0}',
+                                icon: Icons.warning_amber_rounded,
+                                highlight:
+                                    ((_retro!['overdueOrIncompleteTasks']
+                                            as num?) ??
+                                        0) >
+                                    0,
+                              ),
+                            ],
+                          ),
+                          if (textOf(
+                            _retro!,
+                            'executiveSummary',
+                            '',
+                          ).isNotEmpty) ...[
+                            const SizedBox(height: 10),
+                            Text(
+                              textOf(_retro!, 'executiveSummary'),
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                height: 1.45,
+                                color: AppColors.onNavyMuted,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    if (wentWell.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Surface(
+                        accentColor: AppColors.confirm,
+                        child: ContentSection(
+                          'Điểm làm tốt',
+                          wentWell.map((e) => '• $e').join('\n'),
+                        ),
+                      ),
+                    ],
+                    if (needsImp.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Surface(
+                        accentColor: AppColors.warning,
+                        child: ContentSection(
+                          'Cần cải thiện',
+                          needsImp.map((e) => '• $e').join('\n'),
+                        ),
+                      ),
+                    ],
+                    if (bottlenecks.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      _NumberedAlertListCard(
+                        title: 'Nút thắt trong Sprint',
+                        icon: Icons.warning_amber_rounded,
+                        items: bottlenecks,
+                      ),
+                    ],
+                    if (nextActions.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Surface(
+                        accentColor: AppColors.primary,
+                        child: ContentSection(
+                          'Hành động đề xuất cho Sprint tới',
+                          nextActions.map((e) => '• $e').join('\n'),
+                        ),
+                      ),
+                    ],
+                  ],
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Non-grading V5.2 Deliverable AI Review screen backed by
+/// `/api/v1/projects/{id}/ai/deliverables/{verId}/review` and
+/// `/api/v1/projects/{id}/ai/deliverable-reviews`.
+class DeliverableAiReviewScreen extends StatefulWidget {
+  const DeliverableAiReviewScreen({
+    super.key,
+    required this.auth,
+    required this.projectId,
+  });
+
+  final AuthController auth;
+  final int projectId;
+
+  @override
+  State<DeliverableAiReviewScreen> createState() =>
+      _DeliverableAiReviewScreenState();
+}
+
+class _DeliverableAiReviewScreenState extends State<DeliverableAiReviewScreen> {
+  List<Json> _versions = const [];
+  List<Json> _rubrics = const [];
+  List<Json> _history = const [];
+  int? _selectedVersionId;
+  int? _selectedRubricId;
+  String _scope = 'MAJOR_SPECIFIC';
+  bool _loading = true;
+  bool _running = false;
+  Json? _review;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final res = await Future.wait<Object?>([
+        widget.auth
+            .request(
+              '/api/v1/projects/${widget.projectId}/deliverables?page=1&pageSize=50',
+            )
+            .catchError((_) => null),
+        widget.auth
+            .request(
+              '/api/v1/academic/assistant/review-rubrics?projectId=${widget.projectId}',
+            )
+            .catchError((_) => const <Json>[]),
+        widget.auth
+            .request(
+              '/api/v1/projects/${widget.projectId}/ai/deliverable-reviews',
+            )
+            .catchError((_) => const <Json>[]),
+      ]);
+      final delivRaw = res[0];
+      final delivs = delivRaw is Json && delivRaw['items'] is List
+          ? recordsOf(delivRaw['items'])
+          : delivRaw is List
+          ? recordsOf(delivRaw)
+          : const <Json>[];
+      final versions = <Json>[];
+      for (final d in delivs) {
+        final lv = d['latestVersion'] is Json
+            ? d['latestVersion'] as Json
+            : null;
+        final vid = (lv?['id'] ?? d['latestVersionId']) as num?;
+        if (vid != null && vid.toInt() > 0) {
+          versions.add({
+            'id': vid.toInt(),
+            'title':
+                '${textOf(d, 'title', 'Sản phẩm #${idOf(d)}')} (v${lv?['versionNumber'] ?? d['latestVersionNumber'] ?? 1})',
+          });
+        }
+      }
+      final rubrics = recordsOf(res[1]);
+      final history = recordsOf(res[2]);
+      if (!mounted) return;
+      setState(() {
+        _versions = versions;
+        _rubrics = rubrics;
+        _history = history;
+        _selectedVersionId ??= versions.isNotEmpty
+            ? idOf(versions.first)
+            : null;
+        _selectedRubricId ??= rubrics.isNotEmpty ? idOf(rubrics.first) : null;
+        _loading = false;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = errorText(e);
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _runReview() async {
+    final vid = _selectedVersionId;
+    final rid = _selectedRubricId;
+    if (_running || vid == null || rid == null) return;
+    setState(() {
+      _running = true;
+      _error = null;
+    });
+    try {
+      final res = objectOf(
+        await widget.auth.request(
+          '/api/v1/projects/${widget.projectId}/ai/deliverables/$vid/review',
+          method: 'POST',
+          body: {'rubricId': rid, 'scope': _scope},
+          requestTimeout: _suiteTimeout,
+        ),
+      );
+      if (!mounted) return;
+      setState(() => _review = res);
+    } catch (e) {
+      if (mounted) setState(() => _error = errorText(e));
+    } finally {
+      if (mounted) setState(() => _running = false);
+    }
+  }
+
+  String _neutralStatus(Object? raw) {
+    final code = '${raw ?? ''}'.trim().toUpperCase();
+    return switch (code) {
+      'READY' ||
+      'PASS' ||
+      'PASSED' ||
+      'COMPLETE' ||
+      'COMPLETE_SECTION' => 'Đầy đủ mục',
+      'WARNING' ||
+      'WARN' ||
+      'NEEDS_WORK' ||
+      'NEEDS_REVIEW' => 'Cần rà soát thêm',
+      'FAIL' ||
+      'FAILED' ||
+      'BLOCKING_ISSUES' ||
+      'MISSING' ||
+      'NOT_FOUND' => 'Chưa thấy',
+      '' => 'Tham khảo',
+      _ => statusText(code),
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final activeReview = _review?['deliverableReview'] is Json
+        ? _review!['deliverableReview'] as Json
+        : _review;
+    final findings = activeReview != null
+        ? (activeReview['findings'] is List
+              ? recordsOf(activeReview['findings'])
+              : activeReview['items'] is List
+              ? recordsOf(activeReview['items'])
+              : activeReview['checklist'] is List
+              ? recordsOf(activeReview['checklist'])
+              : const <Json>[])
+        : const <Json>[];
+    final suggestions = activeReview != null
+        ? (activeReview['suggestions'] is List
+              ? (activeReview['suggestions'] as List)
+                    .whereType<String>()
+                    .toList()
+              : activeReview['recommendations'] is List
+              ? (activeReview['recommendations'] as List)
+                    .whereType<String>()
+                    .toList()
+              : const <String>[])
+        : const <String>[];
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Rà soát sản phẩm (AI)')),
+      body: SafeArea(
+        top: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+              children: [
+                const AcademicNotice(
+                  tone: NoticeTone.info,
+                  message: 'AI chỉ đối chiếu cấu trúc tài liệu tham khảo (phi chấm điểm theo quy chế V5.2). Không có nhãn chấm đạt hay điểm số.',
+                ),
+                const SizedBox(height: 12),
+                if (_error != null) ...[
+                  Notice(_error!, retry: _running ? null : _load),
+                  const SizedBox(height: 12),
+                ],
+                if (_loading)
+                  const SkeletonList(itemCount: 3)
+                else ...[
+                  if (_versions.isNotEmpty && _rubrics.isNotEmpty)
+                    FormSectionCard(
+                      title: 'Chạy rà soát sản phẩm bàn giao',
+                      icon: Icons.rate_review_outlined,
+                      children: [
+                        DropdownButtonFormField<int>(
+                          key: const Key('deliv-ai-version-picker'),
+                          initialValue:
+                              _versions.any(
+                                (v) => idOf(v) == _selectedVersionId,
+                              )
+                              ? _selectedVersionId
+                              : idOf(_versions.first),
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Phiên bản sản phẩm',
+                          ),
+                          items: [
+                            for (final v in _versions)
+                              DropdownMenuItem<int>(
+                                value: idOf(v),
+                                child: Text(
+                                  textOf(v, 'title'),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                          ],
+                          onChanged: _running
+                              ? null
+                              : (v) => setState(() => _selectedVersionId = v),
+                        ),
+                        const SizedBox(height: 10),
+                        DropdownButtonFormField<int>(
+                          key: const Key('deliv-ai-rubric-picker'),
+                          initialValue:
+                              _rubrics.any((r) => idOf(r) == _selectedRubricId)
+                              ? _selectedRubricId
+                              : idOf(_rubrics.first),
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Rubric tham khảo',
+                          ),
+                          items: [
+                            for (final r in _rubrics)
+                              DropdownMenuItem<int>(
+                                value: idOf(r),
+                                child: Text(
+                                  textOf(
+                                    r,
+                                    'name',
+                                    textOf(r, 'title', 'Rubric #${idOf(r)}'),
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                          ],
+                          onChanged: _running
+                              ? null
+                              : (v) => setState(() => _selectedRubricId = v),
+                        ),
+                        const SizedBox(height: 10),
+                        HorizontalChoices(
+                          children: [
+                            for (final e in const {
+                              'MAJOR_SPECIFIC': 'Theo chuyên ngành',
+                              'COMMON': 'Hạng mục chung',
+                            }.entries)
+                              ChoiceChip(
+                                label: Text(e.value),
+                                selected: _scope == e.key,
+                                onSelected: _running
+                                    ? null
+                                    : (_) => setState(() => _scope = e.key),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        FilledButton.icon(
+                          key: const Key('deliv-ai-run-btn'),
+                          onPressed: _running ? null : _runReview,
+                          icon: const Icon(
+                            Icons.auto_awesome_outlined,
+                            size: 18,
+                          ),
+                          label: Text(
+                            _running
+                                ? 'Đang đối chiếu sản phẩm…'
+                                : 'Bắt đầu rà soát AI',
+                          ),
+                        ),
+                      ],
+                    )
+                  else
+                    const EmptyStateCard(
+                      icon: Icons.inventory_2_outlined,
+                      title: 'Cần có phiên bản sản phẩm và Rubric tham khảo.',
+                      subtitle: 'Tải phiên bản ở mục Sản phẩm hoặc liên hệ Bộ môn cấu hình Rubric tham khảo.',
+                    ),
+                  if (activeReview != null) ...[
+                    const SizedBox(height: 16),
+                    Surface(
+                      accentColor: AppColors.primary,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              const Text(
+                                'Kết quả rà soát tham khảo',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.navy,
+                                ),
+                              ),
+                              StatusBadge(
+                                _neutralStatus(
+                                  activeReview['overallStatus'] ??
+                                      activeReview['readinessStatus'] ??
+                                      activeReview['status'],
+                                ),
+                                tone: StatusTone.info,
+                              ),
+                            ],
+                          ),
+                          if (textOf(
+                            activeReview,
+                            'summary',
+                            textOf(activeReview, 'executiveSummary', ''),
+                          ).isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            SelectableBody(
+                              textOf(
+                                activeReview,
+                                'summary',
+                                textOf(activeReview, 'executiveSummary', ''),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    if (findings.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      for (final f in findings)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Surface(
+                            padding: const EdgeInsets.all(12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    Text(
+                                      textOf(
+                                        f,
+                                        'title',
+                                        textOf(
+                                          f,
+                                          'section',
+                                          textOf(f, 'criterion', 'Hạng mục'),
+                                        ),
+                                      ),
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    StatusBadge(
+                                      _neutralStatus(
+                                        f['status'] ?? f['verdict'],
+                                      ),
+                                      tone: StatusTone.info,
+                                    ),
+                                  ],
+                                ),
+                                if (textOf(
+                                  f,
+                                  'note',
+                                  textOf(
+                                    f,
+                                    'detail',
+                                    textOf(f, 'suggestion', ''),
+                                  ),
+                                ).isNotEmpty) ...[
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    textOf(
+                                      f,
+                                      'note',
+                                      textOf(
+                                        f,
+                                        'detail',
+                                        textOf(f, 'suggestion', ''),
+                                      ),
+                                    ),
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      color: AppColors.textSoft,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                    if (suggestions.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Surface(
+                        accentColor: AppColors.info,
+                        child: ContentSection(
+                          'Gợi ý cải thiện',
+                          suggestions.map((s) => '• $s').join('\n'),
+                        ),
+                      ),
+                    ],
+                  ],
+                  if (_history.isNotEmpty) ...[
+                    const SizedBox(height: 18),
+                    SectionHeader(
+                      'Các lần rà soát trước đây',
+                      trailing: StatusBadge('${_history.length}'),
+                    ),
+                    const SizedBox(height: 8),
+                    for (final h in _history.take(10))
+                      RecordTile(
+                        title: textOf(
+                          h,
+                          'deliverableTitle',
+                          'Lần rà soát #${idOf(h)}',
+                        ),
+                        subtitle: displayDate(h['createdAt'] ?? h['startedAt']),
+                        badge: _neutralStatus(
+                          h['overallStatus'] ?? h['status'],
+                        ),
+                        badgeTone: StatusTone.info,
+                        icon: Icons.history_outlined,
+                        onTap: () async {
+                          try {
+                            final detail = objectOf(
+                              await widget.auth.request(
+                                '/api/v1/projects/${widget.projectId}/ai/deliverable-reviews/${idOf(h)}',
+                              ),
+                            );
+                            if (mounted) setState(() => _review = detail);
+                          } catch (e) {
+                            if (mounted) {
+                              setState(() => _error = errorText(e));
+                            }
+                          }
+                        },
+                      ),
+                  ],
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// Clean numbered alert list replacing dense wall-of-text bullet blocks for
 /// defense weaknesses and pre-flight priority fixes.

@@ -10,6 +10,7 @@ import '../../core/auth/project_role_context.dart';
 import '../../core/routing/deep_link_router.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
+import '../../ui/keyboard_safe_sheet.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/motion_widgets.dart';
 import '../../ui/remote_page.dart';
@@ -32,8 +33,69 @@ String _scopeLabel(String scope) => switch (scope) {
 String _modeLabel(String mode) => switch (mode) {
   'PROGRESS' => 'Tiến độ',
   'TASK' => 'Nháp công việc',
+  'REPORT_REVIEW' => 'Rà soát báo cáo',
   _ => 'Hỏi tự do',
 };
+
+const _assistantAllowedMime = <String, String>{
+  'png': 'image/png',
+  'jpg': 'image/jpeg',
+  'jpeg': 'image/jpeg',
+  'webp': 'image/webp',
+  'pdf': 'application/pdf',
+  'doc': 'application/msword',
+  'docx':
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'xls': 'application/vnd.ms-excel',
+  'xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'ppt': 'application/vnd.ms-powerpoint',
+  'pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'odt': 'application/vnd.oasis.opendocument.text',
+  'ods': 'application/vnd.oasis.opendocument.spreadsheet',
+  'odp': 'application/vnd.oasis.opendocument.presentation',
+  'txt': 'text/plain',
+  'md': 'text/markdown',
+  'csv': 'text/csv',
+  'json': 'application/json',
+};
+
+Future<void> _exportAiConversation(
+  BuildContext context,
+  AuthController auth,
+  int conversationId,
+  String format,
+) async {
+  try {
+    final raw = await auth.request(
+      '/api/v1/academic/assistant/conversations/$conversationId/download?format=$format',
+      binary: true,
+    );
+    final bytes = raw is Uint8List
+        ? raw
+        : Uint8List.fromList(utf8.encode('${raw ?? ''}'));
+    final mime = switch (format) {
+      'pdf' => 'application/pdf',
+      'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      _ => 'text/markdown',
+    };
+    await FilePicker.saveFile(
+      fileName: 'octo-ai-conversation-$conversationId.$format',
+      bytes: bytes,
+      mimeType: mime,
+    );
+    if (context.mounted) {
+      showAppFeedbackSnackBar(
+        context,
+        'Đã xuất hội thoại định dạng ${format.toUpperCase()}.',
+        tone: NoticeTone.info,
+      );
+    }
+  } catch (e) {
+    if (context.mounted) {
+      showAppFeedbackSnackBar(context, errorText(e), tone: NoticeTone.problem);
+    }
+  }
+}
 
 class _AiQuestion extends StatelessWidget {
   const _AiQuestion(this.text);
@@ -606,6 +668,25 @@ class _AiHomeScreenState extends State<AiHomeScreen> {
                 badgeTone: StatusTone.info,
                 onTap: () => open(AiRunsScreen(auth: auth, projectId: id)),
               ),
+              RecordTile(
+                key: const Key('ai-tool-sprint-retro'),
+                title: 'Hồi cứu Sprint (AI)',
+                subtitle:
+                    'Tổng kết điểm tốt, nút thắt và hành động Sprint tiếp theo',
+                icon: Icons.autorenew_outlined,
+                badgeTone: StatusTone.primary,
+                onTap: () =>
+                    open(SprintRetrospectiveScreen(auth: auth, projectId: id)),
+              ),
+              RecordTile(
+                key: const Key('ai-tool-deliverable-review'),
+                title: 'Rà soát sản phẩm (AI)',
+                subtitle: 'Đối chiếu sản phẩm bàn giao theo Rubric tham khảo (phi chấm điểm)',
+                icon: Icons.rate_review_outlined,
+                badgeTone: StatusTone.info,
+                onTap: () =>
+                    open(DeliverableAiReviewScreen(auth: auth, projectId: id)),
+              ),
               if (canViewRiskDigest)
                 RecordTile(
                   key: const Key('ai-tool-new-progress-analysis'),
@@ -817,6 +898,12 @@ List<Widget> aiContent(
       includeFooter: includeFooter,
     );
   }
+  if (data['deliverableReview'] is Json) {
+    return _buildDeliverableReviewContent(
+      mergeEnvelope(data['deliverableReview'] as Json),
+      includeFooter: includeFooter,
+    );
+  }
   final widgets = <Widget>[];
   if (data['generationStatus'] == 'FAILED') {
     widgets.add(
@@ -833,15 +920,135 @@ List<Widget> aiContent(
     );
   }
   if (data['riskLevel'] is String) {
-    widgets.add(
-      _AiReadingSection('Mức rủi ro', switch (data['riskLevel']) {
-        'LOW' => 'Thấp',
-        'MEDIUM' => 'Trung bình',
-        'HIGH' => 'Cao',
-        'CRITICAL' => 'Rất cao',
-        _ => 'Chưa xác định',
-      }),
-    );
+    final riskScore = (data['riskScore'] as num?)?.toDouble();
+    final confidence = (data['confidence'] as num?)?.toDouble();
+    final trendStatus = textOf(data, 'trendStatus', textOf(data, 'trend', ''));
+    final inferenceMode = textOf(data, 'inferenceMode', '');
+    final contextScope = textOf(data, 'contextScope', '').toUpperCase();
+    final riskLevelLabel = switch (data['riskLevel']) {
+      'LOW' => 'Thấp',
+      'MEDIUM' => 'Trung bình',
+      'HIGH' => 'Cao',
+      'CRITICAL' => 'Rất cao',
+      _ => 'Chưa xác định',
+    };
+    final riskDetails = [
+      riskLevelLabel,
+      if (riskScore != null) 'Điểm rủi ro: ${riskScore.round()}/100',
+      if (confidence != null)
+        'Độ tin cậy: ${(confidence <= 1.0 ? confidence * 100 : confidence).round()}%',
+      if (trendStatus.isNotEmpty) 'Xu hướng: ${statusText(trendStatus)}',
+      if (inferenceMode.isNotEmpty)
+        'Mô hình: ${inferenceMode == 'ONNX_ML' || inferenceMode.contains('ML') ? 'ONNX ML' : 'Quy tắc'}',
+    ].join(' · ');
+    widgets.add(_AiReadingSection('Mức rủi ro', riskDetails));
+    if (contextScope.isNotEmpty && contextScope != 'PROJECT') {
+      widgets.add(
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: AcademicNotice(
+            tone: NoticeTone.waiting,
+            message:
+                'Phạm vi dữ liệu hiện tại ($contextScope): một số chỉ số ngoài chuyên ngành phụ trách không được tính vào phân tích này.',
+          ),
+        ),
+      );
+    }
+    if (data['classProbabilities'] is Map) {
+      final probs = Map<String, dynamic>.from(
+        data['classProbabilities'] as Map,
+      );
+      if (probs.isNotEmpty) {
+        widgets.add(
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Surface(
+              key: const Key('ai-ml-class-probabilities'),
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Phân bổ xác suất mức rủi ro (ONNX ML)',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.navy,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  for (final entry in probs.entries)
+                    if (entry.value is num)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: ProgressBarRow(
+                          label: switch (entry.key.toUpperCase()) {
+                            'LOW' => 'Thấp',
+                            'MEDIUM' => 'Trung bình',
+                            'HIGH' => 'Cao',
+                            'CRITICAL' => 'Rất cao',
+                            _ => entry.key,
+                          },
+                          valueLabel:
+                              '${((entry.value as num).toDouble() <= 1.0 ? (entry.value as num).toDouble() * 100 : (entry.value as num).toDouble()).round()}%',
+                          progress:
+                              ((entry.value as num).toDouble() <= 1.0
+                                      ? (entry.value as num).toDouble()
+                                      : (entry.value as num).toDouble() / 100)
+                                  .clamp(0.0, 1.0),
+                          color: switch (entry.key.toUpperCase()) {
+                            'LOW' => AppColors.confirm,
+                            'MEDIUM' => AppColors.warning,
+                            _ => AppColors.danger,
+                          },
+                        ),
+                      ),
+                ],
+              ),
+            ),
+          ),
+        );
+      }
+    }
+    final contribs = data['mlFeatureContributions'] is List
+        ? recordsOf(data['mlFeatureContributions'])
+        : const <Json>[];
+    if (contribs.isNotEmpty) {
+      widgets.add(
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Surface(
+            key: const Key('ai-ml-feature-contributions'),
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Yếu tố ảnh hưởng mạnh nhất (ONNX ML)',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.navy,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                for (final c in contribs.take(6))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      '• ${textOf(c, 'labelVi', textOf(c, 'feature', 'Chỉ số'))}: tác động ${((c['impactScore'] as num?)?.toDouble() ?? 0).toStringAsFixed(2)}${textOf(c, 'direction', '').isNotEmpty ? ' (${textOf(c, 'direction').toUpperCase() == 'INCREASES_RISK' ? 'tăng rủi ro' : 'giảm rủi ro'})' : ''}',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: AppColors.textSoft,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
   }
   if (data['answer'] is String) {
     widgets.add(_AiReadingSection('Trả lời', data['answer'] as String));
@@ -1125,7 +1332,16 @@ class _AssistantHistoryScreenState extends State<AssistantHistoryScreen> {
   int _revision = 0;
   int _loadVersion = 0;
   bool _mutating = false;
+  bool _showSearch = false;
+  String _searchQuery = '';
+  final _searchCtrl = TextEditingController();
   final _rows = <Json>[];
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
 
   Future<void> _rename(Json row) async {
     final updated = await showDialog<String>(
@@ -1226,7 +1442,45 @@ class _AssistantHistoryScreenState extends State<AssistantHistoryScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Hội thoại AI')),
+    appBar: AppBar(
+      title: _showSearch
+          ? TextField(
+              key: const Key('ai-history-search-field'),
+              controller: _searchCtrl,
+              autofocus: true,
+              textInputAction: TextInputAction.search,
+              decoration: const InputDecoration(
+                hintText: 'Tìm hội thoại AI…',
+                border: InputBorder.none,
+              ),
+              onSubmitted: (v) => setState(() {
+                _searchQuery = v.trim();
+                _before = null;
+                _revision++;
+              }),
+            )
+          : const Text('Hội thoại AI'),
+      actions: [
+        IconButton(
+          key: const Key('ai-history-search-btn'),
+          tooltip: _showSearch ? 'Đóng tìm kiếm' : 'Tìm hội thoại',
+          onPressed: () => setState(() {
+            if (_showSearch) {
+              _showSearch = false;
+              _searchCtrl.clear();
+              if (_searchQuery.isNotEmpty) {
+                _searchQuery = '';
+                _before = null;
+                _revision++;
+              }
+            } else {
+              _showSearch = true;
+            }
+          }),
+          icon: Icon(_showSearch ? Icons.close : Icons.search),
+        ),
+      ],
+    ),
     body: RemotePage<List<Json>>(
       title: 'Lịch sử trợ lý',
       showHeading: false,
@@ -1239,6 +1493,7 @@ class _AssistantHistoryScreenState extends State<AssistantHistoryScreen> {
           queryParameters: {
             if (widget.projectId != null) 'projectId': '${widget.projectId}',
             if (beforeCursor != null) 'beforeId': '$beforeCursor',
+            if (_searchQuery.isNotEmpty) 'search': _searchQuery,
           },
         ).query;
         final path = query.isEmpty
@@ -1332,6 +1587,30 @@ class _AssistantHistoryScreenState extends State<AssistantHistoryScreen> {
                   onSelected: (action) {
                     if (action == 'rename') _rename(row);
                     if (action == 'pin') _togglePin(row);
+                    if (action == 'export_md') {
+                      _exportAiConversation(
+                        context,
+                        widget.auth,
+                        idOf(row),
+                        'md',
+                      );
+                    }
+                    if (action == 'export_docx') {
+                      _exportAiConversation(
+                        context,
+                        widget.auth,
+                        idOf(row),
+                        'docx',
+                      );
+                    }
+                    if (action == 'export_pdf') {
+                      _exportAiConversation(
+                        context,
+                        widget.auth,
+                        idOf(row),
+                        'pdf',
+                      );
+                    }
                     if (action == 'delete') _delete(row);
                   },
                   itemBuilder: (_) => [
@@ -1342,6 +1621,18 @@ class _AssistantHistoryScreenState extends State<AssistantHistoryScreen> {
                     PopupMenuItem(
                       value: 'pin',
                       child: Text(row['isPinned'] == true ? 'Bỏ ghim' : 'Ghim'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'export_md',
+                      child: Text('Xuất Markdown (.md)'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'export_docx',
+                      child: Text('Xuất Word (.docx)'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'export_pdf',
+                      child: Text('Xuất PDF (.pdf)'),
                     ),
                     const PopupMenuItem(
                       value: 'delete',
@@ -1396,7 +1687,9 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
   bool _busy = false;
   bool _more = false;
   String? _error;
-  ApiUpload? _file;
+  final List<ApiUpload> _files = <ApiUpload>[];
+  List<Json> _reviewRubrics = const [];
+  int? _selectedRubricId;
   Json? _unsyncedResponse;
   String? _unsyncedQuery;
   String? _streamPreview;
@@ -1447,7 +1740,43 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
     ];
   }
 
+  Future<void> _loadReviewRubrics() async {
+    if (widget.projectId == null || _reviewRubrics.isNotEmpty) return;
+    try {
+      final raw = await widget.auth.request(
+        '/api/v1/academic/assistant/review-rubrics?projectId=${widget.projectId}',
+      );
+      final list = recordsOf(raw);
+      if (mounted && list.isNotEmpty) {
+        setState(() {
+          _reviewRubrics = list;
+          _selectedRubricId ??= idOf(list.first);
+        });
+        return;
+      }
+    } catch (_) {}
+    try {
+      final raw = await widget.auth.request(
+        '/api/v1/rubrics/reference?projectId=${widget.projectId}',
+      );
+      final list = recordsOf(raw);
+      if (mounted && list.isNotEmpty) {
+        setState(() {
+          _reviewRubrics = list;
+          _selectedRubricId ??= idOf(list.first);
+        });
+      }
+    } catch (_) {}
+  }
+
   void _applySlashCommand(String prompt) {
+    if (prompt.contains('tiêu chí học vụ') && widget.projectId != null) {
+      setState(() {
+        _mode = 'REPORT_REVIEW';
+        if (_scope == 'ACADEMIC') _scope = 'COMBINED';
+      });
+      unawaited(_loadReviewRubrics());
+    }
     _query.text = prompt;
     _query.selection = TextSelection.fromPosition(
       TextPosition(offset: _query.text.length),
@@ -1572,8 +1901,18 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
   Future<void> _ask() async {
     final query = _query.text.trim().isEmpty && _mode == 'PROGRESS'
         ? 'Tóm tắt tiến độ, công việc quá hạn và các mốc cần theo dõi.'
+        : _query.text.trim().isEmpty && _mode == 'REPORT_REVIEW'
+        ? 'Nhận xét báo cáo đính kèm theo bộ tiêu chí đã chọn: điểm tốt, minh chứng còn thiếu và cách cải thiện.'
         : _query.text.trim();
     if (_busy || _loading || query.isEmpty) return;
+    if (_mode == 'REPORT_REVIEW' && _files.isEmpty) {
+      setState(
+        () => _error =
+            'Đính kèm tài liệu báo cáo trước khi chạy chế độ Rà soát báo cáo.',
+      );
+      _revealLatest();
+      return;
+    }
     if (query.length < 2 || query.length > 2000) {
       setState(() => _error = 'Câu hỏi cần từ 2 đến 2000 ký tự.');
       _revealLatest();
@@ -1608,6 +1947,9 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
         'expectedRevision': _revision,
         'pageContext': 'Mobile',
         if (_mode == 'PROGRESS') 'toolMode': 'PROGRESS',
+        if (_mode == 'REPORT_REVIEW') 'toolMode': 'REPORT_REVIEW',
+        if (_mode == 'REPORT_REVIEW' && _selectedRubricId != null)
+          'rubricId': _selectedRubricId,
         if (_mode == 'TASK') 'draftKind': 'TASK',
       };
       final fields = <String, String>{
@@ -1625,7 +1967,7 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
           .requestNdjsonStream(
             '/api/v1/academic/assistant/stream',
             fields: fields,
-            uploads: [?_file],
+            uploads: List<ApiUpload>.of(_files),
             requestTimeout: _aiTimeout,
           )
           .listen(
@@ -1686,12 +2028,12 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
       if (fallback || (response == null && !streamSawEvent)) {
         response = objectOf(
           await widget.auth.request(
-            _file == null
+            _files.isEmpty
                 ? '/api/v1/academic/assistant/ask'
                 : '/api/v1/academic/assistant/ask-with-files',
             method: 'POST',
-            body: _file == null ? body : fields,
-            upload: _file,
+            body: _files.isEmpty ? body : fields,
+            uploads: List<ApiUpload>.of(_files),
             requestTimeout: _aiTimeout,
           ),
         );
@@ -1715,7 +2057,7 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
       if (nextRev is int) _revision = nextRev;
       _query.clear();
       setState(() {
-        _file = null;
+        _files.clear();
         _streamPreview = null;
         _streamingQuery = null;
         _unsyncedResponse = response;
@@ -1739,12 +2081,49 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
 
   Future<void> _sendFeedback(int runId, int rating) async {
     if (_sendingFeedback.contains(runId)) return;
+    String? note;
+    if (rating < 0) {
+      note = await showDialog<String>(
+        context: context,
+        builder: (dCtx) => TextControllerScope(
+          initialValues: const [''],
+          builder: (dCtx, ctrls) => AlertDialog(
+            scrollable: true,
+            title: const Text('Góp ý cải thiện phản hồi AI'),
+            content: TextField(
+              key: const Key('ai-feedback-note-field'),
+              controller: ctrls[0],
+              maxLength: 500,
+              minLines: 2,
+              maxLines: 4,
+              decoration: const InputDecoration(
+                labelText: 'Điểm chưa chính xác hoặc cần bổ sung (tùy chọn)',
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dCtx, ''),
+                child: const Text('Bỏ qua ghi chú'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dCtx, ctrls[0].text.trim()),
+                child: const Text('Gửi góp ý'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (!mounted || note == null) return;
+    }
     setState(() => _sendingFeedback.add(runId));
     try {
       await widget.auth.request(
         '/api/v1/academic/assistant/runs/$runId/feedback',
         method: 'POST',
-        body: {'rating': rating},
+        body: {
+          'rating': rating,
+          if (note != null && note.isNotEmpty) 'note': note,
+        },
       );
       if (mounted) {
         setState(() => _feedbackSent[runId] = rating);
@@ -1850,6 +2229,11 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
 
   Future<void> _attach() async {
     if (_busy) return;
+    if (_files.length >= 4) {
+      setState(() => _error = 'Tối đa 4 tệp đính kèm trong một câu hỏi.');
+      _revealLatest();
+      return;
+    }
     try {
       final file = await FilePicker.pickFile();
       if (file == null) return;
@@ -1857,29 +2241,31 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
       final extension = dot > 0 && dot < file.name.length - 1
           ? file.name.substring(dot + 1).toLowerCase()
           : '';
-      const mime = {
-        'pdf': 'application/pdf',
-        'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        'txt': 'text/plain',
-        'md': 'text/markdown',
-      };
-      if (!mime.containsKey(extension)) {
-        throw const ApiException('Chọn tài liệu PDF, DOCX, TXT hoặc Markdown.');
+      final mime = _assistantAllowedMime[extension];
+      if (mime == null) {
+        throw const ApiException(
+          'Hỗ trợ 18 định dạng: PDF, DOC/DOCX, XLS/XLSX, PPT/PPTX, ODT/ODS/ODP, TXT, MD, CSV, JSON, PNG/JPG/WEBP.',
+        );
       }
       final size = await file.length();
       if (size == null || size <= 0 || size > 10 * 1024 * 1024) {
-        throw const ApiException('Tệp cho trợ lý tối đa 10 MB.');
+        throw const ApiException('Mỗi tệp đính kèm cho trợ lý tối đa 10 MB.');
+      }
+      final existingTotal = _files.fold<int>(
+        0,
+        (sum, item) => sum + item.bytes.length,
+      );
+      if (existingTotal + size > 20 * 1024 * 1024) {
+        throw const ApiException('Tổng dung lượng tối đa 4 tệp là 20 MB.');
       }
       final bytes = await file.readAsBytes();
       if (!mounted) return;
-      setState(
-        () => _file = ApiUpload(
-          file.name,
-          bytes,
-          field: 'Files',
-          contentType: mime[extension]!,
-        ),
-      );
+      setState(() {
+        _error = null;
+        _files.add(
+          ApiUpload(file.name, bytes, field: 'Files', contentType: mime),
+        );
+      });
     } catch (error) {
       if (mounted) {
         setState(() => _error = errorText(error));
@@ -1892,6 +2278,12 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
     FocusManager.instance.primaryFocus?.unfocus();
     var scope = _scope;
     var mode = _mode;
+    var rubricId = _selectedRubricId;
+    if (widget.projectId != null && _reviewRubrics.isEmpty) {
+      await _loadReviewRubrics();
+      rubricId = _selectedRubricId;
+    }
+    if (!mounted) return;
     await showModalBottomSheet<void>(
       context: context,
       useSafeArea: true,
@@ -1939,12 +2331,21 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
                     (scope != 'ACADEMIC' || _id == null)) ...[
                   const SizedBox(height: 16),
                   const Text('Cách trợ lý hỗ trợ'),
-                  for (final value in ['CHAT', 'PROGRESS', 'TASK'])
+                  for (final value in [
+                    'CHAT',
+                    'PROGRESS',
+                    'TASK',
+                    'REPORT_REVIEW',
+                  ])
                     ListTile(
                       contentPadding: EdgeInsets.zero,
                       title: Text(_modeLabel(value)),
                       subtitle: value == 'PROGRESS'
                           ? const Text('Dùng dữ liệu hệ thống, không cần tệp.')
+                          : value == 'REPORT_REVIEW'
+                          ? const Text(
+                              'Đính kèm tài liệu để AI rà soát theo bộ tiêu chí tham khảo.',
+                            )
                           : null,
                       trailing: mode == value
                           ? const Icon(Icons.check, color: AppColors.primary)
@@ -1956,6 +2357,34 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
                         }
                       }),
                     ),
+                  if (mode == 'REPORT_REVIEW' && _reviewRubrics.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    DropdownButtonFormField<int>(
+                      initialValue:
+                          _reviewRubrics.any((r) => idOf(r) == rubricId)
+                          ? rubricId
+                          : idOf(_reviewRubrics.first),
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Bộ tiêu chí tham khảo (Rubric)',
+                      ),
+                      items: [
+                        for (final r in _reviewRubrics)
+                          DropdownMenuItem<int>(
+                            value: idOf(r),
+                            child: Text(
+                              textOf(
+                                r,
+                                'name',
+                                textOf(r, 'title', 'Rubric #${idOf(r)}'),
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: (v) => update(() => rubricId = v),
+                    ),
+                  ],
                 ],
                 const SizedBox(height: 16),
                 FilledButton(
@@ -1963,7 +2392,8 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
                     setState(() {
                       _scope = scope;
                       _mode = mode;
-                      if (mode == 'PROGRESS') _file = null;
+                      _selectedRubricId = rubricId;
+                      if (mode == 'PROGRESS') _files.clear();
                     });
                     Navigator.pop(sheet);
                   },
@@ -1981,7 +2411,7 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
   Widget build(BuildContext context) => ComposerExitGuard(
     controller: _query,
     sending: _busy,
-    hasContext: _file != null,
+    hasContext: _files.isNotEmpty,
     child: Scaffold(
       appBar: AppBar(
         title: Row(
@@ -2021,6 +2451,19 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
             onPressed: _busy || _loading ? null : _options,
             icon: const Icon(Icons.tune),
           ),
+          if (_id != null)
+            PopupMenuButton<String>(
+              key: const Key('ai-chat-export-btn'),
+              tooltip: 'Xuất hội thoại',
+              icon: const Icon(Icons.file_download_outlined),
+              onSelected: (fmt) =>
+                  _exportAiConversation(context, widget.auth, _id!, fmt),
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'md', child: Text('Xuất Markdown (.md)')),
+                PopupMenuItem(value: 'docx', child: Text('Xuất Word (.docx)')),
+                PopupMenuItem(value: 'pdf', child: Text('Xuất PDF (.pdf)')),
+              ],
+            ),
         ],
       ),
       body: SafeArea(
@@ -2109,7 +2552,7 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
                                   runSpacing: 6,
                                   children: [
                                     StatusBadge(
-                                      'PDF · DOCX · TXT · MD ≤ 10 MB',
+                                      '4 tệp · 18 định dạng ≤ 20 MB',
                                       tone: StatusTone.info,
                                     ),
                                     StatusBadge(
@@ -2324,27 +2767,37 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
                               );
                             },
                           ),
-                        if (_file != null)
+                        if (_files.isNotEmpty)
                           Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: InputChip(
-                                label: ConstrainedBox(
-                                  constraints: BoxConstraints(
-                                    maxWidth:
-                                        (MediaQuery.sizeOf(context).width - 120)
-                                            .clamp(120.0, 480.0),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 4,
+                            ),
+                            child: Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                for (var i = 0; i < _files.length; i++)
+                                  InputChip(
+                                    label: ConstrainedBox(
+                                      constraints: BoxConstraints(
+                                        maxWidth:
+                                            (MediaQuery.sizeOf(context).width -
+                                                    120)
+                                                .clamp(120.0, 260.0),
+                                      ),
+                                      child: Text(
+                                        _files[i].name,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    onDeleted: _busy
+                                        ? null
+                                        : () => setState(
+                                            () => _files.removeAt(i),
+                                          ),
                                   ),
-                                  child: Text(
-                                    _file!.name,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                                onDeleted: _busy
-                                    ? null
-                                    : () => setState(() => _file = null),
-                              ),
+                              ],
                             ),
                           ),
                         Padding(
@@ -2423,6 +2876,155 @@ class _AssistantChatScreenState extends State<AssistantChatScreen> {
   );
 }
 
+List<Widget> _buildDeliverableReviewContent(
+  Json review, {
+  required bool includeFooter,
+}) {
+  final widgets = <Widget>[];
+  String nonGradingStatus(Object? raw) {
+    final code = '${raw ?? ''}'.trim().toUpperCase();
+    return switch (code) {
+      'READY' ||
+      'PASS' ||
+      'PASSED' ||
+      'COMPLETE' ||
+      'COMPLETE_SECTION' => 'Đầy đủ mục',
+      'WARNING' ||
+      'WARN' ||
+      'NEEDS_WORK' ||
+      'NEEDS_REVIEW' => 'Cần rà soát thêm',
+      'FAIL' ||
+      'FAILED' ||
+      'BLOCKING_ISSUES' ||
+      'MISSING' ||
+      'NOT_FOUND' => 'Chưa thấy',
+      '' => 'Tham khảo',
+      _ => statusText(code),
+    };
+  }
+
+  final overall = nonGradingStatus(
+    review['overallStatus'] ?? review['readinessStatus'] ?? review['status'],
+  );
+  final summary = textOf(
+    review,
+    'summary',
+    textOf(review, 'executiveSummary', ''),
+  );
+  if (summary.isNotEmpty) {
+    widgets.add(_AiReadingSection('Tổng quan rà soát ($overall)', summary));
+  } else {
+    widgets.add(
+      _AiReadingSection(
+        'Trạng thái rà soát',
+        '$overall (Gợi ý tham khảo phi chấm điểm theo quy chế V5.2).',
+      ),
+    );
+  }
+  final findings = review['findings'] is List
+      ? recordsOf(review['findings'])
+      : review['items'] is List
+      ? recordsOf(review['items'])
+      : review['checklist'] is List
+      ? recordsOf(review['checklist'])
+      : const <Json>[];
+  if (findings.isNotEmpty) {
+    widgets.add(
+      Surface(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Các đầu mục cần rà soát',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: AppColors.text,
+              ),
+            ),
+            const SizedBox(height: 8),
+            for (final f in findings)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          textOf(
+                            f,
+                            'title',
+                            textOf(f, 'section', textOf(f, 'criterion', 'Mục')),
+                          ),
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.text,
+                          ),
+                        ),
+                        StatusBadge(
+                          nonGradingStatus(f['status'] ?? f['verdict']),
+                          tone: StatusBadge.toneForStatus(
+                            '${f['status'] ?? f['verdict'] ?? ''}',
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (textOf(
+                      f,
+                      'note',
+                      textOf(f, 'detail', textOf(f, 'suggestion', '')),
+                    ).isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        textOf(
+                          f,
+                          'note',
+                          textOf(f, 'detail', textOf(f, 'suggestion', '')),
+                        ),
+                        style: const TextStyle(
+                          fontSize: 13,
+                          height: 1.45,
+                          color: AppColors.textSoft,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+  final suggestions = review['suggestions'] is List
+      ? (review['suggestions'] as List).whereType<String>().toList()
+      : review['recommendations'] is List
+      ? (review['recommendations'] as List).whereType<String>().toList()
+      : const <String>[];
+  if (suggestions.isNotEmpty) {
+    widgets.add(
+      _AiReadingSection(
+        'Gợi ý cải thiện',
+        suggestions.map((s) => '• $s').join('\n'),
+      ),
+    );
+  }
+  if (includeFooter) {
+    widgets.add(
+      const AcademicNotice(
+        tone: NoticeTone.info,
+        message: 'Kết quả AI chỉ phục vụ rà soát hồ sơ tham khảo, không thay thế nhận xét hay quyết định học vụ.',
+      ),
+    );
+  }
+  return widgets;
+}
+
 class AiRunsScreen extends StatelessWidget {
   const AiRunsScreen({super.key, required this.auth, required this.projectId});
   final AuthController auth;
@@ -2438,29 +3040,46 @@ class AiRunsScreen extends StatelessWidget {
       emptyText: 'Chưa có phân tích AI được lưu.',
       item: (context, row, refresh) {
         final kind = row['kind'] as String?;
+        final runStatus = textOf(row, 'status', '').toUpperCase();
+        final scopeChanged =
+            textOf(row, 'errorCode', '').toUpperCase() ==
+            'AI_HISTORY_SCOPE_CHANGED';
         return RecordTile(
           title: switch (kind) {
             'PROJECT_ASK' => 'Hỏi đáp đồ án',
             'REPORT_SUMMARY' => 'Tóm tắt báo cáo',
             'PROGRESS_ANALYSIS' => 'Phân tích tiến độ',
+            'DELIVERABLE_REVIEW' => 'Rà soát sản phẩm',
             _ => 'Kết quả AI',
           },
-          subtitle: displayDate(row['startedAt']),
+          subtitle: [
+            displayDate(row['startedAt']),
+            if (scopeChanged) 'Phạm vi dữ liệu đã thay đổi',
+          ].join(' · '),
           badge: switch (kind) {
             'PROJECT_ASK' => 'Hỏi đáp',
             'REPORT_SUMMARY' => 'Báo cáo',
             'PROGRESS_ANALYSIS' => 'Tiến độ',
+            'DELIVERABLE_REVIEW' => 'Sản phẩm',
             _ => 'AI',
           },
           badgeTone: switch (kind) {
             'PROGRESS_ANALYSIS' => StatusTone.primary,
             'REPORT_SUMMARY' => StatusTone.info,
+            'DELIVERABLE_REVIEW' => StatusTone.warning,
             _ => StatusTone.success,
           },
+          secondaryBadge: scopeChanged
+              ? 'Đổi phạm vi'
+              : (runStatus.isNotEmpty ? statusText(runStatus) : null),
+          secondaryBadgeTone: scopeChanged
+              ? StatusTone.warning
+              : StatusBadge.toneForStatus(runStatus),
           icon: switch (kind) {
             'PROJECT_ASK' => Icons.question_answer_outlined,
             'REPORT_SUMMARY' => Icons.summarize_outlined,
             'PROGRESS_ANALYSIS' => Icons.analytics_outlined,
+            'DELIVERABLE_REVIEW' => Icons.fact_check_outlined,
             _ => Icons.auto_awesome_outlined,
           },
           onTap: () => Navigator.push(

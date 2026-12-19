@@ -18,6 +18,7 @@ import '../auth/auth_controller.dart';
 import '../workspace/workspace_models.dart';
 import 'academic_profile_sheet.dart';
 import 'change_password_sheet.dart';
+import 'supervisor_profile_sheet.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({
@@ -128,6 +129,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           loginsError = errorText(e);
           return null;
         }),
+        widget.auth.hydrateProfileIfNeeded().catchError((_) {}),
       ]);
       if (!mounted || version != _extrasVersion) return;
       final meta = results[0] is Json ? results[0] as Json : null;
@@ -163,8 +165,38 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (mounted) setState(() => _academicRevision++);
     await Future.wait([
       widget.auth.refreshCurrentUser().catchError((Object _) {}),
+      widget.auth.hydrateProfileIfNeeded(force: true).catchError((Object _) {}),
       _loadAccountExtras(),
     ]);
+  }
+
+  Future<void> _openEditProfileSheet() async {
+    final user = widget.auth.user;
+    if (user == null || _anyBusy) return;
+    final pureStudent =
+        user.isStudent &&
+        !user.isLecturer &&
+        !user.isDepartmentStaff &&
+        !user.isAdmin;
+    final updated = await showModalBottomSheet<Json>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (_) => _EditMyProfileSheet(
+        auth: widget.auth,
+        initialFullName: user.fullName,
+        initialPhone: user.phone ?? '',
+        initialTitle: user.title ?? '',
+        fullNameReadOnly: pureStudent,
+        showTitleField: !pureStudent,
+      ),
+    );
+    if (!mounted || updated == null) return;
+    widget.auth.mergeUserProfile(updated);
+    setState(() {
+      _error = null;
+      _notice = 'Đã cập nhật thông tin hồ sơ cá nhân.';
+    });
   }
 
   Future<void> _uploadAvatar() async {
@@ -539,6 +571,88 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ],
                       ),
                     ],
+                    if (user != null) ...[
+                      if ((user.studentCode ?? '').isNotEmpty ||
+                          (user.employeeCode ?? '').isNotEmpty ||
+                          (user.title ?? '').isNotEmpty ||
+                          (user.phone ?? '').isNotEmpty ||
+                          user.lastLoginAt != null) ...[
+                        const SizedBox(height: 12),
+                        const Divider(height: 1, color: AppColors.border),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 6,
+                          children: [
+                            if ((user.studentCode ?? '').isNotEmpty)
+                              _ProfileMetaChip(
+                                icon: Icons.badge_outlined,
+                                text: 'MSSV: ${user.studentCode}',
+                              ),
+                            if ((user.employeeCode ?? '').isNotEmpty)
+                              _ProfileMetaChip(
+                                icon: Icons.badge_outlined,
+                                text: 'Mã CB/GV: ${user.employeeCode}',
+                              ),
+                            if ((user.title ?? '').isNotEmpty &&
+                                (!user.isStudent || user.isLecturer))
+                              _ProfileMetaChip(
+                                icon: Icons.school_outlined,
+                                text: user.title!,
+                              ),
+                            if ((user.phone ?? '').isNotEmpty)
+                              _ProfileMetaChip(
+                                icon: Icons.phone_outlined,
+                                text: user.phone!,
+                              ),
+                            if (user.lastLoginAt != null &&
+                                user.lastLoginAt!.isNotEmpty)
+                              _ProfileMetaChip(
+                                icon: Icons.schedule_outlined,
+                                text:
+                                    'Đăng nhập gần nhất: ${displayDate(user.lastLoginAt)}',
+                              ),
+                          ],
+                        ),
+                      ],
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          OutlinedButton.icon(
+                            key: const Key('edit-my-profile-btn'),
+                            onPressed: _anyBusy ? null : _openEditProfileSheet,
+                            icon: const Icon(Icons.edit_outlined, size: 17),
+                            label: const Text('Chỉnh sửa hồ sơ'),
+                          ),
+                          if (user.isLecturer)
+                            OutlinedButton.icon(
+                              key: const Key('open-supervisor-profile-btn'),
+                              onPressed: _anyBusy
+                                  ? null
+                                  : () async {
+                                      final changed =
+                                          await showSupervisorProfileSheet(
+                                            context,
+                                            widget.auth,
+                                          );
+                                      if (changed && mounted) {
+                                        setState(() {
+                                          _error = null;
+                                          _notice = 'Đã cập nhật hồ sơ Giảng viên & chuyên môn.';
+                                        });
+                                      }
+                                    },
+                              icon: const Icon(
+                                Icons.workspace_premium_outlined,
+                                size: 17,
+                              ),
+                              label: const Text('Hồ sơ Giảng viên'),
+                            ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -557,7 +671,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   onDismiss: () => setState(() => _error = null),
                 ),
               ],
-              if (user?.isStudent == true) ...[
+              if (user != null &&
+                  (user.isStudent ||
+                      user.isLecturer ||
+                      user.isDepartmentStaff)) ...[
                 const SizedBox(height: 14),
                 AcademicProfileCard(
                   auth: widget.auth,
@@ -1020,6 +1137,184 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ),
     );
   }
+}
+
+class _ProfileMetaChip extends StatelessWidget {
+  const _ProfileMetaChip({required this.icon, required this.text});
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Icon(icon, size: 15, color: AppColors.textMuted),
+      const SizedBox(width: 5),
+      Flexible(
+        child: Text(
+          text,
+          style: const TextStyle(fontSize: 12.5, color: AppColors.textSoft),
+        ),
+      ),
+    ],
+  );
+}
+
+class _EditMyProfileSheet extends StatefulWidget {
+  const _EditMyProfileSheet({
+    required this.auth,
+    required this.initialFullName,
+    required this.initialPhone,
+    required this.initialTitle,
+    required this.fullNameReadOnly,
+    required this.showTitleField,
+  });
+
+  final AuthController auth;
+  final String initialFullName;
+  final String initialPhone;
+  final String initialTitle;
+  final bool fullNameReadOnly;
+  final bool showTitleField;
+
+  @override
+  State<_EditMyProfileSheet> createState() => _EditMyProfileSheetState();
+}
+
+class _EditMyProfileSheetState extends State<_EditMyProfileSheet> {
+  final _formKey = GlobalKey<FormState>();
+  late final _nameCtrl = TextEditingController(text: widget.initialFullName);
+  late final _phoneCtrl = TextEditingController(text: widget.initialPhone);
+  late final _titleCtrl = TextEditingController(text: widget.initialTitle);
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _phoneCtrl.dispose();
+    _titleCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_saving || !_formKey.currentState!.validate()) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final body = <String, Object?>{
+        'fullName': widget.fullNameReadOnly
+            ? widget.initialFullName
+            : _nameCtrl.text.trim(),
+        'phone': _phoneCtrl.text.trim().isEmpty ? null : _phoneCtrl.text.trim(),
+        if (widget.showTitleField)
+          'title': _titleCtrl.text.trim().isEmpty
+              ? null
+              : _titleCtrl.text.trim(),
+      };
+      final raw = await widget.auth.request(
+        '/api/v1/users/me/profile',
+        method: 'PUT',
+        body: body,
+      );
+      if (!mounted) return;
+      Navigator.pop(context, raw is Map ? objectOf(raw) : body);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = errorText(error));
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_saving,
+    child: KeyboardSafeSheet(
+      title: 'Chỉnh sửa hồ sơ cá nhân',
+      child: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_error != null) ...[
+              FeedbackBanner(_error!, failed: true),
+              const SizedBox(height: 12),
+            ],
+            TextFormField(
+              key: const Key('edit-profile-fullname-field'),
+              controller: _nameCtrl,
+              readOnly: widget.fullNameReadOnly,
+              enabled: !_saving,
+              maxLength: 255,
+              decoration: InputDecoration(
+                labelText: 'Họ và tên',
+                helperText: widget.fullNameReadOnly
+                    ? 'Họ tên sinh viên được đồng bộ theo hồ sơ Nhà trường.'
+                    : null,
+              ),
+              validator: (v) {
+                if (widget.fullNameReadOnly) return null;
+                if (v == null || v.trim().isEmpty) {
+                  return 'Nhập họ và tên của bạn.';
+                }
+                return null;
+              },
+            ),
+            const SizedBox(height: 10),
+            TextFormField(
+              key: const Key('edit-profile-phone-field'),
+              controller: _phoneCtrl,
+              enabled: !_saving,
+              maxLength: 30,
+              keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(
+                labelText: 'Số điện thoại liên hệ',
+                hintText: 'Ví dụ: 0912345678',
+              ),
+            ),
+            if (widget.showTitleField) ...[
+              const SizedBox(height: 10),
+              TextFormField(
+                key: const Key('edit-profile-title-field'),
+                controller: _titleCtrl,
+                enabled: !_saving,
+                maxLength: 100,
+                decoration: const InputDecoration(
+                  labelText: 'Học vị / Chức danh',
+                  hintText: 'Ví dụ: ThS., TS., Giảng viên CNTT…',
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              alignment: WrapAlignment.end,
+              children: [
+                OutlinedButton(
+                  onPressed: _saving ? null : () => Navigator.pop(context),
+                  child: const Text('Hủy'),
+                ),
+                AcademicAction(
+                  buttonKey: const Key('save-my-profile-btn'),
+                  label: 'Lưu thay đổi',
+                  intent: ActionIntent.primary,
+                  loading: _saving,
+                  onPressed: _submit,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
 class _GooglePasswordDialog extends StatefulWidget {

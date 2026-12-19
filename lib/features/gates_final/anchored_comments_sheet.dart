@@ -22,6 +22,7 @@ Future<bool> showAnchoredCommentsSheet(
   required AuthController auth,
   required int projectId,
   required String gateCode,
+  int? evidenceId,
   bool readOnly = false,
 }) async {
   final changed = await showModalBottomSheet<bool>(
@@ -32,6 +33,7 @@ Future<bool> showAnchoredCommentsSheet(
       auth: auth,
       projectId: projectId,
       gateCode: gateCode,
+      evidenceId: evidenceId,
       readOnly: readOnly,
     ),
   );
@@ -43,12 +45,14 @@ class _AnchoredCommentsSheet extends StatefulWidget {
     required this.auth,
     required this.projectId,
     required this.gateCode,
+    this.evidenceId,
     this.readOnly = false,
   });
 
   final AuthController auth;
   final int projectId;
   final String gateCode;
+  final int? evidenceId;
   final bool readOnly;
 
   @override
@@ -128,7 +132,13 @@ class _AnchoredCommentsSheetState extends State<_AnchoredCommentsSheet> {
       await widget.auth.request(
         '/api/v1/projects/${widget.projectId}/hub/gates/${widget.gateCode}/anchored-comments',
         method: 'POST',
-        body: {'anchorRef': anchor, 'severity': _severity, 'content': content},
+        body: {
+          'anchorRef': anchor,
+          'severity': _severity,
+          'content': content,
+          if (widget.evidenceId != null && widget.evidenceId! > 0)
+            'evidenceId': widget.evidenceId,
+        },
       );
       if (!mounted) return;
       _anchorCtrl.clear();

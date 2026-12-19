@@ -9,6 +9,8 @@ import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
 import '../chat/composer_exit_guard.dart';
+import '../workspace/project_decisions_screen.dart';
+import '../workspace/tasks_screen.dart';
 import '../workspace/workspace_models.dart';
 
 /// 3-Channel Context Chat (`GENERAL` | `IT` | `MKT`) with `Chat-to-Task` & `Chat-to-Decision`.
@@ -300,27 +302,133 @@ class _ProjectChannelsScreenState extends State<ProjectChannelsScreen> {
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.gavel_outlined),
               title: const Text('Lưu thành Quyết định họp'),
-              subtitle: const Text('Ghi nhận vào sổ Quyết định của đồ án'),
+              subtitle: const Text(
+                'Ghi nhận nhanh vào sổ Quyết định của đồ án',
+              ),
               onTap: () => Navigator.pop(sheet, 'to_decision'),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.edit_note_outlined),
+              title: const Text('Lưu Quyết định (chỉnh sửa / gắn cuộc họp)'),
+              subtitle: const Text(
+                'Chỉnh nội dung hoặc chọn cuộc họp liên quan',
+              ),
+              onTap: () => Navigator.pop(sheet, 'to_decision_custom'),
             ),
           ],
         ),
       ),
     );
     if (!mounted || choice == null) return;
-    setState(() => _sending = true);
-    try {
-      if (choice == 'to_task') {
+    if (choice == 'to_task') {
+      List<Json> milestones = const [];
+      try {
+        final raw = await widget.auth.request(
+          '/api/v1/milestones/project/${widget.projectId}',
+        );
+        milestones = recordsOf(raw).where((m) {
+          final st = textOf(m, 'status', '').toUpperCase();
+          return st != 'COMPLETED' && st != 'CANCELLED';
+        }).toList();
+      } catch (_) {}
+      if (!mounted) return;
+      final defaultTitle = bodyText.length > 200
+          ? bodyText.substring(0, 200)
+          : bodyText;
+      int? selectedMilestoneId = milestones.isNotEmpty
+          ? idOf(milestones.first)
+          : null;
+      final confirmed = await showModalBottomSheet<Json>(
+        context: context,
+        useSafeArea: true,
+        isScrollControlled: true,
+        builder: (sheetCtx) => TextControllerScope(
+          initialValues: [defaultTitle],
+          builder: (sheetCtx, ctrls) {
+            final titleCtrl = ctrls[0];
+            String? formError;
+            return StatefulBuilder(
+              builder: (sheetCtx, setSheet) => KeyboardSafeSheet(
+                title: 'Chuyển tin nhắn thành công việc',
+                footer: Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.pop(sheetCtx),
+                        child: const Text('Hủy'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FilledButton(
+                        key: const Key('channel-to-task-confirm-btn'),
+                        onPressed: () {
+                          final t = titleCtrl.text.trim();
+                          if (t.isEmpty) {
+                            setSheet(
+                              () => formError = 'Nhập tiêu đề công việc.',
+                            );
+                            return;
+                          }
+                          Navigator.pop(sheetCtx, <String, dynamic>{
+                            'title': t,
+                            'milestoneId': ?selectedMilestoneId,
+                          });
+                        },
+                        child: const Text('Tạo công việc'),
+                      ),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      controller: titleCtrl,
+                      maxLength: 200,
+                      decoration: InputDecoration(
+                        labelText: 'Tên công việc *',
+                        errorText: formError,
+                      ),
+                    ),
+                    if (milestones.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<int?>(
+                        initialValue: selectedMilestoneId,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Mốc tiến độ (tùy chọn)',
+                        ),
+                        items: [
+                          for (final m in milestones)
+                            DropdownMenuItem<int?>(
+                              value: idOf(m),
+                              child: Text(
+                                textOf(m, 'title', 'Mốc #${idOf(m)}'),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                        onChanged: (v) =>
+                            setSheet(() => selectedMilestoneId = v),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      );
+      if (!mounted || confirmed == null) return;
+      setState(() => _sending = true);
+      try {
         final created = objectOf(
           await widget.auth.request(
             '/api/v1/projects/${widget.projectId}/hub/chat/messages/$msgId/to-task',
             method: 'POST',
-            body: {
-              if (bodyText.isNotEmpty)
-                'title': bodyText.length > 200
-                    ? bodyText.substring(0, 200)
-                    : bodyText,
-            },
+            body: confirmed,
           ),
         );
         WorkspaceSyncBus.instance.emit(const {
@@ -329,20 +437,165 @@ class _ProjectChannelsScreenState extends State<ProjectChannelsScreen> {
           SyncTopic.project,
         }, projectId: widget.projectId);
         if (mounted) {
-          showAppFeedbackSnackBar(
-            context,
-            created['alreadyExisted'] == true
-                ? 'Tin nhắn này đã được chuyển thành công việc trước đó.'
-                : 'Đã tạo công việc: ${textOf(created, 'title')}',
-            tone: NoticeTone.success,
+          final createdId =
+              (created['taskId'] as num?)?.toInt() ?? idOf(created);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                created['alreadyExisted'] == true
+                    ? 'Tin nhắn này đã được chuyển thành công việc trước đó.'
+                    : 'Đã tạo công việc: ${textOf(created, 'title')}',
+              ),
+              action: createdId > 0
+                  ? SnackBarAction(
+                      label: 'Mở ngay',
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => TaskDetailScreen(
+                            auth: widget.auth,
+                            id: createdId,
+                            onChanged: () {},
+                          ),
+                        ),
+                      ),
+                    )
+                  : null,
+            ),
           );
         }
-      } else if (choice == 'to_decision') {
+      } catch (error) {
+        if (mounted) {
+          showAppFeedbackSnackBar(
+            context,
+            errorText(error),
+            tone: NoticeTone.problem,
+          );
+        }
+      } finally {
+        if (mounted) setState(() => _sending = false);
+      }
+      return;
+    }
+    if (choice == 'to_decision' || choice == 'to_decision_custom') {
+      Json? confirmed;
+      if (choice == 'to_decision') {
+        confirmed = <String, dynamic>{
+          if (bodyText.isNotEmpty) 'content': bodyText,
+        };
+      } else {
+        List<Json> meetings = const [];
+        try {
+          final raw = await widget.auth.request(
+            '/api/v1/projects/${widget.projectId}/meetings?page=1&pageSize=20',
+          );
+          if (raw is Json && raw['items'] is List) {
+            meetings = recordsOf(raw['items'])
+                .where((m) => m['status'] != 'CANCELLED')
+                .toList();
+          }
+        } catch (_) {}
+        if (!mounted) return;
+        int? selectedMeetingId = meetings.isNotEmpty
+            ? idOf(meetings.first)
+            : null;
+        confirmed = await showModalBottomSheet<Json>(
+          context: context,
+          useSafeArea: true,
+          isScrollControlled: true,
+          builder: (sheetCtx) => TextControllerScope(
+            initialValues: [bodyText],
+            builder: (sheetCtx, ctrls) {
+              final contentCtrl = ctrls[0];
+              String? formError;
+              return StatefulBuilder(
+                builder: (sheetCtx, setSheet) => KeyboardSafeSheet(
+                  title: 'Lưu thành Quyết định đồ án',
+                  footer: Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => Navigator.pop(sheetCtx),
+                          child: const Text('Hủy'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: FilledButton(
+                          key: const Key('channel-to-decision-confirm-btn'),
+                          onPressed: () {
+                            final c = contentCtrl.text.trim();
+                            if (c.isEmpty) {
+                              setSheet(
+                                () => formError = 'Nhập nội dung quyết định.',
+                              );
+                              return;
+                            }
+                            Navigator.pop(sheetCtx, <String, dynamic>{
+                              'content': c,
+                              'meetingId': ?selectedMeetingId,
+                            });
+                          },
+                          child: const Text('Lưu quyết định'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TextField(
+                        controller: contentCtrl,
+                        minLines: 2,
+                        maxLines: 5,
+                        maxLength: 4000,
+                        decoration: InputDecoration(
+                          labelText: 'Nội dung quyết định *',
+                          errorText: formError,
+                        ),
+                      ),
+                      if (meetings.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        DropdownButtonFormField<int?>(
+                          initialValue: selectedMeetingId,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Gắn vào cuộc họp (tùy chọn)',
+                          ),
+                          items: [
+                            const DropdownMenuItem<int?>(
+                              value: null,
+                              child: Text('Quyết định chung của đồ án'),
+                            ),
+                            for (final m in meetings)
+                              DropdownMenuItem<int?>(
+                                value: idOf(m),
+                                child: Text(
+                                  textOf(m, 'title', 'Cuộc họp #${idOf(m)}'),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                          ],
+                          onChanged: (v) =>
+                              setSheet(() => selectedMeetingId = v),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+        if (!mounted || confirmed == null) return;
+      }
+      setState(() => _sending = true);
+      try {
         final created = objectOf(
           await widget.auth.request(
             '/api/v1/projects/${widget.projectId}/hub/chat/messages/$msgId/to-decision',
             method: 'POST',
-            body: {if (bodyText.isNotEmpty) 'content': bodyText},
+            body: confirmed,
           ),
         );
         WorkspaceSyncBus.instance.emit(const {
@@ -350,25 +603,39 @@ class _ProjectChannelsScreenState extends State<ProjectChannelsScreen> {
           SyncTopic.project,
         }, projectId: widget.projectId);
         if (mounted) {
-          showAppFeedbackSnackBar(
-            context,
-            created['alreadyExisted'] == true
-                ? 'Tin nhắn này đã được lưu thành Quyết định trước đó.'
-                : 'Đã lưu thành Quyết định họp.',
-            tone: NoticeTone.success,
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                created['alreadyExisted'] == true
+                    ? 'Tin nhắn này đã được lưu thành Quyết định trước đó.'
+                    : 'Đã lưu thành Quyết định đồ án.',
+              ),
+              action: SnackBarAction(
+                label: 'Mở sổ',
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => ProjectDecisionsScreen(
+                      auth: widget.auth,
+                      projectId: widget.projectId,
+                    ),
+                  ),
+                ),
+              ),
+            ),
           );
         }
+      } catch (error) {
+        if (mounted) {
+          showAppFeedbackSnackBar(
+            context,
+            errorText(error),
+            tone: NoticeTone.problem,
+          );
+        }
+      } finally {
+        if (mounted) setState(() => _sending = false);
       }
-    } catch (error) {
-      if (mounted) {
-        showAppFeedbackSnackBar(
-          context,
-          errorText(error),
-          tone: NoticeTone.problem,
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _sending = false);
     }
   }
 
