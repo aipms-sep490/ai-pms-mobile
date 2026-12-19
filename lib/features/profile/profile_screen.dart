@@ -8,7 +8,6 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/api_client.dart';
 import '../../core/network/offline_cache_store.dart';
 import '../../core/push/device_notification_coordinator.dart';
-import '../../core/push/native_notification_bridge.dart';
 import '../../core/update/apk_update_service.dart';
 import '../../core/web_app_config.dart';
 import '../../ui/app_theme.dart';
@@ -91,7 +90,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (!launched && mounted) {
       setState(() {
         _updateMessage =
-            'Không mở được trình duyệt tải APK. Hãy truy cập GitHub Releases để tải v${release.versionName}.';
+            'Không mở được trình duyệt tải bản cập nhật v${release.versionName}. Vui lòng thử lại sau.';
         _updateCheckFailed = true;
       });
     }
@@ -769,7 +768,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     return FormSectionCard(
                       key: const Key('profile-notifications-card'),
                       title: 'Thông báo di động & Bong bóng chat',
-                      subtitle: 'Nhận thông báo hệ thống ngoài app, nhắc lịch họp trước 30p & 2p (nếu chưa tham dự) và bong bóng tin nhắn nổi.',
+                      subtitle: 'Nhận thông báo trên thiết bị, nhắc lịch họp trước 30 phút & 2 phút (nếu chưa tham dự) và bong bóng tin nhắn nổi.',
                       icon: Icons.notifications_active_outlined,
                       children: [
                         if (coord.isSupported) ...[
@@ -808,7 +807,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             ),
                           ),
                           subtitle: const Text(
-                            'Hiển thị thanh thông báo, rung và âm báo ngay cả khi thoát app.',
+                            'Hiển thị thanh thông báo, rung và âm báo ngay cả khi đóng ứng dụng.',
                           ),
                           value: st.notificationsEnabled,
                           onChanged: (v) => unawaited(
@@ -992,12 +991,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   ),
                                   label: const Text('Mở bong bóng chat'),
                                 ),
-                              OutlinedButton.icon(
-                                key: const Key(
-                                  'profile-test-meeting-alarm-btn',
-                                ),
-                                onPressed: () async {
-                                  if (coord.isMeetingAlarmRinging) {
+                              if (coord.isMeetingAlarmRinging)
+                                FilledButton.icon(
+                                  key: const Key(
+                                    'profile-test-meeting-alarm-btn',
+                                  ),
+                                  style: ActionIntent.danger.style,
+                                  onPressed: () async {
                                     await coord.silenceMeetingAlarm();
                                     if (!context.mounted) return;
                                     showAppFeedbackSnackBar(
@@ -1005,69 +1005,28 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                       'Đã tắt chuông báo lịch họp.',
                                       tone: NoticeTone.success,
                                     );
-                                    return;
-                                  }
-                                  await coord.triggerTestMeetingAlarmBell();
-                                  if (!context.mounted) return;
-                                  showAppFeedbackSnackBar(
-                                    context,
-                                    'Đang phát chuông nhắc họp 30 phút — chạm "Tắt chuông" để dừng.',
-                                    tone: NoticeTone.waiting,
-                                  );
-                                },
-                                icon: Icon(
-                                  coord.isMeetingAlarmRinging
-                                      ? Icons.notifications_off_outlined
-                                      : Icons.alarm_on_outlined,
-                                  size: 18,
-                                ),
-                                label: Text(
-                                  coord.isMeetingAlarmRinging
-                                      ? 'Tắt chuông đang reo'
-                                      : 'Thử chuông báo họp',
-                                ),
-                              ),
-                              if (!coord.isMeetingAlarmRinging &&
-                                  st.meetingStartSoonAlertEnabled)
-                                OutlinedButton.icon(
-                                  key: const Key(
-                                    'profile-test-meeting-start-soon-btn',
-                                  ),
-                                  onPressed: () async {
-                                    await coord.triggerTestMeetingAlarmBell(
-                                      reminderStage:
-                                          MeetingReminderStage.startSoon2m,
-                                    );
-                                    if (!context.mounted) return;
-                                    showAppFeedbackSnackBar(
-                                      context,
-                                      'Đang phát chuông nhắc khẩn trước 2 phút (chưa tham dự) — chạm "Tắt chuông" để dừng.',
-                                      tone: NoticeTone.problem,
-                                    );
                                   },
                                   icon: const Icon(
-                                    Icons.notifications_active_outlined,
+                                    Icons.notifications_off_outlined,
                                     size: 18,
                                   ),
-                                  label: const Text(
-                                    'Thử chuông chưa tham dự (2p)',
-                                  ),
+                                  label: const Text('Tắt chuông đang reo'),
                                 ),
-                              OutlinedButton.icon(
+                              TextButton.icon(
                                 key: const Key('profile-test-notif-bubble-btn'),
                                 onPressed: () async {
                                   await coord.sendTestNotificationAndBubble();
                                   if (!mounted) return;
                                   setState(() {
-                                    _notice = 'Đã gửi thông báo nhắc họp 30 phút và bong bóng chat thử lên thiết bị.';
+                                    _notice = 'Đã gửi thông báo kiểm tra lên thiết bị.';
                                     _error = null;
                                   });
                                 },
                                 icon: const Icon(
-                                  Icons.send_to_mobile_outlined,
+                                  Icons.notifications_none_outlined,
                                   size: 18,
                                 ),
-                                label: const Text('Thử thông báo & bong bóng'),
+                                label: const Text('Kiểm tra thông báo'),
                               ),
                             ],
                           ),

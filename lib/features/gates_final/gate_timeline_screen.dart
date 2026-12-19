@@ -470,8 +470,6 @@ class _GateTimelineScreenState extends State<GateTimelineScreen>
         stage['submissionCloseAt'];
     final revisionDueAt = stage['revisionDueAt'];
     final roundNumber = stage['latestRoundNumber'] ?? stage['roundNumber'];
-    final unresolvedCritical =
-        (stage['unresolvedCriticalCount'] as num?)?.toInt() ?? 0;
 
     final embeddedSession = stage['scheduledSession'] is Json
         ? stage['scheduledSession'] as Json
@@ -552,8 +550,6 @@ class _GateTimelineScreenState extends State<GateTimelineScreen>
                   'Hạn nộp: ${displayDate(closeAt ?? openAt)}',
                 if (revisionDueAt != null)
                   'Hạn sửa: ${displayDate(revisionDueAt)}',
-                if (unresolvedCritical > 0)
-                  'Còn $unresolvedCritical nhận xét nghiêm trọng',
               ].join('\n'),
               footer:
                   meetingUrl.isNotEmpty ||
@@ -615,8 +611,16 @@ class _ReviewSessionStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isHybrid = mode == 'HYBRID';
     final isOnline =
-        mode == 'ONLINE' || (mode != 'OFFLINE' && onOpenMeeting != null);
+        mode == 'ONLINE' ||
+        isHybrid ||
+        (mode != 'OFFLINE' && onOpenMeeting != null);
+    final modeLabel = isHybrid
+        ? 'Kết hợp'
+        : isOnline
+        ? 'Trực tuyến'
+        : 'Trực tiếp';
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
@@ -635,19 +639,19 @@ class _ReviewSessionStrip extends StatelessWidget {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Icon(
-                isOnline
+                isHybrid
+                    ? Icons.devices_outlined
+                    : isOnline
                     ? Icons.videocam_outlined
                     : Icons.meeting_room_outlined,
                 size: 16,
                 color: isOnline ? AppColors.info : AppColors.navy,
               ),
               StatusBadge(
-                isOnline ? 'Trực tuyến' : 'Trực tiếp',
+                modeLabel,
                 tone: isOnline ? StatusTone.info : StatusTone.neutral,
               ),
-              if (!isOnline && roomCode.isNotEmpty)
-                StatusBadge('Phòng: $roomCode', tone: StatusTone.primary)
-              else if (isOnline && roomCode.isNotEmpty)
+              if (roomCode.isNotEmpty)
                 StatusBadge('Phòng $roomCode', tone: StatusTone.primary),
             ],
           ),
@@ -671,7 +675,7 @@ class _ReviewSessionStrip extends StatelessWidget {
               ),
               onPressed: onOpenMeeting,
               icon: const Icon(Icons.open_in_new, size: 16),
-              label: const Text('Tham gia phòng Review ↗'),
+              label: const Text('Tham gia phòng phản biện ↗'),
             ),
           ],
         ],

@@ -410,7 +410,7 @@ class AuthController extends ChangeNotifier {
         method: 'POST',
         body: {'refreshToken': token},
       );
-      return await _adopt(
+      final accessToken = await _adopt(
         _Session.fromJson(
           value,
           _api.serverNowUtc(),
@@ -418,6 +418,10 @@ class AuthController extends ChangeNotifier {
         ),
         version,
       );
+      if (version == _generation && !_disposed) {
+        unawaited(hydrateProfileIfNeeded());
+      }
+      return accessToken;
     } on ApiException catch (error) {
       if (version == _generation && [401, 403].contains(error.statusCode)) {
         await _clear();
@@ -687,6 +691,9 @@ class AuthController extends ChangeNotifier {
       );
       adoptAttempted = true;
       await _adopt(next.withUser(AuthUser.fromJson(current)), version);
+      if (version == _generation && !_disposed) {
+        unawaited(hydrateProfileIfNeeded());
+      }
     } catch (_) {
       if (!adoptAttempted &&
           value is Map<String, dynamic> &&

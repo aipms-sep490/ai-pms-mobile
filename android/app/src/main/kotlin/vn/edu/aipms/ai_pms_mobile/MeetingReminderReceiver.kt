@@ -21,6 +21,11 @@ class MeetingReminderReceiver : BroadcastReceiver() {
         val startAtMs = intent.getLongExtra(AipmsNotificationHelper.EXTRA_START_AT_MS, 0L)
         if (meetingId <= 0L || startAtMs <= 0L) return
 
+        // Never ring an alarm for a meeting that already started more than 5 minutes ago
+        // (e.g., delayed Doze wake-up or reboot broadcast delivery).
+        val nowMs = System.currentTimeMillis()
+        if (nowMs > startAtMs + 5L * 60_000L) return
+
         val title = intent.getStringExtra(AipmsNotificationHelper.EXTRA_TITLE) ?: "Cuộc họp đồ án"
         val projectCode = intent.getStringExtra(AipmsNotificationHelper.EXTRA_PROJECT_CODE)
         val projectId = intent.getLongExtra(AipmsNotificationHelper.EXTRA_PROJECT_ID, 0L)

@@ -1168,7 +1168,7 @@ void main() {
     );
 
     testWidgets(
-      'MeetingDetailScreen bell card shows both 30p & 2p triggers when unattended and switches to Đã tham dự once attended',
+      'MeetingDetailScreen bell card stays compact without dev buttons, hides for past meetings, and switches to Đã tham dự once attended',
       (tester) async {
         final bridge = _AlarmFakeBridge();
         final futureStart = DateTime.now()
@@ -1178,6 +1178,14 @@ void main() {
         final futureEnd = DateTime.now()
             .toUtc()
             .add(const Duration(hours: 2))
+            .toIso8601String();
+        final pastStart = DateTime.now()
+            .toUtc()
+            .subtract(const Duration(hours: 2))
+            .toIso8601String();
+        final pastEnd = DateTime.now()
+            .toUtc()
+            .subtract(const Duration(hours: 1))
             .toIso8601String();
 
         final auth = await _signedInAs(user, (req) async {
@@ -1200,7 +1208,20 @@ void main() {
               ],
             });
           }
-          if (req.url.path == '/api/v1/meetings/51/collaboration') {
+          if (req.url.path == '/api/v1/meetings/52') {
+            return _json({
+              'id': 52,
+              'projectId': 1,
+              'title': 'Họp đã qua giờ bắt đầu',
+              'status': 'SCHEDULED',
+              'startAt': pastStart,
+              'endAt': pastEnd,
+              'feedbacks': const [],
+              'participants': const [],
+            });
+          }
+          if (req.url.path == '/api/v1/meetings/51/collaboration' ||
+              req.url.path == '/api/v1/meetings/52/collaboration') {
             return _json({'myRsvp': null, 'notesVersion': 0});
           }
           if (req.url.path == '/api/v1/projects/1') {
@@ -1229,28 +1250,33 @@ void main() {
           180,
           scrollable: find.byType(Scrollable).first,
         );
-        expect(find.textContaining('Trước 30 phút'), findsOneWidget);
+        expect(find.text('Nhắc lịch họp'), findsOneWidget);
         expect(
-          find.textContaining('Trước 2 phút (nếu chưa tham dự)'),
+          find.textContaining('Nhắc trước 30 phút & 2 phút nếu chưa tham dự'),
           findsOneWidget,
         );
         expect(
-          find.byKey(const Key('meeting-bell-test-start-soon-btn')),
+          find.byKey(const Key('meeting-bell-toggle-btn')),
           findsOneWidget,
         );
+        expect(find.text('Nghe thử 30p'), findsNothing);
+        expect(find.text('Nghe thử 2p'), findsNothing);
 
-        // Once user attends (e.g., joins LiveKit room), card immediately switches to Đã tham dự & hides 2p test trigger
+        // Once user attends (e.g., joins LiveKit room), card immediately switches to Đã tham dự
         await coord.markMeetingAttended(51);
         await tester.pumpAndSettle();
         expect(find.text('Đã tham dự'), findsOneWidget);
-        expect(
-          find.textContaining('Đã tham dự (tự tắt nhắc khẩn)'),
-          findsOneWidget,
+        expect(find.textContaining('Tự tắt nhắc khẩn 2 phút'), findsOneWidget);
+
+        // Past SCHEDULED meeting (not ringing) hides the future reminder card cleanly
+        await tester.pumpWidget(
+          _themed(
+            MeetingDetailScreen(auth: auth, id: 52, onChanged: () {}),
+            appKey: const ValueKey('past-meeting-detail'),
+          ),
         );
-        expect(
-          find.byKey(const Key('meeting-bell-test-start-soon-btn')),
-          findsNothing,
-        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('meeting-alarm-bell-card')), findsNothing);
       },
     );
   });

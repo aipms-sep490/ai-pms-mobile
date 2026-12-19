@@ -201,7 +201,7 @@ class AipmsBackgroundSyncService : Service() {
         val root = JSONObject(body)
         val items = root.optJSONArray("items") ?: return code
         val seenMap = AipmsNotificationPrefs.getLastChatMessageMap(this)
-        val firstRun = seenMap.length() == 0
+        val firstRun = !AipmsNotificationPrefs.isChatSyncInitialized(this)
         var dirty = false
 
         for (i in 0 until items.length()) {
@@ -243,6 +243,9 @@ class AipmsBackgroundSyncService : Service() {
             )
         }
 
+        if (firstRun) {
+            AipmsNotificationPrefs.markChatSyncInitialized(this)
+        }
         if (dirty) {
             AipmsNotificationPrefs.saveLastChatMessageMap(this, seenMap)
         }

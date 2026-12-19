@@ -158,12 +158,12 @@ abstract final class DeepLinkRouter {
       'TASK_BLOCKED_48H' => 'Công việc bị chặn >48h',
       'TASK' => 'Công việc',
       'MILESTONE' => 'Mốc tiến độ',
-      'STAGE_REVIEW_SESSION' => 'Review Chặng',
+      'STAGE_REVIEW_SESSION' => 'Phản biện Chặng',
       'REVIEW_GATE' ||
       'PROJECT_GATE' ||
       'GATE_REVIEW_ASSIGNMENT' => 'Phản biện Chặng',
       'CHECKPOINT' => 'Mốc kiểm tra',
-      'FINAL_MENTOR_CHECK' => 'Check MKT bản cuối',
+      'FINAL_MENTOR_CHECK' => 'Rà soát MKT bản cuối',
       'EDUNEXT_SUBMISSION_REMINDER' => 'Nộp bản cuối lên EduNext',
       'FINAL_LOCK_APPROVAL' ||
       'FINAL_SUBMISSION' ||
@@ -419,9 +419,31 @@ abstract final class DeepLinkRouter {
             ),
           );
         }
+      case 'TEAM_LEADER_CHANGE_REQUEST':
+        if (isLecturer) {
+          screen = SupervisorRequestsScreen(
+            auth: auth,
+            onChanged: onChanged,
+            initialTab: 'LEADER_CHANGE',
+          );
+        } else {
+          final pid = await _resolveProjectId(
+            auth,
+            explicitProjectId,
+            target: target,
+          );
+          if (pid != null && pid > 0) {
+            screen = _projectScreen(
+              auth: auth,
+              projectId: pid,
+              isLecturerOnly: isLecturerOnly,
+              onChanged: onChanged,
+              realtime: realtime,
+            );
+          }
+        }
       case 'SUPERVISOR_REQUEST':
       case 'SUPERVISOR_ASSIGNMENT':
-      case 'TEAM_LEADER_CHANGE_REQUEST':
         if (isLecturer) {
           screen = SupervisorRequestsScreen(auth: auth, onChanged: onChanged);
         } else {

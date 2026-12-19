@@ -83,7 +83,7 @@ class _PeerEvaluationScreenState extends State<PeerEvaluationScreen> {
       title: 'Mở đợt Box Voting Mốc 4?',
       summary: 'Khởi tạo đợt Đánh giá chéo quỹ 100 điểm và bầu 1 Champion sau khi đồ án đạt Chặng 3.',
       beforeLabel: 'Chưa mở Mốc 4',
-      afterLabel: 'Đang mở (OPEN)',
+      afterLabel: 'Đang mở',
       consequences: const [
         'Các thành viên đang hoạt động có 14 ngày để gửi phiếu kín 100 điểm.',
         'Nhóm dưới 2 thành viên hoạt động sẽ tự động chuyển Miễn đánh giá chéo.',
@@ -2032,7 +2032,7 @@ class _LecturerComparisonCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        'Task: ${sys['tasksDone'] ?? 0}/${sys['tasksTotal'] ?? 0}\nBáo cáo tuần: ${sys['weeklyReportsSubmitted'] ?? 0}\nMinh chứng: ${sys['evidenceCount'] ?? 0}\nChuyên cần họp: ${sys['meetingAttendancePercent'] ?? 0}%',
+                        'Công việc: ${sys['tasksDone'] ?? 0}/${sys['tasksTotal'] ?? 0}\nBáo cáo tuần: ${sys['weeklyReportsSubmitted'] ?? 0}\nMinh chứng: ${sys['evidenceCount'] ?? 0}\nChuyên cần họp: ${sys['meetingAttendancePercent'] ?? 0}%',
                         style: const TextStyle(
                           fontSize: 12.5,
                           height: 1.45,
@@ -2061,7 +2061,7 @@ class _LecturerComparisonCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        'TB phân bổ: $avgAllocđ\nPhiếu Champion: $champVotes\nHạn/CL/PH: ${box['avgScheduleScore'] ?? '—'} · ${box['avgQualityScore'] ?? '—'} · ${box['avgCollabScore'] ?? '—'}',
+                        'TB phân bổ: $avgAllocđ\nPhiếu Champion: $champVotes\nTiến độ / Chất lượng / Phối hợp: ${box['avgScheduleScore'] ?? '—'} · ${box['avgQualityScore'] ?? '—'} · ${box['avgCollabScore'] ?? '—'}',
                         style: const TextStyle(
                           fontSize: 12.5,
                           height: 1.45,

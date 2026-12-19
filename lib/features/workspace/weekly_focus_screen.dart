@@ -42,6 +42,7 @@ class _WeeklyFocusScreenState extends State<WeeklyFocusScreen>
   String? _notice;
   bool _projectActive = true;
   bool _isStageReviewer = false;
+  bool _isAssignedSupervisor = true;
   String? _selectedWeekStart;
   int? _selectedPeriodId;
   List<Json> _cycles = const <Json>[];
@@ -49,7 +50,9 @@ class _WeeklyFocusScreenState extends State<WeeklyFocusScreen>
   bool get _isStudent => widget.auth.user?.isStudent ?? false;
   bool get _isLecturer => widget.auth.user?.isLecturer ?? false;
   bool get _canPin =>
-      _projectActive && !_isStageReviewer && (_isStudent || _isLecturer);
+      _projectActive &&
+      !_isStageReviewer &&
+      (_isStudent || (_isLecturer && _isAssignedSupervisor));
 
   static String _formatIsoDate(String raw) {
     final dt = DateTime.tryParse(raw.trim());
@@ -67,7 +70,7 @@ class _WeeklyFocusScreenState extends State<WeeklyFocusScreen>
     'PRIMARY' || 'SUPERVISOR' => 'GVHD Chính',
     'DISCIPLINE_MENTOR' || 'MENTOR' => 'Cố vấn',
     'STUDENT' || 'TEAM' => 'Nhóm',
-    final other => other.isEmpty ? 'Nhóm' : statusText(other),
+    final other => other.isEmpty ? 'Nhóm' : roleDisplayName(other),
   };
 
   void _shiftWeek(String currentWeekStart, int deltaDays) {
@@ -128,6 +131,10 @@ class _WeeklyFocusScreenState extends State<WeeklyFocusScreen>
       setState(() {
         _projectActive = st.isEmpty || st == 'ACTIVE';
         _isStageReviewer = roleCtx?.isStageReviewer ?? false;
+        _isAssignedSupervisor =
+            roleCtx == null ||
+            !roleCtx.resolved ||
+            roleCtx.isAssignedSupervisor;
         if (cycles.isNotEmpty) _cycles = cycles;
       });
     }
@@ -585,7 +592,8 @@ class _WeeklyFocusScreenState extends State<WeeklyFocusScreen>
                   final canUnpin =
                       _projectActive &&
                       !_isStageReviewer &&
-                      (_isLecturer || (_isStudent && !isSupPin));
+                      ((_isLecturer && _isAssignedSupervisor) ||
+                          (_isStudent && !isSupPin));
                   final note = textOf(item, 'note', '');
                   final taskId = idOf(item, 'taskId');
                   final evidenceCount = (item['evidenceCount'] as num?)
@@ -746,7 +754,7 @@ class WeeklyFocusComparisonSection extends StatelessWidget {
     'PRIMARY' || 'SUPERVISOR' => 'GVHD Chính',
     'DISCIPLINE_MENTOR' || 'MENTOR' => 'Cố vấn',
     'STUDENT' || 'TEAM' => 'Nhóm',
-    final other => other.isEmpty ? '' : statusText(other),
+    final other => other.isEmpty ? '' : roleDisplayName(other),
   };
 
   @override

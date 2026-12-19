@@ -381,7 +381,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final (title, requirement) = switch (stepIndex) {
         1 => (
           'Mốc 1–4 chưa mở',
-          'Đồ án cần được phê duyệt đề cương và chuyển sang trạng thái Đang thực hiện (ACTIVE) để mở Mốc 1–4.',
+          'Đồ án cần được phê duyệt đề cương và chuyển sang trạng thái Đang thực hiện để mở Mốc 1–4.',
         ),
         2 => (
           'Voting chưa mở',
@@ -586,24 +586,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     onTap: _openCalendar,
                   ),
                   if (dashboard.project != null) ...[
-                    QuickActionItem(
-                      label: 'Soạn báo cáo tuần',
-                      subtitle: 'Gom minh chứng gửi GVHD',
-                      icon: Icons.edit_note_outlined,
-                      tone: StatusTone.primary,
-                      onTap: () async {
-                        await Navigator.push(
-                          context,
-                          AppPageRoute<void>(
-                            builder: (_) => ReportEditorScreen(
-                              auth: widget.auth,
-                              projectId: dashboard.project!.id,
+                    if (dashboard.project!.status.trim().toUpperCase() ==
+                        'ACTIVE')
+                      QuickActionItem(
+                        label: 'Soạn báo cáo tuần',
+                        subtitle: 'Gom minh chứng gửi GVHD',
+                        icon: Icons.edit_note_outlined,
+                        tone: StatusTone.primary,
+                        onTap: () async {
+                          await Navigator.push(
+                            context,
+                            AppPageRoute<void>(
+                              builder: (_) => ReportEditorScreen(
+                                auth: widget.auth,
+                                projectId: dashboard.project!.id,
+                              ),
                             ),
-                          ),
-                        );
-                        if (mounted) await _load(refresh: true);
-                      },
-                    ),
+                          );
+                          if (mounted) await _load(refresh: true);
+                        },
+                      ),
                     QuickActionItem(
                       label: 'Mốc 1–4',
                       subtitle: 'Tiến độ & nhận xét các mốc',
@@ -758,66 +760,51 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
       children: [
-        PmsV1Section(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        PmsV1RoleHeader(
+          avatar: InitialsAvatar(name: user?.fullName ?? 'AI-PMS', size: 46),
+          title: 'Xin chào, ${user?.fullName ?? ''}',
+          roleLabel: showAdminConsole
+              ? 'Quản trị hệ thống'
+              : isDeptStaff
+              ? 'Cán bộ bộ môn'
+              : 'AI-PMS',
+          subtitle: showAdminConsole
+              ? 'KHÔNG GIAN QUẢN TRỊ'
+              : isDeptStaff
+              ? 'KHÔNG GIAN BỘ MÔN'
+              : null,
+        ),
+        if (roles.length > 1) ...[
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
             children: [
-              PmsV1RoleHeader(
-                avatar: InitialsAvatar(
-                  name: user?.fullName ?? 'AI-PMS',
-                  size: 46,
-                ),
-                title: 'Xin chào, ${user?.fullName ?? ''}',
-                roleLabel: showAdminConsole
-                    ? 'Quản trị hệ thống'
-                    : isDeptStaff
-                    ? 'Cán bộ bộ môn'
-                    : 'AI-PMS Mobile',
-                subtitle: showAdminConsole
-                    ? 'KHÔNG GIAN QUẢN TRỊ'
-                    : isDeptStaff
-                    ? 'KHÔNG GIAN BỘ MÔN'
-                    : null,
-              ),
-              if (roles.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    for (final role in roles)
-                      StatusBadge(
-                        roleDisplayName(role),
-                        tone: roleStatusTone(role),
-                      ),
-                  ],
-                ),
-              ],
-              if (isDualAdminDept) ...[
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    ChoiceChip(
-                      key: const Key('companion-view-dept-chip'),
-                      label: const Text('Góc nhìn Bộ môn'),
-                      selected: !_preferAdminView,
-                      onSelected: (_) =>
-                          setState(() => _preferAdminView = false),
-                    ),
-                    ChoiceChip(
-                      key: const Key('companion-view-admin-chip'),
-                      label: const Text('Quản trị nền tảng'),
-                      selected: _preferAdminView,
-                      onSelected: (_) =>
-                          setState(() => _preferAdminView = true),
-                    ),
-                  ],
-                ),
-              ],
+              for (final role in roles)
+                StatusBadge(roleDisplayName(role), tone: roleStatusTone(role)),
             ],
           ),
-        ),
+        ],
+        if (isDualAdminDept) ...[
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            children: [
+              ChoiceChip(
+                key: const Key('companion-view-dept-chip'),
+                label: const Text('Góc nhìn Bộ môn'),
+                selected: !_preferAdminView,
+                onSelected: (_) => setState(() => _preferAdminView = false),
+              ),
+              ChoiceChip(
+                key: const Key('companion-view-admin-chip'),
+                label: const Text('Quản trị nền tảng'),
+                selected: _preferAdminView,
+                onSelected: (_) => setState(() => _preferAdminView = true),
+              ),
+            ],
+          ),
+        ],
         const SizedBox(height: 14),
         QuickActionGrid(
           items: [
@@ -875,7 +862,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         AttentionBanner(
           title: 'Nghiệp vụ chuyên sâu trên AI-PMS Web',
           message: showAdminConsole
-              ? 'Cấu hình học kỳ, phân quyền RBAC và quản trị tài khoản hàng loạt được tối ưu đầy đủ trên AI-PMS Web.'
+              ? 'Cấu hình học kỳ, phân quyền vai trò và quản trị tài khoản hàng loạt được tối ưu đầy đủ trên AI-PMS Web.'
               : 'Quản lý danh sách sinh viên, phân công phản biện và xuất Excel đề xuất hội đồng được tối ưu đầy đủ trên AI-PMS Web.',
           icon: Icons.laptop_mac_outlined,
           tone: NoticeTone.info,

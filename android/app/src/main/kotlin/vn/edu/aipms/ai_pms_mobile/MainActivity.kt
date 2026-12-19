@@ -202,6 +202,13 @@ class MainActivity : FlutterActivity() {
                     val projectId = call.argument<Number>("projectId")?.toLong()
                     val channelId = call.argument<String>("channelId")
                         ?: AipmsNotificationHelper.CHANNEL_GENERAL
+                    if (id > 0) {
+                        AipmsNotificationPrefs.markNotifSeen(this, id.toLong())
+                        val prevMax = AipmsNotificationPrefs.getLastNotifId(this)
+                        if (prevMax >= 0L && id.toLong() > prevMax) {
+                            AipmsNotificationPrefs.setLastNotifId(this, id.toLong())
+                        }
+                    }
                     AipmsNotificationHelper.showGeneralNotification(
                         context = this,
                         notificationId = id,

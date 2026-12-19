@@ -30,7 +30,7 @@ void main() {
       'MEETING_NOTES_LOCKED': (409, 'Biên bản cuộc họp'),
       'PRIMARY_SUPERVISOR_REQUIRED': (403, 'hướng dẫn chính'),
       'LOW_RATING_COMMENT_REQUIRED': (422, '30 ký tự'),
-      'FEATURE_DECOMMISSIONED_V5': (410, 'FPTU V5.2'),
+      'FEATURE_DECOMMISSIONED_V5': (410, 'ngừng áp dụng'),
       'PEER_VOTING_REQUIRED': (409, 'Champion Box Voting'),
       'MENTOR_MKT_REVIEW_REQUIRED': (409, 'Mentor MKT'),
       'BOX_VOTING_SUM_INVALID': (422, '100 điểm'),

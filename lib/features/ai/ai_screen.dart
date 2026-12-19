@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
 import '../../core/auth/project_role_context.dart';
+import '../../core/formatting/vietnamese_humanizer.dart';
 import '../../core/routing/deep_link_router.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
@@ -537,7 +538,7 @@ class _AiHomeScreenState extends State<AiHomeScreen> {
                   const SizedBox(height: 8),
                   Text(
                     isStudent
-                        ? 'Hỏi đáp theo ngữ cảnh đồ án, gõ lệnh nhanh /, đính kèm PDF, DOCX, TXT, MD (≤ 10 MB) để nhờ soát bài và luyện trả lời bảo vệ.'
+                        ? 'Hỏi đáp theo ngữ cảnh đồ án, gõ lệnh nhanh /, đính kèm tối đa 4 tệp · 18 định dạng (≤ 10 MB) để nhờ soát bài và luyện trả lời bảo vệ.'
                         : isLecturer
                         ? 'Tra cứu quy chế, phân tích rủi ro tiến độ nhóm, soát hồ sơ trước xác nhận cuối và công bằng đóng góp.'
                         : 'Tra cứu nhanh quy chế, hướng dẫn vận hành và chính sách học vụ của hệ thống AI-PMS.',
@@ -939,17 +940,25 @@ List<Widget> aiContent(
         'Độ tin cậy: ${(confidence <= 1.0 ? confidence * 100 : confidence).round()}%',
       if (trendStatus.isNotEmpty) 'Xu hướng: ${statusText(trendStatus)}',
       if (inferenceMode.isNotEmpty)
-        'Mô hình: ${inferenceMode == 'ONNX_ML' || inferenceMode.contains('ML') ? 'ONNX ML' : 'Quy tắc'}',
+        'Mô hình: ${inferenceMode == 'ONNX_ML' || inferenceMode.contains('ML') ? 'Học máy dự báo' : 'Quy tắc'}',
     ].join(' · ');
     widgets.add(_AiReadingSection('Mức rủi ro', riskDetails));
     if (contextScope.isNotEmpty && contextScope != 'PROJECT') {
+      final scopeLabel = switch (contextScope) {
+        'MAJOR_ONLY' => 'chỉ trong chuyên ngành phụ trách',
+        'MAJOR_SPECIFIC' => 'theo chuyên ngành',
+        'DISCIPLINE' || 'DISCIPLINE_SCOPED' => 'theo chuyên môn phụ trách',
+        'MENTOR' || 'MENTOR_SCOPED' => 'theo phạm vi Mentor',
+        'INDIVIDUAL' => 'theo cá nhân',
+        _ => statusText(contextScope).toLowerCase(),
+      };
       widgets.add(
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
           child: AcademicNotice(
             tone: NoticeTone.waiting,
             message:
-                'Phạm vi dữ liệu hiện tại ($contextScope): một số chỉ số ngoài chuyên ngành phụ trách không được tính vào phân tích này.',
+                'Phạm vi dữ liệu hiện tại ($scopeLabel): một số chỉ số ngoài chuyên ngành phụ trách không được tính vào phân tích này.',
           ),
         ),
       );
@@ -969,7 +978,7 @@ List<Widget> aiContent(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   const Text(
-                    'Phân bổ xác suất mức rủi ro (ONNX ML)',
+                    'Phân bổ xác suất mức rủi ro',
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
@@ -1024,7 +1033,7 @@ List<Widget> aiContent(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Yếu tố ảnh hưởng mạnh nhất (ONNX ML)',
+                  'Yếu tố ảnh hưởng mạnh nhất',
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
@@ -1036,7 +1045,7 @@ List<Widget> aiContent(
                   Padding(
                     padding: const EdgeInsets.only(bottom: 4),
                     child: Text(
-                      '• ${textOf(c, 'labelVi', textOf(c, 'feature', 'Chỉ số'))}: tác động ${((c['impactScore'] as num?)?.toDouble() ?? 0).toStringAsFixed(2)}${textOf(c, 'direction', '').isNotEmpty ? ' (${textOf(c, 'direction').toUpperCase() == 'INCREASES_RISK' ? 'tăng rủi ro' : 'giảm rủi ro'})' : ''}',
+                      '• ${textOf(c, 'labelVi', humanizeDisplayText(textOf(c, 'feature', 'Chỉ số tiến độ').replaceAll('_', ' ')))}: tác động ${((c['impactScore'] as num?)?.toDouble() ?? 0).toStringAsFixed(2)}${textOf(c, 'direction', '').isNotEmpty ? ' (${textOf(c, 'direction').toUpperCase() == 'INCREASES_RISK' ? 'tăng rủi ro' : 'giảm rủi ro'})' : ''}',
                       style: const TextStyle(
                         fontSize: 12.5,
                         color: AppColors.textSoft,
@@ -1105,7 +1114,9 @@ List<Widget> aiContent(
           ),
           item['detail'] is String
               ? item['detail'] as String
-              : item['explanation'] as String?,
+              : item['explanation'] is String
+              ? item['explanation'] as String
+              : null,
         ),
       );
     }
@@ -2917,11 +2928,13 @@ List<Widget> _buildDeliverableReviewContent(
     widgets.add(
       _AiReadingSection(
         'Trạng thái rà soát',
-        '$overall (Gợi ý tham khảo phi chấm điểm theo quy chế V5.2).',
+        '$overall (Gợi ý tham khảo phi chấm điểm).',
       ),
     );
   }
-  final findings = review['findings'] is List
+  final findings = review['criteria'] is List
+      ? recordsOf(review['criteria'])
+      : review['findings'] is List
       ? recordsOf(review['findings'])
       : review['items'] is List
       ? recordsOf(review['items'])
@@ -2957,8 +2970,16 @@ List<Widget> _buildDeliverableReviewContent(
                         Text(
                           textOf(
                             f,
-                            'title',
-                            textOf(f, 'section', textOf(f, 'criterion', 'Mục')),
+                            'criterionName',
+                            textOf(
+                              f,
+                              'title',
+                              textOf(
+                                f,
+                                'section',
+                                textOf(f, 'criterion', 'Mục'),
+                              ),
+                            ),
                           ),
                           style: const TextStyle(
                             fontSize: 14,
@@ -2974,25 +2995,50 @@ List<Widget> _buildDeliverableReviewContent(
                         ),
                       ],
                     ),
-                    if (textOf(
-                      f,
-                      'note',
-                      textOf(f, 'detail', textOf(f, 'suggestion', '')),
-                    ).isNotEmpty) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        textOf(
-                          f,
-                          'note',
-                          textOf(f, 'detail', textOf(f, 'suggestion', '')),
+                    ...() {
+                      final lines = <String>[];
+                      final note = textOf(
+                        f,
+                        'note',
+                        textOf(f, 'detail', textOf(f, 'suggestion', '')),
+                      );
+                      if (note.isNotEmpty) lines.add(note);
+                      if (f['findings'] is List) {
+                        for (final s
+                            in (f['findings'] as List).whereType<String>()) {
+                          if (s.trim().isNotEmpty) lines.add('• ${s.trim()}');
+                        }
+                      }
+                      if (f['missingEvidence'] is List) {
+                        for (final s
+                            in (f['missingEvidence'] as List)
+                                .whereType<String>()) {
+                          if (s.trim().isNotEmpty) {
+                            lines.add('• Minh chứng thiếu: ${s.trim()}');
+                          }
+                        }
+                      }
+                      if (f['suggestions'] is List) {
+                        for (final s
+                            in (f['suggestions'] as List).whereType<String>()) {
+                          if (s.trim().isNotEmpty) {
+                            lines.add('• Gợi ý: ${s.trim()}');
+                          }
+                        }
+                      }
+                      if (lines.isEmpty) return const <Widget>[];
+                      return [
+                        const SizedBox(height: 2),
+                        Text(
+                          lines.join('\n'),
+                          style: const TextStyle(
+                            fontSize: 13,
+                            height: 1.45,
+                            color: AppColors.textSoft,
+                          ),
                         ),
-                        style: const TextStyle(
-                          fontSize: 13,
-                          height: 1.45,
-                          color: AppColors.textSoft,
-                        ),
-                      ),
-                    ],
+                      ];
+                    }(),
                   ],
                 ),
               ),

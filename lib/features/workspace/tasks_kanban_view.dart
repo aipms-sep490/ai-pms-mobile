@@ -263,9 +263,15 @@ class _TasksKanbanViewState extends State<TasksKanbanView> {
                                         ),
                                       ),
                                     ),
-                                    StatusBadge(
-                                      statusText(st),
-                                      tone: StatusBadge.toneForStatus(st),
+                                    Container(
+                                      width: 10,
+                                      height: 10,
+                                      decoration: BoxDecoration(
+                                        color: statusTonePalette(
+                                          StatusBadge.toneForStatus(st),
+                                        ).$1,
+                                        shape: BoxShape.circle,
+                                      ),
                                     ),
                                   ],
                                 ),

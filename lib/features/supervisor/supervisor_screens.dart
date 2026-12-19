@@ -359,7 +359,7 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
       final heroSubtitle = switch (_roleFilter) {
         'PRIMARY' => 'Đang hướng dẫn chính',
         'MENTOR_MKT' => 'Đang cố vấn chuyên ngành Marketing',
-        'STAGE_REVIEW' => 'Phiên Phản biện Chặng (tách D17 COI)',
+        'STAGE_REVIEW' => 'Phiên Phản biện Chặng (độc lập vai trò)',
         _ =>
           maxProjects == null
               ? 'Đang phụ trách hướng dẫn'
@@ -787,7 +787,7 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
               _ => 'Chưa có đồ án phù hợp bộ lọc hiện tại.',
             },
             subtitle: _roleFilter == 'STAGE_REVIEW'
-                ? 'Theo quy chế D17 COI, các nhóm bạn đang hướng dẫn không xuất hiện tại mục Phản biện Chặng.'
+                ? 'Theo quy chế chống xung đột vai trò, các nhóm bạn đang hướng dẫn không xuất hiện tại mục Phản biện Chặng.'
                 : 'Kiểm tra mục Yêu cầu hướng dẫn hoặc chuyển sang bộ lọc Tất cả.',
           )
         else
@@ -1638,6 +1638,135 @@ class _SupervisorProjectDetailScreenState
     return null;
   }
 
+  Future<void> _openDefenseEligibilitySheet(
+    Json project,
+    Future<void> Function() refresh,
+  ) async {
+    var status = textOf(
+      project,
+      'defenseEligibilityStatus',
+      textOf(project, 'defenseEligibility', 'ELIGIBLE'),
+    ).toUpperCase();
+    if (!const {
+      'ELIGIBLE',
+      'NOT_ELIGIBLE',
+      'SECOND_DEFENSE',
+      'PENDING',
+    }.contains(status)) {
+      status = 'ELIGIBLE';
+    }
+    final noteCtrl = TextEditingController();
+    final saved = await showModalBottomSheet<({String status, String note})>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (context, setSheet) => KeyboardSafeSheet(
+          title: 'Cập nhật điều kiện bảo vệ',
+          subtitle: 'Quyền Bộ môn chủ trì (${textOf(project, 'code')})',
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              DropdownButtonFormField<String>(
+                key: const Key('supervisor-defense-eligibility-dropdown'),
+                initialValue: status,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Trạng thái điều kiện bảo vệ',
+                ),
+                items: const [
+                  DropdownMenuItem(
+                    value: 'ELIGIBLE',
+                    child: Text('Đủ điều kiện bảo vệ'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'SECOND_DEFENSE',
+                    child: Text('Bảo vệ lần 2'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'NOT_ELIGIBLE',
+                    child: Text('Chưa đủ điều kiện'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'PENDING',
+                    child: Text('Đang chờ xét'),
+                  ),
+                ],
+                onChanged: (v) {
+                  if (v != null) setSheet(() => status = v);
+                },
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: noteCtrl,
+                minLines: 2,
+                maxLines: 4,
+                maxLength: 500,
+                decoration: const InputDecoration(
+                  labelText: 'Ghi chú / Lý do (không bắt buộc)',
+                ),
+              ),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                alignment: WrapAlignment.end,
+                children: [
+                  OutlinedButton(
+                    onPressed: () => Navigator.pop(sheetCtx),
+                    child: const Text('Hủy'),
+                  ),
+                  FilledButton(
+                    key: const Key('supervisor-defense-eligibility-save-btn'),
+                    onPressed: () => Navigator.pop(sheetCtx, (
+                      status: status,
+                      note: noteCtrl.text.trim(),
+                    )),
+                    child: const Text('Lưu cập nhật'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    noteCtrl.dispose();
+    if (!mounted || saved == null) return;
+    try {
+      await widget.auth.request(
+        '/api/v1/projects/${widget.projectId}/defense-eligibility',
+        method: 'PATCH',
+        body: {
+          'eligibility': saved.status,
+          'note': saved.note.isEmpty ? null : saved.note,
+        },
+      );
+      widget.onChanged();
+      WorkspaceSyncBus.instance.emit(const {
+        SyncTopic.project,
+        SyncTopic.dashboard,
+      }, projectId: widget.projectId);
+      if (mounted) {
+        showAppFeedbackSnackBar(
+          context,
+          'Đã cập nhật trạng thái điều kiện bảo vệ.',
+          tone: NoticeTone.success,
+        );
+        await refresh();
+      }
+    } catch (e) {
+      if (mounted) {
+        showAppFeedbackSnackBar(
+          context,
+          errorText(e),
+          tone: NoticeTone.problem,
+        );
+      }
+    }
+  }
+
   Future<void> _openGroupChat(Future<void> Function() refresh) async {
     if (_openingChat) return;
     setState(() => _openingChat = true);
@@ -1842,7 +1971,12 @@ class _SupervisorProjectDetailScreenState
                         ],
                       ],
                     ),
-                    if (majors.isNotEmpty) ...[
+                    if (majors.isNotEmpty ||
+                        textOf(
+                          project,
+                          'defenseEligibilityStatus',
+                          textOf(project, 'defenseEligibility', ''),
+                        ).isNotEmpty) ...[
                       const SizedBox(height: 10),
                       Wrap(
                         spacing: 6,
@@ -1868,6 +2002,19 @@ class _SupervisorProjectDetailScreenState
                                 }
                                 return MajorTag(mLabel, code: mCode);
                               },
+                            ),
+                          if (textOf(
+                            project,
+                            'defenseEligibilityStatus',
+                            textOf(project, 'defenseEligibility', ''),
+                          ).isNotEmpty)
+                            StatusBadge(
+                              'Điều kiện bảo vệ: ${statusText(project['defenseEligibilityStatus'] ?? project['defenseEligibility'])}',
+                              tone: StatusBadge.toneForStatus(
+                                (project['defenseEligibilityStatus'] ??
+                                        project['defenseEligibility'])
+                                    as String?,
+                              ),
                             ),
                         ],
                       ),
@@ -1904,6 +2051,18 @@ class _SupervisorProjectDetailScreenState
                       ? 'Chế độ giám sát — Bộ môn chủ trì'
                       : 'Chế độ theo dõi — Bộ môn phối hợp (chỉ đọc)',
                   message: 'Theo dõi sức khỏe đồ án, tiến độ Mốc 1–4, Đánh giá chéo và Bàn giao cuối kỳ theo phạm vi đơn vị.',
+                  action: roleCtx.isLeadDepartmentStaff
+                      ? OutlinedButton.icon(
+                          key: const Key('supervisor-defense-eligibility-btn'),
+                          onPressed: () =>
+                              _openDefenseEligibilitySheet(project, refresh),
+                          icon: const Icon(
+                            Icons.verified_user_outlined,
+                            size: 17,
+                          ),
+                          label: const Text('Cập nhật điều kiện bảo vệ'),
+                        )
+                      : null,
                 ),
               ],
               const SizedBox(height: 16),
@@ -1968,7 +2127,7 @@ class _SupervisorProjectDetailScreenState
                     ),
                   ),
                   QuickActionItem(
-                    label: 'Sức khỏe & Heatmap',
+                    label: 'Sức khỏe & Đóng góp',
                     subtitle: 'Mức đóng góp & cảnh báo',
                     icon: Icons.monitor_heart_outlined,
                     tone: StatusTone.warning,
@@ -2352,6 +2511,34 @@ class _SupervisorProjectDetailScreenState
                     builder: (context) {
                       final fullName = textOf(member, 'fullName');
                       final isLeader = member['isLeader'] == true;
+                      final mId = (member['majorId'] as num?)?.toInt();
+                      String majorLabel = textOf(
+                        member,
+                        'majorCode',
+                        textOf(member, 'majorName', ''),
+                      );
+                      if (majorLabel.isEmpty && mId != null) {
+                        for (final mj in majors) {
+                          final id =
+                              (mj['majorId'] as num?)?.toInt() ?? idOf(mj);
+                          if (id == mId) {
+                            majorLabel = textOf(
+                              mj,
+                              'majorCode',
+                              textOf(mj, 'majorName', textOf(mj, 'name', '')),
+                            );
+                            break;
+                          }
+                        }
+                      }
+                      final qual = textOf(member, 'qualificationStatus', '');
+                      final sub = [
+                        if (textOf(member, 'studentCode', '').isNotEmpty)
+                          textOf(member, 'studentCode'),
+                        if (majorLabel.isNotEmpty) majorLabel,
+                        if (textOf(member, 'email', '').isNotEmpty)
+                          textOf(member, 'email'),
+                      ].join(' · ');
                       return RecordTile(
                         title: fullName,
                         leadingWidget: InitialsAvatar(
@@ -2363,7 +2550,11 @@ class _SupervisorProjectDetailScreenState
                         badgeTone: isLeader
                             ? StatusTone.primary
                             : StatusTone.neutral,
-                        subtitle: textOf(member, 'email', ''),
+                        secondaryBadge: qual.isNotEmpty
+                            ? statusText(qual)
+                            : null,
+                        secondaryBadgeTone: StatusBadge.toneForStatus(qual),
+                        subtitle: sub.isEmpty ? 'Thành viên nhóm' : sub,
                       );
                     },
                   ),
@@ -2380,10 +2571,12 @@ class SupervisorRequestsScreen extends StatefulWidget {
     super.key,
     required this.auth,
     required this.onChanged,
+    this.initialTab = 'SUPERVISION',
   });
 
   final AuthController auth;
   final VoidCallback onChanged;
+  final String initialTab;
 
   @override
   State<SupervisorRequestsScreen> createState() =>
@@ -2391,7 +2584,9 @@ class SupervisorRequestsScreen extends StatefulWidget {
 }
 
 class _SupervisorRequestsScreenState extends State<SupervisorRequestsScreen> {
-  String _tab = 'SUPERVISION';
+  late String _tab = widget.initialTab == 'LEADER_CHANGE'
+      ? 'LEADER_CHANGE'
+      : 'SUPERVISION';
   String _status = 'PENDING';
   String _roleFilter = '';
   String _search = '';
@@ -2515,7 +2710,7 @@ class _SupervisorRequestsScreenState extends State<SupervisorRequestsScreen> {
       builder: (sheetCtx) => KeyboardSafeSheet(
         title: proj != null
             ? '${textOf(proj, 'code')} · ${textOf(proj, 'title')}'
-            : 'Chi tiết đề cương #$projectId',
+            : 'Chi tiết đề cương',
         subtitle: team != null
             ? 'Nhóm: ${textOf(team, 'name', textOf(team, 'code'))}'
             : null,
@@ -2572,7 +2767,9 @@ class _SupervisorRequestsScreenState extends State<SupervisorRequestsScreen> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          textOf(m, 'fullName', 'Thành viên #${m['userId']}'),
+                          textOf(m, 'fullName', 'Thành viên nhóm'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w600,
@@ -2733,7 +2930,21 @@ class _SupervisorRequestsScreenState extends State<SupervisorRequestsScreen> {
         }
       }
     }
-    return 'Thành viên #$userId';
+    return 'Thành viên nhóm';
+  }
+
+  Json? _findTeamMember(int teamId, int userId) {
+    final team = _teamCache[teamId];
+    if (team != null && team['members'] is List) {
+      for (final m in recordsOf(team['members'])) {
+        final uid =
+            (m['userId'] as num?)?.toInt() ??
+            (m['studentUserId'] as num?)?.toInt() ??
+            0;
+        if (uid == userId) return m;
+      }
+    }
+    return null;
   }
 
   String _resolveMajorLabel(Json? proj, Object? majorIdRaw) {
@@ -3031,8 +3242,8 @@ class _SupervisorRequestsScreenState extends State<SupervisorRequestsScreen> {
               row,
               'projectTitle',
               hydratedProj != null
-                  ? textOf(hydratedProj, 'title', 'Đồ án #$projectId')
-                  : 'Đồ án #$projectId',
+                  ? textOf(hydratedProj, 'title', 'Đồ án tốt nghiệp')
+                  : 'Đồ án tốt nghiệp',
             );
 
             // Client-side search & role filter (preserving server status pagination)
@@ -3052,6 +3263,18 @@ class _SupervisorRequestsScreenState extends State<SupervisorRequestsScreen> {
               final newUid = (row['newLeaderUserId'] as num?)?.toInt() ?? 0;
               final currName = _resolveMemberName(resolvedTeamId, currUid);
               final newName = _resolveMemberName(resolvedTeamId, newUid);
+              final nominee = _findTeamMember(resolvedTeamId, newUid);
+              final nomineeQual = textOf(
+                nominee ?? const {},
+                'qualificationStatus',
+                '',
+              );
+              final nomineeEligible = nominee?['isEligible'];
+              final nomineeStatusLine = nomineeQual.isNotEmpty
+                  ? '\nĐiều kiện người đề cử: ${statusText(nomineeQual)}'
+                  : nomineeEligible is bool
+                  ? '\nĐiều kiện người đề cử: ${nomineeEligible ? 'Đủ điều kiện' : 'Chưa đủ điều kiện'}'
+                  : '';
               return Padding(
                 padding: const EdgeInsets.only(bottom: 12),
                 child: Surface(
@@ -3081,7 +3304,7 @@ class _SupervisorRequestsScreenState extends State<SupervisorRequestsScreen> {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        'Trưởng nhóm hiện tại: $currName\nĐề cử mới: $newName${hydratedTeam != null ? '\nNhóm: ${textOf(hydratedTeam, 'name', textOf(hydratedTeam, 'code'))}' : ''}',
+                        'Trưởng nhóm hiện tại: $currName\nĐề cử mới: $newName$nomineeStatusLine${hydratedTeam != null ? '\nNhóm: ${textOf(hydratedTeam, 'name', textOf(hydratedTeam, 'code'))}' : ''}',
                         style: const TextStyle(
                           fontSize: 13.5,
                           height: 1.45,
@@ -3391,7 +3614,7 @@ class _RespondRequestDialogState extends State<_RespondRequestDialog> {
       children: [
         if (widget.accept && widget.showCoiNote) ...[
           const Text(
-            'Lưu ý quy chế D17 (COI): Khi nhận hướng dẫn đồ án này, bạn sẽ không thể tham gia vai trò Phản biện Chặng hoặc Đề xuất Hội đồng của cùng đồ án.',
+            'Lưu ý chống xung đột vai trò: Khi nhận hướng dẫn đồ án này, bạn sẽ không thể tham gia vai trò Phản biện Chặng hoặc Đề xuất Hội đồng của cùng đồ án.',
             style: TextStyle(
               fontSize: 12.5,
               height: 1.45,

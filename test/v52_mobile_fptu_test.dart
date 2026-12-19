@@ -150,11 +150,11 @@ void main() {
       expect(humanizeStageTitle('Cổng kiểm duyệt G2'), 'Chặng 2');
       expect(
         humanizeBlockerCode('PEER_VOTING_REQUIRED'),
-        contains('Champion Box Voting'),
+        contains('Đánh giá chéo'),
       );
       expect(
         humanizeBlockerCode('MENTOR_MKT_REVIEW_REQUIRED'),
-        contains('Mentor MKT'),
+        contains('Mentor Marketing'),
       );
 
       const v52Statuses = <String>[
@@ -1220,7 +1220,7 @@ void main() {
         // DeepLinkRouter V5.2 notification types resolve without throwing.
         expect(
           DeepLinkRouter.labelForKind('FINAL_MENTOR_CHECK'),
-          contains('Check MKT'),
+          contains('Rà soát MKT'),
         );
         expect(
           DeepLinkRouter.labelForKind('EDUNEXT_SUBMISSION_REMINDER'),
@@ -2138,9 +2138,9 @@ void main() {
         await tester.pumpAndSettle();
         expect(sessionsRequested, greaterThanOrEqualTo(1));
         expect(find.text('Trực tuyến'), findsOneWidget);
-        expect(find.text('Tham gia phòng Review ↗'), findsOneWidget);
+        expect(find.text('Tham gia phòng phản biện ↗'), findsOneWidget);
         expect(find.text('Trực tiếp'), findsOneWidget);
-        expect(find.text('Phòng: AL-402'), findsOneWidget);
+        expect(find.text('Phòng AL-402'), findsOneWidget);
 
         // Open GateDetailScreen and trigger read-only ReferenceRubricSheet (strictly 0 TextField inputs!).
         await tester.tap(find.textContaining('Chặng 1'));
@@ -2207,7 +2207,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Chặng'), findsOneWidget);
-        expect(find.text('Review Chặng'), findsWidgets);
+        expect(find.text('Phản biện Chặng'), findsWidgets);
         expect(find.text('Cổng đánh giá'), findsNothing);
         expect(find.text('Lịch bảo vệ'), findsNothing);
         expect(
@@ -2220,15 +2220,15 @@ void main() {
         );
         expect(
           DeepLinkRouter.labelForKind('STAGE_REVIEW_SESSION'),
-          'Review Chặng',
+          'Phản biện Chặng',
         );
 
-        // Filter by Review Chặng chip (scroll horizontally first) and export .ics.
+        // Filter by Phản biện Chặng chip (scroll horizontally first) and export .ics.
         await tester.ensureVisible(
-          find.widgetWithText(ChoiceChip, 'Review Chặng'),
+          find.widgetWithText(ChoiceChip, 'Phản biện Chặng'),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.widgetWithText(ChoiceChip, 'Review Chặng'));
+        await tester.tap(find.widgetWithText(ChoiceChip, 'Phản biện Chặng'));
         await tester.pumpAndSettle();
         expect(lastSourceTypeQuery, 'STAGE_REVIEW_SESSION');
 

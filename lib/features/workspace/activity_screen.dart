@@ -8,7 +8,6 @@ import '../../core/api_client.dart';
 import '../../core/auth/project_role_context.dart';
 import '../../core/formatting/vietnamese_humanizer.dart';
 import '../../core/push/device_notification_coordinator.dart';
-import '../../core/push/native_notification_bridge.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
 import '../../ui/impact_diff_sheet.dart';
@@ -652,7 +651,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
       title: 'Xác nhận & Khóa biên bản họp?',
       summary: 'Sau khi khóa, biên bản cuộc họp này sẽ trở thành tài liệu xác nhận chính thức và không thể chỉnh sửa.',
       beforeLabel: 'Chưa khóa biên bản',
-      afterLabel: 'Biên bản đã khóa (LOCKED)',
+      afterLabel: 'Biên bản đã chốt',
       consequences: const [
         'Biên bản và các quyết định ghi nhận trong cuộc họp được khóa cố định.',
         'Nhóm sinh viên vẫn có thể xem lại biên bản và danh sách quyết định.',
@@ -820,7 +819,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
           'fullName': textOf(
             m,
             'fullName',
-            textOf(m, 'studentName', 'Thành viên #$uid'),
+            textOf(m, 'studentName', 'Thành viên nhóm'),
           ),
           'role': m['isLeader'] == true ? 'Trưởng nhóm' : 'Thành viên',
         });
@@ -837,10 +836,14 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
         ? recordsOf(rawSup['items'])
         : const <Json>[];
     for (final sup in sups) {
-      if (textOf(sup, 'status', 'ACTIVE').toUpperCase() == 'RELEASED') {
+      final supStatus = textOf(sup, 'status', 'ACTIVE').toUpperCase();
+      if (supStatus == 'ENDED' ||
+          supStatus == 'RELEASED' ||
+          sup['endedAt'] != null) {
         continue;
       }
       final uid =
+          (sup['supervisorUserId'] as num?)?.toInt() ??
           (sup['supervisorId'] as num?)?.toInt() ??
           (sup['userId'] as num?)?.toInt() ??
           0;
@@ -850,9 +853,17 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
           'fullName': textOf(
             sup,
             'supervisorName',
-            textOf(sup, 'fullName', 'Giảng viên #$uid'),
+            textOf(sup, 'fullName', 'Giảng viên hướng dẫn'),
           ),
-          'role': 'Giảng viên hướng dẫn',
+          'role':
+              textOf(
+                    sup,
+                    'assignmentType',
+                    textOf(sup, 'assignmentRole', ''),
+                  ).toUpperCase() ==
+                  'DISCIPLINE_MENTOR'
+              ? 'Cố vấn chuyên ngành'
+              : 'Giảng viên hướng dẫn',
         });
       }
     }
@@ -1119,7 +1130,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                   final displayAuthor = authorName.isNotEmpty
                       ? authorName
                       : (changedById != null && changedById > 0
-                            ? 'Người dùng #$changedById'
+                            ? 'Thành viên nhóm'
                             : '');
                   final whenRaw =
                       ver['changedAt'] ?? ver['createdAt'] ?? ver['editedAt'];
@@ -1768,6 +1779,9 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
               meeting['status'] == 'COMPLETED' &&
               !roleContext.isStageReviewer &&
               (!hasResolvedRoleAuthority || roleContext.canManageMeetings);
+          final isMeetingOrganizer =
+              meeting['createdBy'] != null &&
+              meeting['createdBy'] == widget.auth.user?.id;
           final canEditMeetingNotes =
               projectActive &&
               meeting['status'] != 'CANCELLED' &&
@@ -1775,8 +1789,15 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
               !roleContext.isStageReviewer &&
               (!hasResolvedRoleAuthority ||
                   roleContext.canManageMeetings ||
-                  roleContext.isTeamMember ||
+                  isMeetingOrganizer ||
+                  roleContext.isAdmin ||
                   collaboration['canEditNotes'] == true);
+          final canSupervisorFeedback =
+              isLecturer &&
+              projectActive &&
+              meeting['status'] != 'CANCELLED' &&
+              !roleContext.isStageReviewer &&
+              (!hasResolvedRoleAuthority || roleContext.isAssignedSupervisor);
           final canMarkAttendance =
               projectActive &&
               !notesLocked &&
@@ -1817,6 +1838,17 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
             textOf(meeting, 'startAt', textOf(meeting, 'scheduledStartAt', '')),
           );
           final notifCoord = DeviceNotificationCoordinator.activeInstance;
+          final nowUtc = widget.auth.api.serverNowUtc();
+          final isUpcomingMeeting =
+              startUtc == null || startUtc.isAfter(nowUtc);
+          final isRingingThisMeeting =
+              notifCoord?.activeMeetingAlarm?.meetingId == widget.id;
+          final participantNamesById = <int, String>{
+            for (final p in participants)
+              if ((p['userId'] as num?) != null &&
+                  textOf(p, 'fullName', '').isNotEmpty)
+                (p['userId'] as num).toInt(): textOf(p, 'fullName'),
+          };
 
           return [
             if (_message != null) ...[
@@ -1983,7 +2015,9 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                 ),
               ),
             ],
-            if (meeting['status'] == 'SCHEDULED' && notifCoord != null) ...[
+            if (meeting['status'] == 'SCHEDULED' &&
+                notifCoord != null &&
+                (isUpcomingMeeting || isRingingThisMeeting)) ...[
               const SizedBox(height: 12),
               ListenableBuilder(
                 listenable: notifCoord,
@@ -2010,29 +2044,14 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                       notifCoord.isMeetingAttended(widget.id);
                   final activeAlarm = notifCoord.activeMeetingAlarm;
                   final isRingingThis = activeAlarm?.meetingId == widget.id;
+                  if (!isUpcomingMeeting && !isRingingThis) {
+                    return const SizedBox.shrink();
+                  }
                   final isRingingStartSoon =
                       isRingingThis &&
                       (activeAlarm?.isStartSoonUnattended ?? false);
                   final startSoonOn =
                       notifCoord.status.meetingStartSoonAlertEnabled;
-                  String fmtLocal(DateTime dt) =>
-                      '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')} · ${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}';
-                  final trigger30Local = startUtc
-                      ?.subtract(const Duration(minutes: 30))
-                      .toLocal();
-                  final trigger2Local = startUtc
-                      ?.subtract(const Duration(minutes: 2))
-                      .toLocal();
-                  final trigger30Line = trigger30Local == null
-                      ? '• Trước 30 phút'
-                      : '• Trước 30 phút: ${fmtLocal(trigger30Local)}';
-                  final trigger2Line = attended
-                      ? '• Trước 2 phút: Đã tham dự (tự tắt nhắc khẩn)'
-                      : !startSoonOn
-                      ? '• Trước 2 phút: Đang tắt trong Cài đặt'
-                      : trigger2Local == null
-                      ? '• Trước 2 phút (nếu chưa tham dự)'
-                      : '• Trước 2 phút (nếu chưa tham dự): ${fmtLocal(trigger2Local)}';
                   final cardAccent = isRingingStartSoon
                       ? AppColors.danger
                       : isRingingThis
@@ -2052,18 +2071,29 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                       : muted
                       ? AppColors.textMuted
                       : AppColors.primary;
+                  final subtitleText = muted
+                      ? 'Đã tắt nhắc cho cuộc họp này.'
+                      : attended
+                      ? 'Đã tham dự · Tự tắt nhắc khẩn 2 phút.'
+                      : startSoonOn
+                      ? 'Nhắc trước 30 phút & 2 phút nếu chưa tham dự.'
+                      : 'Nhắc tự động trước 30 phút.';
                   return Surface(
                     key: const Key('meeting-alarm-bell-card'),
                     accentColor: cardAccent,
                     color: cardBg,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Row(
                           children: [
                             Container(
-                              width: 36,
-                              height: 36,
+                              width: 34,
+                              height: 34,
                               decoration: BoxDecoration(
                                 color: iconColor.withAlpha(24),
                                 borderRadius: BorderRadius.circular(10),
@@ -2075,7 +2105,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                                     : muted
                                     ? Icons.notifications_off_outlined
                                     : Icons.alarm_on_outlined,
-                                size: 20,
+                                size: 19,
                                 color: iconColor,
                               ),
                             ),
@@ -2094,8 +2124,8 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                                         isRingingStartSoon
                                             ? 'Sắp bắt đầu — Bạn chưa tham dự!'
                                             : isRingingThis
-                                            ? 'Chuông báo họp đang reo!'
-                                            : 'Chuông báo lịch họp (30p & 2p)',
+                                            ? 'Chuông nhắc họp đang reo!'
+                                            : 'Nhắc lịch họp',
                                         style: const TextStyle(
                                           fontSize: 14,
                                           fontWeight: FontWeight.w700,
@@ -2109,100 +2139,42 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                                         ),
                                     ],
                                   ),
-                                  const SizedBox(height: 3),
+                                  const SizedBox(height: 2),
                                   Text(
-                                    muted
-                                        ? 'Đã tắt chuông nhắc cho cuộc họp này.'
-                                        : '$trigger30Line\n$trigger2Line',
+                                    subtitleText,
                                     style: const TextStyle(
                                       fontSize: 12.5,
-                                      height: 1.4,
+                                      height: 1.35,
                                       color: AppColors.textMuted,
                                     ),
                                   ),
                                 ],
                               ),
                             ),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            if (isRingingThis)
-                              FilledButton.icon(
-                                key: const Key('meeting-bell-silence-btn'),
-                                style: ActionIntent.danger.style,
-                                onPressed: () =>
-                                    notifCoord.silenceMeetingAlarm(),
-                                icon: const Icon(
-                                  Icons.notifications_off_outlined,
-                                  size: 18,
-                                ),
-                                label: const Text('Tắt chuông ngay'),
-                              )
-                            else ...[
-                              OutlinedButton.icon(
+                            if (!isRingingThis) ...[
+                              const SizedBox(width: 6),
+                              Switch.adaptive(
                                 key: const Key('meeting-bell-toggle-btn'),
-                                onPressed: () =>
+                                value: !muted,
+                                onChanged: (_) =>
                                     notifCoord.toggleMeetingMute(widget.id),
-                                icon: Icon(
-                                  muted
-                                      ? Icons.notifications_active_outlined
-                                      : Icons.notifications_off_outlined,
-                                  size: 18,
-                                ),
-                                label: Text(
-                                  muted
-                                      ? 'Bật lại chuông'
-                                      : 'Tắt chuông lịch này',
-                                ),
                               ),
-                              if (!muted && notifCoord.isSupported)
-                                TextButton.icon(
-                                  key: const Key('meeting-bell-test-btn'),
-                                  onPressed: () =>
-                                      notifCoord.triggerTestMeetingAlarmBell(
-                                        meetingId: widget.id,
-                                        title: humanizeDisplayText(
-                                          textOf(meeting, 'title'),
-                                        ),
-                                        projectId: projectId,
-                                      ),
-                                  icon: const Icon(
-                                    Icons.volume_up_outlined,
-                                    size: 18,
-                                  ),
-                                  label: const Text('Nghe thử 30p'),
-                                ),
-                              if (!muted &&
-                                  !attended &&
-                                  startSoonOn &&
-                                  notifCoord.isSupported)
-                                TextButton.icon(
-                                  key: const Key(
-                                    'meeting-bell-test-start-soon-btn',
-                                  ),
-                                  onPressed: () =>
-                                      notifCoord.triggerTestMeetingAlarmBell(
-                                        meetingId: widget.id,
-                                        title: humanizeDisplayText(
-                                          textOf(meeting, 'title'),
-                                        ),
-                                        projectId: projectId,
-                                        reminderStage:
-                                            MeetingReminderStage.startSoon2m,
-                                      ),
-                                  icon: const Icon(
-                                    Icons.notifications_active_outlined,
-                                    size: 18,
-                                  ),
-                                  label: const Text('Nghe thử 2p'),
-                                ),
                             ],
                           ],
                         ),
+                        if (isRingingThis) ...[
+                          const SizedBox(height: 10),
+                          FilledButton.icon(
+                            key: const Key('meeting-bell-silence-btn'),
+                            style: ActionIntent.danger.style,
+                            onPressed: () => notifCoord.silenceMeetingAlarm(),
+                            icon: const Icon(
+                              Icons.notifications_off_outlined,
+                              size: 18,
+                            ),
+                            label: const Text('Tắt chuông ngay'),
+                          ),
+                        ],
                       ],
                     ),
                   );
@@ -2248,17 +2220,13 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                           meetingTitle: textOf(meeting, 'title'),
                           concurrencyToken:
                               meeting['concurrencyToken'] as String?,
-                          onApplyMinutesToNotes:
-                              projectActive &&
-                                  meeting['status'] != 'CANCELLED' &&
-                                  !notesLocked
+                          onApplyMinutesToNotes: canEditMeetingNotes
                               ? (minutes) => _saveNotes(
                                   meeting,
                                   minutesOverride: minutes,
                                 )
                               : null,
-                          onApplySupervisorFeedback:
-                              isLecturer && meeting['status'] != 'CANCELLED'
+                          onApplySupervisorFeedback: canSupervisorFeedback
                               ? (draft) {
                                   _feedbackCtrl.text = draft;
                                   if (mounted) {
@@ -2587,7 +2555,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                   return RecordTile(
                     title: textOf(person, 'fullName'),
                     subtitle: textOf(person, 'role', '').isNotEmpty
-                        ? statusText(person['role'])
+                        ? roleDisplayName(textOf(person, 'role', ''))
                         : textOf(person, 'email', 'Thành viên cuộc họp'),
                     leadingWidget: InitialsAvatar(
                       name: textOf(person, 'fullName'),
@@ -2608,7 +2576,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                     onTap: canRemoveThis && !_saving
                         ? () => _removeParticipant(
                             uid,
-                            textOf(person, 'fullName', 'Thành viên #$uid'),
+                            textOf(person, 'fullName', 'Thành viên nhóm'),
                           )
                         : null,
                   );
@@ -2638,10 +2606,25 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                       ListTile(
                         dense: true,
                         contentPadding: EdgeInsets.zero,
-                        title: Text(
-                          '${statusText(del['notificationType'])} · Người dùng #${del['userId']}',
-                          style: const TextStyle(fontSize: 13),
-                        ),
+                        title: Text(() {
+                          final recUid = (del['userId'] as num?)?.toInt();
+                          final recipient =
+                              textOf(
+                                del,
+                                'recipientName',
+                                textOf(del, 'recipientEmail', ''),
+                              ).isNotEmpty
+                              ? textOf(
+                                  del,
+                                  'recipientName',
+                                  textOf(del, 'recipientEmail', ''),
+                                )
+                              : (recUid != null
+                                    ? (participantNamesById[recUid] ??
+                                          'Thành viên cuộc họp')
+                                    : 'Thành viên cuộc họp');
+                          return '${statusText(del['notificationType'])} · $recipient';
+                        }(), style: const TextStyle(fontSize: 13)),
                         subtitle: Text(
                           'Thử ${del['attemptCount'] ?? 1} lần${del['sentAt'] != null ? ' · ${displayDate(del['sentAt'])}' : ''}',
                           style: const TextStyle(fontSize: 12),
@@ -2659,9 +2642,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
             ],
             const SizedBox(height: 18),
             ...feedbackSections(recordsOf(meeting['feedbacks'])),
-            if (isLecturer &&
-                !roleContext.isStageReviewer &&
-                meeting['status'] != 'CANCELLED') ...[
+            if (canSupervisorFeedback) ...[
               const SizedBox(height: 14),
               FormSectionCard(
                 title: 'Viết nhận xét giảng viên',
@@ -3068,7 +3049,11 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
                       Builder(
                         builder: (context) {
                           final fid = idOf(file);
-                          final fName = textOf(file, 'fileName', 'Tệp #$fid');
+                          final fName = textOf(
+                            file,
+                            'fileName',
+                            'Tệp đính kèm',
+                          );
                           final ct = file['contentType'] as String?;
                           final scan = file['scanStatus'] as String?;
                           final size =
@@ -3175,7 +3160,7 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
                           final mTitle = textOf(
                             mtg,
                             'title',
-                            textOf(mtg, 'meetingTitle', 'Cuộc họp #$mid'),
+                            textOf(mtg, 'meetingTitle', 'Biên bản cuộc họp'),
                           );
                           final fullText = textOf(mtg, 'fullMinutesText', '');
                           final preview = textOf(mtg, 'summaryPreview', '');
@@ -3285,6 +3270,9 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
             ...feedbackSections(recordsOf(report['feedbacks'])),
             if (isLecturer &&
                 !(reportRoleCtx?.isStageReviewer ?? false) &&
+                (reportRoleCtx == null ||
+                    !reportRoleCtx.lecturerAuthorityResolved ||
+                    reportRoleCtx.isAssignedSupervisor) &&
                 !isDraft) ...[
               const SizedBox(height: 14),
               FormSectionCard(

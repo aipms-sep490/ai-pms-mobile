@@ -747,7 +747,7 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('ThS. Phạm Văn Hùng'), findsOneWidget);
-        expect(find.text('1/2 PB'), findsOneWidget);
+        expect(find.text('1/2 phản biện'), findsOneWidget);
         expect(find.text('Biểu mẫu'), findsOneWidget);
 
         final fbBtn = find.byKey(const Key('gate-add-supervisor-feedback-btn'));
@@ -994,7 +994,7 @@ void main() {
               'submissionCycle': 2,
               'forceLockReason': 'Chốt theo biên bản Bộ môn',
               'concurrencyToken': 'tok-fl-9',
-              'coldManifestSha256': '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+              'manifestSha256': '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
               'externalPortals': {
                 'eduNextUrl': 'https://fu-edunext.fpt.edu.vn/course/1',
                 'flmUrl': 'https://flm.fpt.edu.vn/syllabus/1',
@@ -1010,6 +1010,7 @@ void main() {
           if (req.url.path == '/api/v1/projects/1') {
             return _json({
               'id': 1,
+              'academicScope': {'leadDepartmentId': 3},
               'majors': [
                 {'majorCode': 'SE'},
                 {'majorCode': 'MKT'},
@@ -1031,7 +1032,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Đồ án liên ngành IT & Marketing'), findsOneWidget);
-        expect(find.text('Lần nộp #2'), findsOneWidget);
+        expect(find.text('Lần nộp thứ 2'), findsOneWidget);
         expect(find.byKey(const Key('final-open-flm-btn')), findsOneWidget);
 
         final reopenBtn = find.byKey(const Key('dept-reopen-final-btn'));
@@ -1226,7 +1227,10 @@ void main() {
         expect(find.textContaining('76/100'), findsOneWidget);
         expect(find.textContaining('89%'), findsOneWidget);
         expect(find.textContaining('Tỉ lệ việc quá hạn'), findsOneWidget);
-        expect(find.textContaining('MAJOR_ONLY'), findsOneWidget);
+        expect(
+          find.textContaining('chỉ trong chuyên ngành phụ trách'),
+          findsOneWidget,
+        );
 
         // 2) Sprint Retrospective AI
         await tester.pumpWidget(
@@ -1476,5 +1480,271 @@ void main() {
         expect(find.textContaining('Ngành #20003'), findsNothing);
       },
     );
+
+    testWidgets(
+      'V536-REG-1: AuthController eagerly hydrates profile & FinalLockScreen enforces V5-POL-03 Lead vs Participating DeptStaff',
+      (tester) async {
+        var profileHydrateCalls = 0;
+        final participatingStaff = {
+          'id': 89,
+          'email': 'staff89@fpt.edu.vn',
+          'fullName': 'Cán bộ bộ môn phối hợp',
+          'roles': ['DEPARTMENT_STAFF'],
+        };
+        final auth = await _signedInAs(participatingStaff, (req) async {
+          if (req.url.path == '/api/v1/users/me/profile') {
+            profileHydrateCalls++;
+            return _json({'departmentId': 99});
+          }
+          if (req.url.path ==
+              '/api/v1/projects/1/final-submission/lock-status') {
+            return _json({
+              'status': 'LOCKED',
+              'lockWorkflowStatus': 'LOCKED',
+              'draftItems': const [],
+            });
+          }
+          if (req.url.path == '/api/v1/projects/1') {
+            return _json({
+              'id': 1,
+              'status': 'ACTIVE',
+              'academicScope': {'leadDepartmentId': 3},
+            });
+          }
+          return _json(const []);
+        });
+        addTearDown(auth.dispose);
+        await tester.pump();
+        expect(profileHydrateCalls, greaterThanOrEqualTo(1));
+        expect(auth.user?.departmentId, 99);
+
+        await tester.pumpWidget(
+          _themed(FinalLockScreen(auth: auth, projectId: 1)),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('dept-staff-lock-override-card')),
+          findsNothing,
+          reason: 'V5-POL-03: Participating DeptStaff must NOT see Lead Force-Lock/Reopen card',
+        );
+      },
+    );
+
+    testWidgets(
+      'V536-REG-2: DeliverableAiReviewScreen handles PagedResult items, int latestVersion fetch & criteria[] response',
+      (tester) async {
+        final auth = await _signedInAs(_studentUser, (req) async {
+          if (req.url.path == '/api/v1/projects/1/deliverables') {
+            return _json({
+              'items': [
+                {'id': 40, 'title': 'Tài liệu đặc tả SRS', 'latestVersion': 2},
+              ],
+            });
+          }
+          if (req.url.path == '/api/v1/deliverables/40/versions') {
+            return _json([
+              {'id': 402, 'versionNumber': 2, 'status': 'SUBMITTED'},
+            ]);
+          }
+          if (req.url.path == '/api/v1/academic/assistant/review-rubrics') {
+            return _json([
+              {'id': 7, 'name': 'Rubric SRS Chuẩn'},
+            ]);
+          }
+          if (req.url.path == '/api/v1/projects/1/ai/deliverable-reviews') {
+            return _json({
+              'items': [
+                {
+                  'id': 91,
+                  'deliverableTitle': 'Tài liệu đặc tả SRS',
+                  'overallStatus': 'COMPLETE_SECTION',
+                  'createdAt': '2026-12-18T10:00:00Z',
+                },
+              ],
+              'totalCount': 1,
+            });
+          }
+          if (req.url.path == '/api/v1/projects/1/ai/deliverables/402/review' &&
+              req.method == 'POST') {
+            return _json({
+              'overallStatus': 'NEEDS_REVIEW',
+              'summary': 'Cấu trúc tổng thể rõ ràng.',
+              'criteria': [
+                {
+                  'criterionName': 'Biểu đồ phân rã chức năng',
+                  'status': 'NEEDS_REVIEW',
+                  'findings': ['Thiếu luồng ngoại lệ thanh toán'],
+                  'missingEvidence': ['Phụ lục API'],
+                  'suggestions': ['Bổ sung sơ đồ tuần tự'],
+                },
+              ],
+            });
+          }
+          return _json(const []);
+        });
+        addTearDown(auth.dispose);
+
+        await tester.pumpWidget(
+          _themed(DeliverableAiReviewScreen(auth: auth, projectId: 1)),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('deliv-ai-version-picker')),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const Key('deliv-ai-run-btn')));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Biểu đồ phân rã chức năng'), findsOneWidget);
+        expect(
+          find.textContaining('Thiếu luồng ngoại lệ thanh toán'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('Minh chứng thiếu: Phụ lục API'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('Gợi ý: Bổ sung sơ đồ tuần tự'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'V536-REG-3: GateDetailScreen enforces D17 COI by hiding GVHD feedback from Stage Reviewers & unassigned Lecturers',
+      (tester) async {
+        final auth = await _signedInAs(_lecturerUser, (req) async {
+          if (req.url.path == '/api/v1/projects/1/review-gates') {
+            return _json({
+              'gates': [
+                {'gateCode': 'G2', 'title': 'Chặng 2', 'status': 'IN_REVIEW'},
+              ],
+            });
+          }
+          if (req.url.path == '/api/v1/projects/1/supervisor-assignments') {
+            return _json(const []);
+          }
+          if (req.url.path == '/api/v1/reviewers/me/gate-assignments') {
+            return _json([
+              {'projectId': 1, 'gateCode': 'G2', 'status': 'ASSIGNED'},
+            ]);
+          }
+          return _json(const []);
+        });
+        addTearDown(auth.dispose);
+
+        await tester.pumpWidget(
+          _themed(GateDetailScreen(auth: auth, projectId: 1, gateCode: 'G2')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('gate-add-supervisor-feedback-btn')),
+          findsNothing,
+          reason:
+              'D17 COI: Stage Reviewer must NOT see supervisor feedback CTA',
+        );
+      },
+    );
+
+    testWidgets(
+      'V536-REG-4: SupervisorProjectDetailScreen updates Defense Eligibility via Lead DeptStaff using BE eligibility/note contract',
+      (tester) async {
+        Map<String, dynamic>? capturedPatch;
+        final auth = await _signedInAs(_deptStaffUser, (req) async {
+          if (req.url.path == '/api/v1/projects/1') {
+            return _json({
+              'id': 1,
+              'code': 'PRJ-01',
+              'title': 'Đồ án bảo vệ',
+              'status': 'ACTIVE',
+              'defenseEligibilityStatus': 'PENDING',
+              'academicScope': {'leadDepartmentId': 3},
+            });
+          }
+          if (req.url.path == '/api/v1/projects/1/defense-eligibility' &&
+              req.method == 'PATCH') {
+            capturedPatch = jsonDecode(req.body) as Map<String, dynamic>;
+            return _json({'defenseEligibilityStatus': 'ELIGIBLE'});
+          }
+          return _json(const []);
+        });
+        addTearDown(auth.dispose);
+
+        await tester.pumpWidget(
+          _themed(
+            SupervisorProjectDetailScreen(
+              auth: auth,
+              projectId: 1,
+              onChanged: () {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final btn = find.byKey(const Key('supervisor-defense-eligibility-btn'));
+        await tester.scrollUntilVisible(btn, 200);
+        await tester.tap(btn);
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const Key('supervisor-defense-eligibility-save-btn')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(capturedPatch?['eligibility'], 'PENDING');
+        expect(capturedPatch?.containsKey('status'), isFalse);
+      },
+    );
+
+    test('V536-REG-5: statusText and roleDisplayName translate all audited BE enums without raw UPPER_SNAKE_CASE leaks', () {
+      final rawPattern = RegExp(r'^[A-Z0-9]+_[A-Z0-9_]+$');
+      const auditedStatuses = [
+        'AMBER',
+        'URGENT',
+        'PLAN',
+        'FILE',
+        'LINK',
+        'DOCUMENT',
+        'COMMON',
+        'MAJOR_SPECIFIC',
+        'INDIVIDUAL',
+        'FINISH_TO_START',
+        'RETURN_TO_OPEN',
+        'RELEASED',
+        'MEETING',
+        'PROGRESS_REPORT',
+        'DOCUMENT_ANNOTATION',
+        'SUPERVISOR_BROADCAST',
+        'IMPROVING',
+        'STABLE',
+        'WORSENING',
+        'SUCCEEDED',
+        'FALLBACK',
+        'MEETING_INVITE',
+        'MEETING_REMINDER',
+        'DELIVERED',
+        'QUALIFIED',
+        'NOT_QUALIFIED',
+        'SELF_PROPOSED',
+        'IT_ONLY',
+        'MKT_ONLY',
+        'IT_MKT',
+      ];
+      for (final code in auditedStatuses) {
+        final translated = statusText(code);
+        expect(
+          rawPattern.hasMatch(translated),
+          isFalse,
+          reason: '$code leaked raw "$translated"',
+        );
+        expect(
+          translated,
+          isNot(code),
+          reason: '$code must translate to Vietnamese',
+        );
+      }
+    });
   });
 }

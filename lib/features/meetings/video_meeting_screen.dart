@@ -1124,12 +1124,16 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
                                 color: AppColors.onNavyMuted,
                               ),
                               const SizedBox(width: 8),
-                              Text(
-                                'Người trong phòng (${participants.length})',
-                                style: const TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.onNavy,
+                              Expanded(
+                                child: Text(
+                                  'Người trong phòng (${participants.length})',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.onNavy,
+                                  ),
                                 ),
                               ),
                             ],
@@ -1605,8 +1609,7 @@ String videoDenial(String reason) => switch (reason) {
   'VIDEO_JOIN_TOO_EARLY' => 'Chưa đến thời gian được tham gia.',
   'VIDEO_JOIN_WINDOW_CLOSED' => 'Đã qua thời gian được tham gia.',
   'VIDEO_SESSION_NOT_STARTED' => 'Người chủ trì chưa mở phòng họp.',
-  'VIDEO_SESSION_NOT_LIVE' =>
-    'Phòng họp hiện chưa ở trạng thái trực tiếp (LIVE).',
+  'VIDEO_SESSION_NOT_LIVE' => 'Phòng họp hiện chưa ở trạng thái trực tiếp.',
   'VIDEO_HOST_ONLY_START' =>
     'Chỉ người chủ trì cuộc họp mới có thể mở phòng video.',
   'VIDEO_SESSION_ENDED' => 'Phòng họp đã kết thúc.',

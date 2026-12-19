@@ -43,13 +43,14 @@ bool _isHumanReadableSuffix(String suffix) {
 }
 
 const Map<String, String> _blockerCodeDictionary = {
-  // V5.2 FPTU Edition blockers
+  // FPTU Edition blockers
   'FEATURE_DECOMMISSIONED_V5':
-      'Tính năng này đã ngừng áp dụng theo quy chế FPTU V5.2.',
-  'PEER_VOTING_REQUIRED': 'Cần hoàn tất Đánh giá chéo (Champion Box Voting) sau Mốc 4 trước khi gửi gói cuối kỳ.',
-  'MENTOR_MKT_REVIEW_REQUIRED': 'Cần Mentor MKT xác nhận phần MKT đạt trước khi GVHD Chính xác nhận phiên bản cuối.',
+      'Tính năng này đã ngừng áp dụng theo quy chế đồ án hiện hành.',
+  'PEER_VOTING_REQUIRED':
+      'Cần hoàn tất Đánh giá chéo sau Mốc 4 trước khi gửi gói cuối kỳ.',
+  'MENTOR_MKT_REVIEW_REQUIRED': 'Cần Mentor Marketing xác nhận phần MKT đạt trước khi GVHD chính xác nhận phiên bản cuối.',
   'BOX_VOTING_SUM_INVALID':
-      'Tổng phân bổ quỹ phải tròn 100 điểm và bầu đúng 1 thành viên Champion.',
+      'Tổng phân bổ quỹ phải tròn 100 điểm và bầu đúng 1 thành viên tiêu biểu.',
   'MAJOR_QUOTA_FULL': 'Chuyên ngành này đã đủ số lượng thành viên cho phép.',
   'DEFENSE_NOT_ELIGIBLE': 'Đồ án chưa đủ điều kiện bảo vệ sau Chặng 3.',
 

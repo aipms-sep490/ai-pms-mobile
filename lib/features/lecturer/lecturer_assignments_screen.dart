@@ -14,6 +14,7 @@ import '../auth/auth_controller.dart';
 import '../calendar/lecturer_availability_sheet.dart';
 import '../dashboard/dashboard_model.dart';
 import '../gates_final/gate_detail_screen.dart';
+import '../meetings/video_meeting_screen.dart';
 import '../workspace/workspace_models.dart';
 
 /// V5.2 Read-only Lecturer companion for Stage Review (`Phản biện Chặng`) assignments.
@@ -275,16 +276,22 @@ class _LecturerAssignmentsScreenState extends State<LecturerAssignmentsScreen> {
                     ),
                   );
                   mutated = true;
-                  setSheet(() {
-                    if (updated.isNotEmpty) currentRow = updated;
-                    sheetNotice = decision == 'APPROVED'
-                        ? 'Đã xác nhận đạt minh chứng.'
-                        : 'Đã ghi nhận yêu cầu chỉnh sửa minh chứng.';
-                  });
+                  if (sheetCtx.mounted) {
+                    setSheet(() {
+                      if (updated.isNotEmpty) currentRow = updated;
+                      sheetNotice = decision == 'APPROVED'
+                          ? 'Đã xác nhận đạt minh chứng.'
+                          : 'Đã ghi nhận yêu cầu chỉnh sửa minh chứng.';
+                    });
+                  }
                 } catch (e) {
-                  setSheet(() => sheetError = errorText(e));
+                  if (sheetCtx.mounted) {
+                    setSheet(() => sheetError = errorText(e));
+                  }
                 } finally {
-                  setSheet(() => mutating = false);
+                  if (sheetCtx.mounted) {
+                    setSheet(() => mutating = false);
+                  }
                 }
               }
 
@@ -326,15 +333,21 @@ class _LecturerAssignmentsScreenState extends State<LecturerAssignmentsScreen> {
                     SyncTopic.dashboard,
                   }, projectId: projectId > 0 ? projectId : null);
                   widget.onChanged?.call();
-                  setSheet(() {
-                    if (updated.isNotEmpty) currentRow = updated;
-                    sheetNotice =
-                        'Đã lưu quyết định phản biện: ${statusText(selectedDecision)}.';
-                  });
+                  if (sheetCtx.mounted) {
+                    setSheet(() {
+                      if (updated.isNotEmpty) currentRow = updated;
+                      sheetNotice =
+                          'Đã lưu quyết định phản biện: ${statusText(selectedDecision)}.';
+                    });
+                  }
                 } catch (e) {
-                  setSheet(() => sheetError = errorText(e));
+                  if (sheetCtx.mounted) {
+                    setSheet(() => sheetError = errorText(e));
+                  }
                 } finally {
-                  setSheet(() => mutating = false);
+                  if (sheetCtx.mounted) {
+                    setSheet(() => mutating = false);
+                  }
                 }
               }
 
@@ -629,6 +642,7 @@ class _LecturerAssignmentsScreenState extends State<LecturerAssignmentsScreen> {
     final modeLabel = switch (mode) {
       'ONLINE' => 'Trực tuyến',
       'OFFLINE' => 'Trực tiếp',
+      'HYBRID' => 'Kết hợp',
       _ => '',
     };
     return [
@@ -661,11 +675,7 @@ class _LecturerAssignmentsScreenState extends State<LecturerAssignmentsScreen> {
   String _projectTitle(Json row) => textOf(
     row,
     'projectName',
-    textOf(
-      row,
-      'projectTitle',
-      textOf(row, 'title', 'Đồ án #${row['projectId']}'),
-    ),
+    textOf(row, 'projectTitle', textOf(row, 'title', 'Đồ án phản biện')),
   );
 
   int _projectId(Json row) {
@@ -897,7 +907,7 @@ class _LecturerAssignmentsScreenState extends State<LecturerAssignmentsScreen> {
           const SizedBox(height: 12),
           const AcademicNotice(
             tone: NoticeTone.info,
-            title: 'Không gian Phản biện Chặng (Quy chế D17 COI)',
+            title: 'Không gian Phản biện Chặng',
             message: 'Chỉ hiển thị các nhóm không thuộc phạm vi hướng dẫn của bạn. Xem minh chứng, kiểm tra Rubric và gửi quyết định phản biện ngay trên ứng dụng.',
           ),
           const SizedBox(height: 14),
@@ -1178,16 +1188,21 @@ class _LecturerAssignmentsScreenState extends State<LecturerAssignmentsScreen> {
     final reqs = row['requirements'] is List
         ? recordsOf(row['requirements'])
         : const <Json>[];
+    final session = _scheduledSession(row);
+    final sessionMeetingId =
+        (session?['meetingId'] as num?)?.toInt() ??
+        int.tryParse('${session?['meetingId'] ?? ''}') ??
+        0;
     final subtitle = [
       if (textOf(row, 'projectCode', '').isNotEmpty) textOf(row, 'projectCode'),
       if (stageLabel.isNotEmpty) stageLabel,
       if (scopeText.isNotEmpty) scopeText,
       if (latestDec.isNotEmpty)
-        'KQ: ${statusText(latestDec)}'
+        'Kết quả: ${statusText(latestDec)}'
       else
         statusText(status),
       if (reqs.isNotEmpty)
-        '${reqs.where((q) => const {'APPROVED', 'VERIFIED'}.contains(textOf(q, 'verificationStatus', '').toUpperCase())).length}/${reqs.length} MC',
+        '${reqs.where((q) => const {'APPROVED', 'VERIFIED'}.contains(textOf(q, 'verificationStatus', '').toUpperCase())).length}/${reqs.length} minh chứng',
       if (roomOrMode.isNotEmpty) roomOrMode,
     ].join(' · ');
 
@@ -1256,6 +1271,32 @@ class _LecturerAssignmentsScreenState extends State<LecturerAssignmentsScreen> {
                     ),
                     icon: const Icon(Icons.fact_check_outlined, size: 16),
                     label: const Text('Xem minh chứng & góp ý'),
+                  ),
+                if (sessionMeetingId > 0)
+                  TextButton.icon(
+                    key: Key(
+                      'stage-review-video-btn-${row['id'] ?? projectId}',
+                    ),
+                    onPressed: () => Navigator.push(
+                      context,
+                      AppPageRoute<void>(
+                        builder: (_) => VideoMeetingScreen(
+                          auth: widget.auth,
+                          meetingId: sessionMeetingId,
+                          projectId: projectId,
+                          meetingTitle: 'Phản biện $stageLabel',
+                        ),
+                      ),
+                    ),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      minimumSize: const Size(AcademicTokens.minTouch, 40),
+                    ),
+                    icon: const Icon(Icons.video_call_outlined, size: 16),
+                    label: const Text('Vào phòng họp'),
                   ),
                 if ((int.tryParse('${row['id'] ?? ''}') ?? 0) > 0)
                   TextButton.icon(

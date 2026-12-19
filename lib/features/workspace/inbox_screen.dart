@@ -541,11 +541,7 @@ class _InboxScreenState extends State<InboxScreen> {
                 final canRespond =
                     item['status'] == 'PENDING' &&
                     item['invitedUserId'] == widget.auth.user?.id;
-                final teamName = textOf(
-                  item,
-                  'teamName',
-                  'Nhóm #${item['teamId']}',
-                );
+                final teamName = textOf(item, 'teamName', 'Nhóm đồ án');
                 final status = item['status'] as String?;
                 final expiresUtc = parseUtcTimestamp(
                   textOf(item, 'expiresAt', ''),
@@ -605,7 +601,7 @@ class _InboxScreenState extends State<InboxScreen> {
                                       ),
                                       if (isExpired && status == 'PENDING')
                                         const StatusBadge(
-                                          'Hết hạn phản hồi (N1)',
+                                          'Đã hết hạn phản hồi',
                                           tone: StatusTone.danger,
                                         ),
                                     ],

@@ -467,7 +467,7 @@ class _LecturerHealthHeatmapScreenState
                                         'majorName',
                                         resolved.isNotEmpty
                                             ? resolved
-                                            : 'Ngành #${m['majorId']}',
+                                            : 'Chuyên ngành',
                                       ),
                                     );
                                     final code = textOf(

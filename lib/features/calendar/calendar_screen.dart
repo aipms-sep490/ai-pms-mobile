@@ -413,6 +413,8 @@ class _CalendarScreenState extends State<CalendarScreen> {
                 child: Text(
                   'Tháng ${anchor.month}/${anchor.year}${_windowOffsetDays == 0 ? '' : (_windowOffsetDays > 0 ? ' (+$_windowOffsetDays ngày)' : ' ($_windowOffsetDays ngày)')}',
                   textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
@@ -613,7 +615,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
               'CHECKPOINT': 'Điểm kiểm tra',
               'REVIEW_GATE': 'Chặng',
               'FINAL_SUBMISSION': 'Nộp cuối kỳ',
-              'STAGE_REVIEW_SESSION': 'Review Chặng',
+              'STAGE_REVIEW_SESSION': 'Phản biện Chặng',
             }.entries)
               ChoiceChip(
                 label: Text(entry.value),

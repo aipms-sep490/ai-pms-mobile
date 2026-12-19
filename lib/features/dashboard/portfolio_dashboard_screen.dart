@@ -46,7 +46,7 @@ class _DepartmentExecutiveBriefScreenState
   Future<void> _loadSemesters() async {
     try {
       final raw = await widget.auth.request(
-        '/api/v1/semesters?page=1&pageSize=20',
+        '/api/v1/academic/semesters?page=1&pageSize=20',
       );
       if (!mounted) return;
       final items = raw is Map && raw['items'] is List
@@ -140,7 +140,7 @@ class _DepartmentExecutiveBriefScreenState
         buf.writeln('## Đồ án rủi ro nổi bật');
         for (final p in risks) {
           buf.writeln(
-            '- **${textOf(p, 'projectCode')} · ${textOf(p, 'projectTitle')}** (${textOf(p, 'riskLevel')}): ${textOf(p, 'reason')}',
+            '- **${textOf(p, 'projectCode')} · ${textOf(p, 'projectTitle')}** (${statusText(p['riskLevel'])}): ${textOf(p, 'reason')}',
           );
         }
       }
@@ -206,11 +206,7 @@ class _DepartmentExecutiveBriefScreenState
                           DropdownMenuItem<int?>(
                             value: idOf(s),
                             child: Text(
-                              textOf(
-                                s,
-                                'name',
-                                textOf(s, 'code', 'HK #${idOf(s)}'),
-                              ),
+                              textOf(s, 'name', textOf(s, 'code', 'Học kỳ')),
                             ),
                           ),
                       ],
@@ -301,7 +297,7 @@ class _DepartmentExecutiveBriefScreenState
                               if (isSimulated) ...[
                                 const SizedBox(height: 6),
                                 const StatusBadge(
-                                  'Dữ liệu tổng hợp dự phòng (Fallback)',
+                                  'Dữ liệu tổng hợp dự phòng',
                                   tone: StatusTone.warning,
                                 ),
                               ],
@@ -578,7 +574,7 @@ class _PortfolioOverviewSectionState extends State<PortfolioOverviewSection> {
   Future<void> _loadSemesters() async {
     try {
       final raw = await widget.auth.request(
-        '/api/v1/semesters?page=1&pageSize=20',
+        '/api/v1/academic/semesters?page=1&pageSize=20',
       );
       if (!mounted) return;
       final items = raw is Map && raw['items'] is List
@@ -725,11 +721,7 @@ class _PortfolioOverviewSectionState extends State<PortfolioOverviewSection> {
                       DropdownMenuItem<int?>(
                         value: idOf(s),
                         child: Text(
-                          textOf(
-                            s,
-                            'name',
-                            textOf(s, 'code', 'HK #${idOf(s)}'),
-                          ),
+                          textOf(s, 'name', textOf(s, 'code', 'Học kỳ')),
                         ),
                       ),
                   ],
@@ -1066,6 +1058,8 @@ class _PortfolioOverviewSectionState extends State<PortfolioOverviewSection> {
                             Expanded(
                               child: Text(
                                 textOf(s, 'name', 'Chưa phân công GVHD'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
@@ -1485,7 +1479,7 @@ class _AdminPlatformOverviewSectionState
           child: AipmsFoxLoader(
             variant: FoxLoaderVariant.inline,
             title: 'Đang kiểm tra trạng thái hệ thống…',
-            subtitle: 'Tải thông số nền tảng, RBAC và nhật ký bảo mật…',
+            subtitle: 'Tải thông số nền tảng, phân quyền và nhật ký bảo mật…',
           ),
         ),
       );
@@ -1570,7 +1564,7 @@ class _AdminPlatformOverviewSectionState
                   : StatusTone.info,
             ),
             InfoMetaItem(
-              label: 'Vai trò RBAC',
+              label: 'Vai trò phân quyền',
               value: rolesFailed || _rolesCount == null
                   ? 'Lỗi tải dữ liệu'
                   : _globalRolesCount != null
@@ -1677,7 +1671,7 @@ class _AdminPlatformOverviewSectionState
                     Padding(
                       padding: const EdgeInsets.only(bottom: 6),
                       child: Text(
-                        '• ${textOf(f, 'recipientEmail')} (${textOf(f, 'notificationType')}, lần ${f['attemptCount'] ?? 1}): ${textOf(f, 'lastError', 'Lỗi SMTP')}',
+                        '• ${textOf(f, 'recipientEmail')} (${statusText(f['notificationType'])}, lần ${f['attemptCount'] ?? 1}): ${textOf(f, 'lastError', 'Lỗi gửi email')}',
                         style: const TextStyle(
                           fontSize: 12.5,
                           color: AppColors.danger,
@@ -1700,10 +1694,10 @@ class _AdminPlatformOverviewSectionState
           for (final ev in _accessEvents.take(5))
             RecordTile(
               title:
-                  '${textOf(ev, 'fullName', textOf(ev, 'email', 'Tài khoản'))} · ${humanizeDisplayText(textOf(ev, 'eventType', 'ACCESS'))}',
+                  '${textOf(ev, 'fullName', textOf(ev, 'email', 'Tài khoản'))} · ${_formatAccessEventType(textOf(ev, 'eventType', ''))}',
               subtitle: [
                 if (textOf(ev, 'authenticationMethod', '').isNotEmpty)
-                  textOf(ev, 'authenticationMethod'),
+                  _formatAuthMethod(textOf(ev, 'authenticationMethod')),
                 if (textOf(ev, 'ipAddress', '').isNotEmpty)
                   'IP ${textOf(ev, 'ipAddress')}',
                 if (ev['occurredAt'] != null) displayDate(ev['occurredAt']),
@@ -1789,11 +1783,37 @@ class _AdminPlatformOverviewSectionState
       'PROJECT_LOCKED' ||
       'FINAL_SUBMISSION_CONFIRMED' => 'Xác nhận khóa bản nộp cuối',
       'GATE_REVIEW_SUBMITTED' => 'Gửi đánh giá Chặng',
-      _ => humanizeDisplayText(action.replaceAll('_', ' ')),
+      _ => _humanizeAuditAction(action),
     };
     final entityName = textOf(log, 'entityDisplayName', '');
     return entityName.isNotEmpty ? '$base · $entityName' : base;
   }
+
+  String _humanizeAuditAction(String action) {
+    final cleaned = humanizeDisplayText(action);
+    if (cleaned != action && !RegExp(r'^[A-Z0-9_ ]+$').hasMatch(cleaned)) {
+      return cleaned;
+    }
+    return 'Hoạt động hệ thống';
+  }
+
+  String _formatAccessEventType(String raw) =>
+      switch (raw.trim().toUpperCase()) {
+        'LOGIN' || 'LOGIN_SUCCESS' || 'SIGN_IN' => 'Đăng nhập',
+        'LOGIN_FAILED' || 'SIGN_IN_FAILED' => 'Đăng nhập thất bại',
+        'LOGOUT' || 'SIGN_OUT' => 'Đăng xuất',
+        'TOKEN_REFRESH' || 'REFRESH' => 'Làm mới phiên',
+        'PASSWORD_CHANGE' || 'PASSWORD_CHANGED' => 'Đổi mật khẩu',
+        'ACCESS' || '' => 'Truy cập hệ thống',
+        _ => 'Truy cập hệ thống',
+      };
+
+  String _formatAuthMethod(String raw) => switch (raw.trim().toUpperCase()) {
+    'PASSWORD' || 'LOCAL' || 'EMAIL_PASSWORD' => 'Mật khẩu tài khoản',
+    'GOOGLE' || 'GOOGLE_OAUTH' || 'GOOGLE_SSO' => 'Google FPTU',
+    'REFRESH_TOKEN' || 'TOKEN' => 'Phiên đăng nhập',
+    _ => raw,
+  };
 
   String _auditOutcomeLabel(String outcome) => switch (outcome.toUpperCase()) {
     'SUCCESS' || 'SUCCEEDED' || 'OK' => 'Thành công',

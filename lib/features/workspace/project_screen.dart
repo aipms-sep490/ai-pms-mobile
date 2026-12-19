@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/auth/project_role_context.dart';
+import '../../core/formatting/vietnamese_humanizer.dart';
 import '../../core/realtime_hub_manager.dart';
 import '../../core/sync/workspace_sync_bus.dart';
 import '../../ui/app_theme.dart';
@@ -85,19 +86,23 @@ class _ProjectScreenState extends State<ProjectScreen> {
         final s = stages[i];
         final st = textOf(s, 'status', '').toUpperCase();
         final code = textOf(s, 'gateCode', textOf(s, 'code', ''));
-        final label = code.isNotEmpty
-            ? (code.toUpperCase().startsWith('GATE_')
-                  ? 'Chặng ${code.substring(5)}'
-                  : code.toUpperCase().startsWith('STAGE_')
-                  ? 'Chặng ${code.substring(6)}'
-                  : 'Mốc ${i + 1}')
-            : 'Chặng ${i + 1}';
+        final upperCode = code.toUpperCase();
+        final label = () {
+          final m = RegExp(r'^(?:GATE_|STAGE_|G|R)(\d+)$')
+              .firstMatch(upperCode);
+          if (m != null) {
+            final n = int.tryParse(m.group(1)!) ?? (i + 1);
+            return n <= 3 ? 'Chặng $n' : 'Mốc $n';
+          }
+          return i < 3 ? 'Chặng ${i + 1}' : 'Mốc ${i + 1}';
+        }();
         final stepState = (st == 'PASSED' || st == 'APPROVED' || st == 'DONE')
             ? PmsV1StepState.completed
             : (st == 'IN_REVIEW' ||
                   st == 'ACTIVE' ||
                   st == 'SUBMITTED' ||
                   st == 'OPEN' ||
+                  st == 'REVISE_REQUIRED' ||
                   st == 'REVISION_REQUIRED')
             ? PmsV1StepState.active
             : PmsV1StepState.upcoming;
@@ -409,8 +414,8 @@ class _ProjectScreenState extends State<ProjectScreen> {
         '/api/v1/projects/$projectId/defense-eligibility',
         method: 'PATCH',
         body: {
-          'status': saved.status,
-          'reason': saved.note.isEmpty ? null : saved.note,
+          'eligibility': saved.status,
+          'note': saved.note.isEmpty ? null : saved.note,
         },
       );
       widget.onChanged();
@@ -493,7 +498,9 @@ class _ProjectScreenState extends State<ProjectScreen> {
                       firstDate: DateTime(2020),
                       lastDate: DateTime(2100),
                     );
-                    if (picked != null) setSheet(() => dueDate = picked);
+                    if (picked != null && sheetCtx.mounted) {
+                      setSheet(() => dueDate = picked);
+                    }
                   },
                 ),
                 const SizedBox(height: 12),
@@ -685,7 +692,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
       Future<void> open(Widget screen, String title) async {
         await Navigator.push(
           context,
-          MaterialPageRoute<void>(
+          AppPageRoute<void>(
             builder: (_) => Scaffold(
               appBar: AppBar(title: Text(title)),
               body: screen,
@@ -830,7 +837,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                               [
                                 'GVHD chính',
                                 if (resolvedMentor.isNotEmpty)
-                                  'Mentor MKT: $resolvedMentor',
+                                  '${textOf(project, 'trackCode', '').toUpperCase() == 'IT_MKT' ? 'Mentor MKT' : 'Mentor phụ'}: $resolvedMentor',
                                 if (members.isNotEmpty)
                                   '${members.length} thành viên',
                               ].join(' · '),
@@ -890,7 +897,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
             const SizedBox(height: 12),
             const AcademicNotice(
               tone: NoticeTone.waiting,
-              title: 'Đồ án chưa kích hoạt thực thi (Quy chế D18)',
+              title: 'Đồ án chưa kích hoạt thực thi',
               message: 'Các thao tác Đợt làm việc, Công việc, Cuộc họp và Báo cáo sẽ tự động mở khóa ngay khi đồ án chuyển sang trạng thái Đang thực hiện.',
             ),
           ],
@@ -1108,8 +1115,8 @@ class _ProjectScreenState extends State<ProjectScreen> {
                 children: [
                   StatusBadge('${data.milestones.length} mốc'),
                   if (projectStatus == 'ACTIVE' &&
-                      (data.roleContext?.isTeamLeader == true ||
-                          data.roleContext?.isPrimarySupervisor == true))
+                      (data.roleContext?.isPrimarySupervisor == true ||
+                          data.roleContext?.isLeadDepartmentStaff == true))
                     TextButton.icon(
                       key: const Key('project-create-milestone-btn'),
                       onPressed: () =>
@@ -1237,7 +1244,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                 Builder(
                   builder: (context) {
                     final fid = idOf(file);
-                    final fname = textOf(file, 'fileName', 'Tài liệu #$fid');
+                    final fname = textOf(file, 'fileName', 'Tài liệu đính kèm');
                     final ct = file['contentType'] as String?;
                     final scan = file['scanStatus'] as String?;
                     return AcademicFileRow(
@@ -1387,7 +1394,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                     children: [
                       if (textOf(project, 'trackCode', '').isNotEmpty)
                         StatusBadge(
-                          'Tuyến ${textOf(project, 'trackCode')}',
+                          'Tuyến ${statusText(project['trackCode'])}',
                           tone: StatusTone.primary,
                         ),
                       if (project['academicScope'] is Map &&
@@ -1413,7 +1420,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                         textOf(project, 'defenseEligibility', ''),
                       ).isNotEmpty)
                         StatusBadge(
-                          'ĐK bảo vệ: ${statusText(project['defenseEligibilityStatus'] ?? project['defenseEligibility'])}',
+                          'Điều kiện bảo vệ: ${statusText(project['defenseEligibilityStatus'] ?? project['defenseEligibility'])}',
                           tone: StatusBadge.toneForStatus(
                             (project['defenseEligibilityStatus'] ??
                                     project['defenseEligibility'])
@@ -1482,7 +1489,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                             Icons.verified_user_outlined,
                             size: 17,
                           ),
-                          label: const Text('Cập nhật ĐK bảo vệ'),
+                          label: const Text('Cập nhật điều kiện bảo vệ'),
                         ),
                     ],
                   ),
@@ -1690,7 +1697,10 @@ class _ProjectScreenState extends State<ProjectScreen> {
                       badge: ended
                           ? 'Đã kết thúc'
                           : isMentor
-                          ? 'Mentor MKT'
+                          ? (textOf(project, 'trackCode', '').toUpperCase() ==
+                                    'IT_MKT'
+                                ? 'Mentor MKT'
+                                : 'Mentor chuyên ngành')
                           : 'GVHD Chính',
                       badgeTone: ended
                           ? StatusTone.neutral
@@ -1992,6 +2002,7 @@ class _MilestoneScreenState extends State<MilestoneScreen> {
           'description': milestone['description'],
           'startDate': milestone['startDate'],
           'dueDate': milestone['dueDate'],
+          'sortOrder': (milestone['sortOrder'] as num?)?.toInt() ?? 1,
           'status': 'COMPLETED',
           if (milestone['concurrencyToken'] != null)
             'concurrencyToken': milestone['concurrencyToken'],
@@ -2041,8 +2052,8 @@ class _MilestoneScreenState extends State<MilestoneScreen> {
             final totalTasks = (progressRow?['totalTasks'] as num?)?.toInt();
             final status = textOf(milestone, 'status', '').toUpperCase();
             final canManage =
-                data.roleCtx?.isTeamLeader == true ||
-                data.roleCtx?.isPrimarySupervisor == true;
+                data.roleCtx?.isPrimarySupervisor == true ||
+                data.roleCtx?.isLeadDepartmentStaff == true;
             return [
               if (_notice != null) ...[
                 FeedbackBanner(_notice!, failed: _failed),
@@ -2065,7 +2076,7 @@ class _MilestoneScreenState extends State<MilestoneScreen> {
                         ),
                         if (milestone['sortOrder'] != null)
                           StatusBadge(
-                            'Thứ tự #${milestone['sortOrder']}',
+                            'Mốc thứ ${milestone['sortOrder']}',
                             tone: StatusTone.neutral,
                           ),
                       ],
@@ -2134,13 +2145,11 @@ class _MilestoneScreenState extends State<MilestoneScreen> {
                 const SizedBox(height: 8),
                 for (final d in deps)
                   RecordTile(
-                    title: textOf(
-                      d,
-                      'dependsOnTitle',
-                      'Mốc #${d['dependsOnMilestoneId'] ?? ''}',
-                    ),
+                    title: textOf(d, 'dependsOnTitle', 'Mốc tiến độ liên quan'),
                     icon: Icons.link_outlined,
-                    badge: statusText(d['dependencyType'] ?? 'FINISH_TO_START'),
+                    badge: humanizeDependencyType(
+                      textOf(d, 'dependencyType', 'FINISH_TO_START'),
+                    ),
                     badgeTone: StatusTone.info,
                     subtitle: textOf(d, 'dependsOnStatus', '').isNotEmpty
                         ? 'Trạng thái: ${statusText(d['dependsOnStatus'])}'

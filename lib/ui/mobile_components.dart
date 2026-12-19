@@ -15,26 +15,40 @@ String roleDisplayName(String role) => switch (role.trim().toUpperCase()) {
   'STUDENT' => 'Sinh viên',
   'LECTURER' => 'Giảng viên',
   'SUPERVISOR' || 'PRIMARY' || 'PRIMARY_SUPERVISOR' => 'GVHD chính',
+  'SECONDARY' || 'CO_SUPERVISOR' => 'GV hướng dẫn phụ',
   'DISCIPLINE_MENTOR' => 'Mentor chuyên ngành',
+  'MENTOR_MKT' => 'Mentor Marketing',
+  'STAGE_REVIEWER' || 'REVIEW_MEMBER' => 'Phản biện chặng',
+  'TEAM_LEADER' || 'LEADER' => 'Trưởng nhóm',
+  'MEMBER' => 'Thành viên',
+  'CHAIR' => 'Chủ tịch hội đồng',
+  'SECRETARY' => 'Thư ký hội đồng',
   'DEPARTMENT_STAFF' => 'Cán bộ bộ môn',
   'HEAD_OF_DEPARTMENT' => 'Trưởng bộ môn',
   'MENTOR' => 'Cố vấn (Mentor)',
   'REVIEWER' => 'Phản biện',
   'COMMITTEE_MEMBER' => 'Thành viên hội đồng',
   'ADMIN' => 'Quản trị viên',
+  'OBSERVER' => 'Quan sát viên',
   _ => role,
 };
 
 StatusTone roleStatusTone(String role) => switch (role.trim().toUpperCase()) {
-  'STUDENT' => StatusTone.primary,
+  'STUDENT' || 'TEAM_LEADER' || 'LEADER' || 'MEMBER' => StatusTone.primary,
   'LECTURER' ||
   'SUPERVISOR' ||
   'PRIMARY' ||
-  'PRIMARY_SUPERVISOR' => StatusTone.info,
-  'ADMIN' || 'HEAD_OF_DEPARTMENT' => StatusTone.warning,
+  'PRIMARY_SUPERVISOR' ||
+  'SECONDARY' ||
+  'CO_SUPERVISOR' => StatusTone.info,
+  'ADMIN' || 'HEAD_OF_DEPARTMENT' || 'CHAIR' => StatusTone.warning,
   'MENTOR' ||
+  'MENTOR_MKT' ||
   'DISCIPLINE_MENTOR' ||
   'REVIEWER' ||
+  'STAGE_REVIEWER' ||
+  'REVIEW_MEMBER' ||
+  'SECRETARY' ||
   'DEPARTMENT_STAFF' => StatusTone.success,
   _ => StatusTone.neutral,
 };
@@ -240,6 +254,8 @@ class StatusBadge extends StatelessWidget {
     'ACTIVE' ||
     'ACCEPTED' ||
     'APPROVED' ||
+    'APPROVE_MENTOR_CHECK' ||
+    'EDUNEXT_SUBMITTED' ||
     'PUBLISHED' ||
     'HEALTHY' ||
     'GREEN' ||
@@ -247,19 +263,30 @@ class StatusBadge extends StatelessWidget {
     'PASS' ||
     'PASSED' ||
     'ELIGIBLE' ||
+    'QUALIFIED' ||
     'COMPLETE_SECTION' ||
     'VERIFIED' ||
     'ATTENDED' ||
+    'PRESENT' ||
+    'JOINED' ||
     'RESOLVED' ||
+    'SUCCEEDED' ||
+    'SUCCESS' ||
+    'SENT' ||
+    'DELIVERED' ||
+    'IMPROVING' ||
     'REVIEWED' => StatusTone.success,
     'IN_PROGRESS' ||
     'IN_REVIEW' ||
     'UNDER_REVIEW' ||
     'SUBMITTED' ||
+    'RESOLVED_BY_STUDENT' ||
     'SCHEDULED' ||
     'LOCKED' ||
     'EXEMPT' ||
     'CLOSED_BY_OVERRIDE' ||
+    'RUNNING' ||
+    'STABLE' ||
     'OPEN' => StatusTone.info,
     'BLOCKED' ||
     'OVERDUE' ||
@@ -269,26 +296,52 @@ class StatusBadge extends StatelessWidget {
     'FAIL' ||
     'FAILED' ||
     'NOT_ELIGIBLE' ||
+    'NOT_QUALIFIED' ||
+    'INELIGIBLE' ||
+    'DISQUALIFIED' ||
     'NOT_FOUND' ||
+    'MISSING' ||
     'REVOKED' ||
+    'MUST_FIX' ||
+    'URGENT' ||
     'CRITICAL' ||
     'HIGH' ||
     'RED' ||
+    'BOUNCED' ||
+    'WORSENING' ||
+    'DETERIORATING' ||
     'AT_RISK' => StatusTone.danger,
     'PENDING' ||
+    'PENDING_VERIFICATION' ||
+    'UNVERIFIED' ||
     'PENDING_MENTOR_CHECK' ||
     'PENDING_SUPERVISOR_LOCK' ||
     'SECOND_DEFENSE' ||
     'NEEDS_REVIEW' ||
+    'NEEDS_REVISION' ||
+    'NEEDS_WORK' ||
     'REVISE_REQUIRED' ||
+    'REVISION_REQUIRED' ||
+    'CHANGES_REQUESTED' ||
+    'RETURN_TO_OPEN' ||
+    'REOPENED' ||
+    'CLARIFY' ||
+    'NOT_SUBMITTED' ||
     'INVITED' ||
     'TENTATIVE' ||
+    'QUEUED' ||
+    'FALLBACK' ||
     'DRAFT' ||
     'MEDIUM' ||
     'YELLOW' ||
+    'AMBER' ||
     'WATCH' ||
     'WARNING' => StatusTone.warning,
-    'INSUFFICIENT_DATA' || 'WITHDRAWN' || 'SUPERSEDED' => StatusTone.neutral,
+    'INSUFFICIENT_DATA' ||
+    'WITHDRAWN' ||
+    'RELEASED' ||
+    'NOT_APPLICABLE' ||
+    'SUPERSEDED' => StatusTone.neutral,
     _ => StatusTone.neutral,
   };
 
@@ -1708,9 +1761,9 @@ class CompactLiveDot extends StatelessWidget {
         ? AppColors.warningBg
         : AppColors.surfaceMuted;
     final label = connected
-        ? 'Trực tiếp (SignalR đang kết nối)'
+        ? 'Đang kết nối trực tiếp'
         : reconnecting
-        ? 'Đang kết nối lại realtime…'
+        ? 'Đang kết nối lại…'
         : 'Đồng bộ định kỳ';
     final statusIcon = connected
         ? Icons.wifi

@@ -8,6 +8,7 @@ import '../../ui/keyboard_safe_sheet.dart';
 import '../../ui/mobile_components.dart';
 import '../../ui/remote_page.dart';
 import '../auth/auth_controller.dart';
+import '../workspace/task_v4_sheets.dart';
 import '../workspace/tasks_screen.dart';
 import '../workspace/workspace_models.dart';
 
@@ -54,7 +55,7 @@ String _authorRoleLabel(String? raw) {
     'PRIMARY' => 'GVHD Chính',
     'DISCIPLINE_MENTOR' => 'Cố vấn chuyên ngành',
     'STAGE_REVIEWER' => 'Phản biện Chặng',
-    final other => other.isEmpty ? 'Giảng viên' : statusText(other),
+    final other => other.isEmpty ? 'Giảng viên' : roleDisplayName(other),
   };
 }
 
@@ -215,12 +216,10 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
   bool get _canAuthor {
     if (widget.readOnly) return false;
     final ctx = _roleCtx;
-    if (ctx != null &&
-        (ctx.isPrimarySupervisor ||
-            ctx.isDisciplineMentor ||
-            ctx.isStageReviewer ||
-            ctx.isDepartmentStaff ||
-            ctx.isAdmin)) {
+    if (ctx != null && ctx.lecturerAuthorityResolved) {
+      return ctx.canAuthorAnnotations;
+    }
+    if (ctx != null && (ctx.isDepartmentStaff || ctx.isAdmin)) {
       return ctx.canAuthorAnnotations;
     }
     return _isLecturer;
@@ -1145,7 +1144,7 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                                 Text(
                                   boundMilestoneTitle.isNotEmpty
                                       ? boundMilestoneTitle
-                                      : 'Mốc #$boundMilestoneId',
+                                      : 'Mốc tiến độ gắn theo tài liệu',
                                   style: const TextStyle(
                                     fontSize: 13.5,
                                     fontWeight: FontWeight.w600,
@@ -1170,7 +1169,7 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                           DropdownMenuItem<int>(
                             value: idOf(m),
                             child: Text(
-                              textOf(m, 'title', 'Mốc #${idOf(m)}'),
+                              textOf(m, 'title', 'Mốc tiến độ'),
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
@@ -1206,31 +1205,19 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                     decoration: const InputDecoration(
                       labelText: 'Phân loại công việc (tùy chọn)',
                     ),
-                    items: const [
-                      DropdownMenuItem<String?>(
+                    items: [
+                      const DropdownMenuItem<String?>(
                         value: null,
                         child: Text('Mặc định'),
                       ),
-                      DropdownMenuItem<String?>(
-                        value: 'DELIVERABLE',
-                        child: Text('Sản phẩm bàn giao'),
-                      ),
-                      DropdownMenuItem<String?>(
-                        value: 'TECHNICAL',
-                        child: Text('Kỹ thuật / Phát triển'),
-                      ),
-                      DropdownMenuItem<String?>(
-                        value: 'DOCUMENTATION',
-                        child: Text('Tài liệu / Báo cáo'),
-                      ),
-                      DropdownMenuItem<String?>(
-                        value: 'RESEARCH',
-                        child: Text('Nghiên cứu / Khảo sát'),
-                      ),
-                      DropdownMenuItem<String?>(
-                        value: 'MEETING_PREP',
-                        child: Text('Chuẩn bị họp / Phản biện'),
-                      ),
+                      for (final cat in v4TaskCategories)
+                        DropdownMenuItem<String?>(
+                          value: cat,
+                          child: Text(
+                            taskCategoryLabel(cat),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
                     ],
                     onChanged: (v) => setSheet(() => taskCategory = v),
                   ),
@@ -1265,13 +1252,45 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                         child: OutlinedButton.icon(
                           onPressed: () async {
                             final now = DateTime.now();
+                            final matched = milestones
+                                .where((m) => idOf(m) == selectedMilestoneId)
+                                .toList();
+                            final m = matched.isNotEmpty ? matched.first : null;
+                            final msStart = parseApiUtcTimestamp(
+                              textOf(
+                                m ?? const {},
+                                'startAt',
+                                textOf(m ?? const {}, 'startDate', ''),
+                              ),
+                            )?.toLocal();
+                            final msEnd = parseApiUtcTimestamp(
+                              textOf(
+                                m ?? const {},
+                                'endAt',
+                                textOf(
+                                  m ?? const {},
+                                  'dueAt',
+                                  textOf(m ?? const {}, 'dueDate', ''),
+                                ),
+                              ),
+                            )?.toLocal();
+                            final minD =
+                                msStart ??
+                                now.subtract(const Duration(days: 30));
+                            final maxD =
+                                (msEnd != null && !msEnd.isBefore(minD))
+                                ? msEnd
+                                : now.add(const Duration(days: 365));
+                            var initD = startAt ?? now;
+                            if (initD.isBefore(minD)) initD = minD;
+                            if (initD.isAfter(maxD)) initD = maxD;
                             final picked = await showDatePicker(
                               context: sheetCtx,
-                              initialDate: startAt ?? now,
-                              firstDate: now.subtract(const Duration(days: 30)),
-                              lastDate: now.add(const Duration(days: 365)),
+                              initialDate: initD,
+                              firstDate: minD,
+                              lastDate: maxD,
                             );
-                            if (picked != null) {
+                            if (picked != null && sheetCtx.mounted) {
                               setSheet(
                                 () => startAt = DateTime(
                                   picked.year,
@@ -1287,7 +1306,7 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                           label: Text(
                             startAt == null
                                 ? 'Bắt đầu (tùy chọn)'
-                                : 'BĐ: ${startAt!.day.toString().padLeft(2, '0')}/${startAt!.month.toString().padLeft(2, '0')}/${startAt!.year}',
+                                : 'Bắt đầu: ${startAt!.day.toString().padLeft(2, '0')}/${startAt!.month.toString().padLeft(2, '0')}/${startAt!.year}',
                           ),
                         ),
                       ),
@@ -1306,14 +1325,48 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                         child: OutlinedButton.icon(
                           onPressed: () async {
                             final now = DateTime.now();
+                            final matched = milestones
+                                .where((m) => idOf(m) == selectedMilestoneId)
+                                .toList();
+                            final m = matched.isNotEmpty ? matched.first : null;
+                            final msStart = parseApiUtcTimestamp(
+                              textOf(
+                                m ?? const {},
+                                'startAt',
+                                textOf(m ?? const {}, 'startDate', ''),
+                              ),
+                            )?.toLocal();
+                            final msEnd = parseApiUtcTimestamp(
+                              textOf(
+                                m ?? const {},
+                                'endAt',
+                                textOf(
+                                  m ?? const {},
+                                  'dueAt',
+                                  textOf(m ?? const {}, 'dueDate', ''),
+                                ),
+                              ),
+                            )?.toLocal();
+                            final baseMin = startAt ?? now;
+                            final minD =
+                                (msStart != null && msStart.isAfter(baseMin))
+                                ? msStart
+                                : baseMin;
+                            final maxD =
+                                (msEnd != null && !msEnd.isBefore(minD))
+                                ? msEnd
+                                : now.add(const Duration(days: 365));
+                            var initD =
+                                dueAt ?? now.add(const Duration(days: 3));
+                            if (initD.isBefore(minD)) initD = minD;
+                            if (initD.isAfter(maxD)) initD = maxD;
                             final picked = await showDatePicker(
                               context: sheetCtx,
-                              initialDate:
-                                  dueAt ?? now.add(const Duration(days: 3)),
-                              firstDate: now,
-                              lastDate: now.add(const Duration(days: 365)),
+                              initialDate: initD,
+                              firstDate: minD,
+                              lastDate: maxD,
                             );
-                            if (picked != null) {
+                            if (picked != null && sheetCtx.mounted) {
                               setSheet(
                                 () => dueAt = DateTime(
                                   picked.year,
@@ -1370,7 +1423,7 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                                   textOf(
                                     mj,
                                     'majorName',
-                                    textOf(mj, 'name', 'Ngành #$majorId'),
+                                    textOf(mj, 'name', 'Chuyên ngành'),
                                   ),
                                 ),
                                 selected: selected,
@@ -1418,7 +1471,7 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                                   textOf(
                                     mem,
                                     'fullName',
-                                    textOf(mem, 'name', 'SV #$userId'),
+                                    textOf(mem, 'name', 'Thành viên nhóm'),
                                   ),
                                 ),
                                 selected: selected,
@@ -1440,8 +1493,8 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                     key: const Key('annotation-convert-labels-field'),
                     controller: labelsCtrl,
                     decoration: const InputDecoration(
-                      labelText: 'Nhãn / Tags (phân cách dấu phẩy)',
-                      hintText: 'Ví dụ: srs-v3, must-fix, security',
+                      labelText: 'Nhãn công việc (phân cách dấu phẩy)',
+                      hintText: 'Ví dụ: tài liệu, cần sửa gấp, bảo mật',
                     ),
                   ),
                   if (projectLabels.isNotEmpty) ...[
@@ -1513,9 +1566,11 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
         SyncTopic.dashboard,
       }, projectId: widget.projectId);
       if (mounted) {
+        final taskCode = textOf(res, 'taskCode', '');
         setState(
-          () => _notice =
-              'Đã tạo công việc ${textOf(res, 'taskCode', '#${res['taskId']}')} từ nhận xét tài liệu.',
+          () => _notice = taskCode.isNotEmpty
+              ? 'Đã tạo công việc $taskCode từ nhận xét tài liệu.'
+              : 'Đã tạo công việc mới từ nhận xét tài liệu.',
         );
       }
       await _load();
@@ -2089,7 +2144,7 @@ class _AnnotationCard extends StatelessWidget {
                       ),
                     ),
                     icon: const Icon(Icons.task_alt_outlined, size: 16),
-                    label: Text('Công việc #$linkedTaskId'),
+                    label: const Text('Mở công việc liên kết'),
                   ),
               ],
             ),

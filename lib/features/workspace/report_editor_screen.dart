@@ -1010,7 +1010,7 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                                 const SizedBox(height: 10),
                                 const AcademicNotice(
                                   tone: NoticeTone.problem,
-                                  message: 'Kỳ báo cáo này đã quá hạn và khóa nộp muộn (chính sách BLOCK). Bạn chỉ có thể lưu nháp.',
+                                  message: 'Kỳ báo cáo này đã quá hạn và khóa nộp muộn. Bạn chỉ có thể lưu nháp.',
                                 ),
                               ] else if (_isCycleLateFlagged) ...[
                                 const SizedBox(height: 10),
@@ -1407,7 +1407,7 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                                         textOf(
                                           mtg,
                                           'meetingTitle',
-                                          'Cuộc họp #$mid',
+                                          'Biên bản cuộc họp',
                                         ),
                                       );
                                       final fullText = textOf(

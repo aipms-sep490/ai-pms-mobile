@@ -64,6 +64,7 @@ class ProjectRoleContext {
     this.teamMembers = const [],
     this.reviewerGateCodes = const [],
     this.resolved = false,
+    this.lecturerAuthorityResolved = false,
   });
 
   final int projectId;
@@ -80,6 +81,7 @@ class ProjectRoleContext {
   final List<Json> teamMembers;
   final List<String> reviewerGateCodes;
   final bool resolved;
+  final bool lecturerAuthorityResolved;
 
   bool get isAssignedSupervisor => isPrimarySupervisor || isDisciplineMentor;
   bool get isDepartmentStaff =>
@@ -306,6 +308,11 @@ class ProjectRoleContext {
       }
     }
 
+    final hasValidSupList =
+        supRaw is List || (supRaw is Map && supRaw['items'] is List);
+    final hasValidRevList =
+        revRaw is List || (revRaw is Map && revRaw['items'] is List);
+
     return ProjectRoleContext(
       projectId: projectId,
       isTeamLeader: isLeader,
@@ -321,6 +328,8 @@ class ProjectRoleContext {
       teamMembers: List<Json>.unmodifiable(members),
       reviewerGateCodes: List<String>.unmodifiable(reviewerGates),
       resolved: true,
+      lecturerAuthorityResolved:
+          hasValidSupList || hasValidRevList || isPrimary || isMentor,
     );
   }
 }
@@ -464,8 +473,8 @@ class LecturerProjectRoster {
         missingMentorProjectIds.add(pid);
         byProjectId[pid] = {
           'id': pid,
-          'code': textOf(a, 'projectCode', 'PRJ-$pid'),
-          'title': textOf(a, 'projectTitle', 'Đồ án #$pid'),
+          'code': textOf(a, 'projectCode', ''),
+          'title': textOf(a, 'projectTitle', 'Đồ án tốt nghiệp'),
           'status': 'ACTIVE',
           'myHat': hat.code,
           'assignmentType': hat.code,
@@ -503,15 +512,11 @@ class LecturerProjectRoster {
               ...detail,
               ...existing,
               'id': pid,
-              'code': textOf(
-                detail,
-                'code',
-                textOf(existing, 'code', 'PRJ-$pid'),
-              ),
+              'code': textOf(detail, 'code', textOf(existing, 'code', '')),
               'title': textOf(
                 detail,
                 'title',
-                textOf(existing, 'title', 'Đồ án #$pid'),
+                textOf(existing, 'title', 'Đồ án tốt nghiệp'),
               ),
               'status': textOf(detail, 'status', 'ACTIVE'),
               if (detail['teamName'] != null) 'teamName': detail['teamName'],
@@ -528,11 +533,11 @@ class LecturerProjectRoster {
       final gateCode = textOf(r, 'gateCode', textOf(r, 'stageCode', ''));
       byProjectId[pid] = {
         'id': pid,
-        'code': textOf(r, 'projectCode', 'PRJ-$pid'),
+        'code': textOf(r, 'projectCode', ''),
         'title': textOf(
           r,
           'projectName',
-          textOf(r, 'projectTitle', 'Đồ án #$pid'),
+          textOf(r, 'projectTitle', 'Đồ án phản biện'),
         ),
         'status': textOf(r, 'gateStatus', textOf(r, 'status', 'IN_REVIEW')),
         'myHat': LecturerHat.stageReviewer.code,

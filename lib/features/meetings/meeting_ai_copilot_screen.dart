@@ -746,7 +746,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
       isScrollControlled: true,
       builder: (sheetCtx) => StatefulBuilder(
         builder: (sheetCtx, setSheet) => KeyboardSafeSheet(
-          title: 'Tạo Công việc (Task) từ gợi ý AI',
+          title: 'Tạo công việc từ gợi ý AI',
           subtitle: textOf(item, 'title'),
           footer: Row(
             children: [
@@ -760,7 +760,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
               Expanded(
                 child: FilledButton(
                   onPressed: () => Navigator.pop(sheetCtx, selectedMilestoneId),
-                  child: const Text('Tạo Task'),
+                  child: const Text('Tạo công việc'),
                 ),
               ),
             ],
@@ -768,13 +768,13 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
           child: DropdownButtonFormField<int>(
             initialValue: selectedMilestoneId,
             isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Chọn Mốc tiến độ *'),
+            decoration: const InputDecoration(labelText: 'Chọn mốc tiến độ *'),
             items: [
               for (final m in milestones)
                 DropdownMenuItem<int>(
                   value: idOf(m),
                   child: Text(
-                    textOf(m, 'title', 'Mốc #${idOf(m)}'),
+                    textOf(m, 'title', 'Mốc tiến độ'),
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
@@ -799,9 +799,12 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
       final includeDue =
           parsedDue != null &&
           !parsedDue.isBefore(widget.auth.api.serverNowUtc());
-      final ownerUid = (item['assigneeUserId'] ?? item['ownerId']) as num?;
+      final rawOwner = item['assigneeUserId'] ?? item['ownerId'];
+      final ownerUid = rawOwner is num
+          ? rawOwner.toInt()
+          : int.tryParse('${rawOwner ?? ''}');
       await widget.auth.request(
-        '/api/v1/projects/$projectId/tasks',
+        '/api/v1/tasks',
         method: 'POST',
         body: {
           'title': textOf(item, 'title', 'Công việc mới'),
@@ -809,8 +812,9 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
           if (textOf(item, 'description', '').isNotEmpty)
             'description': item['description'],
           'priority': textOf(item, 'priority', 'MEDIUM').toUpperCase(),
-          if (ownerUid != null && ownerUid.toInt() > 0)
-            'assigneeUserIds': [ownerUid.toInt()],
+          'assigneeUserIds': ownerUid != null && ownerUid > 0
+              ? [ownerUid]
+              : const <int>[],
           if (includeDue) 'dueAt': rawDue,
         },
       );
@@ -824,7 +828,7 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
         setState(() {
           _createdTaskKeys.add(key);
           _noticeFailed = false;
-          _notice = 'Đã tạo Công việc (Task) từ gợi ý AI.';
+          _notice = 'Đã tạo công việc từ gợi ý AI.';
         });
       }
     } catch (error) {
@@ -2296,21 +2300,24 @@ class _MeetingAiCopilotBodyState extends State<MeetingAiCopilotBody>
 
 String _sourceLabel(String raw) => switch (raw.toUpperCase()) {
   'WEB_SPEECH' => 'Phụ đề trực tiếp',
-  'AUDIO_STT' => 'Gỡ băng audio',
+  'AUDIO_STT' => 'Gỡ băng âm thanh',
   'MANUAL_NOTE' => 'Ghi chú tay',
-  _ => raw.isEmpty ? 'Lời thoại' : raw,
+  '' => 'Lời thoại',
+  _ => statusText(raw),
 };
 
 String _insightTypeLabel(String raw) => switch (raw.toUpperCase()) {
   'LIVE_PULSE' => 'Tóm tắt nhanh',
   'FULL_MINUTES' => 'Biên bản đầy đủ',
   'COACH_CHECK' => 'Cố vấn AI',
-  _ => raw,
+  'SUMMARY' || '' => 'Tóm tắt cuộc họp',
+  _ => statusText(raw),
 };
 
 String _agendaLabel(String raw) => switch (raw.toUpperCase()) {
   'COVERED' => 'Đã trao đổi',
   'PARTIAL' => 'Một phần',
   'MISSED' => 'Chưa bàn',
-  _ => raw,
+  '' => 'Nội dung họp',
+  _ => statusText(raw),
 };

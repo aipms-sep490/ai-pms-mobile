@@ -458,9 +458,7 @@ class RealtimeHubManager extends ChangeNotifier {
       topics.addAll(const {SyncTopic.project, SyncTopic.tasks});
     } else if (type.contains('WEEKLY_FOCUS')) {
       topics.addAll(const {SyncTopic.tasks, SyncTopic.project});
-    } else if (type.contains('RESULT') ||
-        type.contains('APPEAL') ||
-        type.contains('CORRECTION')) {
+    } else if (type.contains('RESULT') || type.contains('CORRECTION')) {
       topics.addAll(const {SyncTopic.results, SyncTopic.project});
     } else if (type.contains('PROJECT') ||
         type.contains('TEAM') ||

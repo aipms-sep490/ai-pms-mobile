@@ -225,18 +225,60 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
       final vid = (item['deliverableVersionId'] as num?)?.toInt() ?? 0;
       if (vid > 0 && seenVerIds.add(vid)) candidates.add(item);
     }
+    final needsVersionFetch = <Json>[];
     for (final d in deliverablesById.values) {
       final lv = d['latestVersion'] is Json ? d['latestVersion'] as Json : null;
       final vid = (lv?['id'] ?? d['latestVersionId']) as num?;
-      if (vid != null && vid.toInt() > 0 && seenVerIds.add(vid.toInt())) {
-        candidates.add({
-          'deliverableVersionId': vid.toInt(),
-          'deliverableId': idOf(d),
-          'title': textOf(d, 'title', 'Sản phẩm #${idOf(d)}'),
-          'versionNumber':
-              lv?['versionNumber'] ?? d['latestVersionNumber'] ?? 1,
-          'versionStatus': lv?['status'] ?? d['status'] ?? 'SUBMITTED',
-        });
+      if (vid != null && vid.toInt() > 0) {
+        if (seenVerIds.add(vid.toInt())) {
+          candidates.add({
+            'deliverableVersionId': vid.toInt(),
+            'deliverableId': idOf(d),
+            'title': textOf(d, 'title', 'Sản phẩm bàn giao'),
+            'versionNumber':
+                lv?['versionNumber'] ?? d['latestVersionNumber'] ?? 1,
+            'versionStatus': lv?['status'] ?? d['status'] ?? 'SUBMITTED',
+          });
+        }
+      } else if (idOf(d) > 0 &&
+          ((d['latestVersion'] as num?)?.toInt() ?? 0) > 0) {
+        needsVersionFetch.add(d);
+      }
+    }
+    if (needsVersionFetch.isNotEmpty) {
+      final versionLists = await Future.wait(
+        needsVersionFetch.map(
+          (d) => widget.auth
+              .request('/api/v1/deliverables/${idOf(d)}/versions')
+              .catchError((_) => null),
+        ),
+      );
+      if (!mounted) return;
+      for (var i = 0; i < needsVersionFetch.length; i++) {
+        final d = needsVersionFetch[i];
+        final raw = versionLists[i];
+        final list = raw is Map && raw['items'] is List
+            ? recordsOf(raw['items'])
+            : raw is List
+            ? recordsOf(raw)
+            : const <Json>[];
+        if (list.isEmpty) continue;
+        list.sort(
+          (a, b) => ((b['versionNumber'] as num?)?.toInt() ?? 0).compareTo(
+            (a['versionNumber'] as num?)?.toInt() ?? 0,
+          ),
+        );
+        final latest = list.first;
+        final vid = idOf(latest);
+        if (vid > 0 && seenVerIds.add(vid)) {
+          candidates.add({
+            'deliverableVersionId': vid,
+            'deliverableId': idOf(d),
+            'title': textOf(d, 'title', 'Sản phẩm bàn giao'),
+            'versionNumber': latest['versionNumber'] ?? d['latestVersion'] ?? 1,
+            'versionStatus': latest['status'] ?? d['status'] ?? 'SUBMITTED',
+          });
+        }
       }
     }
 
@@ -315,6 +357,7 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
                                   Navigator.pop(sheetCtx, true);
                                 }
                               } catch (e) {
+                                if (!sheetCtx.mounted) return;
                                 setSheet(() {
                                   saving = false;
                                   sheetError = errorText(e);
@@ -351,7 +394,7 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
                           DropdownMenuItem<int>(
                             value: idOf(p),
                             child: Text(
-                              textOf(p, 'name', 'Đợt #${idOf(p)}'),
+                              textOf(p, 'name', 'Đợt nộp cuối kỳ'),
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
@@ -452,10 +495,10 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
       beforeLabel: statusText(
         textOf(lockStatus, 'lockWorkflowStatus', forceLock ? 'OPEN' : 'LOCKED'),
       ),
-      afterLabel: forceLock ? 'Đã khóa cưỡng chế' : 'Đang mở (OPEN)',
+      afterLabel: forceLock ? 'Đã khóa cưỡng chế' : 'Đang mở',
       consequences: forceLock
           ? const [
-              'Sinh mã SHA-256 cố định cho bản bàn giao hiện tại.',
+              'Sinh mã kiểm chứng toàn vẹn cố định cho bản bàn giao hiện tại.',
               'Lý do khóa cưỡng chế hiển thị công khai trong hồ sơ đồ án.',
             ]
           : const [
@@ -521,7 +564,7 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
     setState(() {
       _copiedSha = true;
       _failed = false;
-      _notice = 'Đã sao chép đầy đủ mã kiểm chứng SHA-256 (64 ký tự).';
+      _notice = 'Đã sao chép đầy đủ mã kiểm chứng toàn vẹn (64 ký tự).';
     });
   }
 
@@ -531,11 +574,11 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
       context,
       title: 'Gửi duyệt phiên bản cuối?',
       summary: 'Gói bàn giao cuối kỳ sẽ chuyển sang bước kiểm tra của Mentor MKT (nếu liên ngành) và GVHD Chính.',
-      beforeLabel: 'Đang mở (OPEN)',
+      beforeLabel: 'Đang mở',
       afterLabel: 'Chờ xác nhận cuối kỳ',
       consequences: const [
         'Nhóm tạm ngừng chỉnh sửa gói bàn giao trong thời gian chờ xác nhận.',
-        'Đồ án cần đạt Chặng 3 và hoàn tất Champion Box Voting (Mốc 4).',
+        'Đồ án cần đạt Chặng 3 và hoàn tất đánh giá chéo Mốc 4.',
       ],
       confirmLabel: 'Gửi duyệt phiên bản cuối',
       confirmIntent: ActionIntent.primary,
@@ -600,7 +643,7 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
           ? 'Xác nhận phần tài liệu Marketing đã đạt yêu cầu để chuyển sang GVHD Chính xác nhận phiên bản cuối.'
           : 'Mở lại gói bàn giao để nhóm chỉnh sửa phần MKT theo góp ý của bạn.',
       beforeLabel: 'Chờ Mentor MKT kiểm tra',
-      afterLabel: approve ? 'Chờ GVHD Xác nhận' : 'Đang mở (OPEN)',
+      afterLabel: approve ? 'Chờ GVHD Xác nhận' : 'Đang mở',
       consequences: approve
           ? const [
               'Trạng thái chuyển sang Chờ GVHD Chính xác nhận phiên bản cuối.',
@@ -697,17 +740,17 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
           ? 'Xác nhận phiên bản cuối?'
           : 'Trả hồ sơ về nhóm chỉnh sửa?',
       summary: confirmFinal
-          ? 'Xác nhận bản cuối bất biến (tạo mã SHA-256) và gửi link EduNext để nhóm nộp bài chính thức.'
+          ? 'Xác nhận bản cuối bất biến và gửi liên kết EduNext để nhóm nộp bài chính thức.'
           : 'Mở lại gói hồ sơ để nhóm sinh viên bổ sung hoặc chỉnh sửa các mục còn thiếu.',
       beforeLabel: 'Chờ GVHD Xác nhận',
-      afterLabel: confirmFinal ? 'Đã xác nhận (SHA-256)' : 'Đang mở (OPEN)',
+      afterLabel: confirmFinal ? 'Đã xác nhận' : 'Đang mở',
       consequences: confirmFinal
           ? const [
-              'Phiên bản cuối được cố định bằng mã kiểm chứng SHA-256.',
-              'Hệ thống gửi thông báo kèm link EduNext cho nhóm sinh viên.',
+              'Phiên bản cuối được cố định bằng mã kiểm chứng toàn vẹn.',
+              'Hệ thống gửi thông báo kèm liên kết EduNext cho nhóm sinh viên.',
             ]
           : const [
-              'Gói hồ sơ trở về trạng thái OPEN và nhóm nhận lý do cần sửa.',
+              'Gói hồ sơ trở về trạng thái Đang mở và nhóm nhận lý do cần sửa.',
               'Trưởng nhóm gửi duyệt lại sau khi bổ sung xong.',
             ],
       confirmLabel: confirmFinal ? 'Xác nhận phiên bản cuối' : 'Trả về sửa',
@@ -986,7 +1029,7 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
                 Builder(
                   builder: (context) {
                     final fileId = idOf(file);
-                    final fileName = textOf(file, 'fileName', 'Tệp #$fileId');
+                    final fileName = textOf(file, 'fileName', 'Tệp đính kèm');
                     final contentType = file['contentType'] as String?;
                     final scanStatus = file['scanStatus'] as String?;
                     final sizeBytes =
@@ -1153,17 +1196,13 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
         final checklistDeadline =
             data.checklist?['deadline'] ??
             data.checklist?['submissionDeadline'];
-        final isDeptStaff = widget.auth.user?.isDepartmentStaff ?? false;
+        final isLeadDeptStaff = roleCtx.isLeadDepartmentStaff;
         final offline = OfflineReadOnlyScope.isOfflineOf(context);
 
         final sha256 = textOf(
           lockStatus,
           'manifestSha256',
-          textOf(
-            lockStatus,
-            'finalManifestSha256',
-            textOf(lockStatus, 'coldManifestSha256', ''),
-          ),
+          textOf(lockStatus, 'finalManifestSha256', ''),
         );
 
         final blockers = _extractBlockers(lockStatus, data.checklist);
@@ -1298,7 +1337,7 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
               children: [
                 if (submissionCycle != null)
                   StatusBadge(
-                    'Lần nộp #$submissionCycle',
+                    'Lần nộp thứ $submissionCycle',
                     tone: StatusTone.info,
                   ),
                 if (lockRequestedAt != null)
@@ -1357,7 +1396,7 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
                           SizedBox(width: 6),
                           Flexible(
                             child: Text(
-                              'Mã kiểm chứng SHA-256 (64 ký tự)',
+                              'Mã kiểm chứng toàn vẹn (64 ký tự)',
                               style: TextStyle(
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w700,
@@ -1500,7 +1539,11 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
               ),
             const SizedBox(height: 8),
           ],
-          if (_isStudent && status == 'OPEN' && projectActive && !offline) ...[
+          if (_isStudent &&
+              (!hasResolvedTeam || roleCtx.isTeamLeader) &&
+              status == 'OPEN' &&
+              projectActive &&
+              !offline) ...[
             OutlinedButton.icon(
               key: const Key('student-edit-final-draft-btn'),
               onPressed: _saving
@@ -1522,7 +1565,7 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
             ),
             const SizedBox(height: 16),
           ],
-          if (isDeptStaff && !offline) ...[
+          if (isLeadDeptStaff && !offline) ...[
             Surface(
               key: const Key('dept-staff-lock-override-card'),
               accentColor: AppColors.warning,

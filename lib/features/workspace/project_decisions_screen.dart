@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/auth/project_role_context.dart';
 import '../../core/realtime_hub_manager.dart';
 import '../../core/sync/sync_bus_mixin.dart';
 import '../../core/sync/workspace_sync_bus.dart';
@@ -79,11 +80,37 @@ class _ProjectDecisionsScreenState extends State<ProjectDecisionsScreen>
     if (mounted) setState(() => _revision++);
   }
 
-  Future<List<Json>> _load() async {
-    final raw = await widget.auth.request(
-      '/api/v1/projects/${widget.projectId}/decisions',
-    );
-    return recordsOf(raw);
+  Future<({List<Json> items, bool canSupersede})> _load() async {
+    final results = await Future.wait<Object?>([
+      widget.auth.request('/api/v1/projects/${widget.projectId}/decisions'),
+      widget.auth
+          .request('/api/v1/projects/${widget.projectId}')
+          .catchError((_) => null),
+      ProjectRoleContext.resolve(widget.auth, widget.projectId),
+    ]);
+    final items = recordsOf(results[0]);
+    final proj = results[1] is Map ? objectOf(results[1]) : null;
+    final roleCtx = results[2] as ProjectRoleContext;
+    final projStatus = textOf(
+      proj ?? const {},
+      'status',
+      'ACTIVE',
+    ).toUpperCase();
+    final isActive = proj == null || projStatus == 'ACTIVE';
+    final hasResolved =
+        roleCtx.isTeamLeader ||
+        roleCtx.isTeamMember ||
+        roleCtx.isAssignedSupervisor ||
+        roleCtx.isStageReviewer ||
+        roleCtx.isDepartmentStaff ||
+        roleCtx.isAdmin;
+    final canSupersede =
+        isActive &&
+        (!hasResolved ||
+            roleCtx.isTeamLeader ||
+            roleCtx.isAssignedSupervisor ||
+            roleCtx.isAdmin);
+    return (items: items, canSupersede: canSupersede);
   }
 
   Future<void> _supersedeDecision(Json decision) async {
@@ -102,7 +129,7 @@ class _ProjectDecisionsScreenState extends State<ProjectDecisionsScreen>
       useSafeArea: true,
       isScrollControlled: true,
       builder: (sheetCtx) => KeyboardSafeSheet(
-        title: 'Thay thế quyết định #$decisionId',
+        title: 'Thay thế quyết định',
         subtitle: 'Quyết định cũ vẫn được lưu bất biến trong chuỗi lịch sử quyết định.',
         child: Form(
           key: formKey,
@@ -173,10 +200,31 @@ class _ProjectDecisionsScreenState extends State<ProjectDecisionsScreen>
       _notice = null;
     });
     try {
+      var token = textOf(decision, 'concurrencyToken', '');
+      if (token.isEmpty) {
+        try {
+          final mtgRaw = await widget.auth.request(
+            '/api/v1/meetings/$meetingId',
+          );
+          if (mtgRaw is Map) {
+            token = textOf(objectOf(mtgRaw), 'concurrencyToken', '');
+          }
+        } catch (_) {}
+      }
+      final titleText = textOf(payload, 'title', '');
+      final contentText = textOf(payload, 'content', '');
+      final mergedContent =
+          titleText.isNotEmpty &&
+              !contentText.toLowerCase().startsWith(titleText.toLowerCase())
+          ? '$titleText — $contentText'
+          : contentText;
       await widget.auth.request(
         '/api/v1/meetings/$meetingId/decisions/$decisionId/supersede',
         method: 'POST',
-        body: payload,
+        body: {
+          'content': mergedContent,
+          if (token.isNotEmpty) 'concurrencyToken': token,
+        },
       );
       widget.onChanged?.call();
       WorkspaceSyncBus.instance.emit(const {
@@ -206,12 +254,13 @@ class _ProjectDecisionsScreenState extends State<ProjectDecisionsScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Quyết định đồ án')),
-      body: RemotePage<List<Json>>(
+      body: RemotePage<({List<Json> items, bool canSupersede})>(
         key: ValueKey(_revision),
         title: 'Quyết định đồ án',
         showHeading: false,
         load: _load,
-        content: (context, items, refresh) {
+        content: (context, data, refresh) {
+          final items = data.items;
           final q = _search.trim().toLowerCase();
           final filtered = items.where((d) {
             if (_sourceFilter != 'ALL' &&
@@ -284,7 +333,8 @@ class _ProjectDecisionsScreenState extends State<ProjectDecisionsScreen>
                   realtime: widget.realtime,
                   onChanged: widget.onChanged ?? () {},
                   onSupersede:
-                      (d['meetingId'] as num?) != null &&
+                      data.canSupersede &&
+                          (d['meetingId'] as num?) != null &&
                           (d['meetingId'] as num).toInt() > 0 &&
                           d['supersededByDecisionId'] == null &&
                           textOf(d, 'status', '').toUpperCase() != 'SUPERSEDED'
@@ -353,15 +403,10 @@ class _DecisionCard extends StatelessWidget {
                     : Icons.gavel_outlined,
               ),
               if (isSuperseded)
-                StatusBadge(
-                  supersededById != null
-                      ? 'Đã bị thay bởi #$supersededById'
-                      : 'Đã bị thay thế',
-                  tone: StatusTone.neutral,
-                )
+                const StatusBadge('Đã được thay thế', tone: StatusTone.neutral)
               else if (supersedesId != null && supersedesId > 0)
-                StatusBadge(
-                  'Thay thế #$supersedesId',
+                const StatusBadge(
+                  'Quyết định thay thế',
                   tone: StatusTone.warning,
                 ),
               if (decidedAt != null)
@@ -424,7 +469,7 @@ class _DecisionCard extends StatelessWidget {
                     ),
                   ),
                   icon: const Icon(Icons.event_outlined, size: 16),
-                  label: Text('Cuộc họp #$meetingId'),
+                  label: const Text('Xem cuộc họp'),
                 ),
               if (conversationId != null &&
                   conversationId.isNotEmpty &&

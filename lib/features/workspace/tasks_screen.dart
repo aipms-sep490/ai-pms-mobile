@@ -1006,7 +1006,7 @@ class _TasksScreenState extends State<TasksScreen> {
               const SizedBox(width: 6),
               IconButton.outlined(
                 key: const Key('tasks-sprint-manage-btn'),
-                tooltip: 'Quản lý Đợt (Sprint) & Burndown',
+                tooltip: 'Quản lý Đợt làm việc & Tiến độ',
                 constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                 icon: const Icon(Icons.directions_run_outlined),
                 onPressed: () => _openSprintManagementSheet(
@@ -1471,9 +1471,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       _message = null;
     });
     try {
-      if (existingFocus != null && idOf(existingFocus) > 0) {
+      if (existingFocus != null) {
         await widget.auth.request(
-          '/api/v1/projects/$projectId/weekly-focus/${idOf(existingFocus)}',
+          '/api/v1/projects/$projectId/weekly-focus/${widget.id}',
           method: 'DELETE',
         );
       } else {
@@ -2648,13 +2648,6 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                           tone: StatusTone.primary,
                           icon: Icons.verified_outlined,
                         ),
-                      if (task['labels'] is List)
-                        for (final rawLbl in (task['labels'] as List))
-                          if ('$rawLbl'.trim().isNotEmpty)
-                            StatusBadge(
-                              '#${'$rawLbl'.trim()}',
-                              tone: StatusTone.neutral,
-                            ),
                     ],
                   ),
                   const SizedBox(height: 14),
@@ -2792,53 +2785,68 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                       ],
                     ),
                   ],
-                  if ((widget.auth.user?.isStudent == true ||
-                          widget.auth.user?.isLecturer == true) &&
-                      isProjectActive &&
-                      !['DONE', 'CANCELLED'].contains(task['status']) &&
-                      resolvedProjectId > 0) ...[
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        OutlinedButton.icon(
-                          key: const Key('task-pin-weekly-focus-btn'),
-                          onPressed:
-                              _saving ||
-                                  _editing ||
-                                  OfflineReadOnlyScope.isOfflineOf(context)
-                              ? null
-                              : () => _toggleWeeklyFocus(
-                                  access,
-                                  data.weeklyFocusItem,
-                                ),
-                          icon: Icon(
-                            data.weeklyFocusItem != null
-                                ? Icons.star_rounded
-                                : Icons.star_outline,
-                            size: 18,
-                          ),
-                          label: Text(
-                            data.weeklyFocusItem != null
-                                ? 'Bỏ ghim Trọng tâm tuần'
-                                : 'Ghim Trọng tâm tuần',
-                          ),
-                        ),
-                        if (data.weeklyFocusItem != null &&
-                            textOf(
-                              data.weeklyFocusItem!,
-                              'pinnedByRole',
-                              '',
-                            ).toUpperCase().contains('SUPERVISOR'))
-                          const StatusBadge(
-                            'GVHD đã ghim',
-                            tone: StatusTone.warning,
-                          ),
-                      ],
-                    ),
-                  ],
+                  ...() {
+                    final isStudentActor = widget.auth.user?.isStudent == true;
+                    final isLecturerActor =
+                        widget.auth.user?.isLecturer == true;
+                    final canActorPin =
+                        isStudentActor ||
+                        (isLecturerActor &&
+                            (access.canChange || access.allows('update_task')));
+                    final pinnedBySup =
+                        data.weeklyFocusItem != null &&
+                        textOf(
+                          data.weeklyFocusItem!,
+                          'pinnedByRole',
+                          '',
+                        ).toUpperCase().contains('SUPERVISOR');
+                    final blockedStudentUnpin = isStudentActor && pinnedBySup;
+                    if (!canActorPin ||
+                        !isProjectActive ||
+                        ['DONE', 'CANCELLED'].contains(task['status']) ||
+                        resolvedProjectId <= 0) {
+                      return const <Widget>[];
+                    }
+                    return [
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (!blockedStudentUnpin)
+                            OutlinedButton.icon(
+                              key: const Key('task-pin-weekly-focus-btn'),
+                              onPressed:
+                                  _saving ||
+                                      _editing ||
+                                      OfflineReadOnlyScope.isOfflineOf(context)
+                                  ? null
+                                  : () => _toggleWeeklyFocus(
+                                      access,
+                                      data.weeklyFocusItem,
+                                    ),
+                              icon: Icon(
+                                data.weeklyFocusItem != null
+                                    ? Icons.star_rounded
+                                    : Icons.star_outline,
+                                size: 18,
+                              ),
+                              label: Text(
+                                data.weeklyFocusItem != null
+                                    ? 'Bỏ ghim Trọng tâm tuần'
+                                    : 'Ghim Trọng tâm tuần',
+                              ),
+                            ),
+                          if (pinnedBySup)
+                            const StatusBadge(
+                              'GVHD đã ghim',
+                              tone: StatusTone.warning,
+                            ),
+                        ],
+                      ),
+                    ];
+                  }(),
                 ],
               ),
             ),
@@ -2924,7 +2932,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                       label: 'Mốc tiến độ',
                       value: (data.milestoneTitle?.isNotEmpty == true)
                           ? data.milestoneTitle!
-                          : 'Mốc #${task['milestoneId']}',
+                          : 'Mốc đã gắn',
                       icon: Icons.flag_outlined,
                       tone: StatusTone.primary,
                     ),
@@ -2934,7 +2942,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                         ? data.sprintName!
                         : ((task['sprintId'] as num?) != null &&
                               (task['sprintId'] as num).toInt() > 0)
-                        ? 'Đợt #${task['sprintId']}'
+                        ? 'Đợt đang gắn'
                         : 'Kho chờ',
                     icon: Icons.directions_run_outlined,
                     tone: StatusTone.info,
@@ -3007,7 +3015,11 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                   if (task['gateRequirementId'] != null)
                     InfoMetaItem(
                       label: 'Yêu cầu Chặng gắn kết',
-                      value: 'Yêu cầu #${task['gateRequirementId']}',
+                      value: textOf(
+                        task,
+                        'gateRequirementTitle',
+                        'Đính kèm yêu cầu Chặng',
+                      ),
                       icon: Icons.flag_circle_outlined,
                       tone: StatusTone.primary,
                     ),
@@ -3183,12 +3195,12 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                                 textOf(
                                                   matchedMajor,
                                                   'name',
-                                                  'Ngành #$mId',
+                                                  'Chuyên ngành',
                                                 ),
                                               ),
                                             ),
                                           )
-                                        : 'Ngành #${d['majorId']}',
+                                        : 'Chuyên ngành',
                                   ),
                                 );
                                 final isPrimary =
@@ -3558,8 +3570,11 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                   ),
               if (data.evidenceTotalPages > 1) ...[
                 const SizedBox(height: 8),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     OutlinedButton(
                       onPressed: _evidencePage > 1
@@ -3748,8 +3763,27 @@ class _SprintManagementSheet extends StatefulWidget {
 class _SprintManagementSheetState extends State<_SprintManagementSheet> {
   late List<Json> _sprints = List<Json>.of(widget.initialSprints);
   bool _saving = false;
+  bool _canManage = false;
   String? _error;
   String? _notice;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolveAuthority();
+  }
+
+  Future<void> _resolveAuthority() async {
+    final ctx = await ProjectRoleContext.resolve(widget.auth, widget.projectId);
+    if (!mounted) return;
+    setState(() {
+      _canManage =
+          ctx.isTeamLeader ||
+          ctx.isAssignedSupervisor ||
+          ctx.isLeadDepartmentStaff ||
+          ctx.isAdmin;
+    });
+  }
 
   Future<void> _reloadSprints() async {
     try {
@@ -3776,7 +3810,7 @@ class _SprintManagementSheetState extends State<_SprintManagementSheet> {
       builder: (dialog) => StatefulBuilder(
         builder: (context, setDlg) => AlertDialog(
           scrollable: true,
-          title: const Text('Tạo đợt làm việc (Sprint) mới'),
+          title: const Text('Tạo đợt làm việc mới'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -3805,7 +3839,7 @@ class _SprintManagementSheetState extends State<_SprintManagementSheet> {
                     firstDate: DateTime(2020),
                     lastDate: DateTime(2100),
                   );
-                  if (d != null) setDlg(() => start = d);
+                  if (d != null && dialog.mounted) setDlg(() => start = d);
                 },
               ),
               ListTile(
@@ -3819,7 +3853,7 @@ class _SprintManagementSheetState extends State<_SprintManagementSheet> {
                     firstDate: start,
                     lastDate: DateTime(2100),
                   );
-                  if (d != null) setDlg(() => end = d);
+                  if (d != null && dialog.mounted) setDlg(() => end = d);
                 },
               ),
             ],
@@ -3834,11 +3868,10 @@ class _SprintManagementSheetState extends State<_SprintManagementSheet> {
                 if (nameCtrl.text.trim().isEmpty) return;
                 Navigator.pop<Json>(dialog, {
                   'name': nameCtrl.text.trim(),
-                  'goal': goalCtrl.text.trim().isEmpty
-                      ? null
-                      : goalCtrl.text.trim(),
-                  'startDate': start.toUtc().toIso8601String(),
-                  'endDate': end.toUtc().toIso8601String(),
+                  if (goalCtrl.text.trim().isNotEmpty)
+                    'goal': goalCtrl.text.trim(),
+                  'startAt': start.toUtc().toIso8601String(),
+                  'endAt': end.toUtc().toIso8601String(),
                 });
               },
               child: const Text('Tạo đợt'),
@@ -3871,17 +3904,26 @@ class _SprintManagementSheetState extends State<_SprintManagementSheet> {
     }
   }
 
-  Future<void> _transitionSprint(int sprintId, String action) async {
-    if (_saving) return;
+  Future<void> _transitionSprint(Json sprint, String action) async {
+    final sprintId = idOf(sprint);
+    if (_saving || sprintId <= 0) return;
     setState(() {
       _saving = true;
       _error = null;
       _notice = null;
     });
     try {
+      final token = textOf(sprint, 'concurrencyToken', '');
+      final body = action == 'complete'
+          ? <String, dynamic>{
+              'concurrencyToken': token,
+              'carryover': const <Json>[],
+            }
+          : <String, dynamic>{'concurrencyToken': token};
       await widget.auth.request(
         '/api/v1/projects/${widget.projectId}/sprints/$sprintId/$action',
         method: 'POST',
+        body: body,
       );
       await _reloadSprints();
       await widget.onMutated();
@@ -3915,14 +3957,22 @@ class _SprintManagementSheetState extends State<_SprintManagementSheet> {
     final points = data != null && data['points'] is List
         ? recordsOf(data['points'])
         : const <Json>[];
-    final totalSp = (data?['totalStoryPoints'] as num?)?.toInt();
-    final remainingSp = (data?['remainingStoryPoints'] as num?)?.toInt();
+    final totalSp =
+        (data?['totalStoryPoints'] as num?)?.toInt() ??
+        (points.isNotEmpty
+            ? (points.first['scopePoints'] as num?)?.toInt()
+            : null);
+    final remainingSp =
+        (data?['remainingStoryPoints'] as num?)?.toInt() ??
+        (points.isNotEmpty
+            ? (points.last['remainingPoints'] as num?)?.toInt()
+            : null);
     await showModalBottomSheet<void>(
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
       builder: (sheetCtx) => KeyboardSafeSheet(
-        title: 'Burndown · ${textOf(sprint, 'name')}',
+        title: 'Biểu đồ tiến độ · ${textOf(sprint, 'name')}',
         child: err != null
             ? Notice(err)
             : Column(
@@ -3932,7 +3982,7 @@ class _SprintManagementSheetState extends State<_SprintManagementSheet> {
                   if (totalSp != null && totalSp > 0) ...[
                     ProgressBarRow(
                       label:
-                          'Đã hoàn thành ${(totalSp - (remainingSp ?? totalSp)).clamp(0, totalSp)}/$totalSp SP',
+                          'Đã hoàn thành ${(totalSp - (remainingSp ?? totalSp)).clamp(0, totalSp)}/$totalSp điểm',
                       valueLabel:
                           '${(((totalSp - (remainingSp ?? totalSp)) / totalSp) * 100).round().clamp(0, 100)}%',
                       progress: ((totalSp - (remainingSp ?? totalSp)) / totalSp)
@@ -3943,7 +3993,7 @@ class _SprintManagementSheetState extends State<_SprintManagementSheet> {
                   ],
                   if (points.isEmpty)
                     const Text(
-                      'Chưa có chuỗi ngày Burndown cho đợt này.',
+                      'Chưa có chuỗi ngày tiến độ cho đợt này.',
                       style: TextStyle(color: AppColors.textMuted),
                     )
                   else
@@ -3954,17 +4004,19 @@ class _SprintManagementSheetState extends State<_SprintManagementSheet> {
                           children: [
                             Expanded(
                               child: Text(
-                                displayDate(pt['date']),
+                                displayDate(pt['at'] ?? pt['date']),
                                 style: const TextStyle(fontSize: 12.5),
                               ),
                             ),
                             StatusBadge(
-                              'Còn ${pt['remainingPoints'] ?? pt['remainingTasks'] ?? 0}',
+                              'Còn ${pt['remainingPoints'] ?? pt['remainingTasks'] ?? 0} điểm',
                               tone: StatusTone.info,
                             ),
                             const SizedBox(width: 6),
                             Text(
-                              'Mục tiêu: ${pt['idealPoints'] ?? pt['idealRemaining'] ?? '—'}',
+                              pt['scopePoints'] != null
+                                  ? 'Phạm vi: ${pt['scopePoints']}'
+                                  : 'Mục tiêu: ${pt['idealPoints'] ?? pt['idealRemaining'] ?? '—'}',
                               style: const TextStyle(
                                 fontSize: 12,
                                 color: AppColors.textMuted,
@@ -3981,7 +4033,7 @@ class _SprintManagementSheetState extends State<_SprintManagementSheet> {
 
   @override
   Widget build(BuildContext context) => KeyboardSafeSheet(
-    title: 'Quản lý Đợt (Sprint) & Burndown',
+    title: 'Quản lý Đợt làm việc',
     child: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3994,13 +4046,15 @@ class _SprintManagementSheetState extends State<_SprintManagementSheet> {
           FeedbackBanner(_error!, failed: true),
           const SizedBox(height: 10),
         ],
-        FilledButton.icon(
-          key: const Key('sprint-create-btn'),
-          onPressed: _saving ? null : _createSprint,
-          icon: const Icon(Icons.add, size: 18),
-          label: const Text('Tạo đợt làm việc mới'),
-        ),
-        const SizedBox(height: 12),
+        if (_canManage) ...[
+          FilledButton.icon(
+            key: const Key('sprint-create-btn'),
+            onPressed: _saving ? null : _createSprint,
+            icon: const Icon(Icons.add, size: 18),
+            label: const Text('Tạo đợt làm việc mới'),
+          ),
+          const SizedBox(height: 12),
+        ],
         if (_sprints.isEmpty)
           const Text(
             'Chưa có đợt làm việc nào trong đồ án.',
@@ -4011,7 +4065,12 @@ class _SprintManagementSheetState extends State<_SprintManagementSheet> {
             Builder(
               builder: (_) {
                 final st = textOf(s, 'status', 'PLANNED').toUpperCase();
-                final sid = idOf(s);
+                final canStart =
+                    _canManage &&
+                    (st == 'PLANNED' || st == 'DRAFT') &&
+                    s['canStart'] != false;
+                final canComplete =
+                    _canManage && st == 'ACTIVE' && s['canComplete'] != false;
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 10),
                   child: Surface(
@@ -4056,20 +4115,20 @@ class _SprintManagementSheetState extends State<_SprintManagementSheet> {
                             OutlinedButton.icon(
                               onPressed: () => _openBurndown(s),
                               icon: const Icon(Icons.show_chart, size: 16),
-                              label: const Text('Burndown'),
+                              label: const Text('Biểu đồ tiến độ'),
                             ),
-                            if (st == 'PLANNED' || st == 'DRAFT')
+                            if (canStart)
                               FilledButton(
                                 onPressed: _saving
                                     ? null
-                                    : () => _transitionSprint(sid, 'start'),
+                                    : () => _transitionSprint(s, 'start'),
                                 child: const Text('Bắt đầu'),
                               ),
-                            if (st == 'ACTIVE')
+                            if (canComplete)
                               OutlinedButton(
                                 onPressed: _saving
                                     ? null
-                                    : () => _transitionSprint(sid, 'complete'),
+                                    : () => _transitionSprint(s, 'complete'),
                                 child: const Text('Hoàn tất'),
                               ),
                           ],

@@ -408,11 +408,7 @@ class _LecturerAvailabilitySheetState
               for (final sem in _semesters)
                 ChoiceChip(
                   label: Text(
-                    textOf(
-                      sem,
-                      'code',
-                      textOf(sem, 'name', 'HK #${sem['id']}'),
-                    ),
+                    textOf(sem, 'code', textOf(sem, 'name', 'Học kỳ')),
                   ),
                   selected: _intOf(sem['id']) == _semesterId,
                   onSelected: (_) {

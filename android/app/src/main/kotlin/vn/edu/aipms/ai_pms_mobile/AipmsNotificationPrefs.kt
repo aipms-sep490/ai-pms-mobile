@@ -45,6 +45,7 @@ internal object AipmsNotificationPrefs {
     private const val KEY_LAST_NOTIF_ID = "last_seen_notif_id"
     private const val KEY_SEEN_NOTIF_IDS = "seen_notif_ids"
     private const val KEY_LAST_CHAT_MAP = "last_chat_msg_by_conv"
+    private const val KEY_CHAT_SYNC_INITIALIZED = "chat_sync_initialized"
     private const val KEY_CHAT_HISTORY_MAP = "chat_bubble_history_by_conv"
 
     private fun prefs(context: Context) =
@@ -301,6 +302,7 @@ internal object AipmsNotificationPrefs {
                 .remove(KEY_LAST_NOTIF_ID)
                 .remove(KEY_SEEN_NOTIF_IDS)
                 .remove(KEY_LAST_CHAT_MAP)
+                .remove(KEY_CHAT_SYNC_INITIALIZED)
                 .remove(KEY_CHAT_HISTORY_MAP)
         }
         editor.apply()
@@ -318,6 +320,7 @@ internal object AipmsNotificationPrefs {
             .remove(KEY_LAST_NOTIF_ID)
             .remove(KEY_SEEN_NOTIF_IDS)
             .remove(KEY_LAST_CHAT_MAP)
+            .remove(KEY_CHAT_SYNC_INITIALIZED)
             .remove(KEY_CHAT_HISTORY_MAP)
             .remove(KEY_MUTED_MEETING_IDS)
             .remove(KEY_ATTENDED_MEETING_IDS)
@@ -412,6 +415,13 @@ internal object AipmsNotificationPrefs {
 
     fun saveLastChatMessageMap(context: Context, map: JSONObject) {
         prefs(context).edit().putString(KEY_LAST_CHAT_MAP, map.toString()).apply()
+    }
+
+    fun isChatSyncInitialized(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_CHAT_SYNC_INITIALIZED, false)
+
+    fun markChatSyncInitialized(context: Context) {
+        prefs(context).edit().putBoolean(KEY_CHAT_SYNC_INITIALIZED, true).apply()
     }
 
     fun appendChatBubbleMessage(

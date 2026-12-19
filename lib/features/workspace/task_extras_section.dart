@@ -365,7 +365,7 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
                   ],
                   if (_projectLabels.isEmpty)
                     const Text(
-                      'Dự án chưa có danh mục nhãn. Tạo nhanh nhãn mới bên dưới.',
+                      'Đồ án chưa có danh mục nhãn. Tạo nhanh nhãn mới bên dưới.',
                       style: TextStyle(color: AppColors.textMuted),
                     )
                   else
@@ -407,7 +407,7 @@ class _TaskExtrasSectionState extends State<TaskExtrasSection> {
                           enabled: !creatingLabel,
                           maxLength: 32,
                           decoration: const InputDecoration(
-                            labelText: 'Tạo nhãn mới cho dự án',
+                            labelText: 'Tạo nhãn mới cho đồ án',
                             hintText: 'VD: ui-ux, sprint-2',
                             counterText: '',
                           ),

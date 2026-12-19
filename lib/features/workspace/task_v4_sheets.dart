@@ -109,7 +109,7 @@ String disciplineSubStatusLabel(String? raw) => switch (raw?.toUpperCase()) {
   'MERGED_DEPLOYED' => 'Đã gộp / Triển khai (IT)',
   'DRAFTING' => 'Đang soạn thảo (MKT)',
   'INTERNAL_REVIEW' => 'Duyệt nội bộ (MKT)',
-  'MENTOR_BRAND_REVIEW' => 'Mentor duyệt Brand (MKT)',
+  'MENTOR_BRAND_REVIEW' => 'Mentor duyệt thương hiệu (MKT)',
   'REVISION_NEEDED' => 'Cần chỉnh sửa (MKT)',
   'SCHEDULED_LIVE' => 'Đã lên lịch chạy (MKT)',
   'MEASURED' => 'Đã đo lường (MKT)',
@@ -333,7 +333,7 @@ class _TaskTaxonomySheetState extends State<_TaskTaxonomySheet> {
                 ),
                 const SizedBox(height: 14),
                 const Text(
-                  'Cờ bàn giao liên ngành (Handoff)',
+                  'Cờ bàn giao liên ngành',
                   style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
                 ),
                 const SizedBox(height: 8),
@@ -463,7 +463,7 @@ class _TaskBoardSheetState extends State<_TaskBoardSheet> {
       if (_sprintId != null && !validIds.contains(_sprintId)) {
         collected.insert(0, {
           'id': _sprintId,
-          'name': textOf(widget.task, 'sprintName', 'Đợt #$_sprintId'),
+          'name': textOf(widget.task, 'sprintName', 'Đợt làm việc'),
           'status': 'ACTIVE',
         });
       }
@@ -622,7 +622,7 @@ class _TaskBoardSheetState extends State<_TaskBoardSheet> {
                       ),
                       for (final pts in const [1, 2, 3, 5, 8, 13])
                         ChoiceChip(
-                          label: Text('$pts SP'),
+                          label: Text('$pts điểm'),
                           selected: _storyPoints == pts,
                           onSelected: _saving
                               ? null

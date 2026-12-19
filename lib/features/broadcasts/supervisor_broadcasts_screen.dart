@@ -42,7 +42,7 @@ String _senderRoleLabel(String? raw) {
   return switch ((raw ?? '').trim().toUpperCase()) {
     'PRIMARY' => 'GVHD Chính',
     'DISCIPLINE_MENTOR' => 'Cố vấn chuyên ngành',
-    final other => other.isEmpty ? 'Giảng viên' : statusText(other),
+    final other => other.isEmpty ? 'Giảng viên' : roleDisplayName(other),
   };
 }
 
@@ -120,7 +120,7 @@ class _LecturerBroadcastsScreenState extends State<LecturerBroadcastsScreen>
     if (activeProjects.isEmpty) {
       setState(() {
         _failed = false;
-        _notice = 'Hiện không có đồ án ACTIVE nào thuộc phạm vi hướng dẫn để gửi mốc kiểm tra chung.';
+        _notice = 'Hiện không có đồ án đang thực hiện nào thuộc phạm vi hướng dẫn để gửi mốc kiểm tra chung.';
       });
       return;
     }
@@ -1018,7 +1018,7 @@ class _BroadcastTargetRow extends StatelessWidget {
                 auth: auth,
                 fileName: evidenceFileName.isNotEmpty
                     ? evidenceFileName
-                    : 'Minh chứng #$evidenceFileId',
+                    : 'Tệp minh chứng',
                 safePreviewPath: '/api/v1/files/$evidenceFileId/safe-preview',
                 binaryDownloadPath: '/api/v1/files/$evidenceFileId/download',
                 streamPdfFileId: evidenceFileId,
@@ -1035,7 +1035,7 @@ class _BroadcastTargetRow extends StatelessWidget {
                     child: Text(
                       evidenceFileName.isNotEmpty
                           ? evidenceFileName
-                          : 'Xem tệp minh chứng #$evidenceFileId',
+                          : 'Xem tệp minh chứng',
                       style: const TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
@@ -1092,7 +1092,7 @@ class _BroadcastTargetRow extends StatelessWidget {
                     ),
                   ),
                   icon: const Icon(Icons.task_alt_outlined, size: 16),
-                  label: Text('Công việc #$linkedTaskId'),
+                  label: const Text('Mở công việc liên kết'),
                 ),
             ],
           ),
@@ -1489,16 +1489,18 @@ class _ProjectBroadcastsScreenState extends State<ProjectBroadcastsScreen>
                                   });
                                   final hasTask =
                                       linkedTaskId != null && linkedTaskId > 0;
+                                  if (!hasTask) {
+                                    setSheet(
+                                      () => formError = 'Cần chọn "Tiếp nhận -> Tạo công việc" trước để tải tệp mới trực tiếp, hoặc chọn tệp có sẵn bên dưới.',
+                                    );
+                                    return;
+                                  }
                                   final created = await widget.auth.request(
                                     '/api/v1/files',
                                     method: 'POST',
                                     body: {
-                                      'ParentType': hasTask
-                                          ? 'TASK'
-                                          : 'PROJECT',
-                                      'ParentId': hasTask
-                                          ? '$linkedTaskId'
-                                          : '${widget.projectId}',
+                                      'ParentType': 'TASK',
+                                      'ParentId': '$linkedTaskId',
                                     },
                                     upload: ApiUpload(
                                       picked.name,
@@ -1819,7 +1821,7 @@ class _ProjectBroadcastCard extends StatelessWidget {
                       child: Text(
                         evidenceFileName.isNotEmpty
                             ? evidenceFileName
-                            : 'Xem minh chứng #$evidenceFileId',
+                            : 'Xem tệp minh chứng',
                         style: const TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
@@ -1868,7 +1870,7 @@ class _ProjectBroadcastCard extends StatelessWidget {
                         ),
                       ),
                       icon: const Icon(Icons.task_alt_outlined, size: 16),
-                      label: Text('Mở công việc #$linkedTaskId'),
+                      label: const Text('Mở công việc liên kết'),
                     ),
                 ],
               ),

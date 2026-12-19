@@ -1225,9 +1225,11 @@ class _ContributionFairnessScreenState
                   else ...[
                     if (heatMembers.isNotEmpty) ...[
                       SectionHeader(
-                        'Heatmap hoạt động ${_heatmap?['weeks'] ?? 4} tuần gần nhất',
+                        'Mức độ hoạt động ${_heatmap?['weeks'] ?? 4} tuần gần nhất',
                         icon: Icons.local_fire_department_outlined,
-                        trailing: StatusBadge('${heatMembers.length} TV'),
+                        trailing: StatusBadge(
+                          '${heatMembers.length} thành viên',
+                        ),
                       ),
                       const SizedBox(height: 10),
                       for (final m in heatMembers) _buildHeatmapCard(m),
@@ -1246,7 +1248,7 @@ class _ContributionFairnessScreenState
                         icon: Icons.balance_outlined,
                         tone: StatusTone.primary,
                         title: 'Chưa có phân tích công bằng đóng góp.',
-                        subtitle: 'Nhấn "Chạy phân tích đóng góp AI" để tổng hợp tín hiệu task, họp và đóng góp theo từng thành viên.',
+                        subtitle: 'Nhấn "Chạy phân tích đóng góp AI" để tổng hợp tín hiệu công việc, họp và đóng góp theo từng thành viên.',
                       ),
                     if (recs.isNotEmpty) ...[
                       const SizedBox(height: 14),
@@ -2038,6 +2040,7 @@ class _DeliverableAiReviewScreenState extends State<DeliverableAiReviewScreen> {
           ? recordsOf(delivRaw)
           : const <Json>[];
       final versions = <Json>[];
+      final needsVersionFetch = <Json>[];
       for (final d in delivs) {
         final lv = d['latestVersion'] is Json
             ? d['latestVersion'] as Json
@@ -2047,12 +2050,58 @@ class _DeliverableAiReviewScreenState extends State<DeliverableAiReviewScreen> {
           versions.add({
             'id': vid.toInt(),
             'title':
-                '${textOf(d, 'title', 'Sản phẩm #${idOf(d)}')} (v${lv?['versionNumber'] ?? d['latestVersionNumber'] ?? 1})',
+                '${textOf(d, 'title', 'Sản phẩm bàn giao')} (v${lv?['versionNumber'] ?? d['latestVersionNumber'] ?? 1})',
           });
+        } else if (idOf(d) > 0 &&
+            ((d['latestVersion'] as num?)?.toInt() ?? 0) > 0) {
+          needsVersionFetch.add(d);
         }
       }
-      final rubrics = recordsOf(res[1]);
-      final history = recordsOf(res[2]);
+      if (needsVersionFetch.isNotEmpty) {
+        final fetched = await Future.wait(
+          needsVersionFetch.map(
+            (d) => widget.auth
+                .request('/api/v1/deliverables/${idOf(d)}/versions')
+                .catchError((_) => null),
+          ),
+        );
+        for (var i = 0; i < needsVersionFetch.length; i++) {
+          final d = needsVersionFetch[i];
+          final raw = fetched[i];
+          final list = raw is Map && raw['items'] is List
+              ? recordsOf(raw['items'])
+              : raw is List
+              ? recordsOf(raw)
+              : const <Json>[];
+          if (list.isEmpty) continue;
+          list.sort(
+            (a, b) => ((b['versionNumber'] as num?)?.toInt() ?? 0).compareTo(
+              (a['versionNumber'] as num?)?.toInt() ?? 0,
+            ),
+          );
+          final latest = list.first;
+          final vid = idOf(latest);
+          if (vid > 0) {
+            versions.add({
+              'id': vid,
+              'title':
+                  '${textOf(d, 'title', 'Sản phẩm bàn giao')} (v${latest['versionNumber'] ?? d['latestVersion'] ?? 1})',
+            });
+          }
+        }
+      }
+      final rubricsRaw = res[1];
+      final rubrics = rubricsRaw is Map && rubricsRaw['items'] is List
+          ? recordsOf(rubricsRaw['items'])
+          : rubricsRaw is List
+          ? recordsOf(rubricsRaw)
+          : const <Json>[];
+      final historyRaw = res[2];
+      final history = historyRaw is Map && historyRaw['items'] is List
+          ? recordsOf(historyRaw['items'])
+          : historyRaw is List
+          ? recordsOf(historyRaw)
+          : const <Json>[];
       if (!mounted) return;
       setState(() {
         _versions = versions;
@@ -2128,7 +2177,9 @@ class _DeliverableAiReviewScreenState extends State<DeliverableAiReviewScreen> {
         ? _review!['deliverableReview'] as Json
         : _review;
     final findings = activeReview != null
-        ? (activeReview['findings'] is List
+        ? (activeReview['criteria'] is List
+              ? recordsOf(activeReview['criteria'])
+              : activeReview['findings'] is List
               ? recordsOf(activeReview['findings'])
               : activeReview['items'] is List
               ? recordsOf(activeReview['items'])
@@ -2160,7 +2211,7 @@ class _DeliverableAiReviewScreenState extends State<DeliverableAiReviewScreen> {
               children: [
                 const AcademicNotice(
                   tone: NoticeTone.info,
-                  message: 'AI chỉ đối chiếu cấu trúc tài liệu tham khảo (phi chấm điểm theo quy chế V5.2). Không có nhãn chấm đạt hay điểm số.',
+                  message: 'AI chỉ đối chiếu cấu trúc tài liệu tham khảo (phi chấm điểm). Không có nhãn chấm đạt hay điểm số.',
                 ),
                 const SizedBox(height: 12),
                 if (_error != null) ...[
@@ -2220,7 +2271,7 @@ class _DeliverableAiReviewScreenState extends State<DeliverableAiReviewScreen> {
                                   textOf(
                                     r,
                                     'name',
-                                    textOf(r, 'title', 'Rubric #${idOf(r)}'),
+                                    textOf(r, 'title', 'Rubric tham khảo'),
                                   ),
                                   overflow: TextOverflow.ellipsis,
                                 ),
@@ -2332,11 +2383,15 @@ class _DeliverableAiReviewScreenState extends State<DeliverableAiReviewScreen> {
                                     Text(
                                       textOf(
                                         f,
-                                        'title',
+                                        'criterionName',
                                         textOf(
                                           f,
-                                          'section',
-                                          textOf(f, 'criterion', 'Hạng mục'),
+                                          'title',
+                                          textOf(
+                                            f,
+                                            'section',
+                                            textOf(f, 'criterion', 'Hạng mục'),
+                                          ),
                                         ),
                                       ),
                                       style: const TextStyle(
@@ -2351,32 +2406,60 @@ class _DeliverableAiReviewScreenState extends State<DeliverableAiReviewScreen> {
                                     ),
                                   ],
                                 ),
-                                if (textOf(
-                                  f,
-                                  'note',
-                                  textOf(
+                                ...() {
+                                  final lines = <String>[];
+                                  final note = textOf(
                                     f,
-                                    'detail',
-                                    textOf(f, 'suggestion', ''),
-                                  ),
-                                ).isNotEmpty) ...[
-                                  const SizedBox(height: 4),
-                                  Text(
+                                    'note',
                                     textOf(
                                       f,
-                                      'note',
-                                      textOf(
-                                        f,
-                                        'detail',
-                                        textOf(f, 'suggestion', ''),
+                                      'detail',
+                                      textOf(f, 'suggestion', ''),
+                                    ),
+                                  );
+                                  if (note.isNotEmpty) lines.add(note);
+                                  if (f['findings'] is List) {
+                                    for (final s
+                                        in (f['findings'] as List)
+                                            .whereType<String>()) {
+                                      if (s.trim().isNotEmpty) {
+                                        lines.add('• ${s.trim()}');
+                                      }
+                                    }
+                                  }
+                                  if (f['missingEvidence'] is List) {
+                                    for (final s
+                                        in (f['missingEvidence'] as List)
+                                            .whereType<String>()) {
+                                      if (s.trim().isNotEmpty) {
+                                        lines.add(
+                                          '• Minh chứng thiếu: ${s.trim()}',
+                                        );
+                                      }
+                                    }
+                                  }
+                                  if (f['suggestions'] is List) {
+                                    for (final s
+                                        in (f['suggestions'] as List)
+                                            .whereType<String>()) {
+                                      if (s.trim().isNotEmpty) {
+                                        lines.add('• Gợi ý: ${s.trim()}');
+                                      }
+                                    }
+                                  }
+                                  if (lines.isEmpty) return const <Widget>[];
+                                  return [
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      lines.join('\n'),
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        height: 1.4,
+                                        color: AppColors.textSoft,
                                       ),
                                     ),
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      color: AppColors.textSoft,
-                                    ),
-                                  ),
-                                ],
+                                  ];
+                                }(),
                               ],
                             ),
                           ),
@@ -2405,7 +2488,7 @@ class _DeliverableAiReviewScreenState extends State<DeliverableAiReviewScreen> {
                         title: textOf(
                           h,
                           'deliverableTitle',
-                          'Lần rà soát #${idOf(h)}',
+                          'Lần rà soát sản phẩm',
                         ),
                         subtitle: displayDate(h['createdAt'] ?? h['startedAt']),
                         badge: _neutralStatus(

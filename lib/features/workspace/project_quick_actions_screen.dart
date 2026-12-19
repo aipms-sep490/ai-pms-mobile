@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -156,6 +157,7 @@ class _WorkingAgreementScreenState extends State<WorkingAgreementScreen> {
                               method: 'POST',
                               body: const {},
                             );
+                            if (!sheetCtx.mounted) return;
                             if (raw is Map) {
                               final m = objectOf(raw);
                               final rawText = textOf(
@@ -176,13 +178,13 @@ class _WorkingAgreementScreenState extends State<WorkingAgreementScreen> {
                               }
                             }
                           } catch (e) {
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
+                            if (sheetCtx.mounted) {
+                              ScaffoldMessenger.of(sheetCtx).showSnackBar(
                                 SnackBar(content: Text(errorText(e))),
                               );
                             }
                           } finally {
-                            if (context.mounted) {
+                            if (sheetCtx.mounted) {
                               setSheet(() => draftingAi = false);
                             }
                           }
@@ -261,14 +263,19 @@ class _WorkingAgreementScreenState extends State<WorkingAgreementScreen> {
           });
         }
       }
+      final expectedLatestVersion =
+          (existing?['version'] as num?)?.toInt() ??
+          (existing?['latestVersion'] as num?)?.toInt() ??
+          0;
       await widget.auth.request(
         '/api/v1/projects/${widget.projectId}/working-agreement/draft',
         method: 'PUT',
         body: {
-          'contentJson': jsonEncode({'sections': parsedSections}),
+          'expectedLatestVersion': expectedLatestVersion,
           if (existing != null &&
               textOf(existing, 'concurrencyToken', '').isNotEmpty)
             'concurrencyToken': textOf(existing, 'concurrencyToken', ''),
+          'sections': parsedSections,
         },
       );
       widget.onChanged();
@@ -736,7 +743,7 @@ class _WorkingAgreementScreenState extends State<WorkingAgreementScreen> {
                       textOf(
                         acc,
                         'userName',
-                        memberNameById[uid] ?? 'Thành viên #$uid',
+                        memberNameById[uid] ?? 'Thành viên nhóm',
                       ),
                     );
                     return RecordTile(
@@ -1373,9 +1380,13 @@ class _ActionItemsScreenState extends State<ActionItemsScreen>
                 '${textOf(item, 'ownerName', 'Chưa phân công')}${item['dueAt'] != null ? ' · Hạn ${displayDate(item['dueAt'])}' : ''}',
                 if (desc.isNotEmpty) desc,
                 if (linkedTaskId != null && linkedTaskId > 0)
-                  'Liên kết việc #$linkedTaskId',
+                  textOf(item, 'taskTitle', '').isNotEmpty
+                      ? 'Công việc: ${textOf(item, 'taskTitle')}'
+                      : 'Có công việc liên kết',
                 if (linkedMilestoneId != null && linkedMilestoneId > 0)
-                  'Liên kết mốc #$linkedMilestoneId',
+                  textOf(item, 'milestoneTitle', '').isNotEmpty
+                      ? 'Mốc tiến độ: ${textOf(item, 'milestoneTitle')}'
+                      : 'Có mốc tiến độ liên kết',
                 terminal
                     ? 'Chạm để mở lại nếu có quyền'
                     : 'Chạm để đổi trạng thái',
@@ -2135,7 +2146,7 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
                                 .toInt();
                             chips.add(
                               StatusBadge(
-                                'Chặn >48h: $b',
+                                'Bị chặn >48 giờ: $b',
                                 tone: b == 0
                                     ? StatusTone.success
                                     : b == 1
@@ -2149,7 +2160,7 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
                                 .toInt();
                             chips.add(
                               StatusBadge(
-                                'Báo cáo 14d: $r',
+                                'Báo cáo 14 ngày: $r',
                                 tone: r >= 1
                                     ? StatusTone.success
                                     : StatusTone.warning,
@@ -2277,8 +2288,8 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
                   '': 'Tất cả',
                   'DRAFT': 'Nháp',
                   'SUBMITTED': 'Đã nộp',
-                  'APPROVED': 'Đã duyệt',
-                  'REVISION_REQUIRED': 'Cần sửa',
+                  'ACCEPTED': 'Đã chấp nhận',
+                  'REJECTED': 'Cần sửa',
                 }.entries)
                   ChoiceChip(
                     label: Text(entry.value),
@@ -2299,21 +2310,33 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
           else
             for (final item in deliverables.where((d) {
               if (_deliverableStatusFilter.isEmpty) return true;
-              return textOf(d, 'status', '').toUpperCase() ==
-                  _deliverableStatusFilter;
+              final st = textOf(d, 'status', '').toUpperCase();
+              if (_deliverableStatusFilter == 'ACCEPTED') {
+                return st == 'ACCEPTED' || st == 'APPROVED';
+              }
+              if (_deliverableStatusFilter == 'REJECTED') {
+                return st == 'REJECTED' || st == 'REVISION_REQUIRED';
+              }
+              return st == _deliverableStatusFilter;
             }))
               Builder(
                 builder: (_) {
-                  final latestVer = item['latestVersion'] is Map
+                  final latestVerMap = item['latestVersion'] is Map
                       ? objectOf(item['latestVersion'])
                       : null;
+                  final latestVerNum = latestVerMap != null
+                      ? ((latestVerMap['versionNumber'] ??
+                                latestVerMap['version'])
+                            as num?)
+                      : (item['latestVersion'] as num?) ??
+                            (item['latestVersionNumber'] as num?);
                   final dType = textOf(item, 'deliverableType', '');
                   final eScope = textOf(item, 'evidenceScope', '');
                   final isSupCreated = item['isSupervisorCreated'] == true;
                   final subParts = <String>[
                     'Hạn: ${displayDate(item['dueAt'] ?? item['dueDate'])}',
-                    if (latestVer != null)
-                      'Bản v${latestVer['versionNumber'] ?? latestVer['version'] ?? 1}',
+                    if (latestVerNum != null && latestVerNum.toInt() > 0)
+                      'Phiên bản ${latestVerNum.toInt()}',
                     if (dType.isNotEmpty) statusText(dType),
                     if (eScope.isNotEmpty) statusText(eScope),
                     if (isSupCreated) 'GVHD tạo',
@@ -2484,6 +2507,7 @@ class _DeliverableDetailSheet extends StatefulWidget {
 class _DeliverableDetailSheetState extends State<_DeliverableDetailSheet> {
   bool _loading = true;
   bool _saving = false;
+  bool _canReviewVersions = false;
   List<Json> _versions = const [];
   final Map<int, List<Json>> _feedbackByVersion = <int, List<Json>>{};
   String? _error;
@@ -2503,9 +2527,12 @@ class _DeliverableDetailSheetState extends State<_DeliverableDetailSheet> {
       _error = null;
     });
     try {
-      final raw = await widget.auth.request(
-        '/api/v1/deliverables/$_deliverableId/versions',
-      );
+      final results = await Future.wait<Object?>([
+        widget.auth.request('/api/v1/deliverables/$_deliverableId/versions'),
+        ProjectRoleContext.resolve(widget.auth, widget.projectId),
+      ]);
+      final raw = results[0];
+      final roleCtx = results[1] as ProjectRoleContext;
       final list = raw is Map && raw['items'] is List
           ? recordsOf(raw['items'])
           : raw is List
@@ -2535,6 +2562,7 @@ class _DeliverableDetailSheetState extends State<_DeliverableDetailSheet> {
       if (!mounted) return;
       setState(() {
         _versions = list;
+        _canReviewVersions = roleCtx.isAssignedSupervisor;
         _feedbackByVersion
           ..clear()
           ..addAll(fbMap);
@@ -2552,71 +2580,113 @@ class _DeliverableDetailSheetState extends State<_DeliverableDetailSheet> {
 
   Future<void> _submitVersion() async {
     if (_saving) return;
-    final summaryCtrl = TextEditingController();
-    final urlCtrl = TextEditingController();
-    final payload = await showDialog<Json>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        scrollable: true,
-        title: const Text('Nộp phiên bản sản phẩm mới'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              key: const Key('deliverable-version-summary'),
-              controller: summaryCtrl,
-              minLines: 2,
-              maxLines: 4,
-              maxLength: 2000,
-              decoration: const InputDecoration(
-                labelText: 'Tóm tắt thay đổi / ghi chú nộp *',
+    final noteCtrl = TextEditingController();
+    PlatformFile? pickedFile;
+    String? formError;
+    final confirmed =
+        await showModalBottomSheet<({PlatformFile file, String note})>(
+          context: context,
+          useSafeArea: true,
+          isScrollControlled: true,
+          builder: (sheetCtx) => StatefulBuilder(
+            builder: (sheetCtx, setSheet) => KeyboardSafeSheet(
+              title: 'Nộp phiên bản sản phẩm mới',
+              footer: Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(sheetCtx),
+                      child: const Text('Hủy'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: () {
+                        if (pickedFile == null) {
+                          setSheet(
+                            () => formError =
+                                'Vui lòng chọn tệp sản phẩm để nộp.',
+                          );
+                          return;
+                        }
+                        Navigator.pop(sheetCtx, (
+                          file: pickedFile!,
+                          note: noteCtrl.text.trim(),
+                        ));
+                      },
+                      child: const Text('Nộp phiên bản'),
+                    ),
+                  ),
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (formError != null) ...[
+                    AcademicNotice(
+                      message: formError!,
+                      tone: NoticeTone.problem,
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final f = await FilePicker.pickFile();
+                      if (f != null && sheetCtx.mounted) {
+                        setSheet(() {
+                          pickedFile = f;
+                          formError = null;
+                        });
+                      }
+                    },
+                    icon: const Icon(Icons.upload_file_outlined, size: 18),
+                    label: Text(
+                      pickedFile == null
+                          ? 'Chọn tệp sản phẩm bàn giao *'
+                          : pickedFile!.name,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    key: const Key('deliverable-version-summary'),
+                    controller: noteCtrl,
+                    minLines: 2,
+                    maxLines: 4,
+                    maxLength: 2000,
+                    decoration: const InputDecoration(
+                      labelText: 'Ghi chú phiên bản (tùy chọn)',
+                    ),
+                  ),
+                ],
               ),
             ),
-            const SizedBox(height: 10),
-            TextField(
-              key: const Key('deliverable-version-url'),
-              controller: urlCtrl,
-              maxLength: 1000,
-              decoration: const InputDecoration(
-                labelText: 'Liên kết sản phẩm (tùy chọn)',
-                hintText: 'https://…',
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialog),
-            child: const Text('Hủy'),
           ),
-          FilledButton(
-            onPressed: () {
-              final sum = summaryCtrl.text.trim();
-              if (sum.isEmpty) return;
-              Navigator.pop<Json>(dialog, {
-                'summary': sum,
-                if (urlCtrl.text.trim().isNotEmpty)
-                  'externalUrl': urlCtrl.text.trim(),
-              });
-            },
-            child: const Text('Nộp phiên bản'),
-          ),
-        ],
-      ),
-    );
-    summaryCtrl.dispose();
-    urlCtrl.dispose();
-    if (!mounted || payload == null) return;
+        );
+    noteCtrl.dispose();
+    if (!mounted || confirmed == null) return;
     setState(() {
       _saving = true;
       _error = null;
       _notice = null;
     });
     try {
+      final expectedVer = _versions.isNotEmpty
+          ? _versions
+                .map((v) => (v['versionNumber'] as num?)?.toInt() ?? 0)
+                .fold<int>(0, (a, b) => a > b ? a : b)
+          : ((widget.deliverable['latestVersion'] as num?)?.toInt() ?? 0);
+      final bytes = await confirmed.file.readAsBytes();
       await widget.auth.request(
         '/api/v1/deliverables/$_deliverableId/versions',
         method: 'POST',
-        body: payload,
+        body: <String, String>{
+          'ExpectedLatestVersion': '$expectedVer',
+          if (confirmed.note.isNotEmpty) 'Note': confirmed.note,
+        },
+        upload: ApiUpload(confirmed.file.name, bytes, field: 'File'),
       );
       if (mounted) {
         setState(() => _notice = 'Đã nộp phiên bản sản phẩm mới.');
@@ -2631,8 +2701,9 @@ class _DeliverableDetailSheetState extends State<_DeliverableDetailSheet> {
 
   Future<void> _reviewVersion(int versionId) async {
     if (_saving) return;
-    var decision = 'APPROVED';
+    var decision = 'ACCEPTED';
     final commentCtrl = TextEditingController();
+    String? formError;
     final payload = await showDialog<Json>(
       context: context,
       builder: (dialog) => StatefulBuilder(
@@ -2641,20 +2712,18 @@ class _DeliverableDetailSheetState extends State<_DeliverableDetailSheet> {
           title: const Text('Nhận xét phiên bản sản phẩm'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               DropdownButtonFormField<String>(
                 initialValue: decision,
                 isExpanded: true,
                 decoration: const InputDecoration(
-                  labelText: 'Trạng thái duyệt',
+                  labelText: 'Quyết định duyệt',
                 ),
                 items: const [
+                  DropdownMenuItem(value: 'ACCEPTED', child: Text('Chấp nhận')),
                   DropdownMenuItem(
-                    value: 'APPROVED',
-                    child: Text('Đạt / Duyệt'),
-                  ),
-                  DropdownMenuItem(
-                    value: 'REVISION_REQUIRED',
+                    value: 'REJECTED',
                     child: Text('Yêu cầu chỉnh sửa'),
                   ),
                 ],
@@ -2668,8 +2737,9 @@ class _DeliverableDetailSheetState extends State<_DeliverableDetailSheet> {
                 minLines: 2,
                 maxLines: 5,
                 maxLength: 2000,
-                decoration: const InputDecoration(
-                  labelText: 'Nhận xét chi tiết cho nhóm',
+                decoration: InputDecoration(
+                  labelText: 'Nhận xét chi tiết cho nhóm *',
+                  errorText: formError,
                 ),
               ),
             ],
@@ -2680,12 +2750,17 @@ class _DeliverableDetailSheetState extends State<_DeliverableDetailSheet> {
               child: const Text('Hủy'),
             ),
             FilledButton(
-              onPressed: () => Navigator.pop<Json>(dialog, {
-                'status': decision,
-                'comment': commentCtrl.text.trim().isEmpty
-                    ? null
-                    : commentCtrl.text.trim(),
-              }),
+              onPressed: () {
+                final fb = commentCtrl.text.trim();
+                if (fb.isEmpty) {
+                  setDlg(() => formError = 'Vui lòng nhập nhận xét cho nhóm.');
+                  return;
+                }
+                Navigator.pop<Json>(dialog, {
+                  'decision': decision,
+                  'feedback': fb,
+                });
+              },
               child: const Text('Gửi nhận xét'),
             ),
           ],
@@ -2817,10 +2892,14 @@ class _DeliverableDetailSheetState extends State<_DeliverableDetailSheet> {
                               color: AppColors.textMuted,
                             ),
                           ),
-                          if (textOf(v, 'summary', '').isNotEmpty) ...[
+                          if (textOf(
+                            v,
+                            'note',
+                            textOf(v, 'summary', ''),
+                          ).isNotEmpty) ...[
                             const SizedBox(height: 6),
                             Text(
-                              textOf(v, 'summary'),
+                              textOf(v, 'note', textOf(v, 'summary', '')),
                               style: const TextStyle(
                                 fontSize: 13.5,
                                 color: AppColors.textSoft,
@@ -2862,7 +2941,7 @@ class _DeliverableDetailSheetState extends State<_DeliverableDetailSheet> {
                               Padding(
                                 padding: const EdgeInsets.only(bottom: 4),
                                 child: Text(
-                                  '• ${textOf(fb, 'reviewerName', 'GVHD')}: ${textOf(fb, 'comment', textOf(fb, 'content', ''))}',
+                                  '• ${textOf(fb, 'reviewerName', textOf(fb, 'authorName', 'GVHD'))}: ${textOf(fb, 'feedback', textOf(fb, 'comment', textOf(fb, 'content', '')))}',
                                   style: const TextStyle(
                                     fontSize: 12.5,
                                     color: AppColors.textSoft,
@@ -2870,7 +2949,7 @@ class _DeliverableDetailSheetState extends State<_DeliverableDetailSheet> {
                                 ),
                               ),
                           ],
-                          if (isLecturer && vid > 0) ...[
+                          if (isLecturer && _canReviewVersions && vid > 0) ...[
                             const SizedBox(height: 8),
                             OutlinedButton.icon(
                               key: ValueKey('deliverable-review-btn-$vid'),

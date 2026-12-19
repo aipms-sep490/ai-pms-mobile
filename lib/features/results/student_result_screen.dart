@@ -276,7 +276,7 @@ class _StudentResultScreenState extends State<StudentResultScreen>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text(
-                          'Kết quả đồ án (FAP)',
+                          'Cổng tra cứu điểm chính thức',
                           style: TextStyle(
                             fontSize: 17,
                             fontWeight: FontWeight.w800,
@@ -362,7 +362,7 @@ class _StudentResultScreenState extends State<StudentResultScreen>
                     label: 'GVHD Xác nhận phiên bản cuối',
                     done: data.supervisorConfirmed,
                     detail: data.supervisorConfirmed
-                        ? 'Phiên bản cuối đã khóa mã băm SHA-256.'
+                        ? 'Phiên bản cuối đã khóa mã kiểm chứng toàn vẹn.'
                         : 'Chưa có xác nhận phiên bản cuối từ GVHD Chính.',
                   ),
                   _readinessRow(

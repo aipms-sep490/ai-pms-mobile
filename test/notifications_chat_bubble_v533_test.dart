@@ -742,13 +742,24 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('#backend'), findsOneWidget);
-      expect(find.text('#mobile'), findsOneWidget);
       expect(find.text('Mốc 3 · Hoàn thiện sản phẩm'), findsOneWidget);
       expect(find.text('Đợt 3 · Tích hợp'), findsOneWidget);
       expect(find.text('5 điểm'), findsOneWidget);
       expect(find.text('Hoàn thiện phân hệ Cuộc họp'), findsOneWidget);
       expect(find.textContaining('Trần Nam'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('backend'),
+        250,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      expect(find.text('backend'), findsOneWidget);
+      expect(find.text('mobile'), findsOneWidget);
 
       await tester.scrollUntilVisible(
         find.byKey(const Key('task-add-dependency-btn')),

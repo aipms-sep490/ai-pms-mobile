@@ -385,7 +385,7 @@ String _resourceTypeLabel(String type) => switch (type) {
   'FIGMA' => 'Figma',
   'DRIVE' => 'Drive',
   'DOC' => 'Tài liệu',
-  'REPO_LINK' => 'Repository',
+  'REPO_LINK' => 'Kho mã nguồn',
   _ => 'Khác',
 };
 

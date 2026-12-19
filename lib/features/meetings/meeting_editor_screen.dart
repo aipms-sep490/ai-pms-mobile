@@ -125,28 +125,36 @@ class _MeetingEditorScreenState extends State<MeetingEditorScreen> {
             'fullName': textOf(
               m,
               'fullName',
-              textOf(m, 'studentName', 'Thành viên #$uid'),
+              textOf(m, 'studentName', 'Thành viên nhóm'),
             ),
             'roleLabel': m['isLeader'] == true ? 'Trưởng nhóm' : 'Thành viên',
           });
         }
       }
       for (final sup in sups) {
-        if (textOf(sup, 'status', 'ACTIVE').toUpperCase() == 'RELEASED') {
+        final supStatus = textOf(sup, 'status', 'ACTIVE').toUpperCase();
+        if (supStatus == 'ENDED' ||
+            supStatus == 'RELEASED' ||
+            sup['endedAt'] != null) {
           continue;
         }
         final uid =
+            (sup['supervisorUserId'] as num?)?.toInt() ??
             (sup['supervisorId'] as num?)?.toInt() ??
             (sup['userId'] as num?)?.toInt() ??
             0;
         if (uid > 0 && seen.add(uid)) {
-          final roleRaw = textOf(sup, 'assignmentRole', '').toUpperCase();
+          final roleRaw = textOf(
+            sup,
+            'assignmentType',
+            textOf(sup, 'assignmentRole', ''),
+          ).toUpperCase();
           list.add({
             'userId': uid,
             'fullName': textOf(
               sup,
               'supervisorName',
-              textOf(sup, 'fullName', 'Giảng viên #$uid'),
+              textOf(sup, 'fullName', 'Giảng viên hướng dẫn'),
             ),
             'roleLabel': roleRaw == 'DISCIPLINE_MENTOR'
                 ? 'Cố vấn chuyên ngành'

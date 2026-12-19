@@ -1362,10 +1362,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                             'dueAt': selectedDueAt!.toUtc().toIso8601String(),
                           if (selectedMajorId != null)
                             'disciplines': [
-                              {
-                                'majorId': selectedMajorId,
-                                'disciplineRole': 'PRIMARY',
-                              },
+                              {'majorId': selectedMajorId, 'role': 'PRIMARY'},
                             ],
                           if (labels.isNotEmpty) 'labels': labels,
                           'pinWeeklyFocus': pinWeeklyFocus,
@@ -1407,7 +1404,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                         DropdownMenuItem<int>(
                           value: idOf(m),
                           child: Text(
-                            textOf(m, 'title', 'Mốc #${idOf(m)}'),
+                            textOf(m, 'title', 'Mốc tiến độ'),
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
@@ -1491,18 +1488,18 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                         initialValue: selectedSprintId,
                         isExpanded: true,
                         decoration: const InputDecoration(
-                          labelText: 'Đợt (Sprint)',
+                          labelText: 'Đợt làm việc',
                         ),
                         items: [
                           const DropdownMenuItem<int?>(
                             value: null,
-                            child: Text('Chưa gắn Sprint (Backlog)'),
+                            child: Text('Chưa gắn đợt làm việc'),
                           ),
                           for (final sp in sprints)
                             DropdownMenuItem<int?>(
                               value: idOf(sp),
                               child: Text(
-                                textOf(sp, 'name', 'Sprint #${idOf(sp)}'),
+                                textOf(sp, 'name', 'Đợt làm việc'),
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
@@ -1565,7 +1562,11 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
                                     textOf(
                                       m,
                                       'fullName',
-                                      textOf(m, 'studentName', '#$uid'),
+                                      textOf(
+                                        m,
+                                        'studentName',
+                                        'Thành viên nhóm',
+                                      ),
                                     ),
                                   ),
                                   selected: selectedAssigneeIds.contains(uid),
@@ -2204,10 +2205,10 @@ class _ChatThreadScreenState extends State<ChatThreadScreen>
       _ => Icons.link_outlined,
     };
     final prefix = switch (type) {
-      'TASK' => targetCode.isNotEmpty ? targetCode : 'Task #$targetId',
+      'TASK' => targetCode.isNotEmpty ? targetCode : 'Công việc',
       'DECISION' => 'Quyết định',
       'TASK_EVIDENCE' || 'EVIDENCE' => 'Minh chứng',
-      _ => type,
+      _ => statusText(type),
     };
     final labelParts = <String>[
       prefix,

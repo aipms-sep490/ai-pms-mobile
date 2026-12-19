@@ -198,9 +198,9 @@ ParsedApiError parseV4ApiError(int statusCode, Uint8List bodyBytes) {
 }
 
 String? mapV4ErrorCode(String? code) => switch (code) {
-  // V5.2 FPTU Edition workflow codes
+  // FPTU Edition workflow codes
   'FEATURE_DECOMMISSIONED_V5' =>
-    'Tính năng này đã ngừng áp dụng theo quy chế FPTU V5.2.',
+    'Tính năng này đã ngừng áp dụng theo quy chế đồ án hiện hành.',
   'PEER_VOTING_REQUIRED' => 'Cần hoàn tất Đánh giá chéo (Champion Box Voting) sau Mốc 4 trước khi gửi gói cuối kỳ.',
   'MENTOR_MKT_REVIEW_REQUIRED' => 'Cần Mentor MKT xác nhận phần MKT đạt trước khi GVHD Chính xác nhận phiên bản cuối.',
   'BOX_VOTING_SUM_INVALID' =>
@@ -272,7 +272,7 @@ String? mapV4ErrorCode(String? code) => switch (code) {
   'PROJECT_NOT_ACTIVE' =>
     'Đồ án hiện không ở trạng thái hoạt động để thực hiện thao tác này.',
   'BLOCKER_REASON_TOO_SHORT' => 'Lý do bị chặn cần tối thiểu 15 ký tự để nhóm và giảng viên nắm rõ vướng mắc.',
-  'EVIDENCE_REQUIRED' => 'Công việc gắn mốc kiểm tra cần có ít nhất một minh chứng hợp lệ (READY) trước khi chuyển sang Hoàn thành.',
+  'EVIDENCE_REQUIRED' => 'Công việc gắn mốc kiểm tra cần có ít nhất một minh chứng hợp lệ trước khi chuyển sang Hoàn thành.',
   'INVALID_INITIAL_STATUS' =>
     'Trạng thái khởi tạo chỉ cho phép Cần làm hoặc Đang làm.',
   'TASK_REOPEN_REASON_REQUIRED' =>
@@ -336,7 +336,7 @@ String? mapV4ErrorCode(String? code) => switch (code) {
     'Bạn không thuộc phạm vi chuyên ngành hoặc quyền truy cập nội dung này.',
   'EVALUATOR_ROLE_CONFLICT' => 'Xung đột vai trò học vụ (GVHD hoặc Mentor không thể phản biện Chặng hay ngồi Hội đồng cho cùng đồ án).',
   'SUPERVISOR_ROLE_CONFLICT' =>
-    'Giảng viên đã có vai trò học vụ xung đột với đồ án này (quy tắc COI D17).',
+    'Giảng viên đã có vai trò học vụ xung đột với đồ án này.',
   'SUPERVISOR_CAPACITY_FULL' =>
     'Giảng viên hướng dẫn đã đạt định mức số nhóm tối đa trong học kỳ.',
   'MAX_PENDING_SUPERVISOR_REQUESTS_REACHED' =>
@@ -344,7 +344,7 @@ String? mapV4ErrorCode(String? code) => switch (code) {
   'SUPERVISOR_REQUIRED' || 'PRIMARY_SUPERVISOR_REQUIRED' =>
     'Thao tác này yêu cầu Giảng viên hướng dẫn chính.',
   'INDIVIDUAL_PROCESS_MANAGED_BY_SUPERVISOR' =>
-    'Tính năng chấm điểm nội bộ đã ngừng áp dụng theo quy chế FPTU V5.2.',
+    'Tính năng chấm điểm nội bộ đã ngừng áp dụng theo quy chế hiện hành.',
   'REGISTRATION_WINDOW_CLOSED' => 'Cổng đăng ký của học kỳ hiện đã đóng.',
   'STUDENT_ALREADY_IN_TEAM' =>
     'Sinh viên đã tham gia một nhóm khác trong đợt này.',
@@ -409,7 +409,8 @@ String? mapV4ErrorCode(String? code) => switch (code) {
     'Tiêu chí rubric không hợp lệ hoặc không thuộc bảng rubric đã công bố.',
   'INVALID_TEMPLATE_DOCUMENT' =>
     'Tài liệu gợi ý tham khảo chưa được công bố hoặc không thuộc đơn vị.',
-  'INTEGRATION_DELIVERABLE_REQUIRED' => 'Đồ án liên ngành IT_MKT bắt buộc khai báo tối thiểu 1 đầu ra tích hợp (INT-*).',
+  'INTEGRATION_DELIVERABLE_REQUIRED' =>
+    'Đồ án liên ngành bắt buộc khai báo tối thiểu 1 sản phẩm đầu ra tích hợp.',
   'ATTRIBUTION_LIMITS_REQUIRED' =>
     'Đồ án Marketing cần khai báo rõ giới hạn quy kết dữ liệu.',
   'ACADEMIC_PROFILE_LOCKED' => 'Hồ sơ học vụ đã được xác minh và cố định.',
@@ -535,7 +536,7 @@ String statusFallbackMessage(int status) => switch (status) {
   403 => 'Tài khoản không được phép thực hiện thao tác này.',
   404 => 'Không tìm thấy dữ liệu được yêu cầu.',
   409 => 'Dữ liệu đã thay đổi. Vui lòng tải lại trước khi tiếp tục.',
-  410 => 'Tính năng này đã ngừng áp dụng theo quy chế FPTU V5.2.',
+  410 => 'Tính năng này đã ngừng áp dụng theo quy chế hiện hành.',
   413 => 'Tệp vượt quá dung lượng cho phép.',
   415 => 'Định dạng tệp không được hỗ trợ.',
   422 => 'Thao tác chưa đáp ứng điều kiện của hệ thống.',
