@@ -247,4 +247,26 @@ const _english = <String, String>{
   'Đang lưu…': 'Saving…',
   'Xem vị trí': 'Locate',
   'Trang': 'Page',
+  'Nhập tên công việc.': 'Enter a task name.',
+  'Chọn mốc đồ án.': 'Select a project milestone.',
+  'Chọn một ngành chính.': 'Select a primary discipline.',
+  'Nghiêm trọng': 'Critical',
+  'Tìm trong tài liệu…': 'Search document…',
+  'Xóa tìm kiếm': 'Clear search',
+  'Đang chuyển…': 'Converting…',
+  'Đang chuyển bản PDF…': 'Opening PDF…',
+  'Không tìm thấy đoạn văn bản khớp từ khóa.': 'No matching paragraphs.',
+  'Điểm độ khó (không bắt buộc)': 'Story points (optional)',
+  'Tối đa 30 mục · mỗi mục tối đa 500 ký tự.':
+      'Up to 30 items, 500 characters each.',
+  'Không chờ bàn giao': 'No pending handoff',
+  'Tự động đưa vào danh sách ưu tiên tuần hiện tại sau khi tạo.':
+      'Add to this week’s priorities when created.',
+  'Tối đa 10 nhãn cho mỗi công việc.': 'Select up to 10 labels.',
+  'Bỏ thời gian bắt đầu': 'Remove start time',
+  'Bỏ hạn hoàn thành': 'Remove deadline',
+  'Hạn hoàn thành phải từ thời gian bắt đầu trở đi.':
+      'The deadline cannot be before the start date.',
+  'Chưa gắn đợt làm việc': 'No sprint',
+  'Tối đa 30 tiêu chí hoàn thành ban đầu.': 'Use up to 30 acceptance criteria.',
 };

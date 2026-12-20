@@ -499,7 +499,9 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
         _due != null &&
         _due!.isBefore(_start!)) {
       setState(
-        () => _error = 'Hạn hoàn thành phải từ thời gian bắt đầu trở đi.',
+        () => _error = context.tr(
+          'Hạn hoàn thành phải từ thời gian bắt đầu trở đi.',
+        ),
       );
       _revealError();
       return;
@@ -514,7 +516,9 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
     if (_creating) {
       final crits = _parsedCriteria();
       if (crits.length > 30) {
-        setState(() => _error = 'Tối đa 30 tiêu chí hoàn thành ban đầu.');
+        setState(
+          () => _error = context.tr('Tối đa 30 tiêu chí hoàn thành ban đầu.'),
+        );
         _revealError();
         return;
       }
@@ -931,7 +935,9 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                           ),
                                           validator: (v) =>
                                               v == null || v.trim().isEmpty
-                                              ? 'Nhập tên công việc.'
+                                              ? context.tr(
+                                                  'Nhập tên công việc.',
+                                                )
                                               : v.trim().length > 255
                                               ? 'Tên tối đa 255 ký tự.'
                                               : null,
@@ -969,7 +975,7 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                             _dirty = true;
                                           }),
                                           validator: (v) => v == null
-                                              ? 'Chọn mốc đồ án.'
+                                              ? context.tr('Chọn mốc đồ án.')
                                               : null,
                                         ),
                                       ]),
@@ -1026,7 +1032,9 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                                         _supporting
                                                             .isNotEmpty) &&
                                                     v == null
-                                                ? 'Chọn một ngành chính.'
+                                                ? context.tr(
+                                                    'Chọn một ngành chính.',
+                                                  )
                                                 : null,
                                           ),
                                           const SizedBox(height: 20),
@@ -1205,8 +1213,10 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                                       ),
                                               ),
                                               subtitle: Text(
-                                                vietnamDisplay(
-                                                  start ? _start : _due,
+                                                context.tr(
+                                                  vietnamDisplay(
+                                                    start ? _start : _due,
+                                                  ),
                                                 ),
                                               ),
                                               onTap: () => _pickDate(start),
@@ -1218,8 +1228,12 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                                     )
                                                   : IconButton(
                                                       tooltip: start
-                                                          ? 'Bỏ thời gian bắt đầu'
-                                                          : 'Bỏ hạn hoàn thành',
+                                                          ? context.tr(
+                                                              'Bỏ thời gian bắt đầu',
+                                                            )
+                                                          : context.tr(
+                                                              'Bỏ hạn hoàn thành',
+                                                            ),
                                                       onPressed: () =>
                                                           setState(() {
                                                             if (start) {
@@ -1259,7 +1273,9 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                             ])
                                               DropdownMenuItem(
                                                 value: v,
-                                                child: Text(statusText(v)),
+                                                child: Text(
+                                                  context.tr(statusText(v)),
+                                                ),
                                               ),
                                           ],
                                           onChanged: (v) => setState(() {
@@ -1367,15 +1383,19 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                                       'Trạng thái khởi tạo',
                                                     ),
                                                   ),
-                                                  items: const [
+                                                  items: [
                                                     DropdownMenuItem(
                                                       value: 'TODO',
-                                                      child: Text('Cần làm'),
+                                                      child: Text(
+                                                        context.tr('Cần làm'),
+                                                      ),
                                                     ),
                                                     DropdownMenuItem(
                                                       value: 'IN_PROGRESS',
                                                       child: Text(
-                                                        'Đang làm ngay',
+                                                        context.tr(
+                                                          'Đang làm ngay',
+                                                        ),
                                                       ),
                                                     ),
                                                   ],
@@ -1408,12 +1428,12 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                                       ),
                                                     ),
                                                     items: [
-                                                      const DropdownMenuItem<
-                                                        int?
-                                                      >(
+                                                      DropdownMenuItem<int?>(
                                                         value: null,
                                                         child: Text(
-                                                          'Chưa gắn đợt làm việc',
+                                                          context.tr(
+                                                            'Chưa gắn đợt làm việc',
+                                                          ),
                                                         ),
                                                       ),
                                                       for (final s in _sprints)
@@ -1436,11 +1456,13 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                                   ),
                                                 ],
                                                 const SizedBox(height: 14),
-                                                const Align(
+                                                Align(
                                                   alignment:
                                                       Alignment.centerLeft,
                                                   child: Text(
-                                                    'Điểm độ khó (không bắt buộc)',
+                                                    context.tr(
+                                                      'Điểm độ khó (không bắt buộc)',
+                                                    ),
                                                     style: TextStyle(
                                                       fontSize: 13.5,
                                                       fontWeight:
@@ -1499,7 +1521,9 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                                     labelText: context.tr(
                                                       'Tiêu chí hoàn thành ban đầu (mỗi dòng 1 mục)',
                                                     ),
-                                                    helperText: 'Tối đa 30 mục · mỗi mục tối đa 500 ký tự.',
+                                                    helperText: context.tr(
+                                                      'Tối đa 30 mục · mỗi mục tối đa 500 ký tự.',
+                                                    ),
                                                     alignLabelWithHint: true,
                                                   ),
                                                 ),
@@ -1602,7 +1626,9 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                                         value: f,
                                                         child: Text(
                                                           f == 'NONE'
-                                                              ? 'Không chờ bàn giao'
+                                                              ? context.tr(
+                                                                  'Không chờ bàn giao',
+                                                                )
                                                               : statusText(f),
                                                         ),
                                                       ),
@@ -1755,7 +1781,9 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                                     final tags =
                                                         _parsedLabels();
                                                     if (tags.length > 10) {
-                                                      return 'Tối đa 10 nhãn cho mỗi công việc.';
+                                                      return context.tr(
+                                                        'Tối đa 10 nhãn cho mỗi công việc.',
+                                                      );
                                                     }
                                                     for (final tag in tags) {
                                                       if (!_labelSlugPattern
@@ -1784,7 +1812,9 @@ class _TaskEditorScreenState extends State<TaskEditorScreen> {
                                                     ),
                                                   ),
                                                   subtitle: Text(
-                                                    'Tự động đưa vào danh sách ưu tiên tuần hiện tại sau khi tạo.',
+                                                    context.tr(
+                                                      'Tự động đưa vào danh sách ưu tiên tuần hiện tại sau khi tạo.',
+                                                    ),
                                                     style: TextStyle(
                                                       fontSize: 12,
                                                       color:

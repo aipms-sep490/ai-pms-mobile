@@ -574,11 +574,11 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
                     onChanged: (value) => setState(() => _searchQuery = value),
                     decoration: InputDecoration(
                       isDense: true,
-                      hintText: 'Tìm trong tài liệu…',
+                      hintText: context.tr('Tìm trong tài liệu…'),
                       prefixIcon: const Icon(Icons.search, size: 18),
                       suffixIcon: _searchQuery.isNotEmpty
                           ? IconButton(
-                              tooltip: 'Xóa tìm kiếm',
+                              tooltip: context.tr('Xóa tìm kiếm'),
                               onPressed: () {
                                 _searchCtrl.clear();
                                 setState(() => _searchQuery = '');
@@ -614,8 +614,10 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
             ),
             const SizedBox(height: 10),
             if (filteredParagraphs.isEmpty)
-              const Surface(
-                child: Text('Không tìm thấy đoạn văn bản khớp từ khóa.'),
+              Surface(
+                child: Text(
+                  context.tr('Không tìm thấy đoạn văn bản khớp từ khóa.'),
+                ),
               )
             else
               Surface(
@@ -883,7 +885,7 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
                                 ),
                           label: Text(
                             _exportingPdf
-                                ? 'Đang chuyển…'
+                                ? context.tr('Đang chuyển…')
                                 : context.tr('Xem PDF'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -933,7 +935,7 @@ class _SafeDocumentPreviewSheetState extends State<SafeDocumentPreviewSheet> {
                           : const Icon(Icons.picture_as_pdf_outlined, size: 18),
                       label: Text(
                         _exportingPdf
-                            ? 'Đang chuyển bản PDF…'
+                            ? context.tr('Đang chuyển bản PDF…')
                             : context.tr('Xem PDF'),
                       ),
                     ),

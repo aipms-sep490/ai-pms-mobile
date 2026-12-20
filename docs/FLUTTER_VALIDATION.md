@@ -552,3 +552,7 @@ Thực hiện trọn vẹn chu trình kiểm toán chuyên sâu 10 pha trên to�
 - `lib/features/meetings/video_meeting_screen.dart:641,835` dùng LiveKit data cho chat trong phòng và phản ứng. Đã kiểm tra gói tin lỗi và quá dài. Chưa xác minh cuộc gọi nhiều thiết bị hoặc biến đổi nền camera.
 - Cài đặt tại `lib/features/profile/profile_screen.dart:899`, màu tối tại `lib/ui/app_theme.dart:834`. Tiếng Anh áp dụng cho điều hướng và các nhãn chính, một số màn hình chuyên sâu và thông báo còn tiếng Việt.
 - Chưa kiểm tra iOS, dữ liệu thật hoặc bản phát hành đã ký trong vòng test cục bộ này.
+
+### LDPlayer 9 · Android 9 API 28
+
+Dùng gói QA độc lập và MockClient, hai trang PDF mẫu có bảng. Đã mở trang 2 qua callback nhận xét và quay về trang 1, đổi theme tối và English, kiểm tra màn tạo việc với tên trống và thiếu ngành chính. Sửa kích thước nút điều hướng PDF, độ tương phản biểu tượng và dịch thêm lỗi nhập liệu sau vòng này. API thật và chất lượng truyền video nhiều máy chưa được xác nhận.

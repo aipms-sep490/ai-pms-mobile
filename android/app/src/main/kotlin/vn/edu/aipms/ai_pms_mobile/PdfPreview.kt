@@ -58,6 +58,16 @@ internal fun showPdf(activity: Activity, bytes: ByteArray, initial: Int, result:
             val next = Button(activity).apply { text = "›" }
             val count = TextView(activity).apply { setTextColor(Color.WHITE); gravity = android.view.Gravity.CENTER }
             val close = Button(activity).apply { text = "×"; setOnClickListener { dialog.dismiss() } }
+            val touchSize = (52 * activity.resources.displayMetrics.density).toInt()
+            val vietnamese = activity.resources.configuration.locales[0].language == "vi"
+            prev.contentDescription = if (vietnamese) "Trang trước" else "Previous page"
+            next.contentDescription = if (vietnamese) "Trang sau" else "Next page"
+            close.contentDescription = activity.getString(android.R.string.cancel)
+            for (control in listOf(prev, next, close)) {
+                control.textSize = 24f
+                control.setPadding(0, 0, 0, 0)
+                control.layoutParams = LinearLayout.LayoutParams(touchSize, touchSize)
+            }
             bar.addView(prev)
             bar.addView(count, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
             bar.addView(next)
