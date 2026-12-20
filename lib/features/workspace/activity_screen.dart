@@ -3086,10 +3086,11 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
                                           onOpenDocumentAnnotations:
                                               (report['projectId'] as num?) !=
                                                   null
-                                              ? () async {
+                                              ? (jump) async {
                                                   final changed =
                                                       await showDocumentAnnotationsSheet(
                                                         context,
+                                                        onJump: jump,
                                                         auth: widget.auth,
                                                         projectId:
                                                             (report['projectId']

@@ -1,3 +1,6 @@
+import '../../ui/preferences.dart';
+
+import 'dart:convert';
 import 'dart:async';
 
 import 'package:livekit_client/livekit_client.dart' as lk;
@@ -237,12 +240,14 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
             ),
           );
       connecting = room;
+      _chat.clear();
       _room = room;
       _publishAudio = credential.publishAudio;
       _publishVideo = credential.publishVideo;
       _canScreenShare = credential.screenShare;
       _isModerator = credential.moderator;
       _events = room.createListener()
+        ..on<lk.DataReceivedEvent>((e) => _receive(room, e))
         ..on<lk.RoomDisconnectedEvent>((event) {
           if (!mounted || _room != room) return;
           unawaited(() async {
@@ -366,6 +371,14 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
     _stopCallClock();
     final room = _room;
     _room = null;
+    _messages.clear();
+    _hideReaction?.cancel();
+    _reaction = null;
+    _panel = null;
+    _pinned = null;
+    _filter = '';
+    _sending = false;
+
     final events = _events;
     _events = null;
     try {
@@ -399,7 +412,7 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialog, false),
-            child: const Text('Hủy'),
+            child: Text(context.tr('Hủy')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialog, true),
@@ -546,6 +559,8 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
 
   @override
   void dispose() {
+    _chat.dispose();
+    _hideReaction?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _sessionVersion++;
     _timer?.cancel();
@@ -584,78 +599,325 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
     return lines.isEmpty ? null : lines.join('\n');
   }
 
-  Widget _dockControl({
-    required String label,
-    required String tooltip,
-    required IconData icon,
-    required VoidCallback? onPressed,
-    bool leave = false,
-    bool active = false,
-    bool darkStage = false,
-    bool expanded = true,
-  }) {
-    final content = Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 22),
-        const SizedBox(height: 6),
-        Text(
-          label,
-          textAlign: TextAlign.center,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
-      ],
-    );
-    final style = ButtonStyle(
-      padding: const WidgetStatePropertyAll(
-        EdgeInsets.symmetric(horizontal: 6, vertical: 10),
-      ),
-      minimumSize: const WidgetStatePropertyAll(Size(48, 70)),
-      textStyle: const WidgetStatePropertyAll(
-        TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-      ),
-    );
-    final button = Tooltip(
-      message: tooltip,
-      child: leave
-          ? FilledButton(
-              style: style.copyWith(
-                foregroundColor: const WidgetStatePropertyAll(
-                  AppColors.surface,
+  final _chat = TextEditingController();
+  final _messages = <(String, String)>[];
+  String _filter = '';
+  int? _panel;
+  String? _reaction;
+  Timer? _hideReaction;
+  bool _sending = false;
+  bool _fit = false;
+  String? _pinned;
+  static const _topic = 'aipms.call.v1';
+
+  void _receive(lk.Room room, lk.DataReceivedEvent event) {
+    if (!mounted ||
+        _room != room ||
+        event.topic != _topic ||
+        event.participant == null) {
+      return;
+    }
+    final msg = decodeCallMessage(event.data);
+    if (msg != null) _append(event.participant!.name, msg);
+  }
+
+  void _append(String name, String message) {
+    setState(() {
+      _messages.insert(0, (
+        name.isEmpty ? context.tr('Người tham gia') : name,
+        message,
+      ));
+      if (_messages.length > 100) _messages.removeLast();
+      if (callReactions.contains(message)) {
+        _reaction = '$name  $message';
+        _hideReaction?.cancel();
+        _hideReaction = Timer(const Duration(seconds: 3), () {
+          if (mounted) setState(() => _reaction = null);
+        });
+      }
+    });
+  }
+
+  Future<void> _send(String raw) async {
+    final room = _room;
+    final local = room?.localParticipant;
+    final message = raw.trim();
+    if (local == null || _sending || message.isEmpty || message.length > 500) {
+      return;
+    }
+    setState(() => _sending = true);
+    try {
+      await local.publishData(
+        utf8.encode(message),
+        reliable: true,
+        topic: _topic,
+      );
+      if (!mounted || _room != room) return;
+      _append(context.tr('Bạn'), message);
+      if (_panel == 1 && _chat.text == raw) _chat.clear();
+    } catch (_) {
+      if (mounted && _room == room) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Không gửi được tin nhắn.')),
+        );
+      }
+    } finally {
+      if (mounted && _room == room) setState(() => _sending = false);
+    }
+  }
+
+  Widget _tools(List<lk.Participant> people) {
+    return Material(
+      color: CallPalette.panel,
+      borderRadius: BorderRadius.circular(24),
+      child: Theme(
+        data: ThemeData.dark(),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final entry in [
+                          context.tr('Mọi người'),
+                          context.tr('Trò chuyện'),
+                          context.tr('Công cụ'),
+                        ].indexed)
+                          TextButton(
+                            onPressed: () => setState(() => _panel = entry.$1),
+                            child: Text(
+                              entry.$2,
+                              style: TextStyle(
+                                color: _panel == entry.$1
+                                    ? CallPalette.active
+                                    : AppColors.onNavy,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
                 ),
-                backgroundColor: WidgetStateProperty.resolveWith(
-                  (states) => states.contains(WidgetState.disabled)
-                      ? AppColors.disabledFill
-                      : AppColors.danger,
+                IconButton(
+                  tooltip: context.tr('Đóng'),
+                  onPressed: () => setState(() => _panel = null),
+                  icon: const Icon(Icons.close),
+                ),
+              ],
+            ),
+            Expanded(
+              child: switch (_panel) {
+                0 => ListView(
+                  padding: const EdgeInsets.all(12),
+                  children: [
+                    TextField(
+                      onChanged: (v) =>
+                          setState(() => _filter = v.toLowerCase()),
+                      decoration: InputDecoration(
+                        prefixIcon: Icon(Icons.search),
+                        hintText: context.tr('Tìm người tham gia'),
+                      ),
+                    ),
+                    for (final person in people)
+                      if (person.name.toLowerCase().contains(_filter))
+                        ListTile(
+                          leading: Icon(
+                            person.isMicrophoneEnabled()
+                                ? Icons.mic
+                                : Icons.mic_off,
+                          ),
+                          title: Text(
+                            person.name.isEmpty
+                                ? context.tr('Người tham gia')
+                                : person.name,
+                          ),
+                          trailing: Icon(
+                            _pinned == person.identity
+                                ? Icons.push_pin
+                                : Icons.push_pin_outlined,
+                          ),
+                          onTap: () => setState(() {
+                            _pinned = _pinned == person.identity
+                                ? null
+                                : person.identity;
+                            _panel = null;
+                          }),
+                        ),
+                  ],
+                ),
+                1 => Column(
+                  children: [
+                    Expanded(
+                      child: _messages.isEmpty
+                          ? Center(
+                              child: Text(
+                                context.tr('Tin nhắn chỉ lưu trong cuộc gọi.'),
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: AppColors.onNavy),
+                              ),
+                            )
+                          : ListView.builder(
+                              reverse: true,
+                              itemCount: _messages.length,
+                              itemBuilder: (_, i) => ListTile(
+                                title: Text(_messages[i].$1),
+                                subtitle: Text(_messages[i].$2),
+                              ),
+                            ),
+                    ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _chat,
+                            maxLength: 500,
+                            onSubmitted: _send,
+                            decoration: InputDecoration(
+                              hintText: context.tr('Gửi tin nhắn'),
+                              counterText: '',
+                              contentPadding: EdgeInsets.all(16),
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: context.tr('Gửi'),
+                          onPressed: _sending ? null : () => _send(_chat.text),
+                          icon: const Icon(Icons.send),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                _ => ListView(
+                  children: [
+                    SwitchListTile(
+                      value: _fit,
+                      title: Text(context.tr('Hiện toàn bộ khung hình')),
+                      onChanged: (v) => setState(() => _fit = v),
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.cameraswitch),
+                      title: Text(context.tr('Đổi camera')),
+                      enabled:
+                          _room?.localParticipant?.isCameraEnabled() == true,
+                      onTap: _flipCamera,
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.volume_up),
+                      title: Text(
+                        _speakerOn
+                            ? context.tr('Chuyển sang tai nghe')
+                            : context.tr('Bật loa ngoài'),
+                      ),
+                      onTap: _toggleSpeaker,
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.pan_tool_outlined),
+                      title: Text(context.tr('Giơ tay')),
+                      onTap: () {
+                        setState(() => _panel = null);
+                        _send('✋');
+                      },
+                    ),
+                  ],
+                ),
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _stage(List<lk.Participant> people) {
+    if (_panel != null && _panel != 3) return _tools(people);
+    final shares = [
+      for (final p in people)
+        for (final pub in p.videoTrackPublications)
+          if (pub.source == lk.TrackSource.screenShareVideo &&
+              pub.track is lk.VideoTrack &&
+              !pub.muted)
+            (p.name, pub.track as lk.VideoTrack),
+    ];
+    final main =
+        people.where((p) => p.identity == _pinned).firstOrNull ??
+        people.skip(1).where((p) => p.isSpeaking).firstOrNull ??
+        people.skip(1).firstOrNull ??
+        people.firstOrNull;
+    if (main == null) return const Center(child: CircularProgressIndicator());
+    final others = people.where((p) => p != main).toList();
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (shares.isNotEmpty)
+            ListView(
+              children: [
+                for (final share in shares)
+                  _ScreenShareStageCard(
+                    presenterName: share.$1,
+                    track: share.$2,
+                  ),
+              ],
+            )
+          else
+            _CallTile(main, fit: _fit),
+          if (others.isNotEmpty && shares.isEmpty)
+            Positioned(
+              right: 8,
+              bottom: 8,
+              child: SizedBox(
+                width: 110,
+                height: 154,
+                child: PageView(
+                  children: [
+                    for (final p in others)
+                      GestureDetector(
+                        onTap: () => setState(() => _pinned = p.identity),
+                        child: _CallTile(p, fit: _fit),
+                      ),
+                  ],
                 ),
               ),
-              onPressed: onPressed,
-              child: content,
-            )
-          : darkStage
-          ? OutlinedButton(
-              style: style.copyWith(
-                foregroundColor: WidgetStateProperty.resolveWith(
-                  (states) => states.contains(WidgetState.disabled)
-                      ? AppColors.onNavyMuted
-                      : AppColors.onNavy,
-                ),
-                backgroundColor: WidgetStatePropertyAll(
-                  active ? AppColors.primary : AppColors.callSurface,
-                ),
-                side: WidgetStatePropertyAll(
-                  BorderSide(
-                    color: active ? AppColors.primary : AppColors.textMuted,
+            ),
+          if (_reaction != null)
+            Positioned(top: 12, left: 12, child: _Caption(_reaction!)),
+          if (_error != null)
+            Align(alignment: Alignment.topCenter, child: _Caption(_error!)),
+          if (_panel == 3)
+            Align(
+              alignment: Alignment.bottomCenter,
+              child: Material(
+                color: AppColors.callSurface,
+                borderRadius: BorderRadius.circular(28),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final emoji in callReactions)
+                        IconButton(
+                          tooltip: emoji,
+                          onPressed: () {
+                            setState(() => _panel = null);
+                            _send(emoji);
+                          },
+                          icon: Text(
+                            emoji,
+                            style: const TextStyle(fontSize: 24),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
               ),
-              onPressed: onPressed,
-              child: content,
-            )
-          : OutlinedButton(style: style, onPressed: onPressed, child: content),
+            ),
+        ],
+      ),
     );
-    return expanded ? Expanded(child: button) : button;
   }
 
   @override
@@ -697,7 +959,7 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
       child: Scaffold(
         backgroundColor: inCallStage
             ? AppColors.callStage
-            : AppColors.background,
+            : context.pmsBackground,
         appBar: AppBar(
           backgroundColor: inCallStage ? AppColors.callStage : null,
           foregroundColor: inCallStage ? AppColors.onNavy : null,
@@ -714,7 +976,7 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
               Text(
                 widget.meetingTitle?.isNotEmpty == true
                     ? widget.meetingTitle!
-                    : 'Phòng họp',
+                    : context.tr('Phòng họp'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: inCallStage
@@ -762,11 +1024,18 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
               ),
               icon: const Icon(Icons.auto_awesome_outlined),
             ),
-            IconButton(
-              tooltip: 'Cập nhật quyền tham gia',
-              onPressed: _busy ? null : _refresh,
-              icon: const Icon(Icons.refresh),
-            ),
+            if (room != null)
+              IconButton(
+                tooltip: context.tr('Trò chuyện'),
+                onPressed: () => setState(() => _panel = 1),
+                icon: const Icon(Icons.chat_bubble_outline),
+              )
+            else
+              IconButton(
+                tooltip: 'Cập nhật quyền tham gia',
+                onPressed: _busy ? null : _refresh,
+                icon: const Icon(Icons.refresh),
+              ),
             if (room != null || _capabilities['canEnd'] == true)
               PopupMenuButton<String>(
                 tooltip: 'Tùy chọn phòng họp',
@@ -801,7 +1070,9 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
                       value: 'speaker',
                       enabled: connected,
                       child: Text(
-                        _speakerOn ? 'Chuyển sang tai nghe' : 'Bật loa ngoài',
+                        _speakerOn
+                            ? context.tr('Chuyển sang tai nghe')
+                            : context.tr('Bật loa ngoài'),
                       ),
                     ),
                     if (cameraOn)
@@ -835,389 +1106,181 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
                     const LinearProgressIndicator(
                       semanticsLabel: 'Đang xử lý phòng họp',
                     ),
-                  Expanded(
-                    child: ListView(
-                      padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-                      children: [
-                        if (_error != null)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 16),
-                            child: Notice(
-                              _error!,
-                              retry: _busy ? null : _refresh,
-                            ),
-                          ),
-                        if (room == null) ...[
-                          AcademicHeroCard(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Wrap(
-                                  spacing: 8,
-                                  runSpacing: 6,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  children: [
-                                    const Text(
-                                      'PHÒNG HỌP VIDEO',
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w800,
-                                        letterSpacing: 0.9,
-                                        color: AppColors.primary,
-                                      ),
-                                    ),
-                                    StatusBadge(
-                                      canJoin
-                                          ? 'Sẵn sàng vào phòng'
-                                          : canStart
-                                          ? 'Có thể mở phòng'
-                                          : 'Đang chờ',
-                                      tone: canJoin
-                                          ? StatusTone.success
-                                          : canStart
-                                          ? StatusTone.primary
-                                          : StatusTone.neutral,
-                                    ),
-                                    if (activeParticipantCount != null &&
-                                        activeParticipantCount > 0)
-                                      StatusBadge(
-                                        '$activeParticipantCount người trong phòng',
-                                        icon: Icons.groups_outlined,
-                                        tone: StatusTone.info,
-                                      ),
-                                  ],
-                                ),
-                                const SizedBox(height: 10),
-                                Text(
-                                  _sessionLabel,
-                                  style: const TextStyle(
-                                    fontSize: 20,
-                                    height: 1.3,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: -0.3,
-                                    color: AppColors.text,
-                                  ),
-                                ),
-                                const SizedBox(height: 6),
-                                const Text(
-                                  'Micro và camera mặc định tắt trước khi vào phòng. Bạn có thể chọn bật sẵn bên dưới hoặc bật sau khi kết nối.',
-                                  style: TextStyle(
-                                    fontSize: 13.5,
-                                    height: 1.45,
-                                    color: AppColors.textMuted,
-                                  ),
-                                ),
-                                const SizedBox(height: 14),
-                                Wrap(
-                                  spacing: 8,
-                                  runSpacing: 8,
-                                  children: [
-                                    FilterChip(
-                                      key: const Key('video-prejoin-mic-chip'),
-                                      avatar: Icon(
-                                        _joinWithMic
-                                            ? Icons.mic_outlined
-                                            : Icons.mic_off_outlined,
-                                        size: 16,
-                                      ),
-                                      label: Text(
-                                        _joinWithMic
-                                            ? 'Micro: Bật khi vào'
-                                            : 'Micro: Tắt sẵn',
-                                      ),
-                                      selected: _joinWithMic,
-                                      onSelected: _busy
-                                          ? null
-                                          : (v) => setState(
-                                              () => _joinWithMic = v,
-                                            ),
-                                    ),
-                                    FilterChip(
-                                      key: const Key('video-prejoin-cam-chip'),
-                                      avatar: Icon(
-                                        _joinWithCamera
-                                            ? Icons.videocam_outlined
-                                            : Icons.videocam_off_outlined,
-                                        size: 16,
-                                      ),
-                                      label: Text(
-                                        _joinWithCamera
-                                            ? 'Camera: Bật khi vào'
-                                            : 'Camera: Tắt sẵn',
-                                      ),
-                                      selected: _joinWithCamera,
-                                      onSelected: _busy
-                                          ? null
-                                          : (v) => setState(
-                                              () => _joinWithCamera = v,
-                                            ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (_joinWindow != null) ...[
-                            const SizedBox(height: 14),
-                            InfoMetaGrid(
-                              items: [
-                                InfoMetaItem(
-                                  label: 'Thời gian tham gia (giờ thiết bị)',
-                                  value: _joinWindow!,
-                                  icon: Icons.schedule_outlined,
-                                  tone: StatusTone.info,
-                                ),
-                              ],
-                            ),
-                          ],
-                          if (windowWarnings.isNotEmpty) ...[
-                            const SizedBox(height: 14),
-                            AcademicNotice(
-                              key: const Key('video-window-warnings-notice'),
-                              tone: NoticeTone.waiting,
-                              title: 'Lưu ý khung giờ phòng họp',
-                              message: windowWarnings
-                                  .map((w) => '• ${videoDenial(w)}')
-                                  .join('\n'),
-                            ),
-                          ],
-                          if (reasons.isNotEmpty) ...[
-                            const SizedBox(height: 14),
-                            AcademicNotice(
-                              tone: NoticeTone.info,
-                              title: 'Điều kiện tham gia',
-                              message: reasons.map(videoDenial).join('\n'),
-                            ),
-                          ] else if (_session != null &&
-                              !canJoin &&
-                              !canStart) ...[
-                            const SizedBox(height: 14),
-                            const AcademicNotice(
-                              tone: NoticeTone.waiting,
-                              title: 'Chưa thể vào phòng',
-                              message: 'Hiện bạn chưa thể tham gia. Cập nhật quyền hoặc đợi người chủ trì mở phòng.',
-                            ),
-                          ],
-                        ] else ...[
-                          Semantics(
-                            container: true,
-                            liveRegion: true,
-                            child: Container(
-                              padding: const EdgeInsets.all(14),
-                              decoration: BoxDecoration(
-                                color: AppColors.callSurface,
-                                borderRadius: BorderRadius.circular(
-                                  AcademicTokens.radiusCard,
-                                ),
-                                border: Border.all(
-                                  color: connected
-                                      ? AppColors.confirm
-                                      : AppColors.warning,
-                                ),
+                  if (room != null)
+                    Expanded(child: _stage(participants))
+                  else
+                    Expanded(
+                      child: ListView(
+                        padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+                        children: [
+                          if (_error != null)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 16),
+                              child: Notice(
+                                _error!,
+                                retry: _busy ? null : _refresh,
                               ),
+                            ),
+                          ...[
+                            AcademicHeroCard(
                               child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Row(
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 6,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
                                     children: [
-                                      Icon(
-                                        connected
-                                            ? Icons.wifi_tethering
-                                            : Icons.sync_problem_outlined,
-                                        size: 20,
-                                        color: connected
-                                            ? AppColors.brandGreen
-                                            : AppColors.amber,
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Text(
-                                          switch (room.connectionState) {
-                                            lk.ConnectionState.connected =>
-                                              'Đã kết nối · $_elapsedLabel',
-                                            lk.ConnectionState.reconnecting =>
-                                              'Đang kết nối lại…',
-                                            lk.ConnectionState.connecting =>
-                                              'Đang kết nối…',
-                                            _ => 'Kết nối đã đóng',
-                                          },
-                                          style: const TextStyle(
-                                            fontSize: 14.5,
-                                            fontWeight: FontWeight.w700,
-                                            color: AppColors.onNavy,
-                                          ),
+                                      const Text(
+                                        'PHÒNG HỌP VIDEO',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w800,
+                                          letterSpacing: 0.9,
+                                          color: AppColors.primary,
                                         ),
                                       ),
                                       StatusBadge(
-                                        connected
-                                            ? 'Trực tiếp'
-                                            : 'Đang đồng bộ',
-                                        tone: connected
+                                        canJoin
+                                            ? 'Sẵn sàng vào phòng'
+                                            : canStart
+                                            ? 'Có thể mở phòng'
+                                            : 'Đang chờ',
+                                        tone: canJoin
                                             ? StatusTone.success
-                                            : StatusTone.warning,
+                                            : canStart
+                                            ? StatusTone.primary
+                                            : StatusTone.neutral,
+                                      ),
+                                      if (activeParticipantCount != null &&
+                                          activeParticipantCount > 0)
+                                        StatusBadge(
+                                          '$activeParticipantCount người trong phòng',
+                                          icon: Icons.groups_outlined,
+                                          tone: StatusTone.info,
+                                        ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    _sessionLabel,
+                                    style: const TextStyle(
+                                      fontSize: 20,
+                                      height: 1.3,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: -0.3,
+                                      color: AppColors.text,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  const Text(
+                                    'Micro và camera mặc định tắt trước khi vào phòng. Bạn có thể chọn bật sẵn bên dưới hoặc bật sau khi kết nối.',
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      height: 1.45,
+                                      color: AppColors.textMuted,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 14),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    children: [
+                                      FilterChip(
+                                        key: const Key(
+                                          'video-prejoin-mic-chip',
+                                        ),
+                                        avatar: Icon(
+                                          _joinWithMic
+                                              ? Icons.mic_outlined
+                                              : Icons.mic_off_outlined,
+                                          size: 16,
+                                        ),
+                                        label: Text(
+                                          _joinWithMic
+                                              ? 'Micro: Bật khi vào'
+                                              : 'Micro: Tắt sẵn',
+                                        ),
+                                        selected: _joinWithMic,
+                                        onSelected: _busy
+                                            ? null
+                                            : (v) => setState(
+                                                () => _joinWithMic = v,
+                                              ),
+                                      ),
+                                      FilterChip(
+                                        key: const Key(
+                                          'video-prejoin-cam-chip',
+                                        ),
+                                        avatar: Icon(
+                                          _joinWithCamera
+                                              ? Icons.videocam_outlined
+                                              : Icons.videocam_off_outlined,
+                                          size: 16,
+                                        ),
+                                        label: Text(
+                                          _joinWithCamera
+                                              ? 'Camera: Bật khi vào'
+                                              : 'Camera: Tắt sẵn',
+                                        ),
+                                        selected: _joinWithCamera,
+                                        onSelected: _busy
+                                            ? null
+                                            : (v) => setState(
+                                                () => _joinWithCamera = v,
+                                              ),
                                       ),
                                     ],
                                   ),
-                                  if (room.connectionState ==
-                                      lk.ConnectionState.reconnecting) ...[
-                                    const SizedBox(height: 12),
-                                    const LinearProgressIndicator(
-                                      semanticsLabel:
-                                          'Đang kết nối lại phòng họp',
-                                    ),
-                                  ],
-                                  if (!connected &&
-                                      room.connectionState !=
-                                          lk.ConnectionState.connecting) ...[
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      room.connectionState ==
-                                              lk.ConnectionState.reconnecting
-                                          ? 'Đang khôi phục kết nối. Chờ một chút để dùng mic và camera.'
-                                          : 'Rời phòng rồi tham gia lại để kết nối.',
-                                      style: const TextStyle(
-                                        color: AppColors.onNavyMuted,
-                                      ),
-                                    ),
-                                  ],
                                 ],
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 16),
-                          ...() {
-                            final screenShares = <(String, lk.VideoTrack)>[];
-                            for (final p in participants) {
-                              final pName = p.name.isEmpty
-                                  ? 'Người tham gia'
-                                  : p.name;
-                              for (final pub in p.videoTrackPublications) {
-                                if (pub.source ==
-                                        lk.TrackSource.screenShareVideo &&
-                                    pub.track is lk.VideoTrack &&
-                                    !pub.muted) {
-                                  screenShares.add((
-                                    pName,
-                                    pub.track as lk.VideoTrack,
-                                  ));
-                                }
-                              }
-                            }
-                            if (screenShares.isEmpty) {
-                              return const <Widget>[];
-                            }
-                            return <Widget>[
-                              for (final share in screenShares) ...[
-                                _ScreenShareStageCard(
-                                  presenterName: share.$1,
-                                  track: share.$2,
-                                ),
-                                const SizedBox(height: 14),
-                              ],
-                            ];
-                          }(),
-                          Row(
-                            children: [
-                              const Icon(
-                                Icons.groups_outlined,
-                                size: 18,
-                                color: AppColors.onNavyMuted,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  'Người trong phòng (${participants.length})',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w700,
-                                    color: AppColors.onNavy,
+                            if (_joinWindow != null) ...[
+                              const SizedBox(height: 14),
+                              InfoMetaGrid(
+                                items: [
+                                  InfoMetaItem(
+                                    label: 'Thời gian tham gia (giờ thiết bị)',
+                                    value: _joinWindow!,
+                                    icon: Icons.schedule_outlined,
+                                    tone: StatusTone.info,
                                   ),
-                                ),
+                                ],
                               ),
                             ],
-                          ),
-                          const SizedBox(height: 10),
-                          if (participants.isEmpty)
-                            const EmptyStateCard(
-                              icon: Icons.person_outline,
-                              title: 'Đang tải người tham gia…',
-                            )
-                          else if (participants.length >= 2)
-                            LayoutBuilder(
-                              builder: (context, gridBox) {
-                                final twoCols = gridBox.maxWidth >= 320;
-                                if (!twoCols) {
-                                  return Column(
-                                    children: [
-                                      for (final participant in participants)
-                                        Padding(
-                                          padding: const EdgeInsets.only(
-                                            bottom: 12,
-                                          ),
-                                          child: _ParticipantView(
-                                            participant: participant,
-                                            darkStage: true,
-                                          ),
-                                        ),
-                                    ],
-                                  );
-                                }
-                                final rows = <Widget>[];
-                                for (
-                                  var i = 0;
-                                  i < participants.length;
-                                  i += 2
-                                ) {
-                                  rows.add(
-                                    Padding(
-                                      padding: const EdgeInsets.only(
-                                        bottom: 10,
-                                      ),
-                                      child: Row(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Expanded(
-                                            child: _ParticipantView(
-                                              participant: participants[i],
-                                              darkStage: true,
-                                              compact: true,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 10),
-                                          Expanded(
-                                            child: i + 1 < participants.length
-                                                ? _ParticipantView(
-                                                    participant:
-                                                        participants[i + 1],
-                                                    darkStage: true,
-                                                    compact: true,
-                                                  )
-                                                : const SizedBox.shrink(),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  );
-                                }
-                                return Column(children: rows);
-                              },
-                            )
-                          else
-                            for (final participant in participants)
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 14),
-                                child: _ParticipantView(
-                                  participant: participant,
-                                  darkStage: true,
-                                ),
+                            if (windowWarnings.isNotEmpty) ...[
+                              const SizedBox(height: 14),
+                              AcademicNotice(
+                                key: const Key('video-window-warnings-notice'),
+                                tone: NoticeTone.waiting,
+                                title: 'Lưu ý khung giờ phòng họp',
+                                message: windowWarnings
+                                    .map((w) => '• ${videoDenial(w)}')
+                                    .join('\n'),
                               ),
+                            ],
+                            if (reasons.isNotEmpty) ...[
+                              const SizedBox(height: 14),
+                              AcademicNotice(
+                                tone: NoticeTone.info,
+                                title: 'Điều kiện tham gia',
+                                message: reasons.map(videoDenial).join('\n'),
+                              ),
+                            ] else if (_session != null &&
+                                !canJoin &&
+                                !canStart) ...[
+                              const SizedBox(height: 14),
+                              const AcademicNotice(
+                                tone: NoticeTone.waiting,
+                                title: 'Chưa thể vào phòng',
+                                message: 'Hiện bạn chưa thể tham gia. Cập nhật quyền hoặc đợi người chủ trì mở phòng.',
+                              ),
+                            ],
+                          ],
                         ],
-                      ],
+                      ),
                     ),
-                  ),
                   if (room == null)
                     Container(
                       padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
@@ -1244,96 +1307,89 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
                           _busy
                               ? 'Đang xử lý…'
                               : canJoin
-                              ? 'Tham gia phòng'
+                              ? context.tr('Tham gia phòng')
                               : canStart
-                              ? 'Mở phòng họp'
+                              ? context.tr('Mở phòng họp')
                               : 'Chưa thể tham gia',
                         ),
                       ),
                     )
                   else
-                    Container(
-                      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-                      decoration: const BoxDecoration(
-                        color: AppColors.callSurface,
-                        border: Border(
-                          top: BorderSide(color: AppColors.textSoft),
-                        ),
-                      ),
-                      child: LayoutBuilder(
-                        builder: (context, constraints) {
-                          final stacked =
-                              constraints.maxWidth < 360 ||
-                              MediaQuery.textScalerOf(context).scale(13) > 20;
-                          final micBtn = _dockControl(
-                            label: microphoneOn ? 'Mic bật' : 'Mic tắt',
-                            tooltip: microphoneOn ? 'Tắt mic' : 'Bật mic',
-                            icon: microphoneOn ? Icons.mic : Icons.mic_off,
-                            active: microphoneOn,
-                            darkStage: true,
-                            expanded: !stacked,
-                            onPressed: _busy || !connected || !_publishAudio
-                                ? null
-                                : () => _toggleMedia(video: false),
-                          );
-                          final camBtn = _dockControl(
-                            label: cameraOn ? 'Cam bật' : 'Cam tắt',
-                            tooltip: cameraOn ? 'Tắt camera' : 'Bật camera',
-                            icon: cameraOn
-                                ? Icons.videocam
-                                : Icons.videocam_off,
-                            active: cameraOn,
-                            darkStage: true,
-                            expanded: !stacked,
-                            onPressed: _busy || !connected || !_publishVideo
-                                ? null
-                                : () => _toggleMedia(video: true),
-                          );
-                          final speakerBtn = _dockControl(
-                            label: _speakerOn ? 'Loa ngoài' : 'Tai nghe',
-                            tooltip: _speakerOn
-                                ? 'Chuyển sang tai nghe'
-                                : 'Bật loa ngoài',
-                            icon: _speakerOn
-                                ? Icons.volume_up_outlined
-                                : Icons.hearing_outlined,
-                            active: _speakerOn,
-                            darkStage: true,
-                            expanded: !stacked,
-                            onPressed: _busy || !connected
-                                ? null
-                                : _toggleSpeaker,
-                          );
-                          final leaveBtn = _dockControl(
-                            label: 'Rời phòng',
-                            tooltip: 'Rời phòng họp',
-                            icon: Icons.call_end,
-                            leave: true,
-                            darkStage: true,
-                            expanded: !stacked,
-                            onPressed: _busy ? null : _leaveAndRefresh,
-                          );
-                          if (stacked) {
-                            return Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              alignment: WrapAlignment.center,
-                              children: [micBtn, camBtn, speakerBtn, leaveBtn],
-                            );
-                          }
-                          return Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              micBtn,
-                              const SizedBox(width: 8),
-                              camBtn,
-                              const SizedBox(width: 8),
-                              speakerBtn,
-                              const SizedBox(width: 8),
-                              leaveBtn,
-                            ],
-                          );
-                        },
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        alignment: WrapAlignment.center,
+                        children: [
+                          for (final action
+                              in <(String, IconData, VoidCallback?, Color)>[
+                                (
+                                  cameraOn
+                                      ? context.tr('Tắt camera')
+                                      : context.tr('Bật camera'),
+                                  cameraOn
+                                      ? Icons.videocam
+                                      : Icons.videocam_off,
+                                  connected && _publishVideo
+                                      ? () => _toggleMedia(video: true)
+                                      : null,
+                                  cameraOn
+                                      ? AppColors.callSurface
+                                      : CallPalette.muted,
+                                ),
+                                (
+                                  microphoneOn
+                                      ? context.tr('Tắt mic')
+                                      : context.tr('Bật mic'),
+                                  microphoneOn ? Icons.mic : Icons.mic_off,
+                                  connected && _publishAudio
+                                      ? () => _toggleMedia(video: false)
+                                      : null,
+                                  microphoneOn
+                                      ? AppColors.callSurface
+                                      : CallPalette.muted,
+                                ),
+                                (
+                                  context.tr('Cảm xúc'),
+                                  Icons.emoji_emotions_outlined,
+                                  connected
+                                      ? () => setState(
+                                          () => _panel = _panel == 3 ? null : 3,
+                                        )
+                                      : null,
+                                  _panel == 3
+                                      ? AppColors.primary
+                                      : AppColors.callSurface,
+                                ),
+                                (
+                                  context.tr('Mọi người và trò chuyện'),
+                                  Icons.more_horiz,
+                                  () => setState(() {
+                                    _filter = '';
+                                    _panel = _panel == null ? 0 : null;
+                                  }),
+                                  AppColors.callSurface,
+                                ),
+                                (
+                                  context.tr('Rời phòng họp'),
+                                  Icons.call_end,
+                                  _leaveAndRefresh,
+                                  CallPalette.leave,
+                                ),
+                              ])
+                            IconButton.filled(
+                              tooltip: action.$1,
+                              onPressed: _busy ? null : action.$3,
+                              style: IconButton.styleFrom(
+                                minimumSize: const Size(50, 50),
+                                backgroundColor: action.$4,
+                                foregroundColor: AppColors.onNavy,
+                                disabledForegroundColor: CallPalette.disabled,
+                              ),
+                              icon: Icon(action.$2),
+                            ),
+                        ],
                       ),
                     ),
                 ],
@@ -1346,132 +1402,98 @@ class _VideoMeetingScreenState extends State<VideoMeetingScreen>
   }
 }
 
-class _ParticipantView extends StatelessWidget {
-  const _ParticipantView({
-    required this.participant,
-    this.darkStage = false,
-    this.compact = false,
-  });
-  final lk.Participant participant;
-  final bool darkStage;
-  final bool compact;
+const callReactions = ['❤️', '👍', '🎉', '👏', '😂', '😮', '✋'];
+String? decodeCallMessage(List<int> bytes) {
+  if (bytes.length > 2000) return null;
+  try {
+    final value = utf8.decode(bytes).trim();
+    return value.isEmpty || value.length > 500 ? null : value;
+  } on FormatException {
+    return null;
+  }
+}
 
+class _Caption extends StatelessWidget {
+  const _Caption(this.text);
+  final String text;
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+    decoration: BoxDecoration(
+      color: CallPalette.shadow,
+      borderRadius: BorderRadius.circular(18),
+    ),
+    child: Text(
+      text,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(color: AppColors.onNavy, fontSize: 13),
+    ),
+  );
+}
+
+class _CallTile extends StatelessWidget {
+  const _CallTile(this.person, {required this.fit});
+  final lk.Participant person;
+  final bool fit;
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: participant,
+    listenable: person,
     builder: (context, _) {
-      final tracks = participant.videoTrackPublications
-          .where(
-            (p) =>
-                p.source != lk.TrackSource.screenShareVideo &&
-                p.track is lk.VideoTrack &&
-                !p.muted,
-          )
-          .map((p) => p.track as lk.VideoTrack)
-          .toList();
-      final displayName = participant.name.isEmpty
-          ? 'Người tham gia'
-          : participant.name;
-      final micOn = participant.isMicrophoneEnabled();
-      final speaking = participant.isSpeaking;
+      final video = person.videoTrackPublications
+          .where((p) => p.source != lk.TrackSource.screenShareVideo && !p.muted)
+          .map((p) => p.track)
+          .whereType<lk.VideoTrack>()
+          .firstOrNull;
+      final name = person.name.isEmpty
+          ? context.tr('Người tham gia')
+          : person.name;
       return Container(
-        padding: EdgeInsets.all(compact ? 10 : 14),
+        clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
-          color: darkStage ? AppColors.callSurface : AppColors.surface,
-          borderRadius: BorderRadius.circular(AcademicTokens.radiusCard),
-          border: Border.all(
-            color: speaking
-                ? AppColors.brandGreen
-                : darkStage
-                ? AppColors.textSoft
-                : AppColors.border,
-            width: speaking ? 2 : 1,
-          ),
+          color: AppColors.callSurface,
+          borderRadius: BorderRadius.circular(18),
+          border: person.isSpeaking
+              ? Border.all(color: CallPalette.speaking, width: 2)
+              : null,
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: Stack(
+          fit: StackFit.expand,
           children: [
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              alignment: WrapAlignment.spaceBetween,
-              children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    InitialsAvatar(
-                      name: displayName,
-                      size: compact ? 28 : 34,
-                      darkSurface: darkStage,
-                    ),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        '$displayName${participant is lk.LocalParticipant ? ' · Bạn' : ''}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: compact ? 13 : 14.5,
-                          fontWeight: FontWeight.w700,
-                          color: darkStage ? AppColors.onNavy : AppColors.text,
-                        ),
-                      ),
-                    ),
-                  ],
+            if (video != null)
+              lk.VideoTrackRenderer(
+                video,
+                key: ValueKey(video),
+                fit: fit ? lk.VideoViewFit.contain : lk.VideoViewFit.cover,
+              )
+            else
+              Center(
+                child: InitialsAvatar(
+                  name: name,
+                  size: 56,
+                  darkSurface: true,
+                  highlighted: person.isSpeaking,
                 ),
-                Icon(
-                  micOn ? Icons.mic : Icons.mic_off,
-                  size: 16,
-                  color: micOn ? AppColors.brandGreen : AppColors.onNavyMuted,
+              ),
+            if (!person.isMicrophoneEnabled())
+              const Positioned(
+                top: 8,
+                right: 8,
+                child: CircleAvatar(
+                  radius: 16,
+                  backgroundColor: CallPalette.shadow,
+                  child: Icon(Icons.mic_off, size: 18, color: AppColors.onNavy),
                 ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Semantics(
-              container: true,
-              excludeSemantics: true,
-              label: tracks.isEmpty
-                  ? 'Camera của $displayName đang tắt'
-                  : 'Đang phát video của $displayName',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (tracks.isEmpty)
-                    Container(
-                      height: compact ? 96 : 120,
-                      decoration: BoxDecoration(
-                        color: AppColors.callStage,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      alignment: Alignment.center,
-                      child: InitialsAvatar(
-                        name: displayName,
-                        size: compact ? 44 : 52,
-                        darkSurface: true,
-                        highlighted: speaking,
-                      ),
-                    ),
-                  for (final track in tracks)
-                    GestureDetector(
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute<void>(
-                          builder: (_) => _FullscreenVideoTrackPage(
-                            title: displayName,
-                            track: track,
-                          ),
-                        ),
-                      ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(12),
-                        child: AspectRatio(
-                          aspectRatio: 16 / 9,
-                          child: lk.VideoTrackRenderer(track),
-                        ),
-                      ),
-                    ),
-                ],
+              ),
+            Positioned(
+              bottom: 8,
+              left: 8,
+              right: 8,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: _Caption(
+                  person is lk.LocalParticipant ? context.tr('Bạn') : name,
+                ),
               ),
             ),
           ],

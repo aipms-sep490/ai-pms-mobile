@@ -1,3 +1,5 @@
+import '../../ui/preferences.dart';
+
 import 'dart:async';
 
 import 'package:file_picker/file_picker.dart';
@@ -272,7 +274,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialog, false),
-            child: const Text('Hủy'),
+            child: Text(context.tr('Hủy')),
           ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
@@ -404,7 +406,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialog, false),
-            child: const Text('Hủy'),
+            child: Text(context.tr('Hủy')),
           ),
           FilledButton(
             style: ActionIntent.danger.style,
@@ -467,7 +469,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
               if (widget.showHeading) ...[
                 Semantics(
                   header: true,
-                  child: Text('Tài khoản', style: textTheme.headlineMedium),
+                  child: Text(
+                    context.tr('Tài khoản'),
+                    style: textTheme.headlineMedium,
+                  ),
                 ),
                 const SizedBox(height: 14),
               ],
@@ -508,22 +513,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                       color: AppColors.primary,
                                       shape: BoxShape.circle,
                                       border: Border.all(
-                                        color: AppColors.surface,
+                                        color: context.pmsSurface,
                                         width: 2,
                                       ),
                                     ),
                                     child: _avatarBusy
-                                        ? const Padding(
+                                        ? Padding(
                                             padding: EdgeInsets.all(4),
                                             child: CircularProgressIndicator(
                                               strokeWidth: 2,
-                                              color: AppColors.surface,
+                                              color: context.pmsSurface,
                                             ),
                                           )
-                                        : const Icon(
+                                        : Icon(
                                             Icons.camera_alt_outlined,
                                             size: 13,
-                                            color: AppColors.surface,
+                                            color: context.pmsSurface,
                                           ),
                                   ),
                                 ),
@@ -538,18 +543,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             children: [
                               Text(
                                 user?.fullName ?? '',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 19,
                                   fontWeight: FontWeight.w700,
-                                  color: AppColors.text,
+                                  color: context.pmsText,
                                 ),
                               ),
                               const SizedBox(height: 4),
                               Text(
                                 user?.email ?? '',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 13.5,
-                                  color: AppColors.textMuted,
+                                  color: context.pmsTextMuted,
                                 ),
                               ),
                             ],
@@ -578,7 +583,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           (user.phone ?? '').isNotEmpty ||
                           user.lastLoginAt != null) ...[
                         const SizedBox(height: 12),
-                        const Divider(height: 1, color: AppColors.border),
+                        Divider(height: 1, color: context.pmsBorder),
                         const SizedBox(height: 10),
                         Wrap(
                           spacing: 12,
@@ -624,7 +629,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             key: const Key('edit-my-profile-btn'),
                             onPressed: _anyBusy ? null : _openEditProfileSheet,
                             icon: const Icon(Icons.edit_outlined, size: 17),
-                            label: const Text('Chỉnh sửa hồ sơ'),
+                            label: Text(context.tr('Chỉnh sửa hồ sơ')),
                           ),
                           if (user.isLecturer)
                             OutlinedButton.icon(
@@ -683,13 +688,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ],
               const SizedBox(height: 14),
               FormSectionCard(
-                title: 'Bảo mật & Đăng nhập',
-                subtitle:
-                    'Đổi mật khẩu định kỳ và quản lý liên kết Google FPTU.',
+                title: context.tr('Bảo mật & Đăng nhập'),
+                subtitle: context.tr(
+                  'Đổi mật khẩu định kỳ và quản lý liên kết Google FPTU.',
+                ),
                 icon: Icons.verified_user_outlined,
                 trailing: _externalLogins != null
                     ? StatusBadge(
-                        googleLogin != null ? 'Đã liên kết' : 'Chưa liên kết',
+                        googleLogin != null
+                            ? context.tr('Đã liên kết')
+                            : context.tr('Chưa liên kết'),
                         tone: googleLogin != null
                             ? StatusTone.success
                             : StatusTone.neutral,
@@ -730,7 +738,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 }
                               },
                         icon: const Icon(Icons.lock_reset_outlined, size: 18),
-                        label: const Text('Đổi mật khẩu'),
+                        label: Text(context.tr('Đổi mật khẩu')),
                       ),
                       if (_externalLogins != null)
                         OutlinedButton(
@@ -744,7 +752,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 ? 'Đang xử lý…'
                                 : googleLogin != null
                                 ? 'Hủy liên kết Google'
-                                : 'Liên kết Google',
+                                : context.tr('Liên kết Google'),
                           ),
                         ),
                     ],
@@ -758,288 +766,28 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   retry: _loadingExtras ? null : _loadAccountExtras,
                 ),
               ],
-              if (_notifCoord != null) ...[
-                const SizedBox(height: 16),
-                ListenableBuilder(
-                  listenable: _notifCoord!,
-                  builder: (context, _) {
-                    final coord = _notifCoord!;
-                    final st = coord.status;
-                    return FormSectionCard(
-                      key: const Key('profile-notifications-card'),
-                      title: 'Thông báo di động & Bong bóng chat',
-                      subtitle: 'Nhận thông báo trên thiết bị, nhắc lịch họp trước 30 phút & 2 phút (nếu chưa tham dự) và bong bóng tin nhắn nổi.',
-                      icon: Icons.notifications_active_outlined,
-                      children: [
-                        if (coord.isSupported) ...[
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              StatusBadge(
-                                st.notificationsGranted
-                                    ? 'Thông báo: Đã cấp quyền'
-                                    : 'Thông báo: Chưa cấp quyền',
-                                tone: st.notificationsGranted
-                                    ? StatusTone.success
-                                    : StatusTone.warning,
-                              ),
-                              StatusBadge(
-                                st.overlayGranted
-                                    ? 'Bong bóng ngoài máy: Sẵn sàng'
-                                    : 'Bong bóng ngoài máy: Cần cấp quyền',
-                                tone: st.overlayGranted
-                                    ? StatusTone.success
-                                    : StatusTone.info,
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                        ],
-                        SwitchListTile(
-                          key: const Key('pref-notifications-switch'),
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text(
-                            'Thông báo ra màn hình thiết bị',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          subtitle: const Text(
-                            'Hiển thị thanh thông báo, rung và âm báo ngay cả khi đóng ứng dụng.',
-                          ),
-                          value: st.notificationsEnabled,
-                          onChanged: (v) => unawaited(
-                            coord.updatePreferences(notificationsEnabled: v),
-                          ),
-                        ),
-                        SwitchListTile(
-                          key: const Key('pref-meeting-reminder-switch'),
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text(
-                            'Nhắc lịch họp trước 30 phút',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          subtitle: Text(
-                            st.scheduledMeetingsCount > 0
-                                ? 'Đã đặt báo nhắc cho ${st.scheduledMeetingsCount} lịch họp sắp tới.'
-                                : 'Tự động báo trước 30 phút cho mọi lịch họp & phản biện Chặng.',
-                          ),
-                          value: st.meetingRemindersEnabled,
-                          onChanged: st.notificationsEnabled
-                              ? (v) => unawaited(
-                                  coord.updatePreferences(
-                                    meetingRemindersEnabled: v,
-                                  ),
-                                )
-                              : null,
-                        ),
-                        SwitchListTile(
-                          key: const Key('pref-meeting-start-soon-switch'),
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text(
-                            'Nhắc khẩn trước 2 phút nếu chưa tham dự',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          subtitle: const Text(
-                            'Báo & reo chuông trước 1–2 phút khi cuộc họp sắp bắt đầu mà bạn chưa vào phòng hoặc chưa điểm danh.',
-                          ),
-                          value: st.meetingStartSoonAlertEnabled,
-                          onChanged:
-                              st.notificationsEnabled &&
-                                  st.meetingRemindersEnabled
-                              ? (v) => unawaited(
-                                  coord.updatePreferences(
-                                    meetingStartSoonAlertEnabled: v,
-                                  ),
-                                )
-                              : null,
-                        ),
-                        SwitchListTile(
-                          key: const Key('pref-meeting-alarm-sound-switch'),
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text(
-                            'Chuông reo nhắc lịch họp (30p & 2p)',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          subtitle: const Text(
-                            'Phát chuông & rung khi sắp đến giờ họp (trước 30p và trước 2p nếu chưa tham dự); chạm để dừng.',
-                          ),
-                          value: st.meetingAlarmSoundEnabled,
-                          onChanged:
-                              st.notificationsEnabled &&
-                                  st.meetingRemindersEnabled
-                              ? (v) => unawaited(
-                                  coord.updatePreferences(
-                                    meetingAlarmSoundEnabled: v,
-                                  ),
-                                )
-                              : null,
-                        ),
-                        SwitchListTile(
-                          key: const Key('pref-chat-bubble-switch'),
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text(
-                            'Bong bóng chat nổi',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          subtitle: const Text(
-                            'Bật bong bóng chat AI-PMS nổi trên màn hình để nhắn cho từng người và nhóm mọi lúc.',
-                          ),
-                          value: st.chatBubbleEnabled,
-                          onChanged: (v) {
-                            unawaited(
-                              coord.updatePreferences(chatBubbleEnabled: v),
-                            );
-                          },
-                        ),
-                        if (coord.isSupported) ...[
-                          SwitchListTile(
-                            key: const Key('pref-bg-sync-switch'),
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text(
-                              'Nhận thông báo khi chạy nền',
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            subtitle: const Text(
-                              'Giữ đồng bộ nhẹ để bật thông báo & bong bóng chat ngoài máy.',
-                            ),
-                            value: st.backgroundSyncEnabled,
-                            onChanged: st.notificationsEnabled
-                                ? (v) => unawaited(
-                                    coord.updatePreferences(
-                                      backgroundSyncEnabled: v,
-                                    ),
-                                  )
-                                : null,
-                          ),
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              if (!st.notificationsGranted)
-                                OutlinedButton.icon(
-                                  key: const Key('profile-grant-notif-btn'),
-                                  onPressed: () async {
-                                    final ok = await coord
-                                        .requestNotificationPermission();
-                                    if (!ok) {
-                                      await coord.openNotificationSettings();
-                                    }
-                                  },
-                                  icon: const Icon(
-                                    Icons.notifications_outlined,
-                                    size: 18,
-                                  ),
-                                  label: const Text('Cấp quyền thông báo'),
-                                ),
-                              if (!st.overlayGranted)
-                                OutlinedButton.icon(
-                                  key: const Key('profile-grant-overlay-btn'),
-                                  onPressed: () => unawaited(
-                                    coord.openOverlayPermissionSettings(),
-                                  ),
-                                  icon: const Icon(
-                                    Icons.picture_in_picture_alt_outlined,
-                                    size: 18,
-                                  ),
-                                  label: const Text(
-                                    'Cấp quyền bong bóng ngoài máy',
-                                  ),
-                                ),
-                              if (st.overlayGranted && st.chatBubbleEnabled)
-                                OutlinedButton.icon(
-                                  key: const Key(
-                                    'profile-open-chat-bubble-btn',
-                                  ),
-                                  onPressed: () async {
-                                    final ok = await coord.popOutChatBubble(
-                                      conversationId: '',
-                                      conversationTitle: 'Tin nhắn AI-PMS',
-                                      senderName: 'AI-PMS',
-                                      body: '',
-                                      autoExpand: true,
-                                    );
-                                    if (!mounted) return;
-                                    if (ok) {
-                                      setState(() {
-                                        _notice = 'Đã mở bong bóng chat AI-PMS. Bạn có thể chọn từng người hoặc nhóm để nhắn tin.';
-                                        _error = null;
-                                      });
-                                    }
-                                  },
-                                  icon: const Icon(
-                                    Icons.chat_bubble_outline,
-                                    size: 18,
-                                  ),
-                                  label: const Text('Mở bong bóng chat'),
-                                ),
-                              if (coord.isMeetingAlarmRinging)
-                                FilledButton.icon(
-                                  key: const Key(
-                                    'profile-test-meeting-alarm-btn',
-                                  ),
-                                  style: ActionIntent.danger.style,
-                                  onPressed: () async {
-                                    await coord.silenceMeetingAlarm();
-                                    if (!context.mounted) return;
-                                    showAppFeedbackSnackBar(
-                                      context,
-                                      'Đã tắt chuông báo lịch họp.',
-                                      tone: NoticeTone.success,
-                                    );
-                                  },
-                                  icon: const Icon(
-                                    Icons.notifications_off_outlined,
-                                    size: 18,
-                                  ),
-                                  label: const Text('Tắt chuông đang reo'),
-                                ),
-                              TextButton.icon(
-                                key: const Key('profile-test-notif-bubble-btn'),
-                                onPressed: () async {
-                                  await coord.sendTestNotificationAndBubble();
-                                  if (!mounted) return;
-                                  setState(() {
-                                    _notice = 'Đã gửi thông báo kiểm tra lên thiết bị.';
-                                    _error = null;
-                                  });
-                                },
-                                icon: const Icon(
-                                  Icons.notifications_none_outlined,
-                                  size: 18,
-                                ),
-                                label: const Text('Kiểm tra thông báo'),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ],
-                    );
-                  },
+              const SizedBox(height: 16),
+              Material(
+                color: Theme.of(context).colorScheme.surface,
+                borderRadius: BorderRadius.circular(18),
+                child: ListTile(
+                  key: const Key('profile-settings'),
+                  leading: const Icon(Icons.settings_outlined),
+                  title: Text(context.tr('Cài đặt')),
+                  subtitle: Text(
+                    context.tr('Giao diện, ngôn ngữ và thông báo'),
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(builder: (_) => _settingsPage()),
+                  ),
                 ),
-              ],
+              ),
               const SizedBox(height: 16),
               FormSectionCard(
-                title: 'Phiên đăng nhập & ứng dụng',
-                subtitle: 'AI-PMS · Phiên bản $appVersion',
+                title: context.tr('Phiên đăng nhập & ứng dụng'),
+                subtitle: 'AI-PMS · ${context.tr('Phiên bản')} $appVersion',
                 icon: Icons.settings_outlined,
                 children: [
                   if (!kIsWeb)
@@ -1105,7 +853,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               label: Text(
                                 checking
                                     ? 'Đang kiểm tra cập nhật…'
-                                    : 'Kiểm tra cập nhật APK',
+                                    : context.tr('Kiểm tra cập nhật APK'),
                               ),
                             ),
                             const SizedBox(height: 10),
@@ -1120,7 +868,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       Icons.cleaning_services_outlined,
                       size: 18,
                     ),
-                    label: const Text('Xóa bộ nhớ đệm cục bộ'),
+                    label: Text(context.tr('Xóa bộ nhớ đệm cục bộ')),
                   ),
                   const SizedBox(height: 10),
                   OutlinedButton.icon(
@@ -1137,7 +885,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.logout),
-                    label: const Text('Đăng xuất'),
+                    label: Text(context.tr('Đăng xuất')),
                   ),
                 ],
               ),
@@ -1147,6 +895,346 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ),
     );
   }
+
+  Widget _settingsPage() => ListenableBuilder(
+    listenable: preferences,
+    builder: (context, _) => Scaffold(
+      appBar: AppBar(title: Text(context.tr('Cài đặt'))),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Card(
+              child: Column(
+                children: [
+                  SwitchListTile(
+                    key: const Key('dark-mode'),
+                    secondary: const Icon(Icons.dark_mode_outlined),
+                    title: Text(context.tr('Chế độ tối')),
+                    value: preferences.dark,
+                    onChanged: (v) => preferences.update(dark: v),
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.translate),
+                    title: Text(context.tr('Ngôn ngữ')),
+                    subtitle: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        key: const Key('language'),
+                        isExpanded: true,
+                        value: preferences.language,
+                        items: const [
+                          DropdownMenuItem(
+                            value: 'vi',
+                            child: Text('Tiếng Việt'),
+                          ),
+                          DropdownMenuItem(value: 'en', child: Text('English')),
+                        ],
+                        onChanged: (v) => preferences.update(language: v),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (_notifCoord != null) ...[
+              const SizedBox(height: 16),
+              ListenableBuilder(
+                listenable: _notifCoord!,
+                builder: (context, _) {
+                  final coord = _notifCoord!;
+                  final st = coord.status;
+                  return FormSectionCard(
+                    key: const Key('profile-notifications-card'),
+                    title: context.tr('Thông báo di động & Bong bóng chat'),
+                    subtitle: context.tr(
+                      'Nhận thông báo trên thiết bị, nhắc lịch họp trước 30 phút & 2 phút (nếu chưa tham dự) và bong bóng tin nhắn nổi.',
+                    ),
+                    icon: Icons.notifications_active_outlined,
+                    children: [
+                      if (coord.isSupported) ...[
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            StatusBadge(
+                              st.notificationsGranted
+                                  ? context.tr('Thông báo: Đã cấp quyền')
+                                  : context.tr('Thông báo: Chưa cấp quyền'),
+                              tone: st.notificationsGranted
+                                  ? StatusTone.success
+                                  : StatusTone.warning,
+                            ),
+                            StatusBadge(
+                              st.overlayGranted
+                                  ? context.tr('Bong bóng ngoài máy: Sẵn sàng')
+                                  : context.tr(
+                                      'Bong bóng ngoài máy: Cần cấp quyền',
+                                    ),
+                              tone: st.overlayGranted
+                                  ? StatusTone.success
+                                  : StatusTone.info,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+                      SwitchListTile(
+                        key: const Key('pref-notifications-switch'),
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          context.tr('Thông báo ra màn hình thiết bị'),
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        subtitle: Text(
+                          context.tr(
+                            'Hiển thị thanh thông báo, rung và âm báo ngay cả khi đóng ứng dụng.',
+                          ),
+                        ),
+                        value: st.notificationsEnabled,
+                        onChanged: (v) => unawaited(
+                          coord.updatePreferences(notificationsEnabled: v),
+                        ),
+                      ),
+                      SwitchListTile(
+                        key: const Key('pref-meeting-reminder-switch'),
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          context.tr('Nhắc lịch họp trước 30 phút'),
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        subtitle: Text(
+                          st.scheduledMeetingsCount > 0
+                              ? 'Đã đặt báo nhắc cho ${st.scheduledMeetingsCount} lịch họp sắp tới.'
+                              : context.tr(
+                                  'Tự động báo trước 30 phút cho mọi lịch họp & phản biện Chặng.',
+                                ),
+                        ),
+                        value: st.meetingRemindersEnabled,
+                        onChanged: st.notificationsEnabled
+                            ? (v) => unawaited(
+                                coord.updatePreferences(
+                                  meetingRemindersEnabled: v,
+                                ),
+                              )
+                            : null,
+                      ),
+                      SwitchListTile(
+                        key: const Key('pref-meeting-start-soon-switch'),
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          context.tr('Nhắc khẩn trước 2 phút nếu chưa tham dự'),
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        subtitle: Text(
+                          context.tr(
+                            'Báo & reo chuông trước 1–2 phút khi cuộc họp sắp bắt đầu mà bạn chưa vào phòng hoặc chưa điểm danh.',
+                          ),
+                        ),
+                        value: st.meetingStartSoonAlertEnabled,
+                        onChanged:
+                            st.notificationsEnabled &&
+                                st.meetingRemindersEnabled
+                            ? (v) => unawaited(
+                                coord.updatePreferences(
+                                  meetingStartSoonAlertEnabled: v,
+                                ),
+                              )
+                            : null,
+                      ),
+                      SwitchListTile(
+                        key: const Key('pref-meeting-alarm-sound-switch'),
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          context.tr('Chuông reo nhắc lịch họp (30p & 2p)'),
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        subtitle: Text(
+                          context.tr(
+                            'Phát chuông & rung khi sắp đến giờ họp (trước 30p và trước 2p nếu chưa tham dự); chạm để dừng.',
+                          ),
+                        ),
+                        value: st.meetingAlarmSoundEnabled,
+                        onChanged:
+                            st.notificationsEnabled &&
+                                st.meetingRemindersEnabled
+                            ? (v) => unawaited(
+                                coord.updatePreferences(
+                                  meetingAlarmSoundEnabled: v,
+                                ),
+                              )
+                            : null,
+                      ),
+                      SwitchListTile(
+                        key: const Key('pref-chat-bubble-switch'),
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          context.tr('Bong bóng chat nổi'),
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        subtitle: Text(
+                          context.tr(
+                            'Bật bong bóng chat AI-PMS nổi trên màn hình để nhắn cho từng người và nhóm mọi lúc.',
+                          ),
+                        ),
+                        value: st.chatBubbleEnabled,
+                        onChanged: (v) {
+                          unawaited(
+                            coord.updatePreferences(chatBubbleEnabled: v),
+                          );
+                        },
+                      ),
+                      if (coord.isSupported) ...[
+                        SwitchListTile(
+                          key: const Key('pref-bg-sync-switch'),
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            context.tr('Nhận thông báo khi chạy nền'),
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          subtitle: Text(
+                            context.tr(
+                              'Giữ đồng bộ nhẹ để bật thông báo & bong bóng chat ngoài máy.',
+                            ),
+                          ),
+                          value: st.backgroundSyncEnabled,
+                          onChanged: st.notificationsEnabled
+                              ? (v) => unawaited(
+                                  coord.updatePreferences(
+                                    backgroundSyncEnabled: v,
+                                  ),
+                                )
+                              : null,
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            if (!st.notificationsGranted)
+                              OutlinedButton.icon(
+                                key: const Key('profile-grant-notif-btn'),
+                                onPressed: () async {
+                                  final ok = await coord
+                                      .requestNotificationPermission();
+                                  if (!ok) {
+                                    await coord.openNotificationSettings();
+                                  }
+                                },
+                                icon: const Icon(
+                                  Icons.notifications_outlined,
+                                  size: 18,
+                                ),
+                                label: Text(context.tr('Cấp quyền thông báo')),
+                              ),
+                            if (!st.overlayGranted)
+                              OutlinedButton.icon(
+                                key: const Key('profile-grant-overlay-btn'),
+                                onPressed: () => unawaited(
+                                  coord.openOverlayPermissionSettings(),
+                                ),
+                                icon: const Icon(
+                                  Icons.picture_in_picture_alt_outlined,
+                                  size: 18,
+                                ),
+                                label: Text(
+                                  context.tr('Cấp quyền bong bóng ngoài máy'),
+                                ),
+                              ),
+                            if (st.overlayGranted && st.chatBubbleEnabled)
+                              OutlinedButton.icon(
+                                key: const Key('profile-open-chat-bubble-btn'),
+                                onPressed: () async {
+                                  final ok = await coord.popOutChatBubble(
+                                    conversationId: '',
+                                    conversationTitle: 'Tin nhắn AI-PMS',
+                                    senderName: 'AI-PMS',
+                                    body: '',
+                                    autoExpand: true,
+                                  );
+                                  if (!mounted) return;
+                                  if (ok) {
+                                    setState(() {
+                                      _notice = 'Đã mở bong bóng chat AI-PMS. Bạn có thể chọn từng người hoặc nhóm để nhắn tin.';
+                                      _error = null;
+                                    });
+                                  }
+                                },
+                                icon: const Icon(
+                                  Icons.chat_bubble_outline,
+                                  size: 18,
+                                ),
+                                label: Text(context.tr('Mở bong bóng chat')),
+                              ),
+                            if (coord.isMeetingAlarmRinging)
+                              FilledButton.icon(
+                                key: const Key(
+                                  'profile-test-meeting-alarm-btn',
+                                ),
+                                style: ActionIntent.danger.style,
+                                onPressed: () async {
+                                  await coord.silenceMeetingAlarm();
+                                  if (!context.mounted) return;
+                                  showAppFeedbackSnackBar(
+                                    context,
+                                    'Đã tắt chuông báo lịch họp.',
+                                    tone: NoticeTone.success,
+                                  );
+                                },
+                                icon: const Icon(
+                                  Icons.notifications_off_outlined,
+                                  size: 18,
+                                ),
+                                label: Text(context.tr('Tắt chuông đang reo')),
+                              ),
+                            TextButton.icon(
+                              key: const Key('profile-test-notif-bubble-btn'),
+                              onPressed: () async {
+                                await coord.sendTestNotificationAndBubble();
+                                if (!mounted) return;
+                                setState(() {
+                                  _notice =
+                                      'Đã gửi thông báo kiểm tra lên thiết bị.';
+                                  _error = null;
+                                });
+                              },
+                              icon: const Icon(
+                                Icons.notifications_none_outlined,
+                                size: 18,
+                              ),
+                              label: Text(context.tr('Kiểm tra thông báo')),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  );
+                },
+              ),
+            ],
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
 class _ProfileMetaChip extends StatelessWidget {
@@ -1159,12 +1247,12 @@ class _ProfileMetaChip extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      Icon(icon, size: 15, color: AppColors.textMuted),
+      Icon(icon, size: 15, color: context.pmsTextMuted),
       const SizedBox(width: 5),
       Flexible(
         child: Text(
           text,
-          style: const TextStyle(fontSize: 12.5, color: AppColors.textSoft),
+          style: TextStyle(fontSize: 12.5, color: context.pmsTextSoft),
         ),
       ),
     ],
@@ -1309,11 +1397,11 @@ class _EditMyProfileSheetState extends State<_EditMyProfileSheet> {
               children: [
                 OutlinedButton(
                   onPressed: _saving ? null : () => Navigator.pop(context),
-                  child: const Text('Hủy'),
+                  child: Text(context.tr('Hủy')),
                 ),
                 AcademicAction(
                   buttonKey: const Key('save-my-profile-btn'),
-                  label: 'Lưu thay đổi',
+                  label: context.tr('Lưu thay đổi'),
                   intent: ActionIntent.primary,
                   loading: _saving,
                   onPressed: _submit,
@@ -1357,7 +1445,9 @@ class _GooglePasswordDialogState extends State<_GooglePasswordDialog> {
   @override
   Widget build(BuildContext context) => AlertDialog(
     scrollable: true,
-    title: Text(widget.linked ? 'Hủy liên kết Google?' : 'Liên kết Google'),
+    title: Text(
+      widget.linked ? 'Hủy liên kết Google?' : context.tr('Liên kết Google'),
+    ),
     content: TextField(
       controller: _ctrl,
       obscureText: _obscure,
@@ -1382,7 +1472,7 @@ class _GooglePasswordDialogState extends State<_GooglePasswordDialog> {
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('Hủy'),
+        child: Text(context.tr('Hủy')),
       ),
       FilledButton(
         onPressed: _submit,

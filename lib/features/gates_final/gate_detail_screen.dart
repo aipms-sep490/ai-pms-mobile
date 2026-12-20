@@ -1364,12 +1364,13 @@ class _GateDetailScreenState extends State<GateDetailScreen>
                             streamPdfTokenPath: hasGateArtifact
                                 ? '$gateEvBase/preview-token'
                                 : null,
-                            onOpenDocumentAnnotations: () async {
+                            onOpenDocumentAnnotations: (jump) async {
                               final useGateEv = annTargetId > 0;
                               if (!useGateEv && fileId == null) return;
                               final changed =
                                   await showDocumentAnnotationsSheet(
                                     context,
+                                    onJump: jump,
                                     auth: widget.auth,
                                     projectId: widget.projectId,
                                     targetType: useGateEv

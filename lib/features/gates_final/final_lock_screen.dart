@@ -1055,10 +1055,11 @@ class _FinalLockScreenState extends State<FinalLockScreen> {
                               binaryDownloadPath:
                                   '/api/v1/files/$fileId/download',
                               streamPdfFileId: fileId,
-                              onOpenDocumentAnnotations: () async {
+                              onOpenDocumentAnnotations: (jump) async {
                                 final changed =
                                     await showDocumentAnnotationsSheet(
                                       context,
+                                      onJump: jump,
                                       auth: widget.auth,
                                       projectId: widget.projectId,
                                       targetType: 'PROJECT_FILE',

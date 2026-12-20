@@ -1,3 +1,5 @@
+import '../../ui/preferences.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
@@ -152,6 +154,7 @@ Future<bool> showDocumentAnnotationsSheet(
   required String documentTitle,
   int fileVersion = 1,
   String? gateCode,
+  void Function(int, String)? onJump,
   bool readOnly = false,
 }) async {
   final changed = await showModalBottomSheet<bool>(
@@ -166,6 +169,7 @@ Future<bool> showDocumentAnnotationsSheet(
       documentTitle: documentTitle,
       fileVersion: fileVersion,
       gateCode: gateCode,
+      onJump: onJump,
       readOnly: readOnly,
     ),
   );
@@ -182,6 +186,7 @@ class DocumentAnnotationsSheet extends StatefulWidget {
     required this.documentTitle,
     this.fileVersion = 1,
     this.gateCode,
+    this.onJump,
     this.readOnly = false,
   });
 
@@ -192,6 +197,7 @@ class DocumentAnnotationsSheet extends StatefulWidget {
   final String documentTitle;
   final int fileVersion;
   final String? gateCode;
+  final void Function(int, String)? onJump;
   final bool readOnly;
 
   @override
@@ -309,7 +315,7 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                   Expanded(
                     child: OutlinedButton(
                       onPressed: () => Navigator.pop(sheetCtx),
-                      child: const Text('Hủy'),
+                      child: Text(context.tr('Hủy')),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -393,10 +399,10 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                           decoration: const InputDecoration(
                             labelText: 'Mức độ',
                           ),
-                          items: const [
+                          items: [
                             DropdownMenuItem(
                               value: 'MUST_FIX',
-                              child: Text('Bắt buộc sửa'),
+                              child: Text(context.tr('Bắt buộc sửa')),
                             ),
                             DropdownMenuItem(
                               value: 'CLARIFY',
@@ -437,11 +443,11 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                     ),
                   ),
                   const SizedBox(height: 4),
-                  const Text(
+                  Text(
                     'Nhận xét mới được lưu ở chế độ Nháp. Bấm "Công bố" để gửi đồng loạt cho nhóm sinh viên.',
                     style: TextStyle(
                       fontSize: 12.5,
-                      color: AppColors.textMuted,
+                      color: context.pmsTextMuted,
                     ),
                   ),
                 ],
@@ -547,7 +553,7 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                   Expanded(
                     child: OutlinedButton(
                       onPressed: () => Navigator.pop(sheetCtx),
-                      child: const Text('Hủy'),
+                      child: Text(context.tr('Hủy')),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -578,7 +584,7 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                           'quoteText': quote,
                         });
                       },
-                      child: const Text('Lưu thay đổi'),
+                      child: Text(context.tr('Lưu thay đổi')),
                     ),
                   ),
                 ],
@@ -597,10 +603,10 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                     initialValue: severity,
                     isExpanded: true,
                     decoration: const InputDecoration(labelText: 'Mức độ'),
-                    items: const [
+                    items: [
                       DropdownMenuItem(
                         value: 'MUST_FIX',
-                        child: Text('Bắt buộc sửa'),
+                        child: Text(context.tr('Bắt buộc sửa')),
                       ),
                       DropdownMenuItem(
                         value: 'CLARIFY',
@@ -719,7 +725,7 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                     Expanded(
                       child: OutlinedButton(
                         onPressed: () => Navigator.pop(sheetCtx),
-                        child: const Text('Hủy'),
+                        child: Text(context.tr('Hủy')),
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -844,7 +850,7 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                   Expanded(
                     child: OutlinedButton(
                       onPressed: () => Navigator.pop(sheetCtx),
-                      child: const Text('Hủy'),
+                      child: Text(context.tr('Hủy')),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -1048,7 +1054,7 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                   Expanded(
                     child: OutlinedButton(
                       onPressed: () => Navigator.pop(sheetCtx),
-                      child: const Text('Hủy'),
+                      child: Text(context.tr('Hủy')),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -1105,8 +1111,8 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                     key: const Key('annotation-convert-title-field'),
                     controller: titleCtrl,
                     maxLength: 250,
-                    decoration: const InputDecoration(
-                      labelText: 'Tên công việc',
+                    decoration: InputDecoration(
+                      labelText: context.tr('Tên công việc'),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -1115,7 +1121,7 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                       key: const Key('annotation-bound-milestone-lock'),
                       padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(
-                        color: AppColors.infoBg,
+                        color: context.pmsInfoBg,
                         borderRadius: BorderRadius.circular(
                           AcademicTokens.radiusControl,
                         ),
@@ -1145,10 +1151,10 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                                   boundMilestoneTitle.isNotEmpty
                                       ? boundMilestoneTitle
                                       : 'Mốc tiến độ gắn theo tài liệu',
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 13.5,
                                     fontWeight: FontWeight.w600,
-                                    color: AppColors.text,
+                                    color: context.pmsText,
                                   ),
                                 ),
                               ],
@@ -1182,16 +1188,22 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                   DropdownButtonFormField<String>(
                     initialValue: priority,
                     decoration: const InputDecoration(labelText: 'Độ ưu tiên'),
-                    items: const [
-                      DropdownMenuItem(value: 'LOW', child: Text('Thấp')),
+                    items: [
+                      DropdownMenuItem(
+                        value: 'LOW',
+                        child: Text(context.tr('Thấp')),
+                      ),
                       DropdownMenuItem(
                         value: 'MEDIUM',
-                        child: Text('Trung bình'),
+                        child: Text(context.tr('Trung bình')),
                       ),
-                      DropdownMenuItem(value: 'HIGH', child: Text('Cao')),
+                      DropdownMenuItem(
+                        value: 'HIGH',
+                        child: Text(context.tr('Cao')),
+                      ),
                       DropdownMenuItem(
                         value: 'CRITICAL',
-                        child: Text('Khẩn cấp'),
+                        child: Text(context.tr('Khẩn cấp')),
                       ),
                     ],
                     onChanged: (v) {
@@ -1206,9 +1218,9 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                       labelText: 'Phân loại công việc (tùy chọn)',
                     ),
                     items: [
-                      const DropdownMenuItem<String?>(
+                      DropdownMenuItem<String?>(
                         value: null,
-                        child: Text('Mặc định'),
+                        child: Text(context.tr('Mặc định')),
                       ),
                       for (final cat in v4TaskCategories)
                         DropdownMenuItem<String?>(
@@ -1237,9 +1249,9 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                         padding: const EdgeInsets.only(top: 6),
                         child: Text(
                           'Khung thời gian Mốc: ${msStart != null ? displayDate(msStart) : '—'} → ${msEnd != null ? displayDate(msEnd) : '—'}',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 12,
-                            color: AppColors.textMuted,
+                            color: context.pmsTextMuted,
                           ),
                         ),
                       );
@@ -1396,12 +1408,12 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                   ),
                   if (majors.length > 1) ...[
                     const SizedBox(height: 10),
-                    const Text(
+                    Text(
                       'Chuyên ngành thực hiện',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
-                        color: AppColors.text,
+                        color: context.pmsText,
                       ),
                     ),
                     const SizedBox(height: 6),
@@ -1444,12 +1456,12 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                   ],
                   if (members.isNotEmpty) ...[
                     const SizedBox(height: 10),
-                    const Text(
+                    Text(
                       'Người phụ trách (tùy chọn)',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
-                        color: AppColors.text,
+                        color: context.pmsText,
                       ),
                     ),
                     const SizedBox(height: 6),
@@ -1614,7 +1626,7 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
         if (!didPop) Navigator.pop(context, _changed);
       },
       child: KeyboardSafeSheet(
-        title: 'Nhận xét tài liệu',
+        title: context.tr('Nhận xét tài liệu'),
         maxHeightFraction: 0.92,
         footer: canAuthorNow
             ? SizedBox(
@@ -1632,10 +1644,10 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
           children: [
             Text(
               '${widget.documentTitle} · Phiên bản v${widget.fileVersion}',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13.5,
                 fontWeight: FontWeight.w600,
-                color: AppColors.textMuted,
+                color: context.pmsTextMuted,
               ),
             ),
             const SizedBox(height: 10),
@@ -1663,20 +1675,23 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                 children: [
                   if (!_isStudent && draftCount > 0)
                     StatusBadge('Nháp: $draftCount', tone: StatusTone.warning),
-                  StatusBadge(
-                    'Đang mở: ${openCount + reopenedCount}',
-                    tone: (openCount + reopenedCount) > 0
-                        ? StatusTone.danger
-                        : StatusTone.neutral,
-                  ),
-                  StatusBadge(
-                    'SV báo sửa: $resolvedCount',
-                    tone: StatusTone.info,
-                  ),
-                  StatusBadge(
-                    'Đã xác nhận: $verifiedCount',
-                    tone: StatusTone.success,
-                  ),
+                  if (openCount + reopenedCount > 0)
+                    StatusBadge(
+                      'Đang mở: ${openCount + reopenedCount}',
+                      tone: (openCount + reopenedCount) > 0
+                          ? StatusTone.danger
+                          : StatusTone.neutral,
+                    ),
+                  if (resolvedCount > 0)
+                    StatusBadge(
+                      'SV báo sửa: $resolvedCount',
+                      tone: StatusTone.info,
+                    ),
+                  if (verifiedCount > 0)
+                    StatusBadge(
+                      'Đã xác nhận: $verifiedCount',
+                      tone: StatusTone.success,
+                    ),
                 ],
               ),
               if (_revisionChecklist != null &&
@@ -1704,7 +1719,7 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                         : const <Json>[];
                     return Surface(
                       key: const Key('annotation-revision-checklist-card'),
-                      color: AppColors.infoBg,
+                      color: context.pmsInfoBg,
                       borderColor: AppColors.infoBorder,
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1781,9 +1796,9 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                                         'Tr.${prev['pageNumber'] ?? 1}: ${textOf(prev, 'commentBody', textOf(prev, 'commentText', textOf(prev, 'body', 'Nhận xét')))}',
                                         maxLines: 2,
                                         overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                           fontSize: 12.5,
-                                          color: AppColors.textSoft,
+                                          color: context.pmsTextSoft,
                                         ),
                                       ),
                                     ),
@@ -1800,17 +1815,17 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
               if (canAuthorNow && draftCount > 0) ...[
                 const SizedBox(height: 12),
                 Surface(
-                  color: AppColors.infoBg,
+                  color: context.pmsInfoBg,
                   borderColor: AppColors.infoBorder,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Text(
                         'Bạn đang có $draftCount nhận xét ở trạng thái Nháp chưa gửi cho nhóm.',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
-                          color: AppColors.text,
+                          color: context.pmsText,
                         ),
                       ),
                       SwitchListTile(
@@ -1845,9 +1860,9 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                 runSpacing: 8,
                 children: [
                   for (final entry in [
-                    const MapEntry('ALL', 'Tất cả'),
-                    const MapEntry('MUST_FIX', 'Bắt buộc sửa'),
-                    const MapEntry('OPEN', 'Chưa xong'),
+                    MapEntry('ALL', context.tr('Tất cả')),
+                    MapEntry('MUST_FIX', context.tr('Bắt buộc sửa')),
+                    MapEntry('OPEN', context.tr('Chưa xong')),
                     if (!_isStudent && draftCount > 0)
                       const MapEntry('DRAFT', 'Nháp'),
                   ])
@@ -1882,6 +1897,12 @@ class _DocumentAnnotationsSheetState extends State<DocumentAnnotationsSheet> {
                     onDeleteDraft: () => _deleteDraft(idOf(item)),
                     onConvertToTask: () => _convertToTask(item),
                     onReply: () => _addReply(idOf(item)),
+                    onJump: widget.onJump == null
+                        ? null
+                        : (page, quote) {
+                            Navigator.pop(context, _changed);
+                            widget.onJump!(page, quote);
+                          },
                   ),
                   const SizedBox(height: 10),
                 ],
@@ -1909,6 +1930,7 @@ class _AnnotationCard extends StatelessWidget {
     required this.onDeleteDraft,
     required this.onConvertToTask,
     required this.onReply,
+    this.onJump,
   });
 
   final AuthController auth;
@@ -1925,6 +1947,7 @@ class _AnnotationCard extends StatelessWidget {
   final VoidCallback onDeleteDraft;
   final VoidCallback onConvertToTask;
   final VoidCallback onReply;
+  final void Function(int, String)? onJump;
 
   @override
   Widget build(BuildContext context) {
@@ -1933,6 +1956,7 @@ class _AnnotationCard extends StatelessWidget {
     final severity = textOf(item, 'severity', 'MUST_FIX').toUpperCase();
     final visibility = textOf(item, 'visibility', 'PUBLISHED').toUpperCase();
     final status = textOf(item, 'status', 'OPEN').toUpperCase();
+    final jump = onJump;
     final quote = textOf(item, 'quoteText', '');
     final resolutionNote = textOf(item, 'resolutionNote', '');
     final linkedTaskId = (item['linkedTaskId'] as num?)?.toInt();
@@ -1978,12 +2002,22 @@ class _AnnotationCard extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               '${textOf(item, 'authorName', 'Giảng viên')} · ${_authorRoleLabel(item['authorRole'] as String?)}',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w600,
-                color: AppColors.textMuted,
+                color: context.pmsTextMuted,
               ),
             ),
+            if (jump != null)
+              TextButton.icon(
+                icon: const Icon(Icons.my_location_outlined),
+                label: Text(
+                  '${context.tr('Xem vị trí')} · ${context.tr('Trang')} $page',
+                ),
+                onPressed: () {
+                  jump(page, quote);
+                },
+              ),
             if (quote.isNotEmpty) ...[
               const SizedBox(height: 6),
               Container(
@@ -1992,7 +2026,7 @@ class _AnnotationCard extends StatelessWidget {
                   vertical: 6,
                 ),
                 decoration: BoxDecoration(
-                  color: AppColors.surfaceMuted,
+                  color: context.pmsSurfaceMuted,
                   borderRadius: BorderRadius.circular(8),
                   border: const Border(
                     left: BorderSide(color: AppColors.primary, width: 3),
@@ -2000,10 +2034,10 @@ class _AnnotationCard extends StatelessWidget {
                 ),
                 child: Text(
                   '“$quote”',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12.5,
                     fontStyle: FontStyle.italic,
-                    color: AppColors.textMuted,
+                    color: context.pmsTextMuted,
                   ),
                 ),
               ),
@@ -2011,7 +2045,7 @@ class _AnnotationCard extends StatelessWidget {
             const SizedBox(height: 6),
             Text(
               textOf(item, 'commentBody'),
-              style: const TextStyle(fontSize: 14, color: AppColors.text),
+              style: TextStyle(fontSize: 14, color: context.pmsText),
             ),
             if (resolutionNote.isNotEmpty) ...[
               const SizedBox(height: 8),
@@ -2027,10 +2061,7 @@ class _AnnotationCard extends StatelessWidget {
               const SizedBox(height: 4),
               Text(
                 'SV báo sửa: ${textOf(item, 'resolvedByName', 'Sinh viên')}${item['resolvedAt'] != null ? ' · ${displayDate(item['resolvedAt'])}' : ''}',
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: AppColors.textMuted,
-                ),
+                style: TextStyle(fontSize: 12, color: context.pmsTextMuted),
               ),
             ],
             if (textOf(item, 'verifiedByName', '').isNotEmpty ||
@@ -2053,18 +2084,18 @@ class _AnnotationCard extends StatelessWidget {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Icon(
+                      Icon(
                         Icons.subdirectory_arrow_right,
                         size: 16,
-                        color: AppColors.textMuted,
+                        color: context.pmsTextMuted,
                       ),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
                           '${textOf(reply, 'authorName', '')}: ${textOf(reply, 'body', '')}',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 13,
-                            color: AppColors.text,
+                            color: context.pmsText,
                           ),
                         ),
                       ),
@@ -2081,14 +2112,14 @@ class _AnnotationCard extends StatelessWidget {
                   FilledButton(
                     key: Key('annotation-resolve-$id'),
                     onPressed: mutating ? null : onResolve,
-                    child: const Text('Báo đã khắc phục'),
+                    child: Text(context.tr('Báo đã khắc phục')),
                   ),
                 if (canStudentConvert)
                   OutlinedButton.icon(
                     key: Key('annotation-convert-$id'),
                     onPressed: mutating ? null : onConvertToTask,
                     icon: const Icon(Icons.add_task_outlined, size: 16),
-                    label: const Text('Tạo công việc'),
+                    label: Text(context.tr('Tạo công việc')),
                   ),
                 if (canLecturerVerify) ...[
                   FilledButton(
@@ -2129,7 +2160,7 @@ class _AnnotationCard extends StatelessWidget {
                     key: Key('annotation-reply-$id'),
                     onPressed: mutating ? null : onReply,
                     icon: const Icon(Icons.reply_outlined, size: 16),
-                    label: const Text('Trả lời'),
+                    label: Text(context.tr('Trả lời')),
                   ),
                 if (linkedTaskId != null && linkedTaskId > 0)
                   TextButton.icon(
@@ -2144,7 +2175,7 @@ class _AnnotationCard extends StatelessWidget {
                       ),
                     ),
                     icon: const Icon(Icons.task_alt_outlined, size: 16),
-                    label: const Text('Mở công việc liên kết'),
+                    label: Text(context.tr('Mở công việc liên kết')),
                   ),
               ],
             ),

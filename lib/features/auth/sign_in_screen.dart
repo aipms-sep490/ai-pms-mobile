@@ -1,3 +1,5 @@
+import '../../ui/preferences.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
@@ -179,12 +181,12 @@ class _SignInScreenState extends State<SignInScreen> {
                                           vertical: 6,
                                         ),
                                         decoration: BoxDecoration(
-                                          color: AppColors.surface,
+                                          color: context.pmsSurface,
                                           borderRadius: BorderRadius.circular(
                                             999,
                                           ),
                                           border: Border.all(
-                                            color: AppColors.border,
+                                            color: context.pmsBorder,
                                           ),
                                           boxShadow: const [
                                             BoxShadow(
@@ -209,7 +211,7 @@ class _SignInScreenState extends State<SignInScreen> {
                                               ),
                                             ),
                                             const SizedBox(width: 8),
-                                            const Flexible(
+                                            Flexible(
                                               child: Text(
                                                 'AI-PMS',
                                                 maxLines: 1,
@@ -218,7 +220,7 @@ class _SignInScreenState extends State<SignInScreen> {
                                                   fontSize: 15,
                                                   fontWeight: FontWeight.w800,
                                                   letterSpacing: -0.2,
-                                                  color: AppColors.navy,
+                                                  color: context.pmsNavy,
                                                 ),
                                               ),
                                             ),
@@ -235,17 +237,17 @@ class _SignInScreenState extends State<SignInScreen> {
                                             height: 1.18,
                                             fontWeight: FontWeight.w800,
                                             letterSpacing: -0.4,
-                                            color: AppColors.navy,
+                                            color: context.pmsNavy,
                                           ),
                                         ),
                                       ),
                                       const SizedBox(height: 6),
-                                      const Text(
+                                      Text(
                                         'Đồng hành cùng đồ án tốt nghiệp của bạn.',
                                         style: TextStyle(
                                           fontSize: 13.5,
                                           height: 1.4,
-                                          color: AppColors.textMuted,
+                                          color: context.pmsTextMuted,
                                         ),
                                       ),
                                     ],
@@ -261,15 +263,15 @@ class _SignInScreenState extends State<SignInScreen> {
                           // Full-Height Bottom Sheet stretching cleanly to the bottom edge
                           Expanded(
                             child: Container(
-                              decoration: const BoxDecoration(
-                                color: AppColors.surface,
+                              decoration: BoxDecoration(
+                                color: context.pmsSurface,
                                 borderRadius: BorderRadius.vertical(
                                   top: Radius.circular(28),
                                 ),
                                 border: Border(
-                                  top: BorderSide(color: AppColors.border),
-                                  left: BorderSide(color: AppColors.border),
-                                  right: BorderSide(color: AppColors.border),
+                                  top: BorderSide(color: context.pmsBorder),
+                                  left: BorderSide(color: context.pmsBorder),
+                                  right: BorderSide(color: context.pmsBorder),
                                 ),
                                 boxShadow: [
                                   BoxShadow(
@@ -303,7 +305,7 @@ class _SignInScreenState extends State<SignInScreen> {
                                                   width: 40,
                                                   height: 4,
                                                   decoration: BoxDecoration(
-                                                    color: AppColors.border,
+                                                    color: context.pmsBorder,
                                                     borderRadius:
                                                         BorderRadius.circular(
                                                           999,
@@ -359,7 +361,7 @@ class _SignInScreenState extends State<SignInScreen> {
                                               ),
                                               style: OutlinedButton.styleFrom(
                                                 backgroundColor:
-                                                    AppColors.infoBg,
+                                                    context.pmsInfoBg,
                                                 foregroundColor:
                                                     AppColors.primary,
                                                 side: const BorderSide(
@@ -407,8 +409,14 @@ class _SignInScreenState extends State<SignInScreen> {
                                                         alignment:
                                                             Alignment.center,
                                                         decoration: BoxDecoration(
-                                                          color:
-                                                              AppColors.surface,
+                                                          color: context
+                                                              .adaptive(
+                                                                AppColors
+                                                                    .surface,
+                                                                const Color(
+                                                                  0xff1b2636,
+                                                                ),
+                                                              ),
                                                           borderRadius:
                                                               BorderRadius.circular(
                                                                 6,
@@ -450,18 +458,18 @@ class _SignInScreenState extends State<SignInScreen> {
                                               children: [
                                                 const Divider(),
                                                 Container(
-                                                  color: AppColors.surface,
+                                                  color: context.pmsSurface,
                                                   padding:
                                                       const EdgeInsets.symmetric(
                                                         horizontal: 12,
                                                       ),
-                                                  child: const Text(
+                                                  child: Text(
                                                     'hoặc bằng mật khẩu',
                                                     textAlign: TextAlign.center,
                                                     style: TextStyle(
                                                       fontSize: 12.5,
                                                       color:
-                                                          AppColors.textMuted,
+                                                          context.pmsTextMuted,
                                                     ),
                                                   ),
                                                 ),
@@ -532,7 +540,9 @@ class _SignInScreenState extends State<SignInScreen> {
                                                         TextInputAction.done,
                                                     decoration: InputDecoration(
                                                       hintText: 'Nhập mật khẩu',
-                                                      labelText: 'Mật khẩu',
+                                                      labelText: context.tr(
+                                                        'Mật khẩu',
+                                                      ),
                                                       prefixIcon: const Icon(
                                                         Icons.lock_outline,
                                                         size: 20,
@@ -593,8 +603,10 @@ class _SignInScreenState extends State<SignInScreen> {
                                                                     ),
                                                               ),
                                                             ),
-                                                      child: const Text(
-                                                        'Quên mật khẩu?',
+                                                      child: Text(
+                                                        context.tr(
+                                                          'Quên mật khẩu?',
+                                                        ),
                                                       ),
                                                     ),
                                                   ),
@@ -636,7 +648,9 @@ class _SignInScreenState extends State<SignInScreen> {
                                                           child: Text(
                                                             _busy
                                                                 ? 'Đang đăng nhập…'
-                                                                : 'Đăng nhập',
+                                                                : context.tr(
+                                                                    'Đăng nhập',
+                                                                  ),
                                                             textAlign: TextAlign
                                                                 .center,
                                                           ),
@@ -685,13 +699,13 @@ class _SignInScreenState extends State<SignInScreen> {
                                                         ),
                                                   ),
                                                 ),
-                                                const Text(
+                                                Text(
                                                   'Dành cho Sinh viên, Giảng viên & Bộ môn FPTU',
                                                   textAlign: TextAlign.center,
                                                   style: TextStyle(
                                                     fontSize: 12.5,
                                                     fontWeight: FontWeight.w500,
-                                                    color: AppColors.textMuted,
+                                                    color: context.pmsTextMuted,
                                                   ),
                                                 ),
                                               ],
@@ -745,9 +759,9 @@ class _LoginJourneyStepper extends StatelessWidget {
           vertical: compact ? 12 : 14,
         ),
         decoration: BoxDecoration(
-          color: AppColors.background,
+          color: context.pmsBackground,
           borderRadius: BorderRadius.circular(AcademicTokens.radiusCard),
-          border: Border.all(color: AppColors.border),
+          border: Border.all(color: context.pmsBorder),
         ),
         child: compact
             ? Wrap(
@@ -802,7 +816,7 @@ class _JourneyNode extends StatelessWidget {
   Widget build(BuildContext context) {
     final isGold = step.tone == _JourneyStepTone.gold;
     final bg = switch (step.tone) {
-      _JourneyStepTone.primary => AppColors.infoBg,
+      _JourneyStepTone.primary => context.pmsInfoBg,
       _JourneyStepTone.confirm => AppColors.successBg,
       _JourneyStepTone.gold => AppColors.warningBg,
     };
@@ -816,7 +830,7 @@ class _JourneyNode extends StatelessWidget {
       _JourneyStepTone.confirm => AppColors.confirm,
       _JourneyStepTone.gold => AppColors.warning,
     };
-    final labelColor = isGold ? AppColors.warning : AppColors.textSoft;
+    final labelColor = isGold ? AppColors.warning : context.pmsTextSoft;
 
     return Column(
       mainAxisSize: MainAxisSize.min,

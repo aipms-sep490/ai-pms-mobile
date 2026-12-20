@@ -1,3 +1,5 @@
+import 'preferences.dart';
+
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
@@ -144,13 +146,13 @@ class AcademicHeroCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-    color: AppColors.surface,
+    color: context.pmsSurface,
     elevation: 1,
     shadowColor: AppColors.cardShadow,
     surfaceTintColor: Colors.transparent,
     shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(AcademicTokens.radiusCard),
-      side: const BorderSide(color: AppColors.border),
+      side: BorderSide(color: context.pmsBorder),
     ),
     clipBehavior: Clip.antiAlias,
     child: DecoratedBox(
@@ -159,7 +161,7 @@ class AcademicHeroCard extends StatelessWidget {
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           stops: const [0.0, 0.42],
-          colors: [AppColors.primarySoft.withAlpha(70), AppColors.surface],
+          colors: [context.pmsPrimarySoft.withAlpha(70), context.pmsSurface],
         ),
       ),
       child: Column(
@@ -400,7 +402,7 @@ class MajorTag extends StatelessWidget {
     bool hasAny(Set<String> candidates) =>
         candidates.any((c) => rawKey == c || tokens.contains(c));
     final customBg = custom != null
-        ? Color.alphaBlend(custom.withAlpha(24), AppColors.surface)
+        ? Color.alphaBlend(custom.withAlpha(24), context.pmsSurface)
         : null;
     final (fg, bg) = custom != null
         ? (_ensureAccessibleForeground(custom, customBg!), customBg)
@@ -483,7 +485,7 @@ class NavyHeroCard extends StatelessWidget {
     final haloColor = accentColor ?? AppColors.primary;
     return Container(
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
+        gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [AppColors.navyRaised, AppColors.navy, AppColors.navyDeep],
@@ -660,7 +662,7 @@ class InitialsAvatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final hash = name.codeUnits.fold<int>(0, (acc, c) => acc + c);
     final (fg, bg) = isGroup
-        ? (AppColors.primary, AppColors.primarySoft)
+        ? (AppColors.primary, context.pmsPrimarySoft)
         : _palettes[hash % _palettes.length];
     final effectiveBg = darkSurface ? AppColors.navyRaised : bg;
     final effectiveFg = darkSurface ? AppColors.amber : fg;
@@ -806,14 +808,14 @@ class _QuickActionTile extends StatelessWidget {
       enabled: !disabled,
       child: Material(
         key: item.key,
-        color: AppColors.surface,
+        color: context.pmsSurface,
         elevation: 1,
         shadowColor: AppColors.cardShadow,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
           side: BorderSide(
-            color: disabled ? AppColors.border : border.withAlpha(110),
+            color: disabled ? context.pmsBorder : border.withAlpha(110),
           ),
         ),
         clipBehavior: Clip.antiAlias,
@@ -831,14 +833,14 @@ class _QuickActionTile extends StatelessWidget {
                       width: 38,
                       height: 38,
                       decoration: BoxDecoration(
-                        color: disabled ? AppColors.surfaceMuted : bg,
+                        color: disabled ? context.pmsSurfaceMuted : bg,
                         borderRadius: BorderRadius.circular(11),
                       ),
                       alignment: Alignment.center,
                       child: Icon(
                         item.icon,
                         size: 20,
-                        color: disabled ? AppColors.textMuted : fg,
+                        color: disabled ? context.pmsTextMuted : fg,
                       ),
                     ),
                   ),
@@ -862,8 +864,8 @@ class _QuickActionTile extends StatelessWidget {
                                 height: 1.3,
                                 fontWeight: FontWeight.w700,
                                 color: disabled
-                                    ? AppColors.textMuted
-                                    : AppColors.text,
+                                    ? context.pmsTextMuted
+                                    : context.pmsText,
                               ),
                             ),
                             if (item.badge != null)
@@ -877,10 +879,10 @@ class _QuickActionTile extends StatelessWidget {
                             item.subtitle!,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 11.5,
                               height: 1.3,
-                              color: AppColors.textMuted,
+                              color: context.pmsTextMuted,
                             ),
                           ),
                         ],
@@ -918,13 +920,13 @@ class EmptyStateCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final (fg, bg, border) = statusTonePalette(tone);
     return Material(
-      color: AppColors.surface,
+      color: context.pmsSurface,
       elevation: 1,
       shadowColor: AppColors.cardShadow,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(18),
-        side: const BorderSide(color: AppColors.border),
+        side: BorderSide(color: context.pmsBorder),
       ),
       clipBehavior: Clip.antiAlias,
       child: Padding(
@@ -946,21 +948,21 @@ class EmptyStateCard extends StatelessWidget {
             const SizedBox(height: 14),
             Text(
               title,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 15,
                 height: 1.4,
                 fontWeight: FontWeight.w700,
-                color: AppColors.text,
+                color: context.pmsText,
               ),
             ),
             if (subtitle != null && subtitle!.isNotEmpty) ...[
               const SizedBox(height: 6),
               Text(
                 subtitle!,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 13.5,
                   height: 1.5,
-                  color: AppColors.textMuted,
+                  color: context.pmsTextMuted,
                 ),
               ),
             ],
@@ -1002,18 +1004,18 @@ class SkeletonList extends StatelessWidget {
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: AppColors.surface,
+              color: context.pmsSurface,
               borderRadius: BorderRadius.circular(AcademicTokens.radiusCard),
-              border: Border.all(color: AppColors.border),
+              border: Border.all(color: context.pmsBorder),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _bar(0.35, height: 11, color: AppColors.surfaceMuted),
+                _bar(0.35, height: 11, color: context.pmsSurfaceMuted),
                 const SizedBox(height: 12),
-                _bar(0.75, height: 18, color: AppColors.border),
+                _bar(0.75, height: 18, color: context.pmsBorder),
                 const SizedBox(height: 14),
-                _bar(1.0, height: 8, color: AppColors.surfaceMuted),
+                _bar(1.0, height: 8, color: context.pmsSurfaceMuted),
               ],
             ),
           ),
@@ -1023,9 +1025,9 @@ class SkeletonList extends StatelessWidget {
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: AppColors.surface,
+              color: context.pmsSurface,
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppColors.border),
+              border: Border.all(color: context.pmsBorder),
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1034,7 +1036,7 @@ class SkeletonList extends StatelessWidget {
                   width: 40,
                   height: 40,
                   decoration: BoxDecoration(
-                    color: AppColors.surfaceMuted,
+                    color: context.pmsSurfaceMuted,
                     borderRadius: BorderRadius.circular(12),
                   ),
                 ),
@@ -1086,13 +1088,13 @@ class InfoMetaGrid extends StatelessWidget {
   Widget build(BuildContext context) {
     if (items.isEmpty) return const SizedBox.shrink();
     return Material(
-      color: AppColors.surface,
+      color: context.pmsSurface,
       elevation: 1,
       shadowColor: AppColors.cardShadow,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(18),
-        side: const BorderSide(color: AppColors.border),
+        side: BorderSide(color: context.pmsBorder),
       ),
       clipBehavior: Clip.antiAlias,
       child: Padding(
@@ -1102,9 +1104,9 @@ class InfoMetaGrid extends StatelessWidget {
           children: [
             for (var i = 0; i < items.length; i++) ...[
               if (i > 0)
-                const Padding(
+                Padding(
                   padding: EdgeInsets.symmetric(vertical: 10),
-                  child: Divider(height: 1, color: AppColors.border),
+                  child: Divider(height: 1, color: context.pmsBorder),
                 ),
               _InfoMetaRow(item: items[i]),
             ],
@@ -1145,20 +1147,20 @@ class _InfoMetaRow extends StatelessWidget {
             children: [
               Text(
                 item.label,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
-                  color: AppColors.textMuted,
+                  color: context.pmsTextMuted,
                 ),
               ),
               const SizedBox(height: 2),
               Text(
                 item.value,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 14.5,
                   height: 1.4,
                   fontWeight: FontWeight.w600,
-                  color: AppColors.text,
+                  color: context.pmsText,
                 ),
               ),
             ],
@@ -1196,13 +1198,13 @@ class ProgressBarRow extends StatelessWidget {
     final labelStyle = TextStyle(
       fontSize: 12.5,
       fontWeight: FontWeight.w600,
-      color: darkSurface ? AppColors.onNavyMuted : AppColors.textSoft,
+      color: darkSurface ? AppColors.onNavyMuted : context.pmsTextSoft,
     );
     final valueStyle = TextStyle(
       fontSize: 13.5,
       fontWeight: FontWeight.w800,
       fontFeatures: const [FontFeature.tabularFigures()],
-      color: darkSurface ? AppColors.onNavy : AppColors.navy,
+      color: darkSurface ? AppColors.onNavy : context.pmsNavy,
     );
     return MergeSemantics(
       child: Column(
@@ -1306,13 +1308,13 @@ class FormSectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-    color: AppColors.surface,
+    color: context.pmsSurface,
     elevation: 1,
     shadowColor: AppColors.cardShadow,
     surfaceTintColor: Colors.transparent,
     shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(18),
-      side: const BorderSide(color: AppColors.border),
+      side: BorderSide(color: context.pmsBorder),
     ),
     clipBehavior: Clip.antiAlias,
     child: Padding(
@@ -1337,11 +1339,15 @@ class FormSectionCard extends StatelessWidget {
                         width: 34,
                         height: 34,
                         decoration: BoxDecoration(
-                          color: AppColors.primarySoft,
+                          color: context.pmsPrimarySoft,
                           borderRadius: BorderRadius.circular(10),
                         ),
                         alignment: Alignment.center,
-                        child: Icon(icon, size: 18, color: AppColors.primary),
+                        child: Icon(
+                          icon,
+                          size: 18,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -1353,10 +1359,10 @@ class FormSectionCard extends StatelessWidget {
                             header: true,
                             child: Text(
                               title,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 15.5,
                                 fontWeight: FontWeight.w700,
-                                color: AppColors.navy,
+                                color: context.pmsNavy,
                               ),
                             ),
                           ),
@@ -1364,9 +1370,9 @@ class FormSectionCard extends StatelessWidget {
                             const SizedBox(height: 2),
                             Text(
                               subtitle!,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12.5,
-                                color: AppColors.textMuted,
+                                color: context.pmsTextMuted,
                               ),
                             ),
                           ],
@@ -1408,7 +1414,7 @@ class DateBadge extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
         decoration: BoxDecoration(
-          color: urgent ? AppColors.dangerSoft : AppColors.primarySoft,
+          color: urgent ? AppColors.dangerSoft : context.pmsPrimarySoft,
           borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
           border: Border.all(
             color: urgent ? AppColors.dangerBorder : AppColors.infoBorder,
@@ -1439,7 +1445,7 @@ class DateBadge extends StatelessWidget {
                   height: 1.15,
                   fontWeight: FontWeight.w800,
                   fontFeatures: const [FontFeature.tabularFigures()],
-                  color: urgent ? AppColors.danger : AppColors.navy,
+                  color: urgent ? AppColors.danger : context.pmsNavy,
                 ),
               ),
             ),
@@ -1556,13 +1562,13 @@ class AcademicFileRow extends StatelessWidget {
                   format == 'CSV' ||
                   format == 'ZIP'
               ? formatBorder.withAlpha(170)
-              : AppColors.border);
+              : context.pmsBorder);
 
     final scanBadge = normalizedScan.isEmpty
         ? null
         : switch (normalizedScan) {
-            'READY' || 'CLEAN' => const StatusBadge(
-              'Đã quét an toàn',
+            'READY' || 'CLEAN' => StatusBadge(
+              context.tr('Đã quét an toàn'),
               tone: StatusTone.success,
               icon: Icons.verified_user_outlined,
             ),
@@ -1582,7 +1588,7 @@ class AcademicFileRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
-        color: AppColors.surface,
+        color: context.pmsSurface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
           side: BorderSide(color: cardBorder),
@@ -1620,11 +1626,11 @@ class AcademicFileRow extends StatelessWidget {
                           fileName,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 13.5,
                             height: 1.35,
                             fontWeight: FontWeight.w700,
-                            color: AppColors.text,
+                            color: context.pmsText,
                           ),
                         ),
                         const SizedBox(height: 5),
@@ -1637,9 +1643,9 @@ class AcademicFileRow extends StatelessWidget {
                             if (sizeLabel.isNotEmpty)
                               Text(
                                 sizeLabel,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 12,
-                                  color: AppColors.textMuted,
+                                  color: context.pmsTextMuted,
                                 ),
                               ),
                             ?scanBadge,
@@ -1653,9 +1659,9 @@ class AcademicFileRow extends StatelessWidget {
                             subtitle!,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 12,
-                              color: AppColors.textMuted,
+                              color: context.pmsTextMuted,
                             ),
                           ),
                         ],
@@ -1711,18 +1717,22 @@ class SectionHeader extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (icon != null) ...[
-                Icon(icon, size: 18, color: AppColors.primary),
+                Icon(
+                  icon,
+                  size: 18,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
                 const SizedBox(width: 7),
               ],
               Flexible(
                 child: Text(
                   title,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 17.5,
                     height: 1.35,
                     fontWeight: FontWeight.w800,
                     letterSpacing: -0.25,
-                    color: AppColors.navy,
+                    color: context.pmsNavy,
                   ),
                 ),
               ),
@@ -1754,12 +1764,12 @@ class CompactLiveDot extends StatelessWidget {
         ? AppColors.success
         : reconnecting
         ? AppColors.warning
-        : AppColors.textMuted;
+        : context.pmsTextMuted;
     final bg = connected
         ? AppColors.successBg
         : reconnecting
         ? AppColors.warningBg
-        : AppColors.surfaceMuted;
+        : context.pmsSurfaceMuted;
     final label = connected
         ? 'Đang kết nối trực tiếp'
         : reconnecting
@@ -1825,9 +1835,9 @@ class EntityIdentityStrip extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.all(14),
     decoration: BoxDecoration(
-      color: AppColors.surface,
+      color: context.pmsSurface,
       borderRadius: BorderRadius.circular(16),
-      border: Border.all(color: AppColors.border),
+      border: Border.all(color: context.pmsBorder),
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1849,11 +1859,11 @@ class EntityIdentityStrip extends StatelessWidget {
         const SizedBox(height: 8),
         Text(
           title,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 16,
             height: 1.35,
             fontWeight: FontWeight.w800,
-            color: AppColors.navy,
+            color: context.pmsNavy,
           ),
         ),
       ],
@@ -1932,12 +1942,12 @@ class LiveStatusPill extends StatelessWidget {
         ? AppColors.success
         : reconnecting
         ? AppColors.warning
-        : AppColors.textMuted;
+        : context.pmsTextMuted;
     final bg = connected
         ? AppColors.successBg
         : reconnecting
         ? AppColors.warningBg
-        : AppColors.surfaceMuted;
+        : context.pmsSurfaceMuted;
     final label = connected
         ? 'Trực tiếp'
         : reconnecting

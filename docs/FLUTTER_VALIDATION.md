@@ -543,3 +543,16 @@ Thực hiện trọn vẹn chu trình kiểm toán chuyên sâu 10 pha trên to�
 
 
 
+
+## 1.5.0+26 · 20/12/2026
+
+- Flutter 3.50.0 trên Windows. Baseline `33da78b` đạt 272 test. Vòng kiểm tra sau sửa đạt 276 test, `flutter analyze` sạch, Android debug và web release build được với `config/staging.json`. Xem kết quả CI trên PR cho commit cuối.
+- `lib/features/workspace/task_editor_screen.dart:483` giữ kiểm tra quyền trước khi lưu. POST `/api/v1/tasks` tại dòng 600. Đã thử giờ UTC+7, thiếu ngành chính, nhãn, phân công và xung đột cập nhật bằng API giả lập.
+- `lib/ui/safe_document_preview_sheet.dart:320` tìm trích dẫn, dòng 345 mở PDF có xác thực. Backend `9746634` khai báo GET `/api/v1/files/{id}/stream-pdf` trong `FilesController.cs:105`, bản minh chứng tại `ReviewGatesController.cs:156` và `/api/v1/projects/{projectId}/document-annotations` tại `DocumentAnnotationsController.cs:15`. Không thay đổi các bảng `tasks`, `files` và `document_annotations` (`AipmsDbContext.cs:1765,499` và `AipmsDbContext.V53SeamlessExecution.cs:32`).
+- `lib/features/meetings/video_meeting_screen.dart:641,835` dùng LiveKit data cho chat trong phòng và phản ứng. Đã kiểm tra gói tin lỗi và quá dài. Chưa xác minh cuộc gọi nhiều thiết bị hoặc biến đổi nền camera.
+- Cài đặt tại `lib/features/profile/profile_screen.dart:899`, màu tối tại `lib/ui/app_theme.dart:834`. Tiếng Anh áp dụng cho điều hướng và các nhãn chính, một số màn hình chuyên sâu và thông báo còn tiếng Việt.
+- Chưa kiểm tra iOS, dữ liệu thật hoặc bản phát hành đã ký trong vòng test cục bộ này.
+
+### LDPlayer 9 · Android 9 API 28
+
+Dùng gói QA độc lập và MockClient, hai trang PDF mẫu có bảng. Đã mở trang 2 qua callback nhận xét và quay về trang 1, đổi theme tối và English, kiểm tra màn tạo việc với tên trống và thiếu ngành chính. Sửa kích thước nút điều hướng PDF, độ tương phản biểu tượng và dịch thêm lỗi nhập liệu sau vòng này. API thật và chất lượng truyền video nhiều máy chưa được xác nhận.

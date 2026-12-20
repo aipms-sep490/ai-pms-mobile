@@ -67,12 +67,12 @@ class PmsV1RoleHeader extends StatelessWidget {
           child: Text(
             title,
             softWrap: true,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 20,
               height: 1.25,
               fontWeight: FontWeight.w700,
               letterSpacing: -0.3,
-              color: AppColors.text,
+              color: context.pmsText,
             ),
           ),
         ),
@@ -117,10 +117,10 @@ class PmsV1RoleHeader extends StatelessWidget {
           Text(
             subtitle!,
             softWrap: true,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12.5,
               height: 1.35,
-              color: AppColors.textMuted,
+              color: context.pmsTextMuted,
             ),
           ),
         ],
@@ -230,10 +230,10 @@ class _PmsV1CampusHeroCardState extends State<PmsV1CampusHeroCard>
       borderRadius: BorderRadius.circular(AcademicTokens.radiusCard),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          gradient: const LinearGradient(
+          gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [AppColors.campusSkyStart, AppColors.campusSkyEnd],
+            colors: [context.pmsCampusSkyStart, context.pmsCampusSkyEnd],
           ),
           borderRadius: BorderRadius.circular(AcademicTokens.radiusCard),
           border: Border.all(color: AppColors.infoBorder),
@@ -313,9 +313,9 @@ class _PmsV1CampusHeroCardState extends State<PmsV1CampusHeroCard>
                         end: Alignment.centerRight,
                         stops: const [0.0, 0.58, 1.0],
                         colors: [
-                          AppColors.campusSkyStart.withAlpha(235),
-                          AppColors.campusSkyStart.withAlpha(170),
-                          AppColors.campusSkyStart.withAlpha(15),
+                          context.pmsCampusSkyStart.withAlpha(235),
+                          context.pmsCampusSkyStart.withAlpha(170),
+                          context.pmsCampusSkyStart.withAlpha(15),
                         ],
                       ),
                     ),
@@ -344,12 +344,12 @@ class _PmsV1CampusHeroCardState extends State<PmsV1CampusHeroCard>
                           widget.title,
                           maxLines: 3,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 21,
                             height: 1.24,
                             fontWeight: FontWeight.w700,
                             letterSpacing: -0.35,
-                            color: AppColors.text,
+                            color: context.pmsText,
                           ),
                         ),
                       ),
@@ -364,11 +364,11 @@ class _PmsV1CampusHeroCardState extends State<PmsV1CampusHeroCard>
                             widget.subtitle!,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 13.5,
                               height: 1.4,
                               fontWeight: FontWeight.w500,
-                              color: AppColors.textSoft,
+                              color: context.pmsTextSoft,
                             ),
                           ),
                         ),
@@ -381,7 +381,7 @@ class _PmsV1CampusHeroCardState extends State<PmsV1CampusHeroCard>
                           widget.onCtaPressed != null) ...[
                         const SizedBox(height: 14),
                         Material(
-                          color: AppColors.surface,
+                          color: context.pmsSurface,
                           borderRadius: BorderRadius.circular(999),
                           elevation: 0,
                           child: InkWell(
@@ -471,11 +471,11 @@ class PmsV1Section extends StatelessWidget {
         theme.brightness == Brightness.dark ||
         MediaQuery.highContrastOf(context);
     return Material(
-      color: useTheme ? theme.colorScheme.surface : AppColors.surface,
+      color: useTheme ? theme.colorScheme.surface : context.pmsSurface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AcademicTokens.radiusCard),
         side: BorderSide(
-          color: useTheme ? theme.dividerColor : AppColors.border,
+          color: useTheme ? theme.dividerColor : context.pmsBorder,
         ),
       ),
       clipBehavior: Clip.antiAlias,
@@ -497,12 +497,12 @@ class PmsV1Section extends StatelessWidget {
                           child: Text(
                             title!,
                             softWrap: true,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 17,
                               height: 1.3,
                               fontWeight: FontWeight.w700,
                               letterSpacing: -0.2,
-                              color: AppColors.text,
+                              color: context.pmsText,
                             ),
                           ),
                         )
@@ -582,12 +582,12 @@ class PmsV1HeadingRow extends StatelessWidget {
       child: Text(
         title,
         softWrap: true,
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 17,
           height: 1.3,
           fontWeight: FontWeight.w700,
           letterSpacing: -0.2,
-          color: AppColors.text,
+          color: context.pmsText,
         ),
       ),
     );
@@ -649,7 +649,7 @@ class PmsV1HairlineRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final trailingColor = trailingTone == null
-        ? AppColors.textMuted
+        ? context.pmsTextMuted
         : statusTonePalette(trailingTone!).$1;
     final row = Material(
       type: MaterialType.transparency,
@@ -667,7 +667,7 @@ class PmsV1HairlineRow extends StatelessWidget {
                   leading!,
                   const SizedBox(width: 12),
                 ] else if (leadingIcon != null) ...[
-                  Icon(leadingIcon, size: 20, color: AppColors.textMuted),
+                  Icon(leadingIcon, size: 20, color: context.pmsTextMuted),
                   const SizedBox(width: 12),
                 ],
                 Expanded(
@@ -678,11 +678,11 @@ class PmsV1HairlineRow extends StatelessWidget {
                       Text(
                         title,
                         softWrap: true,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 15,
                           height: 1.35,
                           fontWeight: FontWeight.w600,
-                          color: AppColors.text,
+                          color: context.pmsText,
                         ),
                       ),
                       if (subtitle != null && subtitle!.trim().isNotEmpty) ...[
@@ -690,10 +690,10 @@ class PmsV1HairlineRow extends StatelessWidget {
                         Text(
                           subtitle!,
                           softWrap: true,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 13,
                             height: 1.35,
-                            color: AppColors.textMuted,
+                            color: context.pmsTextMuted,
                           ),
                         ),
                       ],
@@ -723,10 +723,10 @@ class PmsV1HairlineRow extends StatelessWidget {
                   ],
                   if (onTap != null) ...[
                     const SizedBox(width: 4),
-                    const Icon(
+                    Icon(
                       Icons.chevron_right_rounded,
                       size: 20,
-                      color: AppColors.textMuted,
+                      color: context.pmsTextMuted,
                     ),
                   ],
                 ],
@@ -742,7 +742,7 @@ class PmsV1HairlineRow extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         row,
-        const Divider(height: 1, thickness: 1, color: AppColors.border),
+        Divider(height: 1, thickness: 1, color: context.pmsBorder),
       ],
     );
   }
@@ -801,7 +801,7 @@ class PmsV1AgendaRow extends StatelessWidget {
                       fontFeatures: const [FontFeature.tabularFigures()],
                       color: urgent
                           ? AppColors.v1AttentionText
-                          : AppColors.text,
+                          : context.pmsText,
                     ),
                   ),
                 ),
@@ -824,11 +824,11 @@ class PmsV1AgendaRow extends StatelessWidget {
                         softWrap: true,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 15,
                           height: 1.3,
                           fontWeight: FontWeight.w700,
-                          color: AppColors.text,
+                          color: context.pmsText,
                         ),
                       ),
                       if (subtitle != null && subtitle!.trim().isNotEmpty) ...[
@@ -838,10 +838,10 @@ class PmsV1AgendaRow extends StatelessWidget {
                           softWrap: true,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 13,
                             height: 1.35,
-                            color: AppColors.textMuted,
+                            color: context.pmsTextMuted,
                           ),
                         ),
                       ],
@@ -868,10 +868,10 @@ class PmsV1AgendaRow extends StatelessWidget {
                   ),
                 ] else if (onTap != null) ...[
                   const SizedBox(width: 6),
-                  const Icon(
+                  Icon(
                     Icons.chevron_right_rounded,
                     size: 20,
-                    color: AppColors.textMuted,
+                    color: context.pmsTextMuted,
                   ),
                 ],
               ],
@@ -886,7 +886,7 @@ class PmsV1AgendaRow extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         row,
-        const Divider(height: 1, thickness: 1, color: AppColors.border),
+        Divider(height: 1, thickness: 1, color: context.pmsBorder),
       ],
     );
   }
@@ -917,7 +917,7 @@ class PmsV1CountProgress extends StatelessWidget {
         liveRegion: true,
         child: Text(
           unavailable,
-          style: const TextStyle(fontSize: 14, color: AppColors.textMuted),
+          style: TextStyle(fontSize: 14, color: context.pmsTextMuted),
         ),
       );
     }
@@ -937,20 +937,20 @@ class PmsV1CountProgress extends StatelessWidget {
             children: [
               Text(
                 percent,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 32,
                   height: 1.15,
                   fontWeight: FontWeight.w700,
-                  color: AppColors.text,
+                  color: context.pmsText,
                   fontFeatures: [FontFeature.tabularFigures()],
                 ),
               ),
               Text(
                 '$a/$b $caption',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w500,
-                  color: AppColors.textMuted,
+                  color: context.pmsTextMuted,
                 ),
               ),
             ],
@@ -961,7 +961,7 @@ class PmsV1CountProgress extends StatelessWidget {
             child: LinearProgressIndicator(
               value: value,
               minHeight: 8,
-              backgroundColor: AppColors.surfaceMuted,
+              backgroundColor: context.pmsSurfaceMuted,
               valueColor: AlwaysStoppedAnimation<Color>(
                 pmsV1ActionColor(context),
               ),
@@ -1040,7 +1040,7 @@ class PmsV1ArcGauge extends StatelessWidget {
             child: Text(
               unavailableText,
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 14, color: AppColors.textMuted),
+              style: TextStyle(fontSize: 14, color: context.pmsTextMuted),
             ),
           )
         else
@@ -1061,8 +1061,8 @@ class PmsV1ArcGauge extends StatelessWidget {
                   painter: _V1ArcPainter(
                     progress: v,
                     color: pmsV1ActionColor(context),
-                    trackColor: AppColors.surfaceMuted,
-                    knobFill: AppColors.surface,
+                    trackColor: context.pmsSurfaceMuted,
+                    knobFill: context.pmsSurface,
                   ),
                   child: Align(
                     alignment: const Alignment(0, 0.58),
@@ -1072,11 +1072,11 @@ class PmsV1ArcGauge extends StatelessWidget {
                         Text(
                           displayText,
                           maxLines: 1,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 32,
                             height: 1.1,
                             fontWeight: FontWeight.w700,
-                            color: AppColors.text,
+                            color: context.pmsText,
                             fontFeatures: [FontFeature.tabularFigures()],
                           ),
                         ),
@@ -1085,9 +1085,9 @@ class PmsV1ArcGauge extends StatelessWidget {
                           centerCaption,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 13.5,
-                            color: AppColors.textMuted,
+                            color: context.pmsTextMuted,
                           ),
                         ),
                       ],
@@ -1099,7 +1099,7 @@ class PmsV1ArcGauge extends StatelessWidget {
           ),
         if (leftLabel != null || rightLabel != null) ...[
           const SizedBox(height: 12),
-          const Divider(height: 1, thickness: 1, color: AppColors.border),
+          Divider(height: 1, thickness: 1, color: context.pmsBorder),
           const SizedBox(height: 12),
           IntrinsicHeight(
             child: Row(
@@ -1113,10 +1113,10 @@ class PmsV1ArcGauge extends StatelessWidget {
                     ),
                   ),
                 if (leftLabel != null && rightLabel != null)
-                  const VerticalDivider(
+                  VerticalDivider(
                     width: 1,
                     thickness: 1,
-                    color: AppColors.border,
+                    color: context.pmsBorder,
                   ),
                 if (rightLabel != null)
                   Expanded(
@@ -1164,7 +1164,7 @@ class _ArcStatColumn extends StatelessWidget {
       Text(
         label,
         textAlign: TextAlign.center,
-        style: const TextStyle(fontSize: 13, color: AppColors.textMuted),
+        style: TextStyle(fontSize: 13, color: context.pmsTextMuted),
       ),
     ],
   );
@@ -1268,7 +1268,7 @@ class PmsV1Stepper extends StatelessWidget {
                   height: 2.5,
                   color: steps[i - 1].state == PmsV1StepState.completed
                       ? AppColors.confirm
-                      : AppColors.border,
+                      : context.pmsBorder,
                 ),
               ),
             ),
@@ -1293,24 +1293,24 @@ class _StepNode extends StatelessWidget {
     final (bg, fg, halo) = switch (item.state) {
       PmsV1StepState.completed => (
         AppColors.confirm,
-        AppColors.surface,
+        context.pmsSurface,
         AppColors.successBg,
       ),
       PmsV1StepState.active => (
         AppColors.primary,
-        AppColors.surface,
-        AppColors.primarySoft,
+        context.pmsSurface,
+        context.pmsPrimarySoft,
       ),
       PmsV1StepState.upcoming => (
-        AppColors.surfaceMuted,
-        AppColors.textMuted,
+        context.pmsSurfaceMuted,
+        context.pmsTextMuted,
         Colors.transparent,
       ),
     };
     final labelColor = switch (item.state) {
       PmsV1StepState.completed => AppColors.confirm,
       PmsV1StepState.active => AppColors.primary,
-      PmsV1StepState.upcoming => AppColors.textMuted,
+      PmsV1StepState.upcoming => context.pmsTextMuted,
     };
 
     final node = Column(
@@ -1391,8 +1391,8 @@ class PmsV1UnderlineTabs extends StatelessWidget {
   Widget build(BuildContext context) => Material(
     type: MaterialType.transparency,
     child: DecoratedBox(
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: AppColors.border)),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: context.pmsBorder)),
       ),
       child: Row(
         children: [
@@ -1434,7 +1434,7 @@ class PmsV1UnderlineTabs extends StatelessWidget {
                                         : FontWeight.w500,
                                     color: i == selectedIndex
                                         ? AppColors.primary
-                                        : AppColors.textMuted,
+                                        : context.pmsTextMuted,
                                   ),
                                 ),
                               ),
@@ -1449,8 +1449,8 @@ class PmsV1UnderlineTabs extends StatelessWidget {
                                   ),
                                   decoration: BoxDecoration(
                                     color: i == selectedIndex
-                                        ? AppColors.primarySoft
-                                        : AppColors.surfaceMuted,
+                                        ? context.pmsPrimarySoft
+                                        : context.pmsSurfaceMuted,
                                     borderRadius: BorderRadius.circular(999),
                                   ),
                                   child: Text(
@@ -1460,7 +1460,7 @@ class PmsV1UnderlineTabs extends StatelessWidget {
                                       fontWeight: FontWeight.w700,
                                       color: i == selectedIndex
                                           ? AppColors.primary
-                                          : AppColors.textMuted,
+                                          : context.pmsTextMuted,
                                     ),
                                   ),
                                 ),
@@ -1528,9 +1528,9 @@ class PmsV1FloatingNavBar extends StatelessWidget {
         padding: EdgeInsets.fromLTRB(compact ? 8 : 14, 4, compact ? 8 : 14, 10),
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: AppColors.surface,
+            color: context.pmsSurface,
             borderRadius: BorderRadius.circular(AcademicTokens.radiusNav),
-            border: Border.all(color: AppColors.border),
+            border: Border.all(color: context.pmsBorder),
             boxShadow: const [
               BoxShadow(
                 color: AppColors.cardShadow,
@@ -1540,10 +1540,10 @@ class PmsV1FloatingNavBar extends StatelessWidget {
             ],
           ),
           child: Material(
-            color: AppColors.surface,
+            color: context.pmsSurface,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(AcademicTokens.radiusNav),
-              side: const BorderSide(color: AppColors.border),
+              side: BorderSide(color: context.pmsBorder),
             ),
             clipBehavior: Clip.antiAlias,
             child: ConstrainedBox(
@@ -1583,7 +1583,9 @@ class _FloatingNavItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = selected ? AppColors.primary : AppColors.textMuted;
+    final color = selected
+        ? Theme.of(context).colorScheme.primary
+        : context.pmsTextMuted;
     return Semantics(
       selected: selected,
       button: true,
@@ -1606,7 +1608,7 @@ class _FloatingNavItem extends StatelessWidget {
                 width: 48,
                 height: 30,
                 decoration: BoxDecoration(
-                  color: selected ? AppColors.primarySoft : Colors.transparent,
+                  color: selected ? context.pmsPrimarySoft : Colors.transparent,
                   borderRadius: BorderRadius.circular(15),
                 ),
                 alignment: Alignment.center,
@@ -1675,7 +1677,7 @@ class _PmsV1TrendChartState extends State<PmsV1TrendChart> {
     if (validPoints.length < 2) {
       return Text(
         widget.unavailableText,
-        style: const TextStyle(fontSize: 13.5, color: AppColors.textMuted),
+        style: TextStyle(fontSize: 13.5, color: context.pmsTextMuted),
       );
     }
     final activeIndex =
@@ -1735,7 +1737,7 @@ class _PmsV1TrendChartState extends State<PmsV1TrendChart> {
                             : FontWeight.w500,
                         color: i == activeIndex
                             ? AppColors.primary
-                            : AppColors.textMuted,
+                            : context.pmsTextMuted,
                       ),
                     ),
                   ),
@@ -1747,7 +1749,7 @@ class _PmsV1TrendChartState extends State<PmsV1TrendChart> {
           const SizedBox(height: 4),
           Text(
             '${activePoint.label}: ${activePoint.detail}',
-            style: const TextStyle(fontSize: 12.5, color: AppColors.textSoft),
+            style: TextStyle(fontSize: 12.5, color: context.pmsTextSoft),
           ),
         ],
       ],

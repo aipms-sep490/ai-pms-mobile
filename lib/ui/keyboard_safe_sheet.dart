@@ -1,3 +1,5 @@
+import 'preferences.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'app_theme.dart';
@@ -131,7 +133,7 @@ class KeyboardSafeSheet extends StatelessWidget {
                               ),
                               if (showCloseButton)
                                 IconButton(
-                                  tooltip: 'Đóng',
+                                  tooltip: context.tr('Đóng'),
                                   constraints: const BoxConstraints(
                                     minWidth: 48,
                                     minHeight: 48,
@@ -154,7 +156,7 @@ class KeyboardSafeSheet extends StatelessWidget {
                       children: [
                         const Divider(height: 1),
                         Container(
-                          color: AppColors.surface,
+                          color: context.pmsSurface,
                           padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
                           child: footer!,
                         ),
