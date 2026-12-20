@@ -830,3 +830,66 @@ ButtonStyle navyHeroOutlinedButtonStyle({bool fullWidth = false}) =>
         borderRadius: BorderRadius.circular(AcademicTokens.radiusControl),
       ),
     );
+
+ThemeData buildDarkTheme() {
+  final scheme =
+      ColorScheme.fromSeed(
+        seedColor: AppColors.primary,
+        brightness: Brightness.dark,
+      ).copyWith(
+        surface: const Color(0xff1b2636),
+        primary: const Color(0xff91cdff),
+        onSurface: const Color(0xffedf3fc),
+      );
+  return ThemeData(
+    colorScheme: scheme,
+    fontFamily: 'Inter',
+    scaffoldBackgroundColor: const Color(0xff101823),
+    appBarTheme: const AppBarThemeData(backgroundColor: Color(0xff101823)),
+    inputDecorationTheme: InputDecorationThemeData(
+      filled: true,
+      fillColor: const Color(0xff243245),
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+    ),
+  );
+}
+
+extension AdaptivePalette on BuildContext {
+  Color get pmsSurface => adaptive(AppColors.surface, const Color(0xff1b2636));
+  Color get pmsBorder => adaptive(AppColors.border, const Color(0xff384a60));
+  Color get pmsNavy => adaptive(AppColors.navy, const Color(0xffedf3fc));
+  Color get pmsTextMuted =>
+      adaptive(AppColors.textMuted, const Color(0xffb0c0d6));
+  Color get pmsPrimarySoft =>
+      adaptive(AppColors.primarySoft, const Color(0xff163b5a));
+  Color get pmsSurfaceMuted =>
+      adaptive(AppColors.surfaceMuted, const Color(0xff253449));
+  Color get pmsText => adaptive(AppColors.text, const Color(0xffedf3fc));
+  Color get pmsTextSoft =>
+      adaptive(AppColors.textSoft, const Color(0xffccd8e8));
+  Color get pmsCampusSkyStart =>
+      adaptive(AppColors.campusSkyStart, const Color(0xff172b41));
+  Color get pmsCampusSkyEnd =>
+      adaptive(AppColors.campusSkyEnd, const Color(0xff213e5e));
+  Color get pmsBackground =>
+      adaptive(AppColors.background, const Color(0xff101823));
+  Color get pmsInfoBg => adaptive(AppColors.infoBg, const Color(0xff173853));
+  Color get pmsBorderStrong =>
+      adaptive(AppColors.borderStrong, const Color(0xff54677e));
+
+  Color adaptive(Color light, Color dark) =>
+      Theme.of(this).brightness == Brightness.dark ? dark : light;
+}
+
+abstract final class CallPalette {
+  static const panel = Color(0xff202633);
+  static const active = Color(0xff87d4ff);
+  static const muted = Color(0xff713b47);
+  static const leave = Color(0xffc32e3b);
+  static const shadow = Colors.black54;
+  static const disabled = Colors.white38;
+  static const speaking = Colors.greenAccent;
+}

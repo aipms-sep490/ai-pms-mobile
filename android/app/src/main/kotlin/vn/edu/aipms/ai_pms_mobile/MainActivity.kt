@@ -57,6 +57,16 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ai_pms/pdf")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "view") {
+                    result.notImplemented()
+                } else {
+                    val bytes = call.argument<ByteArray>("data")
+                    if (bytes == null) result.error("pdf", "Missing PDF", null)
+                    else showPdf(this, bytes, call.argument<Int>("page") ?: 1, result)
+                }
+            }
         val channel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             CHANNEL_NAME,

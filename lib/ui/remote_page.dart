@@ -216,7 +216,7 @@ class RemotePageState<T> extends State<RemotePage<T>> {
                   ],
                 ),
                 if (_loading && _data != null)
-                  const Positioned(
+                  Positioned(
                     top: 0,
                     left: 20,
                     right: 20,
@@ -224,7 +224,7 @@ class RemotePageState<T> extends State<RemotePage<T>> {
                       child: LinearProgressIndicator(
                         minHeight: 2.5,
                         color: AppColors.primary,
-                        backgroundColor: AppColors.primarySoft,
+                        backgroundColor: context.pmsPrimarySoft,
                         semanticsLabel: 'Đang cập nhật dữ liệu',
                       ),
                     ),
@@ -270,12 +270,20 @@ class Surface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-    color: color,
+    color: color == AppColors.surface
+        ? Theme.of(context).colorScheme.surface
+        : color == AppColors.surfaceMuted
+        ? Theme.of(context).colorScheme.surfaceContainer
+        : color,
     elevation: 1,
     shadowColor: AppColors.cardShadow,
     surfaceTintColor: Colors.transparent,
     shape: RoundedRectangleBorder(
-      side: BorderSide(color: borderColor),
+      side: BorderSide(
+        color: borderColor == AppColors.border
+            ? context.pmsBorder
+            : borderColor,
+      ),
       borderRadius: BorderRadius.circular(AcademicTokens.radiusCard),
     ),
     clipBehavior: Clip.antiAlias,
@@ -305,7 +313,7 @@ class ContentSection extends StatelessWidget {
           child: Text(
             title,
             style: Theme.of(context).textTheme.titleMedium
-                ?.copyWith(fontWeight: FontWeight.w700, color: AppColors.navy),
+                ?.copyWith(fontWeight: FontWeight.w700, color: context.pmsNavy),
           ),
         ),
         if (content != null) ...[
@@ -374,13 +382,13 @@ class RecordTile extends StatelessWidget {
         : StatusTone.primary;
     final (iconFg, iconBg, _) = statusTonePalette(effectiveTone);
     final cardColor = highlighted
-        ? AppColors.primarySoft.withAlpha(110)
-        : AppColors.surface;
+        ? context.pmsPrimarySoft.withAlpha(110)
+        : context.pmsSurface;
     final borderColor = urgent
         ? AppColors.dangerBorder
         : highlighted
         ? AppColors.infoBorder
-        : AppColors.border;
+        : context.pmsBorder;
 
     final mainRow = Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -417,7 +425,7 @@ class RecordTile extends StatelessWidget {
                         fontWeight: highlighted
                             ? FontWeight.w700
                             : FontWeight.w600,
-                        color: AppColors.text,
+                        color: context.pmsText,
                       ),
                     ),
                   ),
@@ -456,7 +464,7 @@ class RecordTile extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 13.5,
                     height: 1.48,
-                    color: urgent ? AppColors.danger : AppColors.textMuted,
+                    color: urgent ? AppColors.danger : context.pmsTextMuted,
                   ),
                 ),
               ],
@@ -476,13 +484,13 @@ class RecordTile extends StatelessWidget {
         ),
         if (onTap != null) ...[
           const SizedBox(width: 6),
-          const Padding(
+          Padding(
             padding: EdgeInsets.only(top: 2),
             child: ExcludeSemantics(
               child: Icon(
                 Icons.chevron_right,
                 size: 20,
-                color: AppColors.textMuted,
+                color: context.pmsTextMuted,
               ),
             ),
           ),
@@ -501,7 +509,11 @@ class RecordTile extends StatelessWidget {
           surfaceTintColor: Colors.transparent,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
-            side: BorderSide(color: borderColor),
+            side: BorderSide(
+              color: borderColor == AppColors.border
+                  ? context.pmsBorder
+                  : borderColor,
+            ),
           ),
           clipBehavior: Clip.antiAlias,
           child: Column(
@@ -547,9 +559,9 @@ class Pagination extends StatelessWidget {
     child: Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: context.pmsSurface,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: context.pmsBorder),
       ),
       child: Wrap(
         alignment: WrapAlignment.center,
@@ -565,10 +577,10 @@ class Pagination extends StatelessWidget {
           ),
           Text(
             'Trang ${data.page}/${data.totalPages == 0 ? 1 : data.totalPages} · ${data.totalCount} mục',
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w600,
-              color: AppColors.textSoft,
+              color: context.pmsTextSoft,
             ),
           ),
           IconButton(

@@ -1,3 +1,5 @@
+import '../../ui/preferences.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
@@ -339,7 +341,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       context,
       AppPageRoute<void>(
         builder: (_) => Scaffold(
-          appBar: AppBar(title: const Text('Công việc')),
+          appBar: AppBar(title: Text(context.tr('Công việc'))),
           body: TasksScreen(
             auth: widget.auth,
             projectId: project?.id,
@@ -359,7 +361,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       context,
       AppPageRoute<void>(
         builder: (_) => Scaffold(
-          appBar: AppBar(title: const Text('Hộp thư & Thông báo')),
+          appBar: AppBar(title: Text(context.tr('Hộp thư & Thông báo'))),
           body: InboxScreen(
             auth: widget.auth,
             realtime: widget.realtime,
@@ -464,9 +466,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   String _studentRoleSubtitle(StudentDashboard? dashboard) {
     final roleTitle = switch (dashboard?.isTeamLeader) {
-      true => 'Trưởng nhóm',
-      false => 'Thành viên',
-      null => 'Sinh viên',
+      true => context.tr('Trưởng nhóm'),
+      false => context.tr('Thành viên'),
+      null => context.tr('Sinh viên'),
     };
     final scope =
         dashboard?.project?.code ??
@@ -492,7 +494,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             Semantics(
               header: true,
               child: Text(
-                'Tổng quan',
+                context.tr('Tổng quan'),
                 style: Theme.of(context).textTheme.headlineMedium,
               ),
             ),
@@ -504,10 +506,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
               size: 44,
               highlighted: dashboard?.isTeamLeader == true,
             ),
-            title: 'Xin chào, $userName',
+            title: '${context.tr('Xin chào')}, $userName',
             roleLabel: _studentRoleSubtitle(dashboard),
             subtitle: dashboard?.semesterName != null
-                ? 'Học kỳ · ${dashboard!.semesterName!}'
+                ? '${context.tr('Học kỳ')} · ${dashboard!.semesterName!}'
                 : null,
             onPickRole: (dashboard?.currentSemesters.length ?? 0) > 1
                 ? () => _pickSemester(dashboard!)
@@ -579,8 +581,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
               child: QuickActionGrid(
                 items: [
                   QuickActionItem(
-                    label: 'Lịch tổng hợp',
-                    subtitle: 'Họp & hạn sắp tới',
+                    label: context.tr('Lịch tổng hợp'),
+                    subtitle: context.tr('Họp & hạn sắp tới'),
                     icon: Icons.calendar_month_outlined,
                     tone: StatusTone.info,
                     onTap: _openCalendar,
@@ -589,8 +591,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     if (dashboard.project!.status.trim().toUpperCase() ==
                         'ACTIVE')
                       QuickActionItem(
-                        label: 'Soạn báo cáo tuần',
-                        subtitle: 'Gom minh chứng gửi GVHD',
+                        label: context.tr('Soạn báo cáo tuần'),
+                        subtitle: context.tr('Gom minh chứng gửi GVHD'),
                         icon: Icons.edit_note_outlined,
                         tone: StatusTone.primary,
                         onTap: () async {
@@ -607,8 +609,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         },
                       ),
                     QuickActionItem(
-                      label: 'Mốc 1–4',
-                      subtitle: 'Tiến độ & nhận xét các mốc',
+                      label: context.tr('Mốc 1–4'),
+                      subtitle: context.tr('Tiến độ & nhận xét các mốc'),
                       icon: Icons.flag_outlined,
                       tone: StatusTone.success,
                       onTap: () async {
@@ -628,7 +630,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ],
                   QuickActionItem(
                     key: const Key('dashboard-fptu-portal-btn'),
-                    label: 'Cổng FPTU',
+                    label: context.tr('Cổng FPTU'),
                     subtitle: 'FLM · EduNext · FAP',
                     icon: Icons.school_outlined,
                     tone: StatusTone.info,
@@ -762,7 +764,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       children: [
         PmsV1RoleHeader(
           avatar: InitialsAvatar(name: user?.fullName ?? 'AI-PMS', size: 46),
-          title: 'Xin chào, ${user?.fullName ?? ''}',
+          title: '${context.tr('Xin chào')}, ${user?.fullName ?? ''}',
           roleLabel: showAdminConsole
               ? 'Quản trị hệ thống'
               : isDeptStaff
@@ -824,7 +826,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             if (!showAdminConsole)
               QuickActionItem(
-                label: 'Lịch tổng hợp',
+                label: context.tr('Lịch tổng hợp'),
                 subtitle: 'Họp & mốc liên quan',
                 icon: Icons.calendar_month_outlined,
                 tone: StatusTone.info,
@@ -909,10 +911,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
               const SizedBox(height: 8),
               Text(
                 project.riskSummary ?? 'Tiến độ nhóm đang có dấu hiệu chậm. Rà soát ngay các việc quá hạn hoặc đang bị chặn cùng Octo-AI.',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 13.5,
                   height: 1.45,
-                  color: AppColors.text,
+                  color: context.pmsText,
                 ),
               ),
               const SizedBox(height: 10),
@@ -964,21 +966,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ],
               ),
               const SizedBox(height: 8),
-              const Text(
+              Text(
                 'Nộp bản cuối lên EduNext ngay',
                 style: TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w800,
-                  color: AppColors.navy,
+                  color: context.pmsNavy,
                 ),
               ),
               const SizedBox(height: 4),
-              const Text(
+              Text(
                 'Tải gói đã xác nhận lên EduNext rồi dán mã biên nhận để hoàn tất.',
                 style: TextStyle(
                   fontSize: 13,
                   height: 1.45,
-                  color: AppColors.textSoft,
+                  color: context.pmsTextSoft,
                 ),
               ),
               const SizedBox(height: 10),
@@ -1027,21 +1029,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ],
               ),
               const SizedBox(height: 8),
-              const Text(
+              Text(
                 'Hoàn tất phiếu kín đánh giá chéo',
                 style: TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w800,
-                  color: AppColors.navy,
+                  color: context.pmsNavy,
                 ),
               ),
               const SizedBox(height: 4),
-              const Text(
+              Text(
                 'Chia 100 điểm và bầu 1 Champion để mở bước gửi gói cuối kỳ.',
                 style: TextStyle(
                   fontSize: 13,
                   height: 1.45,
-                  color: AppColors.textSoft,
+                  color: context.pmsTextSoft,
                 ),
               ),
               const SizedBox(height: 10),
@@ -1105,7 +1107,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           OutlinedButton.icon(
             onPressed: _loading ? null : () => _load(refresh: true),
             icon: const Icon(Icons.refresh),
-            label: const Text('Thử lại'),
+            label: Text(context.tr('Thử lại')),
             style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
           ),
         ],
@@ -1155,8 +1157,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ? Column(
                 children: [
                   for (var i = 0; i < metrics.length; i++) ...[
-                    if (i > 0)
-                      const Divider(height: 1, color: AppColors.border),
+                    if (i > 0) Divider(height: 1, color: context.pmsBorder),
                     metrics[i],
                   ],
                 ],
@@ -1170,7 +1171,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         width: 1,
                         height: 64,
                         margin: const EdgeInsets.symmetric(vertical: 10),
-                        color: AppColors.border,
+                        color: context.pmsBorder,
                       ),
                     Expanded(child: metrics[i]),
                   ],
@@ -1268,16 +1269,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 _buildGateAcademicKpis(_gateTimeline!),
               ],
               const SizedBox(height: 12),
-              const Divider(height: 1, color: AppColors.border),
+              Divider(height: 1, color: context.pmsBorder),
               const SizedBox(height: 10),
               Text(
                 project.title,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 14.5,
                   fontWeight: FontWeight.w700,
-                  color: AppColors.text,
+                  color: context.pmsText,
                 ),
               ),
               if (project.supervisorName != null &&
@@ -1287,10 +1288,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   'GVHD: ${project.supervisorName}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: AppColors.textMuted,
-                  ),
+                  style: TextStyle(fontSize: 13, color: context.pmsTextMuted),
                 ),
               ],
               if (widget.onOpenProject != null) ...[
@@ -1300,7 +1298,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   child: OutlinedButton.icon(
                     onPressed: widget.onOpenProject,
                     icon: const Icon(Icons.arrow_forward_rounded, size: 17),
-                    label: const Text('Xem chi tiết đồ án'),
+                    label: Text(context.tr('Xem chi tiết đồ án')),
                   ),
                 ),
               ],
@@ -1328,10 +1326,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
             const SizedBox(height: 12),
             Text(
               hasTeam ? 'Nhóm chưa có đồ án' : 'Chưa có đồ án để theo dõi',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w700,
-                color: AppColors.navy,
+                color: context.pmsNavy,
               ),
             ),
             const SizedBox(height: 8),
@@ -1429,18 +1427,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
           badges: [
             StatusBadge(project.code, tone: StatusTone.primary),
             StatusBadge(
-              dashboardStatusLabel(project.status),
+              context.tr(dashboardStatusLabel(project.status)),
               tone: StatusBadge.toneForStatus(project.status),
             ),
             for (final major in project.majors)
               MajorTag(major.$1, code: major.$2, colorHex: major.$3),
           ],
-          ctaLabel: widget.onOpenProject != null ? 'Xem chi tiết đồ án' : null,
+          ctaLabel: widget.onOpenProject != null
+              ? context.tr('Xem chi tiết đồ án')
+              : null,
           onCtaPressed: widget.onOpenProject,
         ),
         const SizedBox(height: 14),
         PmsV1Section(
-          title: 'Tiến độ nhóm',
+          title: context.tr('Tiến độ nhóm'),
           action: project.progressPercentage != null
               ? AcademicProgressRing(
                   key: const Key('student-project-progress-ring'),
@@ -1459,18 +1459,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 PmsV1CountProgress(
                   done: project.doneTasks,
                   total: project.totalTasks,
-                  caption: 'việc đã xong',
+                  caption: context.tr('việc đã xong'),
                   unavailable: 'Chưa đủ dữ liệu để hiển thị tiến độ.',
                 )
               else if (project.progressPercentage == null)
-                const Text(
+                Text(
                   'Chưa đủ dữ liệu để hiển thị tiến độ.',
-                  style: TextStyle(fontSize: 14, color: AppColors.textMuted),
+                  style: TextStyle(fontSize: 14, color: context.pmsTextMuted),
                 )
               else ...[
-                const Text(
+                Text(
                   'Tiến độ hoàn thành công việc',
-                  style: TextStyle(fontSize: 13.5, color: AppColors.textMuted),
+                  style: TextStyle(fontSize: 13.5, color: context.pmsTextMuted),
                 ),
                 const SizedBox(height: 10),
                 ClipRRect(
@@ -1481,7 +1481,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     color: project.progressPercentage! >= 100
                         ? AppColors.confirm
                         : AppColors.primary,
-                    backgroundColor: AppColors.surfaceMuted,
+                    backgroundColor: context.pmsSurfaceMuted,
                     semanticsLabel: 'Tiến độ công việc của đồ án',
                     semanticsValue: '${project.progressPercentage!.round()}%',
                   ),
@@ -1498,7 +1498,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   children: [
                     if ((project.totalMilestones ?? 0) > 0)
                       StatusBadge(
-                        'Mốc ${project.completedMilestones ?? 0}/${project.totalMilestones}',
+                        '${context.tr('Mốc')} ${project.completedMilestones ?? 0}/${project.totalMilestones}',
                         tone: StatusTone.info,
                       ),
                     if ((project.overdueTasks ?? 0) > 0)
@@ -1598,7 +1598,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         if (timeline['isDefenseReady'] != null ||
             academic?['isDefenseReady'] != null)
           StatusBadge(
-            defenseReady ? 'Đủ ĐK bảo vệ' : 'Chưa đủ ĐK bảo vệ',
+            defenseReady
+                ? context.tr('Đủ ĐK bảo vệ')
+                : context.tr('Chưa đủ ĐK bảo vệ'),
             tone: defenseReady ? StatusTone.success : StatusTone.neutral,
           ),
       ],
@@ -1633,7 +1635,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (due == null) return null;
     if (due.isBefore(asOfUtc)) return ('Quá hạn', StatusTone.danger);
     final diffHours = due.difference(asOfUtc).inHours;
-    if (diffHours <= 24) return ('Hôm nay', StatusTone.warning);
+    if (diffHours <= 24) return (context.tr('Hôm nay'), StatusTone.warning);
     final days = (diffHours / 24).ceil();
     if (days <= 3) return ('Còn $days ngày', StatusTone.warning);
     return null;
@@ -1688,10 +1690,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
         const SizedBox(height: 8),
         if (filtered.isEmpty)
-          const Surface(
+          Surface(
             child: Text(
               'Không có mục nào trong nhóm này.',
-              style: TextStyle(fontSize: 13.5, color: AppColors.textMuted),
+              style: TextStyle(fontSize: 13.5, color: context.pmsTextMuted),
             ),
           )
         else ...[
@@ -1700,8 +1702,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             child: Column(
               children: [
                 for (var index = 0; index < visible.length; index++) ...[
-                  if (index > 0)
-                    const Divider(height: 1, color: AppColors.border),
+                  if (index > 0) Divider(height: 1, color: context.pmsBorder),
                   InkWell(
                     onTap: widget.onOpenDeadline == null
                         ? null
@@ -1763,7 +1764,7 @@ class _Metric extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = danger ? AppColors.danger : AppColors.navy;
+    final color = danger ? AppColors.danger : context.pmsNavy;
     final valueText = Text(
       '$value',
       style: TextStyle(
@@ -1833,7 +1834,7 @@ class _DeadlineRow extends StatelessWidget {
             decoration: BoxDecoration(
               color: deadline.isOverdue
                   ? AppColors.dangerSoft
-                  : AppColors.primarySoft,
+                  : context.pmsPrimarySoft,
               borderRadius: BorderRadius.circular(11),
             ),
             child: Icon(
@@ -1856,7 +1857,9 @@ class _DeadlineRow extends StatelessWidget {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
-                    deadline.isMilestone ? 'Mốc tiến độ' : 'Công việc',
+                    deadline.isMilestone
+                        ? 'Mốc tiến độ'
+                        : context.tr('Công việc'),
                     style: _caption,
                   ),
                   StatusBadge(
@@ -1868,11 +1871,11 @@ class _DeadlineRow extends StatelessWidget {
               const SizedBox(height: 6),
               Text(
                 humanizeDisplayText(deadline.title),
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 15.5,
                   height: 1.4,
                   fontWeight: FontWeight.w600,
-                  color: AppColors.text,
+                  color: context.pmsText,
                 ),
               ),
               const SizedBox(height: 4),
@@ -1884,7 +1887,7 @@ class _DeadlineRow extends StatelessWidget {
                   fontWeight: FontWeight.w600,
                   color: deadline.isOverdue
                       ? AppColors.danger
-                      : AppColors.textMuted,
+                      : context.pmsTextMuted,
                 ),
               ),
             ],
@@ -1923,7 +1926,7 @@ class _OnboardingStepRow extends StatelessWidget {
             width: 26,
             height: 26,
             decoration: BoxDecoration(
-              color: done ? AppColors.successBg : AppColors.primarySoft,
+              color: done ? AppColors.successBg : context.pmsPrimarySoft,
               borderRadius: BorderRadius.circular(999),
               border: Border.all(
                 color: done ? AppColors.successBorder : AppColors.infoBorder,
@@ -1948,31 +1951,31 @@ class _OnboardingStepRow extends StatelessWidget {
               children: [
                 Text(
                   title,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
-                    color: AppColors.navy,
+                    color: context.pmsNavy,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   subtitle,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12.5,
                     height: 1.4,
-                    color: AppColors.textMuted,
+                    color: context.pmsTextMuted,
                   ),
                 ),
               ],
             ),
           ),
           if (onTap != null)
-            const Padding(
+            Padding(
               padding: EdgeInsets.only(top: 4),
               child: Icon(
                 Icons.chevron_right,
                 size: 18,
-                color: AppColors.textMuted,
+                color: context.pmsTextMuted,
               ),
             ),
         ],
@@ -2013,10 +2016,10 @@ class _WeeklyRhythmStrip extends StatelessWidget {
     }
     return Material(
       key: const Key('student-weekly-rhythm-strip'),
-      color: AppColors.surface,
+      color: context.pmsSurface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AcademicTokens.radiusCard),
-        side: const BorderSide(color: AppColors.border),
+        side: BorderSide(color: context.pmsBorder),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -2057,8 +2060,8 @@ class _WeeklyRhythmStrip extends StatelessWidget {
                                   fontSize: 11,
                                   fontWeight: FontWeight.w600,
                                   color: isToday
-                                      ? AppColors.surface
-                                      : AppColors.textMuted,
+                                      ? context.pmsSurface
+                                      : context.pmsTextMuted,
                                 ),
                               ),
                             ),
@@ -2072,8 +2075,8 @@ class _WeeklyRhythmStrip extends StatelessWidget {
                                   fontSize: 13.5,
                                   fontWeight: FontWeight.w700,
                                   color: isToday
-                                      ? AppColors.surface
-                                      : AppColors.text,
+                                      ? context.pmsSurface
+                                      : context.pmsText,
                                 ),
                               ),
                             ),
@@ -2085,7 +2088,7 @@ class _WeeklyRhythmStrip extends StatelessWidget {
                                 shape: BoxShape.circle,
                                 color: hasEvent
                                     ? (isToday
-                                          ? AppColors.surface
+                                          ? context.pmsSurface
                                           : AppColors.primary)
                                     : Colors.transparent,
                               ),
@@ -2155,17 +2158,17 @@ class _StudentJourneyStrip extends StatelessWidget {
           children: [
             for (var i = 0; i < _steps.length; i++) ...[
               if (i > 0)
-                const Padding(
+                Padding(
                   padding: EdgeInsets.symmetric(horizontal: 4),
                   child: Icon(
                     Icons.chevron_right,
                     size: 16,
-                    color: AppColors.textMuted,
+                    color: context.pmsTextMuted,
                   ),
                 ),
               _JourneyPill(
                 key: ValueKey('journey-step-$i'),
-                label: _steps[i],
+                label: context.tr(_steps[i]),
                 done: i < activeIdx,
                 active: i == activeIdx,
                 onTap: onStepTap == null
@@ -2200,17 +2203,17 @@ class _JourneyPill extends StatelessWidget {
         ? AppColors.primary
         : done
         ? AppColors.successBg
-        : AppColors.surface;
+        : context.pmsSurface;
     final fg = active
-        ? AppColors.surface
+        ? context.pmsSurface
         : done
         ? AppColors.successInk
-        : AppColors.textMuted;
+        : context.pmsTextMuted;
     final border = active
         ? AppColors.primary
         : done
         ? AppColors.successBorder
-        : AppColors.border;
+        : context.pmsBorder;
     return Material(
       color: bg,
       shape: RoundedRectangleBorder(

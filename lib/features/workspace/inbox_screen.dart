@@ -1,3 +1,5 @@
+import '../../ui/preferences.dart';
+
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -76,7 +78,7 @@ class _InboxScreenState extends State<InboxScreen> {
                     });
                     Navigator.pop(sheetCtx);
                   },
-                  child: const Text('Đặt lại'),
+                  child: Text(context.tr('Đặt lại')),
                 ),
               ),
               const SizedBox(width: 10),
@@ -89,7 +91,7 @@ class _InboxScreenState extends State<InboxScreen> {
                     });
                     Navigator.pop(sheetCtx);
                   },
-                  child: const Text('Áp dụng'),
+                  child: Text(context.tr('Áp dụng')),
                 ),
               ),
             ],
@@ -256,11 +258,11 @@ class _InboxScreenState extends State<InboxScreen> {
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(dialog, false),
-                child: const Text('Hủy'),
+                child: Text(context.tr('Hủy')),
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(dialog, true),
-                child: const Text('Xác nhận'),
+                child: Text(context.tr('Xác nhận')),
               ),
             ],
           ),
@@ -319,7 +321,7 @@ class _InboxScreenState extends State<InboxScreen> {
             excluding: _saving,
             child: PagedRecords(
               auth: widget.auth,
-              title: 'Hộp thư',
+              title: context.tr('Hộp thư'),
               showHeading: widget.showHeading,
               revision: widget.revision + _revision,
               cacheScope: 'inbox',
@@ -342,7 +344,7 @@ class _InboxScreenState extends State<InboxScreen> {
                 HorizontalChoices(
                   children: [
                     ChoiceChip(
-                      label: const Text('Thông báo'),
+                      label: Text(context.tr('Thông báo')),
                       selected: !showInvites,
                       onSelected: _saving
                           ? null
@@ -368,9 +370,9 @@ class _InboxScreenState extends State<InboxScreen> {
                   const SizedBox(height: 8),
                   HorizontalChoices(
                     children: [
-                      for (final entry in const {
-                        '': 'Tất cả',
-                        'TASK': 'Công việc',
+                      for (final entry in {
+                        '': context.tr('Tất cả'),
+                        'TASK': context.tr('Công việc'),
                         'STAGE': 'Chặng & Bàn giao',
                         'MEETING': 'Họp & Báo cáo',
                         'ALERT': 'Cảnh báo',
@@ -416,11 +418,11 @@ class _InboxScreenState extends State<InboxScreen> {
                   ),
                 ],
                 if (_saving)
-                  const Padding(
+                  Padding(
                     padding: EdgeInsets.only(top: 10),
                     child: Text(
                       'Đang cập nhật hộp thư…',
-                      style: TextStyle(color: AppColors.textMuted),
+                      style: TextStyle(color: context.pmsTextMuted),
                     ),
                   ),
                 const SizedBox(height: 16),
@@ -455,9 +457,9 @@ class _InboxScreenState extends State<InboxScreen> {
                         if (snippet.isNotEmpty)
                           Text(
                             timeLine,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 12,
-                              color: AppColors.textMuted,
+                              color: context.pmsTextMuted,
                             ),
                           ),
                         if (!isRead && !_offline)
@@ -585,9 +587,9 @@ class _InboxScreenState extends State<InboxScreen> {
                                   const SizedBox(height: 3),
                                   Text(
                                     'Người mời: ${textOf(item, 'invitedByName')}',
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontSize: 13,
-                                      color: AppColors.textMuted,
+                                      color: context.pmsTextMuted,
                                     ),
                                   ),
                                   const SizedBox(height: 6),
@@ -616,9 +618,9 @@ class _InboxScreenState extends State<InboxScreen> {
                           Container(
                             padding: const EdgeInsets.all(12),
                             decoration: BoxDecoration(
-                              color: AppColors.surfaceMuted,
+                              color: context.pmsSurfaceMuted,
                               borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: AppColors.border),
+                              border: Border.all(color: context.pmsBorder),
                             ),
                             child: SelectableBody(inviteMsg),
                           ),
@@ -626,18 +628,18 @@ class _InboxScreenState extends State<InboxScreen> {
                         const SizedBox(height: 10),
                         Row(
                           children: [
-                            const Icon(
+                            Icon(
                               Icons.schedule_outlined,
                               size: 15,
-                              color: AppColors.textMuted,
+                              color: context.pmsTextMuted,
                             ),
                             const SizedBox(width: 6),
                             Expanded(
                               child: Text(
                                 'Hạn phản hồi: ${displayDate(item['expiresAt'])}',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 12.5,
-                                  color: AppColors.textMuted,
+                                  color: context.pmsTextMuted,
                                 ),
                               ),
                             ),
@@ -760,7 +762,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
     final item = widget.notification;
     final target = EntityTarget.fromNotification(item);
     return Scaffold(
-      appBar: AppBar(title: const Text('Thông báo')),
+      appBar: AppBar(title: Text(context.tr('Thông báo'))),
       body: SafeArea(
         top: false,
         child: Center(
@@ -785,7 +787,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
                             width: 40,
                             height: 40,
                             decoration: BoxDecoration(
-                              color: AppColors.primarySoft,
+                              color: context.pmsPrimarySoft,
                               borderRadius: BorderRadius.circular(12),
                             ),
                             alignment: Alignment.center,
@@ -810,9 +812,9 @@ class _NotificationScreenState extends State<NotificationScreen> {
                                 const SizedBox(height: 4),
                                 Text(
                                   displayDate(item['createdAt']),
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 12.5,
-                                    color: AppColors.textMuted,
+                                    color: context.pmsTextMuted,
                                   ),
                                 ),
                               ],

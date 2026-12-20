@@ -1,3 +1,5 @@
+import '../../ui/preferences.dart';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -470,7 +472,7 @@ class _TasksScreenState extends State<TasksScreen> {
       isScrollControlled: true,
       builder: (sheetCtx) => StatefulBuilder(
         builder: (context, setSheet) => KeyboardSafeSheet(
-          title: 'Lọc & sắp xếp công việc',
+          title: context.tr('Lọc & sắp xếp công việc'),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -505,12 +507,24 @@ class _TasksScreenState extends State<TasksScreen> {
                 initialValue: nextPriority,
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Độ ưu tiên'),
-                items: const [
+                items: [
                   DropdownMenuItem(value: '', child: Text('Tất cả độ ưu tiên')),
-                  DropdownMenuItem(value: 'CRITICAL', child: Text('Khẩn cấp')),
-                  DropdownMenuItem(value: 'HIGH', child: Text('Cao')),
-                  DropdownMenuItem(value: 'MEDIUM', child: Text('Trung bình')),
-                  DropdownMenuItem(value: 'LOW', child: Text('Thấp')),
+                  DropdownMenuItem(
+                    value: 'CRITICAL',
+                    child: Text(context.tr('Khẩn cấp')),
+                  ),
+                  DropdownMenuItem(
+                    value: 'HIGH',
+                    child: Text(context.tr('Cao')),
+                  ),
+                  DropdownMenuItem(
+                    value: 'MEDIUM',
+                    child: Text(context.tr('Trung bình')),
+                  ),
+                  DropdownMenuItem(
+                    value: 'LOW',
+                    child: Text(context.tr('Thấp')),
+                  ),
                 ],
                 onChanged: (v) => setSheet(() => nextPriority = v ?? ''),
               ),
@@ -521,9 +535,9 @@ class _TasksScreenState extends State<TasksScreen> {
                   isExpanded: true,
                   decoration: const InputDecoration(labelText: 'Mốc tiến độ'),
                   items: [
-                    const DropdownMenuItem<int?>(
+                    DropdownMenuItem<int?>(
                       value: null,
-                      child: Text('Tất cả mốc'),
+                      child: Text(context.tr('Tất cả mốc')),
                     ),
                     for (final m in data.milestones)
                       DropdownMenuItem<int?>(
@@ -543,13 +557,13 @@ class _TasksScreenState extends State<TasksScreen> {
                 DropdownButtonFormField<int?>(
                   initialValue: nextAssignee,
                   isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Người phụ trách',
+                  decoration: InputDecoration(
+                    labelText: context.tr('Người phụ trách'),
                   ),
                   items: [
-                    const DropdownMenuItem<int?>(
+                    DropdownMenuItem<int?>(
                       value: null,
-                      child: Text('Mọi thành viên'),
+                      child: Text(context.tr('Mọi thành viên')),
                     ),
                     for (final m in data.members)
                       DropdownMenuItem<int?>(
@@ -569,9 +583,9 @@ class _TasksScreenState extends State<TasksScreen> {
                     labelText: 'Ngành chuyên môn',
                   ),
                   items: [
-                    const DropdownMenuItem<int?>(
+                    DropdownMenuItem<int?>(
                       value: null,
-                      child: Text('Tất cả ngành'),
+                      child: Text(context.tr('Tất cả ngành')),
                     ),
                     for (final mj in data.majors)
                       DropdownMenuItem<int?>(
@@ -588,15 +602,18 @@ class _TasksScreenState extends State<TasksScreen> {
                   initialValue: nextDiscRole,
                   isExpanded: true,
                   decoration: const InputDecoration(labelText: 'Vai trò ngành'),
-                  items: const [
-                    DropdownMenuItem(value: '', child: Text('Tất cả')),
+                  items: [
+                    DropdownMenuItem(
+                      value: '',
+                      child: Text(context.tr('Tất cả')),
+                    ),
                     DropdownMenuItem(
                       value: 'PRIMARY',
-                      child: Text('Ngành chính'),
+                      child: Text(context.tr('Ngành chính')),
                     ),
                     DropdownMenuItem(
                       value: 'SUPPORTING',
-                      child: Text('Ngành hỗ trợ'),
+                      child: Text(context.tr('Ngành hỗ trợ')),
                     ),
                   ],
                   onChanged: (v) => setSheet(() => nextDiscRole = v ?? ''),
@@ -607,8 +624,11 @@ class _TasksScreenState extends State<TasksScreen> {
                 initialValue: nextSort,
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Sắp xếp theo'),
-                items: const [
-                  DropdownMenuItem(value: 'default', child: Text('Mặc định')),
+                items: [
+                  DropdownMenuItem(
+                    value: 'default',
+                    child: Text(context.tr('Mặc định')),
+                  ),
                   DropdownMenuItem(
                     value: 'due_asc',
                     child: Text('Hạn gần nhất trước'),
@@ -647,12 +667,12 @@ class _TasksScreenState extends State<TasksScreen> {
                       nextFocus = false;
                       nextSort = 'default';
                     }),
-                    child: const Text('Đặt lại'),
+                    child: Text(context.tr('Đặt lại')),
                   ),
                   FilledButton(
                     key: const Key('tasks-filter-apply-btn'),
                     onPressed: () => Navigator.pop(sheetCtx, true),
-                    child: const Text('Áp dụng'),
+                    child: Text(context.tr('Áp dụng')),
                   ),
                 ],
               ),
@@ -711,12 +731,14 @@ class _TasksScreenState extends State<TasksScreen> {
         TextButton.icon(
           key: const Key('task-error-clear'),
           icon: const Icon(Icons.filter_alt_off_outlined),
-          label: const Text('Xóa bộ lọc'),
+          label: Text(context.tr('Xóa bộ lọc')),
           onPressed: () => _resetFilters(restoreScope: true),
         ),
     ],
     title: widget.milestoneId == null
-        ? (_canFilterMine && _mine ? 'Việc của tôi' : 'Việc của đồ án')
+        ? (_canFilterMine && _mine
+              ? context.tr('Việc của tôi')
+              : context.tr('Việc của đồ án'))
         : 'Việc trong mốc',
     load: _load,
     content: (context, data, refresh) {
@@ -765,18 +787,18 @@ class _TasksScreenState extends State<TasksScreen> {
                           data.projectTitle,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 14.5,
                             fontWeight: FontWeight.w700,
-                            color: AppColors.navy,
+                            color: context.pmsNavy,
                           ),
                         ),
                         const SizedBox(height: 2),
                         Text(
                           '${page.totalCount} công việc',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 12.5,
-                            color: AppColors.textMuted,
+                            color: context.pmsTextMuted,
                           ),
                         ),
                       ],
@@ -785,7 +807,7 @@ class _TasksScreenState extends State<TasksScreen> {
                   if (canCreate) ...[
                     const SizedBox(width: 12),
                     Tooltip(
-                      message: 'Tạo công việc',
+                      message: context.tr('Tạo công việc'),
                       excludeFromSemantics: true,
                       child: FilledButton.icon(
                         style: FilledButton.styleFrom(
@@ -793,9 +815,9 @@ class _TasksScreenState extends State<TasksScreen> {
                           padding: const EdgeInsets.symmetric(horizontal: 14),
                         ),
                         icon: const Icon(Icons.add),
-                        label: const Text(
+                        label: Text(
                           'Tạo',
-                          semanticsLabel: 'Tạo công việc',
+                          semanticsLabel: context.tr('Tạo công việc'),
                         ),
                         onPressed: () => _create(projectId, refresh),
                       ),
@@ -854,39 +876,39 @@ class _TasksScreenState extends State<TasksScreen> {
                     final segs = <DistributionSegment>[
                       if (done > 0)
                         DistributionSegment(
-                          label: 'Hoàn tất',
+                          label: context.tr('Hoàn tất'),
                           count: done,
                           color: AppColors.confirm,
                         ),
                       if (review > 0)
                         DistributionSegment(
-                          label: 'Đang duyệt',
+                          label: context.tr('Đang duyệt'),
                           count: review,
                           color: AppColors.info,
                         ),
                       if (inProg > 0)
                         DistributionSegment(
-                          label: 'Đang làm',
+                          label: context.tr('Đang làm'),
                           count: inProg,
                           color: AppColors.primary,
                         ),
                       if (blocked > 0)
                         DistributionSegment(
-                          label: 'Bị chặn',
+                          label: context.tr('Bị chặn'),
                           count: blocked,
                           color: AppColors.danger,
                         ),
                       if (todo > 0)
                         DistributionSegment(
-                          label: 'Cần làm',
+                          label: context.tr('Cần làm'),
                           count: todo,
-                          color: AppColors.textMuted,
+                          color: context.pmsTextMuted,
                         ),
                       if (cancelled > 0)
                         DistributionSegment(
-                          label: 'Đã hủy',
+                          label: context.tr('Đã hủy'),
                           count: cancelled,
-                          color: AppColors.borderStrong,
+                          color: context.pmsBorderStrong,
                         ),
                     ];
                     if (segs.isEmpty) return const SizedBox.shrink();
@@ -929,7 +951,9 @@ class _TasksScreenState extends State<TasksScreen> {
                         label: SizedBox(
                           width: double.infinity,
                           child: Text(
-                            mine ? 'Việc của tôi' : 'Việc của đồ án',
+                            mine
+                                ? context.tr('Việc của tôi')
+                                : context.tr('Việc của đồ án'),
                             textAlign: TextAlign.center,
                           ),
                         ),
@@ -985,19 +1009,19 @@ class _TasksScreenState extends State<TasksScreen> {
                 constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                 style: OutlinedButton.styleFrom(
                   backgroundColor: _advancedFilterCount > 0
-                      ? AppColors.primarySoft
-                      : AppColors.surface,
+                      ? context.pmsPrimarySoft
+                      : context.pmsSurface,
                   side: BorderSide(
                     color: _advancedFilterCount > 0
                         ? AppColors.primary
-                        : AppColors.borderStrong,
+                        : context.pmsBorderStrong,
                   ),
                 ),
                 icon: Icon(
                   Icons.tune_outlined,
                   color: _advancedFilterCount > 0
                       ? AppColors.primary
-                      : AppColors.textSoft,
+                      : context.pmsTextSoft,
                 ),
                 onPressed: () => _openAdvancedFilterSheet(data),
               ),
@@ -1110,17 +1134,17 @@ class _TasksScreenState extends State<TasksScreen> {
         if (!_kanbanMode) ...[
           HorizontalChoices(
             children: [
-              for (final entry in const {
-                'all': 'Tất cả',
-                'todo': 'Cần làm',
-                'progress': 'Đang làm',
-                'review': 'Chờ duyệt',
-                'overdue': 'Quá hạn',
-                'blocked': 'Bị chặn',
+              for (final entry in {
+                'all': context.tr('Tất cả'),
+                'todo': context.tr('Cần làm'),
+                'progress': context.tr('Đang làm'),
+                'review': context.tr('Chờ duyệt'),
+                'overdue': context.tr('Quá hạn'),
+                'blocked': context.tr('Bị chặn'),
                 'handoff_it': 'Chờ IT',
                 'handoff_mkt': 'Chờ MKT',
-                'done': 'Hoàn tất',
-                'cancelled': 'Đã hủy',
+                'done': context.tr('Hoàn tất'),
+                'cancelled': context.tr('Đã hủy'),
               }.entries)
                 ChoiceChip(
                   label: Text(entry.value),
@@ -1175,7 +1199,7 @@ class _TasksScreenState extends State<TasksScreen> {
                   _filter != 'all' || _sprintId != null || _search.isNotEmpty
                   ? TextButton.icon(
                       icon: const Icon(Icons.filter_alt_off_outlined),
-                      label: const Text('Xóa bộ lọc'),
+                      label: Text(context.tr('Xóa bộ lọc')),
                       onPressed: _resetFilters,
                     )
                   : null,
@@ -1376,7 +1400,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
               ),
             TextButton(
               onPressed: () => Navigator.pop(sheet),
-              child: const Text('Đóng'),
+              child: Text(context.tr('Đóng')),
             ),
           ],
         ),
@@ -1534,7 +1558,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialog),
-              child: const Text('Hủy'),
+              child: Text(context.tr('Hủy')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(dialog, ctrl.text.trim()),
@@ -1617,11 +1641,13 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                 key: const Key('task-disciplines-primary-dropdown'),
                 initialValue: primaryId,
                 isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Ngành chính'),
+                decoration: InputDecoration(
+                  labelText: context.tr('Ngành chính'),
+                ),
                 items: [
-                  const DropdownMenuItem<int?>(
+                  DropdownMenuItem<int?>(
                     value: null,
-                    child: Text('Chưa chọn'),
+                    child: Text(context.tr('Chưa chọn')),
                   ),
                   for (final m in projectMajors)
                     DropdownMenuItem<int?>(
@@ -2115,7 +2141,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
               Expanded(
                 child: OutlinedButton(
                   onPressed: () => Navigator.pop(sheetCtx),
-                  child: const Text('Hủy'),
+                  child: Text(context.tr('Hủy')),
                 ),
               ),
               const SizedBox(width: 10),
@@ -2330,7 +2356,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialog, false),
-            child: const Text('Hủy'),
+            child: Text(context.tr('Hủy')),
           ),
           FilledButton(
             style: ActionIntent.danger.style,
@@ -2422,7 +2448,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                 ),
               TextButton(
                 onPressed: () => Navigator.pop(sheet),
-                child: const Text('Đóng'),
+                child: Text(context.tr('Đóng')),
               ),
             ],
           ),
@@ -2536,7 +2562,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       ),
       body: RemotePage<_TaskDetailData>(
         key: _pageKey,
-        title: 'Công việc',
+        title: context.tr('Công việc'),
         showHeading: false,
         revision: _revision,
         load: _load,
@@ -2898,7 +2924,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
               children: [
                 ChoiceChip(
                   key: const Key('task-tab-overview'),
-                  label: const Text('Tổng quan'),
+                  label: Text(context.tr('Tổng quan')),
                   selected: _activeTab == 0,
                   onSelected: (_) => setState(() => _activeTab = 0),
                 ),
@@ -2948,13 +2974,13 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                     tone: StatusTone.info,
                   ),
                   InfoMetaItem(
-                    label: 'Bắt đầu dự kiến',
+                    label: context.tr('Bắt đầu dự kiến'),
                     value: displayDate(task['startAt']),
                     icon: Icons.play_circle_outline,
                     tone: StatusTone.info,
                   ),
                   InfoMetaItem(
-                    label: 'Hạn hoàn thành',
+                    label: context.tr('Hạn hoàn thành'),
                     value: displayDate(task['dueAt']),
                     icon: Icons.event_outlined,
                     tone: StatusTone.primary,
@@ -2982,7 +3008,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                     ),
                   if (textOf(task, 'disciplineSubStatus', '').isNotEmpty)
                     InfoMetaItem(
-                      label: 'Trạng thái chuyên môn',
+                      label: context.tr('Trạng thái chuyên môn'),
                       value: disciplineSubStatusLabel(
                         task['disciplineSubStatus'] as String?,
                       ),
@@ -3080,9 +3106,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                 trailing: StatusBadge('${assignees.length}'),
                 children: [
                   if (assignees.isEmpty)
-                    const Text(
+                    Text(
                       'Chưa phân công người phụ trách.',
-                      style: TextStyle(color: AppColors.textMuted),
+                      style: TextStyle(color: context.pmsTextMuted),
                     )
                   else
                     Wrap(
@@ -3093,9 +3119,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                           Container(
                             padding: const EdgeInsets.fromLTRB(6, 5, 12, 5),
                             decoration: BoxDecoration(
-                              color: AppColors.surfaceMuted,
+                              color: context.pmsSurfaceMuted,
                               borderRadius: BorderRadius.circular(999),
-                              border: Border.all(color: AppColors.border),
+                              border: Border.all(color: context.pmsBorder),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -3110,10 +3136,10 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                     textOf(person, 'userFullName'),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontSize: 13.5,
                                       fontWeight: FontWeight.w600,
-                                      color: AppColors.text,
+                                      color: context.pmsText,
                                     ),
                                   ),
                                 ),
@@ -3150,9 +3176,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                       : null,
                   children: [
                     if (data.disciplines.isEmpty)
-                      const Text(
+                      Text(
                         'Chưa gắn ngành chuyên môn.',
-                        style: TextStyle(color: AppColors.textMuted),
+                        style: TextStyle(color: context.pmsTextMuted),
                       )
                     else
                       Wrap(
@@ -3587,7 +3613,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                     ),
                     Text(
                       'Trang $_evidencePage/${data.evidenceTotalPages}',
-                      style: const TextStyle(color: AppColors.textMuted),
+                      style: TextStyle(color: context.pmsTextMuted),
                     ),
                     OutlinedButton(
                       onPressed: _evidencePage < data.evidenceTotalPages
@@ -3670,7 +3696,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                           decoration: BoxDecoration(
                                             color: i == 0
                                                 ? AppColors.primary
-                                                : AppColors.borderStrong,
+                                                : context.pmsBorderStrong,
                                             shape: BoxShape.circle,
                                           ),
                                         ),
@@ -3682,7 +3708,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                                   const EdgeInsets.symmetric(
                                                     vertical: 3,
                                                   ),
-                                              color: AppColors.border,
+                                              color: context.pmsBorder,
                                             ),
                                           ),
                                       ],
@@ -3700,26 +3726,26 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                         children: [
                                           Text(
                                             transitionTitle,
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                               fontWeight: FontWeight.w700,
-                                              color: AppColors.navy,
+                                              color: context.pmsNavy,
                                             ),
                                           ),
                                           const SizedBox(height: 2),
                                           Text(
                                             '${textOf(item, 'changedByFullName')} · ${displayDate(item['changedAt'])}',
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                               fontSize: 12.5,
-                                              color: AppColors.textMuted,
+                                              color: context.pmsTextMuted,
                                             ),
                                           ),
                                           if (reason.isNotEmpty) ...[
                                             const SizedBox(height: 4),
                                             Text(
                                               humanizeDisplayText(reason),
-                                              style: const TextStyle(
+                                              style: TextStyle(
                                                 fontSize: 13.5,
-                                                color: AppColors.textSoft,
+                                                color: context.pmsTextSoft,
                                               ),
                                             ),
                                           ],
@@ -3861,7 +3887,7 @@ class _SprintManagementSheetState extends State<_SprintManagementSheet> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialog),
-              child: const Text('Hủy'),
+              child: Text(context.tr('Hủy')),
             ),
             FilledButton(
               onPressed: () {
@@ -3992,9 +4018,9 @@ class _SprintManagementSheetState extends State<_SprintManagementSheet> {
                     const SizedBox(height: 12),
                   ],
                   if (points.isEmpty)
-                    const Text(
+                    Text(
                       'Chưa có chuỗi ngày tiến độ cho đợt này.',
-                      style: TextStyle(color: AppColors.textMuted),
+                      style: TextStyle(color: context.pmsTextMuted),
                     )
                   else
                     for (final pt in points.take(14))
@@ -4017,9 +4043,9 @@ class _SprintManagementSheetState extends State<_SprintManagementSheet> {
                               pt['scopePoints'] != null
                                   ? 'Phạm vi: ${pt['scopePoints']}'
                                   : 'Mục tiêu: ${pt['idealPoints'] ?? pt['idealRemaining'] ?? '—'}',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12,
-                                color: AppColors.textMuted,
+                                color: context.pmsTextMuted,
                               ),
                             ),
                           ],
@@ -4056,9 +4082,9 @@ class _SprintManagementSheetState extends State<_SprintManagementSheet> {
           const SizedBox(height: 12),
         ],
         if (_sprints.isEmpty)
-          const Text(
+          Text(
             'Chưa có đợt làm việc nào trong đồ án.',
-            style: TextStyle(color: AppColors.textMuted),
+            style: TextStyle(color: context.pmsTextMuted),
           )
         else
           for (final s in _sprints)
@@ -4101,9 +4127,9 @@ class _SprintManagementSheetState extends State<_SprintManagementSheet> {
                           const SizedBox(height: 4),
                           Text(
                             textOf(s, 'goal'),
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 12.5,
-                              color: AppColors.textSoft,
+                              color: context.pmsTextSoft,
                             ),
                           ),
                         ],
@@ -4211,7 +4237,7 @@ class _ChangeReasonDialogState extends State<_ChangeReasonDialog> {
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('Hủy'),
+        child: Text(context.tr('Hủy')),
       ),
       FilledButton(
         onPressed: () {

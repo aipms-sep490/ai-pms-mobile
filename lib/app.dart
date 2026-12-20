@@ -1,3 +1,5 @@
+import 'ui/preferences.dart';
+
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -97,7 +99,7 @@ class _AiPmsAppState extends State<AiPmsApp> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: widget.auth,
+      listenable: Listenable.merge([widget.auth, preferences]),
       builder: (context, _) {
         final sortedRoles = [...?widget.auth.user?.roles]..sort();
         return MaterialApp(
@@ -106,7 +108,9 @@ class _AiPmsAppState extends State<AiPmsApp> with WidgetsBindingObserver {
           title: 'AI-PMS',
           debugShowCheckedModeBanner: false,
           theme: buildAppTheme(),
-          locale: const Locale('vi'),
+          darkTheme: buildDarkTheme(),
+          themeMode: preferences.dark ? ThemeMode.dark : ThemeMode.light,
+          locale: Locale(preferences.language),
           supportedLocales: const [Locale('vi'), Locale('en')],
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
           home: switch (widget.auth.status) {
@@ -137,10 +141,10 @@ class _AiPmsAppState extends State<AiPmsApp> with WidgetsBindingObserver {
                                     height: 36,
                                     padding: const EdgeInsets.all(5),
                                     decoration: BoxDecoration(
-                                      color: AppColors.surface,
+                                      color: context.pmsSurface,
                                       borderRadius: BorderRadius.circular(11),
                                       border: Border.all(
-                                        color: AppColors.border,
+                                        color: context.pmsBorder,
                                       ),
                                     ),
                                     child: Image.asset(
@@ -151,7 +155,7 @@ class _AiPmsAppState extends State<AiPmsApp> with WidgetsBindingObserver {
                                     ),
                                   ),
                                   const SizedBox(width: 10),
-                                  const Flexible(
+                                  Flexible(
                                     child: Text(
                                       'AI-PMS',
                                       maxLines: 1,
@@ -160,7 +164,7 @@ class _AiPmsAppState extends State<AiPmsApp> with WidgetsBindingObserver {
                                         fontSize: 22,
                                         fontWeight: FontWeight.w800,
                                         letterSpacing: -0.3,
-                                        color: AppColors.navy,
+                                        color: context.pmsNavy,
                                       ),
                                     ),
                                   ),
@@ -557,20 +561,24 @@ class _WorkspaceState extends State<_Workspace> {
         mode == _ShellMode.lecturer ||
         (user?.isDepartmentStaff ?? false);
     final titles = switch (mode) {
-      _ShellMode.student => const [
-        'Tổng quan',
-        'Đồ án',
-        'Công việc',
-        'Hộp thư',
-        'Tài khoản',
+      _ShellMode.student => [
+        context.tr('Tổng quan'),
+        context.tr('Đồ án'),
+        context.tr('Công việc'),
+        context.tr('Hộp thư'),
+        context.tr('Tài khoản'),
       ],
-      _ShellMode.lecturer => const [
-        'Tổng quan',
-        'Đồ án',
-        'Hộp thư',
-        'Tài khoản',
+      _ShellMode.lecturer => [
+        context.tr('Tổng quan'),
+        context.tr('Đồ án'),
+        context.tr('Hộp thư'),
+        context.tr('Tài khoản'),
       ],
-      _ShellMode.basic => const ['Tổng quan', 'Hộp thư', 'Tài khoản'],
+      _ShellMode.basic => [
+        context.tr('Tổng quan'),
+        context.tr('Hộp thư'),
+        context.tr('Tài khoản'),
+      ],
     };
 
     final pages = switch (mode) {
@@ -712,69 +720,69 @@ class _WorkspaceState extends State<_Workspace> {
 
     final destinations = switch (mode) {
       _ShellMode.student => [
-        const PmsV1NavDestination(
+        PmsV1NavDestination(
           icon: Icon(Icons.home_outlined),
           selectedIcon: Icon(Icons.home_rounded),
-          label: 'Tổng quan',
+          label: context.tr('Tổng quan'),
         ),
-        const PmsV1NavDestination(
+        PmsV1NavDestination(
           icon: Icon(Icons.folder_outlined),
           selectedIcon: Icon(Icons.folder_rounded),
-          label: 'Đồ án',
+          label: context.tr('Đồ án'),
         ),
-        const PmsV1NavDestination(
+        PmsV1NavDestination(
           icon: Icon(Icons.check_box_outlined),
           selectedIcon: Icon(Icons.check_box_rounded),
-          label: 'Công việc',
+          label: context.tr('Công việc'),
         ),
         PmsV1NavDestination(
           icon: _inboxIcon(),
           selectedIcon: _inboxIcon(selected: true),
-          label: 'Hộp thư',
+          label: context.tr('Hộp thư'),
         ),
-        const PmsV1NavDestination(
+        PmsV1NavDestination(
           icon: Icon(Icons.person_outline_rounded),
           selectedIcon: Icon(Icons.person_rounded),
-          label: 'Tài khoản',
+          label: context.tr('Tài khoản'),
         ),
       ],
       _ShellMode.lecturer => [
-        const PmsV1NavDestination(
+        PmsV1NavDestination(
           icon: Icon(Icons.home_outlined),
           selectedIcon: Icon(Icons.home_rounded),
-          label: 'Tổng quan',
+          label: context.tr('Tổng quan'),
         ),
-        const PmsV1NavDestination(
+        PmsV1NavDestination(
           icon: Icon(Icons.folder_outlined),
           selectedIcon: Icon(Icons.folder_rounded),
-          label: 'Đồ án',
+          label: context.tr('Đồ án'),
         ),
         PmsV1NavDestination(
           icon: _inboxIcon(),
           selectedIcon: _inboxIcon(selected: true),
-          label: 'Hộp thư',
+          label: context.tr('Hộp thư'),
         ),
-        const PmsV1NavDestination(
+        PmsV1NavDestination(
           icon: Icon(Icons.person_outline_rounded),
           selectedIcon: Icon(Icons.person_rounded),
-          label: 'Tài khoản',
+          label: context.tr('Tài khoản'),
         ),
       ],
       _ShellMode.basic => [
-        const PmsV1NavDestination(
+        PmsV1NavDestination(
           icon: Icon(Icons.home_outlined),
           selectedIcon: Icon(Icons.home_rounded),
-          label: 'Tổng quan',
+          label: context.tr('Tổng quan'),
         ),
         PmsV1NavDestination(
           icon: _inboxIcon(),
           selectedIcon: _inboxIcon(selected: true),
-          label: 'Hộp thư',
+          label: context.tr('Hộp thư'),
         ),
-        const PmsV1NavDestination(
+        PmsV1NavDestination(
           icon: Icon(Icons.person_outline_rounded),
           selectedIcon: Icon(Icons.person_rounded),
-          label: 'Tài khoản',
+          label: context.tr('Tài khoản'),
         ),
       ],
     };
@@ -800,7 +808,7 @@ class _WorkspaceState extends State<_Workspace> {
                 _preferDepartmentShell
                     ? Icons.school_outlined
                     : Icons.account_balance_outlined,
-                color: AppColors.navy,
+                color: context.pmsNavy,
               ),
             ),
           if (hub != null)
@@ -1030,10 +1038,10 @@ class _MeetingAlarmRingingBannerState extends State<_MeetingAlarmRingingBanner>
                       widget.alarm.title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w700,
-                        color: AppColors.navy,
+                        color: context.pmsNavy,
                       ),
                     ),
                   ],
@@ -1092,10 +1100,10 @@ class _ApkUpdateBannerStrip extends StatelessWidget {
               'Đã có AI-PMS v${release.versionName}',
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w700,
-                color: AppColors.navy,
+                color: context.pmsNavy,
               ),
             ),
           ),
@@ -1131,7 +1139,7 @@ class _ApkUpdateBannerStrip extends StatelessWidget {
             tooltip: 'Đóng thông báo cập nhật',
             constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
             onPressed: onDismiss,
-            icon: const Icon(Icons.close, size: 18, color: AppColors.textMuted),
+            icon: Icon(Icons.close, size: 18, color: context.pmsTextMuted),
           ),
         ],
       ),

@@ -1,3 +1,5 @@
+import 'ui/preferences.dart';
+
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -10,9 +12,10 @@ import 'core/refresh_token_store.dart';
 import 'features/auth/auth_controller.dart';
 import 'ui/app_error_boundary.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   installReleaseErrorBoundary();
+  await preferences.restore();
   if (!kIsWeb) {
     OfflineCacheStore.instance.configurePersistence(
       SecureOfflineCachePersistence(),

@@ -2417,10 +2417,11 @@ class _ProjectTrackingScreenState extends State<ProjectTrackingScreen>
                             safePreviewPath: '/api/v1/files/$fId/safe-preview',
                             binaryDownloadPath: '/api/v1/files/$fId/download',
                             streamPdfFileId: fId,
-                            onOpenDocumentAnnotations: () async {
+                            onOpenDocumentAnnotations: (jump) async {
                               final changed =
                                   await showDocumentAnnotationsSheet(
                                     context,
+                                    onJump: jump,
                                     auth: widget.auth,
                                     projectId: widget.projectId,
                                     targetType: 'PROJECT_FILE',

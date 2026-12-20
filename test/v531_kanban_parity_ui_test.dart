@@ -692,6 +692,7 @@ void main() {
         }
 
         // 1) Lecturer opens v2 annotations -> sees revision checklist + edits draft
+        String? jumpedQuote;
         final lecturerAuth = await _signedInAuth(
           route,
           userJson: _lecturerUser,
@@ -704,6 +705,7 @@ void main() {
                   onPressed: () => showDocumentAnnotationsSheet(
                     context,
                     auth: lecturerAuth,
+                    onJump: (page, quote) => jumpedQuote = quote,
                     projectId: 1,
                     targetType: 'PROJECT_FILE',
                     targetId: 88,
@@ -740,6 +742,13 @@ void main() {
           capturedPatchBody?['commentBody'],
           'Bổ sung cả sequence diagram cho làm mới token',
         );
+
+        final jump = find.textContaining('Xem vị trí').first;
+        await tester.ensureVisible(jump);
+        await tester.pumpAndSettle();
+        await tester.tap(jump);
+        await tester.pumpAndSettle();
+        expect(jumpedQuote, isNotEmpty);
 
         // 2) Student opens annotations -> converts #502 to task with locked milestone + disciplines + labels
         final studentAuth = await _signedInAuth(route, userJson: user);

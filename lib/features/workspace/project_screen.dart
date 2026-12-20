@@ -1,3 +1,5 @@
+import '../../ui/preferences.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/auth/project_role_context.dart';
@@ -390,7 +392,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                 children: [
                   OutlinedButton(
                     onPressed: () => Navigator.pop(sheetCtx),
-                    child: const Text('Hủy'),
+                    child: Text(context.tr('Hủy')),
                   ),
                   FilledButton(
                     key: const Key('defense-eligibility-save-btn'),
@@ -479,15 +481,15 @@ class _ProjectScreenState extends State<ProjectScreen> {
                   minLines: 2,
                   maxLines: 4,
                   maxLength: 2000,
-                  decoration: const InputDecoration(
-                    labelText: 'Mô tả (không bắt buộc)',
+                  decoration: InputDecoration(
+                    labelText: context.tr('Mô tả (không bắt buộc)'),
                   ),
                 ),
                 const SizedBox(height: 10),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.event_outlined),
-                  title: const Text('Hạn hoàn thành'),
+                  title: Text(context.tr('Hạn hoàn thành')),
                   subtitle: Text(
                     '${dueDate.day.toString().padLeft(2, '0')}/${dueDate.month.toString().padLeft(2, '0')}/${dueDate.year}',
                   ),
@@ -511,7 +513,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                   children: [
                     OutlinedButton(
                       onPressed: () => Navigator.pop(sheetCtx),
-                      child: const Text('Hủy'),
+                      child: Text(context.tr('Hủy')),
                     ),
                     FilledButton(
                       key: const Key('milestone-create-submit'),
@@ -606,7 +608,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
 
   @override
   Widget build(BuildContext context) => RemotePage<_ProjectData>(
-    title: 'Đồ án',
+    title: context.tr('Đồ án'),
     showHeading: widget.showHeading,
     revision: widget.revision,
     load: _load,
@@ -785,22 +787,22 @@ class _ProjectScreenState extends State<ProjectScreen> {
                 textOf(project, 'title'),
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 22,
                   height: 1.25,
                   fontWeight: FontWeight.w700,
                   letterSpacing: -0.35,
-                  color: AppColors.text,
+                  color: context.pmsText,
                 ),
               ),
               const SizedBox(height: 12),
               DecoratedBox(
                 decoration: BoxDecoration(
-                  color: AppColors.surface,
+                  color: context.pmsSurface,
                   borderRadius: BorderRadius.circular(
                     AcademicTokens.radiusCard,
                   ),
-                  border: Border.all(color: AppColors.border),
+                  border: Border.all(color: context.pmsBorder),
                 ),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
@@ -827,10 +829,10 @@ class _ProjectScreenState extends State<ProjectScreen> {
                                   : 'Chưa phân công GVHD',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 14.5,
                                 fontWeight: FontWeight.w700,
-                                color: AppColors.text,
+                                color: context.pmsText,
                               ),
                             ),
                             Text(
@@ -843,9 +845,9 @@ class _ProjectScreenState extends State<ProjectScreen> {
                               ].join(' · '),
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12.5,
-                                color: AppColors.textMuted,
+                                color: context.pmsTextMuted,
                               ),
                             ),
                           ],
@@ -926,7 +928,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
-                child: const Text('Chi tiết'),
+                child: Text(context.tr('Chi tiết')),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -940,7 +942,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                     ),
                   ),
                   const SizedBox(height: 14),
-                  const Divider(height: 1, color: AppColors.border),
+                  Divider(height: 1, color: context.pmsBorder),
                   const SizedBox(height: 12),
                   Row(
                     children: [
@@ -958,9 +960,9 @@ class _ProjectScreenState extends State<ProjectScreen> {
                       ],
                       Expanded(
                         child: resolvedProgress == null
-                            ? const Text(
+                            ? Text(
                                 'Chưa đủ dữ liệu tiến độ.',
-                                style: TextStyle(color: AppColors.textMuted),
+                                style: TextStyle(color: context.pmsTextMuted),
                               )
                             : ProgressBarRow(
                                 label: 'Hoàn thành công việc',
@@ -996,7 +998,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                     ),
                   ),
                   PmsV1HairlineRow(
-                    title: 'Lịch họp',
+                    title: context.tr('Lịch họp'),
                     subtitle: 'Điểm danh & phòng video',
                     leadingIcon: Icons.event_outlined,
                     onTap: () => open(
@@ -1006,7 +1008,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                         meetings: true,
                         onChanged: widget.onChanged,
                       ),
-                      'Lịch họp',
+                      context.tr('Lịch họp'),
                     ),
                   ),
                   PmsV1HairlineRow(
@@ -1133,8 +1135,8 @@ class _ProjectScreenState extends State<ProjectScreen> {
                 type: MaterialType.transparency,
                 child: HorizontalChoices(
                   children: [
-                    for (final entry in const {
-                      '': 'Tất cả',
+                    for (final entry in {
+                      '': context.tr('Tất cả'),
                       'READY_TO_CLOSE': 'Chờ chốt mốc',
                       'IN_PROGRESS': 'Đang chạy',
                       'COMPLETED': 'Đã xong',
@@ -1225,7 +1227,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
             if (data.recentFiles.isNotEmpty) ...[
               PmsV1HeadingRow(
                 title: 'Tài liệu gần đây',
-                trailingLabel: 'Xem tất cả',
+                trailingLabel: context.tr('Xem tất cả'),
                 onTrailingTap: () async {
                   await Navigator.push(
                     context,
@@ -1266,10 +1268,11 @@ class _ProjectScreenState extends State<ProjectScreen> {
                                   '/api/v1/files/$fid/safe-preview',
                               binaryDownloadPath: '/api/v1/files/$fid/download',
                               streamPdfFileId: fid,
-                              onOpenDocumentAnnotations: () async {
+                              onOpenDocumentAnnotations: (jump) async {
                                 final changed =
                                     await showDocumentAnnotationsSheet(
                                       context,
+                                      onJump: jump,
                                       auth: widget.auth,
                                       projectId: idOf(project),
                                       targetType: 'PROJECT_FILE',
@@ -1382,9 +1385,9 @@ class _ProjectScreenState extends State<ProjectScreen> {
                   'Nội dung đồ án',
                   style: TextStyle(fontWeight: FontWeight.w700),
                 ),
-                subtitle: const Text(
+                subtitle: Text(
                   'Mô tả, mục tiêu và kết quả dự kiến',
-                  style: TextStyle(fontSize: 12.5, color: AppColors.textMuted),
+                  style: TextStyle(fontSize: 12.5, color: context.pmsTextMuted),
                 ),
                 childrenPadding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
                 children: [
@@ -1586,7 +1589,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Row(
+                  Row(
                     children: [
                       OctoAiMascot(variant: OctoMascotVariant.header),
                       SizedBox(width: 12),
@@ -1607,7 +1610,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                               'Soát hồ sơ, luyện bảo vệ & xem công bằng đóng góp.',
                               style: TextStyle(
                                 fontSize: 12.5,
-                                color: AppColors.textSoft,
+                                color: context.pmsTextSoft,
                               ),
                             ),
                           ],
@@ -1764,10 +1767,10 @@ class _ProjectScreenState extends State<ProjectScreen> {
                   children: [
                     Text(
                       textOf(team, 'code'),
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w700,
-                        color: AppColors.textMuted,
+                        color: context.pmsTextMuted,
                       ),
                     ),
                     StatusBadge(
@@ -1813,7 +1816,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
               size: 40,
               highlighted: isLeader,
             ),
-            badge: isLeader ? 'Trưởng nhóm' : 'Thành viên',
+            badge: isLeader ? 'Trưởng nhóm' : context.tr('Thành viên'),
             badgeTone: isLeader ? StatusTone.primary : StatusTone.neutral,
             secondaryBadge: qual.isNotEmpty ? statusText(qual) : null,
             secondaryBadgeTone: StatusBadge.toneForStatus(qual),
@@ -1924,7 +1927,7 @@ class TeamDetailScreen extends StatelessWidget {
                     size: 40,
                     highlighted: isLeader,
                   ),
-                  badge: isLeader ? 'Trưởng nhóm' : 'Thành viên',
+                  badge: isLeader ? 'Trưởng nhóm' : context.tr('Thành viên'),
                   badgeTone: isLeader ? StatusTone.primary : StatusTone.neutral,
                   subtitle: memberMeta.isEmpty
                       ? (isLeader ? 'Trưởng nhóm đồ án' : 'Thành viên đồ án')
@@ -2117,7 +2120,7 @@ class _MilestoneScreenState extends State<MilestoneScreen> {
                     tone: StatusTone.info,
                   ),
                   InfoMetaItem(
-                    label: 'Hạn hoàn thành',
+                    label: context.tr('Hạn hoàn thành'),
                     value: displayDate(milestone['dueDate']),
                     icon: Icons.event_outlined,
                     tone: StatusTone.primary,

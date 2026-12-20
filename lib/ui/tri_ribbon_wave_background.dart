@@ -100,11 +100,15 @@ class _TriRibbonWaveBackgroundState extends State<TriRibbonWaveBackground>
   Widget build(BuildContext context) {
     final controller = _controller;
     return DecoratedBox(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [AppColors.background, AppColors.surface, AppColors.infoBg],
+          colors: [
+            context.pmsBackground,
+            context.pmsSurface,
+            context.pmsInfoBg,
+          ],
           stops: [0.0, 0.52, 1.0],
         ),
       ),
